@@ -25,7 +25,9 @@ export const BUTTON_SPEC = Object.freeze({
     '.cost-bd-btn', 'button.chat-head-meter', 'button.chat-widget-fold', 'button.chat-run-fold', '.linkish', '.hd-dl-more-btn', '.plan-fold', '.plan-persp-edit', '.qopt', '.afb-main',
     '.afb-folder', '.acct', '.sn-btn', '[class*="chip"]',
     // The cards beside a chat (docs/design-system.md › Chat widgets): their buttons are 40px pills in the cards' own look.
-    '.chat-widget-btns > .btn', '.chat-run-acts > .chat-run-act'],
+    '.chat-widget-btns > .btn', '.chat-run-acts > .chat-run-act',
+    // The Schedules page (docs/design-system.md › Schedules page): the boards' 40px pills and the rows a person opens.
+    '.sx-pill', 'button.sx-row-btn', 'button.sx-earlier', 'button.sx-cal-day'],
   // .btn labels that still type "+" instead of icon(doc, 'plus'), exactly as shown; slice 3 emptied this
   // (docs/design-system.md › Button). The static twin is DEBT.typedPlus in test/fixtures/design-debt.json.
   plusDebt: [],
@@ -70,10 +72,10 @@ export function auditButtons(root, spec, env) {
     // A14: at most 3 words of visible text (the aria-label may be longer); decided exceptions: "Approve with N open
     // issue(s)", the Add marketplace result's "Browse these N plugins" and "N notes from the manifest" (marketplace P7),
     // Add model's "Enter an id instead" (models-menu DESIGN ADD-3/ADD-4), and the Jobs tab's "Default for new runs" and
-    // "Override a helper job" (models-menu DESIGN JOB-1, JOB-6).
+    // "Override a helper job" (models-menu DESIGN JOB-1, JOB-6), and the Schedules page's "Cancel the N that wait(s)".
     const shown = (el.textContent || '').replace(/[…]/g, '').trim();
     const words = shown.split(/\s+/).filter((w) => /\w/.test(w));
-    if (words.length > 3 && !/^(?:Approve with \d+ open issues?|Browse these \d+ plugins|\d+ notes? from the manifest|Enter an id instead|Default for new runs|Override a helper job)$/.test(shown)) bad('long-label', shown.slice(0, 40));
+    if (words.length > 3 && !/^(?:Approve with \d+ open issues?|Browse these \d+ plugins|\d+ notes? from the manifest|Enter an id instead|Default for new runs|Override a helper job|Cancel the \d+ that waits?)$/.test(shown)) bad('long-label', shown.slice(0, 40));
     if (/^\+ ?[A-Z][a-z]/.test(shown) && !spec.plusDebt.includes(shown)) bad('typed-plus', shown.slice(0, 40));
   }
   // One primary per group of actions (spec §1.3). A .btn-split (main half + caret) is one action (D11).

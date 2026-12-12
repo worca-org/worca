@@ -120,10 +120,10 @@ export const WORK_GUIDES = {
     steps: [
       { id: 'what', title: 'Runs that start later', paras: [
         'A schedule starts a run for you at a time you pick, once or on a repeat.',
-        'Press Schedule a run to make one. Schedules show from the Advanced level up.',
+        'Press New schedule to make one. Schedules show from the Advanced level up.',
       ] },
-      { id: 'tabs', title: 'Three tabs', paras: [
-        'Activity is what your schedules did: started, completed, missed, failed, skipped and paused runs, with an All, Unread and Problems filter. Once holds one-time schedules. Repeating holds the ones that come back, such as every Monday.',
+      { id: 'page', title: 'One page', paras: [
+        'Needs you lists what went wrong and waits for you. Earlier shows what already ran, with an unread dot until you read it. At a time lists the runs that wait for a clock time; One after another lists the runs that wait for the run before them. Any day opens a month and shows one day\'s starts.',
       ] },
       { id: 'limit', title: 'An honest limit', paras: [
         'A scheduled run starts only while Worca is running and your machine is awake.',
@@ -131,10 +131,12 @@ export const WORK_GUIDES = {
       ] },
     ],
     controls: [
-      { label: 'Schedule a run', file: 'ui/public/scheduled-runs/schedules.html' },
-      { label: 'Activity', file: 'ui/public/scheduled-runs/schedules.html' },
-      { label: 'Once', file: 'ui/public/scheduled-runs/schedules.html' },
-      { label: 'Repeating', file: 'ui/public/scheduled-runs/schedules.html' },
+      { label: 'New schedule', file: 'ui/public/scheduled-runs/schedules.html' },
+      { label: 'Any day', file: 'ui/public/scheduled-runs/schedules.html' },
+      { label: 'Earlier', file: 'ui/public/schedules-view.mjs' },
+      { label: 'Needs you', file: 'ui/public/schedules-view.mjs' },
+      { label: 'At a time', file: 'ui/public/schedules-view.mjs' },
+      { label: 'One after another', file: 'ui/public/schedules-view.mjs' },
     ],
   },
 

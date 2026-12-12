@@ -1619,3 +1619,60 @@ test('cancelForTarget leaves held member tickets to their run sequence', () => {
   assert.equal(getTicket(plain.id).status, 'canceled');
   assert.equal(getTicket(held.id).status, 'scheduled', 'the sequence owns it');
 });
+
+// ── runChains stoppedOnly: a plain chain that stopped (the Schedules page's One after another) ──
+// run 1 ended with an error; tickets 2 and 3 were missed by the cascade.
+function stoppedChainFixture() {
+  seedPipelineRow({ id: 's0000001', title: 'First', status: 'error', startedAt: new Date(T0).toISOString(), branch: { source: 'dev', feature: 'nb1' } });
+  const t2 = createTicket({ projectDir: DIR, title: 'Second', request: REQ, after: { kind: 'pipeline', id: 's0000001' }, sourceFromPrevious: true, now: T0 });
+  const t3 = createTicket({ projectDir: DIR, title: 'Third', request: REQ, after: { kind: 'ticket', id: t2.id }, sourceFromPrevious: true, now: T0 + 1 });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id IN (?, ?)").run(t2.id, t3.id);
+  return { t2, t3 };
+}
+
+test('runChains stoppedOnly keeps a chain stopped by a failed run, with ticketStatus', () => {
+  const { t2, t3 } = stoppedChainFixture();
+  const out = runChains({ stoppedOnly: true });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'p:s0000001');
+  assert.deepEqual(out[0].members.map((m) => [m.ticketId, m.state, m.ticketStatus]), [
+    [null, 'failed', null], [t2.id, 'failed', 'missed'], [t3.id, 'failed', 'missed'],
+  ]);
+  assert.deepEqual(out[0].members.map((m) => m.after), [null, 1, 2]);
+  // A stopped chain with no missed member (all canceled) is not listed.
+  getDb().prepare("UPDATE scheduled_runs SET status = 'canceled'").run();
+  assert.deepEqual(runChains({ stoppedOnly: true }), []);
+});
+
+test('runChains without stoppedOnly still drops it, byte for byte', () => {
+  stoppedChainFixture();
+  for (const keepDone of [false, true, 'all']) {
+    assert.deepEqual(runChains({ keepDone }), [], `keepDone ${keepDone}`);
+    assert.deepEqual(runChains({ keepDone, stoppedOnly: false }), []);
+  }
+  // A live chain carries each member's raw ticket status too (null for a run-only member): the page counts what waits
+  // from it, never from the capped ticket list.
+  seedPipelineRow({ id: 's0000009', title: 'Live', status: 'running', startedAt: new Date(T0).toISOString() });
+  createTicket({ projectDir: DIR, title: 'Next', request: REQ, after: { kind: 'pipeline', id: 's0000009' }, sourceFromPrevious: true, now: T0 });
+  const live = runChains();
+  assert.equal(live.length, 1);
+  assert.deepEqual(live[0].members.map((m) => m.ticketStatus), [null, 'scheduled']);
+  assert.equal(JSON.stringify(runChains({ stoppedOnly: false })), JSON.stringify(live));
+});
+
+test('a live chain is not stopped', () => {
+  // run 1 still going, ticket 2 waits, ticket 3 was missed (a hand-made mix): live wins.
+  seedPipelineRow({ id: 's0000002', title: 'Going', status: 'running', startedAt: new Date(T0).toISOString() });
+  const t2 = createTicket({ projectDir: DIR, title: 'Second', request: REQ, after: { kind: 'pipeline', id: 's0000002' }, sourceFromPrevious: true, now: T0 });
+  const t3 = createTicket({ projectDir: DIR, title: 'Third', request: REQ, after: { kind: 'ticket', id: t2.id }, sourceFromPrevious: true, now: T0 + 1 });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(t3.id);
+  assert.deepEqual(runChains({ stoppedOnly: true }), []);
+  assert.equal(runChains().length, 1);
+  // isLive counts too: a done run the server still holds open is live.
+  clearTables();
+  seedPipelineRow({ id: 's0000003', title: 'Held', status: 'error', startedAt: new Date(T0).toISOString() });
+  const t4 = createTicket({ projectDir: DIR, title: 'After', request: REQ, after: { kind: 'pipeline', id: 's0000003' }, sourceFromPrevious: true, now: T0 });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(t4.id);
+  assert.equal(runChains({ stoppedOnly: true }).length, 1);
+  assert.deepEqual(runChains({ stoppedOnly: true, isLive: (q) => q.pipelineId === 's0000003' }), []);
+});

@@ -8,6 +8,7 @@ import { listNotifications, unreadCount } from '../../../src/core/notifications.
 import { fillPrBases, prBaseWanted } from '../../../src/core/pr-base.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { readPreset } from '../../../src/core/run-presets-store.mjs';
+import { withLastRuns } from '../../../src/core/schedule-history.mjs';
 import { AFTER_POLICIES, afterRefOf, createTicket, dependentsOfRun, dependentsOfWorkflow, getSchedule, getTicket, listSchedules, listTickets, previousBranchesOf, resolveAfterRef, resumeWaitError, runChains, scheduleCounts } from '../../../src/core/scheduler.mjs';
 import { scheduleDefaults } from '../../../src/core/settings.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
@@ -33,7 +34,7 @@ const presetNameOf = (x, reread) => {
 const ticketPresetName = (x) => presetNameOf(x, (id) => getTicket(id, { withRequest: true }));
 const schedulePresetName = (x) => presetNameOf(x, (id) => getSchedule(id, { withRequest: true }));
 
-// GET /api/schedules[?projectDir=|workspaceId=][&all=1] -> { schedules, tickets, counts, defaults }
+// GET /api/schedules[?projectDir=|workspaceId=][&all=1] -> { schedules, tickets, chains, stoppedChains, counts, defaults }
 app.get('/api/schedules', (req, res) => {
   try {
     const projectDir = resolveProjectDir(req.query.projectDir) || null;
@@ -41,10 +42,12 @@ app.get('/api/schedules', (req, res) => {
     const all = req.query.all === '1' || req.query.all === 'true';
     const chains = runChains({ isLive: liveProbe, keepDone: true });
     res.json({
-      schedules: listSchedules({ projectDir, workspaceId }).map(schedulePresetName),
+      schedules: withLastRuns(listSchedules({ projectDir, workspaceId }).map(schedulePresetName)),
       tickets: listTickets({ projectDir, workspaceId, all }).map(withAfter).map(ticketPresetName),
       // Run progress (P8): every open "Run after" chain, unscoped (a chain may cross projects).
       chains,
+      // The Schedules page's stopped plain chains (a member missed after a bad run): Start run N anyway, Cancel the N that wait.
+      stoppedChains: runChains({ isLive: liveProbe, stoppedOnly: true }),
       counts: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
       defaults: scheduleDefaults(),
     });

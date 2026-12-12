@@ -85,6 +85,7 @@ export function closeScheduleSheet() {
  * @param {() => Promise<{runs:object[], tickets:object[]}>} [o.candidates]  the host's after-candidates fetch; given (and not a series) => the kind switch shows
  * @param {{kind:string, id:string, title?:string, status?:string}} [o.initial.after]  a stored predecessor: the sheet opens on the After side
  * @param {'done'|'any'} [o.initial.afterPolicy]  the stored outcome policy
+ * @param {'after'} [o.initial.kind]            opens on the After side with no predecessor picked yet (a Schedules example)
  * @param {object} [o.initial]                  { scheduledFor?, rule?, overlap?, maxFailures?, ifMissed?, graceMin? }
  * @param {{graceMin:number, ifMissed:string, maxFailures:number}} [o.defaults]
  * @param {string} [o.runTitle]                   shown under the heading
@@ -134,7 +135,7 @@ export function openScheduleSheet({
       maxFailures: initial.maxFailures ?? defaults.maxFailures,
       ifMissed: initial.ifMissed || defaults.ifMissed,
       graceMin: initial.graceMin ?? defaults.graceMin,
-      kind: showKind && initial.after ? 'after' : 'time',
+      kind: showKind && (initial.after || initial.kind === 'after') ? 'after' : 'time',
       after: initial.after || null, afterAny: initial.afterPolicy === 'any', cands: null, candsLoading: false, candsError: '',
     };
 

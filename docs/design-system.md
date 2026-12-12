@@ -81,7 +81,8 @@ chat (`.chat-run-group`) has no corner: it draws no outline. Dots, avatars, spin
 knobs may be round; the switch track is a pill. The run page's status line
 (`.rl-`) also draws its track, fills, bubble, task cells and round chip as pills (an open question for the owner), and
 the chat widget cards draw their buttons, bars, round marks, a folded run and the chip as pills (a
-selector that starts with a class of the widget column's own). A
+selector that starts with a class of the widget column's own). The Schedules page draws its pills and 12-20px cards
+the same way, on selectors that start with its own `.sx-` class (› Schedules page). A
 highlighted list row (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
 
 ### Sizes (checked)
@@ -904,6 +905,67 @@ Terminal, Browser and Files (Design when it shows), each drawing its own edge, n
 for this chat (the closed list, `worca-cc.chat.widgets`, `{ v: 1, closed }`, the newest 200, kept in memory where the
 browser's storage throws), opens it again, or, where there is no room, opens the sheet. It is `hidden` while the chat
 has no widget and follows no run, and in the side column.
+
+### Schedules page (2026-12-12)
+The Schedules page (`#schedules`; `ui/public/scheduled-runs/schedules.html`, `ui/public/scheduled-runs/schedules-page.css`)
+is drawn from the "Schedules, reimagined" mockup boards, the design of record. Its own rules are `.sx-` classes in their own
+part, listed right after `scheduled-runs/scheduled-runs.css`; the old tabbed page's `.sched-tabs`, `.sched-item` and
+`.sched-feed` rules are gone (and `.sched-feed` with them from the page cards' padding check: the page's cards follow the
+boards' padding).
+
+**The `.sx-` widening.** The boards draw pills (the day and New schedule buttons, the next-start chips) and 12-20px cards.
+`test/ui-design-language.test.mjs` allows `--r-pill` and `--r-lg` on a selector that STARTS with an `.sx-` class
+(`sxPart`, as the chat widgets' `wgPart`), so `.card .sx-row` does not pass. Nothing outside the page may use it.
+
+**Snapped to the house.** Controls are 40px (`.btn-lg`, the strips, the calendar cells), not the boards' 44; the switch is
+the shared `.switch`; type follows the scale; cards rest flat, and only the calendar pop-over floats
+(`--shadow-pop` and a 1px `--line-2` edge, wide only: under 760px it sits in the flow, flat). A picked calendar day is a
+selected filter (`--field` fill, 1px ink edge, ink text), not the boards' solid ink: solid ink is the primary button's.
+The page adds no `[hidden]` rule (the global one hides its parts) and no colour literal.
+
+| Mockup | Token |
+|---|---|
+| page `#F1F1EF` | `--bg` (the app's own background) |
+| ink `#19191B` | `--ink` |
+| white on ink | `--on-ink` |
+| white cards | `--panel` |
+| `#5C5C63`, `#6B6B72` | `--ink-2` |
+| `#D9D9D5`, `#E3E3E0` | `--line-2` |
+| `#ECECEA` | `--line` |
+| `#CFCFCB`, `#C9C9C5` | `--sess-line` |
+| `#B9B9BD` | `--group-line` |
+| `#F6F6F4` | `--field` |
+| `#E7E7E4` | `--hover` |
+| `#3E9A47` | `--green` |
+| `#C5483A` | `--red-ink` |
+| `#B23F33` | `--red-ink-strong` |
+| `#B5751A` | `--peach-ink` |
+| `#8E550B` | `--amber-ink-strong` |
+| `#FFF6E6` | `--amber-wash` |
+| `#F3D9A8` | `--amber-line` |
+| `#E0C48E` | `--amber-ring` |
+| `#E9F4E7` | `--green-bg` |
+| `#24602C` | `--green-ink-strong` |
+| radius 999 | `--r-pill` (`.sx-` selectors only) |
+| radius 20/16/14/12 | `--r-lg` (`.sx-` selectors only) |
+| radius 3/2 | `--r-xs` |
+| round dots | `50%` (class names hold `dot`) |
+| type 30 | `--fs-display` (28) |
+| type 20 | `--fs-page` (22) |
+| type 19, 18 | `--fs-subpage` (18) |
+| type 15 | `--fs-section` |
+| type 13 | `--fs-body` |
+| type 12 | `--fs-meta` |
+| type 11 | `--fs-caption` |
+| controls 44 px | `.btn-lg` 40 px |
+| strips and calendar cells 44 px | 40 px |
+| rows | keep 68 px |
+| example cards | keep 64 px |
+| switch 36×22 | the shared `.switch` (32×18) |
+| card shadow `0 1px 2px` | none (no resting shadows) |
+| calendar shadow | `var(--shadow-pop)` plus `1px solid var(--line-2)`, wide only |
+| picked calendar day, solid ink | `--field` fill, `1px solid var(--ink)`, ink text (a selected filter) |
+
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the

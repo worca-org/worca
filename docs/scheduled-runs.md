@@ -232,7 +232,9 @@ POST /api/schedules/resume  { pipelineId, scheduledFor | after, afterPolicy?, if
                          resume a paused run at a time, or after another run ends (never both; a resume
                          never waits on its own run or on a run that waits on it, and has no sourceFromPrevious)
                                                                           -> 202 { runId, status:"scheduled", scheduledFor|after, resumePipelineId }
-GET    /api/schedules[?projectDir=|workspaceId=][&all=1]  -> { schedules, tickets, counts, defaults }
+GET    /api/schedules[?projectDir=|workspaceId=][&all=1]  -> { schedules, tickets, chains, stoppedChains, counts, defaults }
+                                  each series row: lastRun { at, outcome, durationMs, pipelineId } | null
+GET    /api/schedules/history?limit=&from=&to=          -> { starts }  past starts, newest first, with outcome
 GET    /api/schedules/:id                                 -> { kind, item, history, notifications }
 GET    /api/schedules/after-candidates?projectDir=|workspaceId=  -> { runs, tickets }
 GET    /api/schedules/after/:id                                  -> { kind, id, title, status, projectDir, workspaceId }
@@ -244,9 +246,12 @@ POST   /api/schedules/:id/run-now | skip-next | pause | resume
 POST   /api/schedules/preview     { rule, count? } -> { rule, sentence, next[] }
 GET    /api/schedules/dependents?workflowId=|projectDir=|workspaceId=
 GET    /api/schedules/dependents?pipelineId=|ticketId=
+POST   /api/schedules/chains/cancel-waiting { chainId }  -> { canceled }   a plain after-run chain
+POST   /api/schedules/chains/start-anyway   { chainId }  -> the run-now answer for its first missed run
 GET    /api/branches              + runs: [{ branch, pipelineId, title, status, endedAt }]
 GET    /api/notifications?scope=schedule[&unread=1][&problems=1]
 POST   /api/notifications/:id/read { read? } · POST /api/notifications/read-all
+POST   /api/notifications/:id/resolve -> { ok, resolved }
 ```
 
 Without `scheduledFor`/`repeat`, `POST /api/run` answers `200 { runId }` exactly as
@@ -257,7 +262,7 @@ the caller's zone) and so is a time in the past.
 
 ## UI
 
-![Schedules view on the Repeating tab: three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each with its rule, project, next start time, pause switch and Run now, Skip next, Edit and Delete buttons](screenshots/schedules.png)
+![The Schedules page: the headline with the next start, Any day and New schedule, and three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each row with its time, title and project](screenshots/schedules.png)
 
 - **New run**: *Start run* is a split button;
   *Schedule…* opens the schedule sheet at once (before the prompt is typed) and the
@@ -272,13 +277,28 @@ the caller's zone) and so is a time in the past.
   ("Scheduled · Starts Sat Sep 19, 02:00 · Change… · Start now instead") and *Start run*
   reads as **Schedule**, so describing the task and one click schedules it. The pick is
   never persisted (a reload is a plain form) and the menu's *Start run now* ignores it.
-- **Schedules** (sidebar), three tabs routed as `#schedules[/once|/repeating]`:
-  **Activity**: the feed; **Once**: one-off runs with Run now, Change time, Cancel;
-  **Repeating**: the series with Run now, Skip next, Edit, a pause switch and Delete.
-  Every card names its target first: *Project · shop* or *Workspace · Storefront*.
+- **Schedules** (sidebar) is one page, `#schedules`. Its headline says what comes next ("Next run starts in
+  1 h 40 min", "Nothing has a start time", "1 thing needs you") and the countdown moves every minute. **Any day**
+  opens a month calendar that marks the days with runs that will start, finished or had a problem; a picked day
+  lists that day's starts, past ones with their outcome, until **Back to all days**. **New schedule** opens New run
+  with the schedule sheet up (`#new/schedule`). The page's parts:
+  - **Needs you**: every unresolved problem as a card with its buttons; acting on one resolves it.
+  - **Earlier** (behind Show / Hide): past starts, oldest first, with their outcome and *Open run*; an unread
+    one carries a dot, and **Mark all read** clears them.
+  - **At a time**: the runs that wait for a clock time, grouped Today, Tomorrow, by weekday, and Paused.
+  - **One after another**: the runs that wait for the run before them, each chain with a segment bar and its
+    members on a rail; a plain after-run chain also offers *Add a run at the end* and *Cancel the N that wait*.
+
+  A click opens a row in place, and closes the one that was open: When, the next three starts, Last run, its
+  rules, a closed *Details* list and the row's actions. With nothing scheduled the page offers **Start from an
+  example**. Every row names its project or workspace.
   Problems (missed, failed, paused itself, run error) count towards the amber unread
   badge and resolve themselves when you act on them; completed, late and skipped
   items arrive read. Notifications are purged after 90 days, ended tickets after 30.
+- **Links**: `#schedules/t:<ticketId>` opens one one-off run, chain member or chain head in place, and
+  `#schedules/s:<scheduleId>` one series. The Runs list's scheduled rows, search and a chat
+  card's **Edit** use them, and after a schedule is made the app lands on its row, opened. The old tab links
+  `#schedules/activity`, `#schedules/once` and `#schedules/repeating` land on the page; activity also opens Earlier.
 - **Runs** lists upcoming and missed runs beside live and finished ones. A run's page
   header says *Started by schedule* (or *Started by a repeating schedule*), linking to
   Schedules. **Settings › Runs › Scheduled runs** holds the defaults a new
@@ -297,13 +317,13 @@ the small reversible changes it makes directly, and only when you ask.
 
 | Tool | What it does | How |
 | --- | --- | --- |
-| `propose_run` + `when` / `every` | A run card whose main button is **Schedule · <when>**; **Advanced** opens New run to change the time or start now instead. Once scheduled the card is one line, **Scheduled** · when, whose **Edit** opens the Schedules page (Repeating for a series, Once otherwise); *Run now* and *Cancel schedule* are there | card |
+| `propose_run` + `when` / `every` | A run card whose main button is **Schedule · <when>**; **Advanced** opens New run to change the time or start now instead. Once scheduled the card is one line, **Scheduled** · when, whose **Edit** opens the Schedules page (that schedule's row, opened); *Run now* and *Cancel schedule* are there | card |
 | `preview_schedule` | Your words → the exact time, or the sentence and the next three dates. Nothing is created | read |
-| `list_schedules`, `get_schedule`, `list_schedule_activity` | What is scheduled, one schedule's runs and policies, the activity feed | read |
+| `list_schedules`, `get_schedule`, `list_schedule_activity` | What is scheduled, one schedule's runs and policies, the activity feed (Schedules › Needs you and Earlier) | read |
 | `propose_schedule_change` | `run_now`, `move` (a one-off run), `edit` (a series: every, until, count, overlap, maxFailures, title), `cancel`, `delete` | card |
 | `propose_run` + `after` (+ `afterPolicy`, `sourceFromPrevious`) | A run card whose main button is **Schedule · After ‘<run>’**: it starts when that run ends, on its branch when asked | card |
 | `propose_schedule_change` `move` + `after` | Point a one-off run at another run instead of a time | card |
-| `pause_schedule`, `resume_schedule`, `skip_next_run`, `mark_schedule_activity_read` | Reversible, never start a run | direct |
+| `pause_schedule`, `resume_schedule`, `skip_next_run`, `mark_schedule_activity_read` | Reversible, never start a run; marking read clears the unread dots under Schedules › Earlier | direct |
 | `list_task_sources`, `find_tasks`, `get_task` | The installed task sources (GitHub Issues, Jira, …) with their inputs and profile bindings; search one; read one task | read |
 | `propose_run` + `source` | A run whose task is a tracker task: a reference the run fetches when it starts | card |
 

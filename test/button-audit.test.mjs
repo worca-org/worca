@@ -234,6 +234,21 @@ test('typed-plus: no label is excused any more (slice 3 emptied plusDebt)', () =
   assert.deepEqual(BUTTON_SPEC.plusDebt, []);
 });
 
+test('the Schedules page\'s pills, row toggles, Earlier strip and calendar days are controls; "Cancel the N that wait" is a decided label (schedules page, 2026-12-12)', () => {
+  // docs/design-system.md › Schedules page: the boards' 40px pills (999px corner) and the rows a person opens. The
+  // theme proof (npm run verify:theme, state `schedules`) audits document.body with BUTTON_SPEC as is.
+  for (const hook of ['.sx-pill', 'button.sx-row-btn', 'button.sx-earlier', 'button.sx-cal-day']) assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+  const pill = { borderTopLeftRadius: '999px', borderTopRightRadius: '999px', borderBottomRightRadius: '999px', borderBottomLeftRadius: '999px' };
+  assert.deepEqual(run(`<div class="topbar-actions"><button id="d" class="btn btn-lg sx-pill sx-day-btn" data-h="40">Any day</button>
+    <a id="n" class="btn btn-lg btn-primary sx-pill sx-new" data-h="40" href="#new/schedule">New schedule</a></div>
+    <section><button class="sx-earlier" data-h="40">Earlier</button><button class="sx-row-btn" data-h="68">Nightly audit</button>
+    <button class="sx-cal-day" data-h="40">11</button></section>
+    <div><button class="btn btn-sm btn-quiet sx-danger sx-cancel-waiting" data-h="28">Cancel the 4 that wait</button></div>
+    <div><button class="btn btn-sm btn-quiet" data-h="28">Cancel the 1 that waits</button></div>`, { d: pill, n: pill }), []);
+  // The pill excuse is the page's own: a plain .btn with that corner still fails.
+  assert.deepEqual([...new Set(run('<button id="p" class="btn">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
+});
+
 test('the Marketplace tile and facet rows are controls, not §1.2 buttons (marketplace L10)', () => {
   const doc = new JSDOM('<div id="v"><button class="mk-tile" data-key="off/a">a</button><button class="mk-facet" aria-pressed="true">All plugins</button></div>').window.document;
   const controls = BUTTON_SPEC.controls.join(',');

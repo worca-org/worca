@@ -111,6 +111,7 @@
     "getting-started/getting-started.css",
     "getting-started/spotlight-guide.css",
     "scheduled-runs/scheduled-runs.css",
+    "scheduled-runs/schedules-page.css",
     "ui-levels/interface-mode.css",
     "workflows/node-graph.css",
     "workflows/inspector-panels.css",

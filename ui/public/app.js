@@ -363,6 +363,7 @@ import { runCostBreakdown, floorText, auxLabelForSubagent } from '../../src/shar
 import { costBreakdownEl, costSummaryText, awayTotalText } from './cost-breakdown.mjs';
 import { describeRun, describeNewRun, describeAwayRow } from '../../src/shared/away-mode/describe.mjs';
 import { createSchedulesView } from './schedules-view.mjs';
+import { scheduleHref, parseScheduleParam } from './scheduled-runs/schedule-links.mjs';
 import { createRunPrFields, mountWorkspacePrSetting, knownPrExempt, loadRunPrAuto, knownPrAuto, prAutoOutcome } from './pr-auto-view.mjs';
 import { createRequirementsView } from './requirements-view.mjs';
 import { mountDesignView } from './design/view.mjs';
@@ -1920,6 +1921,11 @@ function handleServerMessage(msg) {
     else if (state.historyArchived !== null) state.historyArchived = null;
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
+    // The Schedules page's Earlier follows a run that finishes (its outcome): one reload a second at most.
+    if (currentView() === 'schedules') {
+      clearTimeout(schedulesPipelinesTimer);
+      schedulesPipelinesTimer = setTimeout(() => { if (currentView() === 'schedules') void schedulesView.load(); }, 1000);
+    }
     if (askPanel) chatWidgetsHost.onFrame(msg);   // chat widgets fixes C2: a settled run's card reads it again (after `settled`)
     return;
   }
@@ -16476,7 +16482,7 @@ el.form.addEventListener('submit', async (e) => {
         // Keep the warn tone when the server attached a budget warning. The Schedules page already
         // shows the ticket, so the toast needs no Open action.
         notify({ tone: data.budgetWarning ? 'warn' : 'ok', title: 'Scheduled', detail: data.budgetWarning ? `${line} · ${data.budgetWarning}` : line });
-        location.hash = picked && picked.repeat ? 'schedules/repeating' : 'schedules/once';   // a hash route: Back and reload keep the tab
+        location.hash = scheduleHref(data.scheduleId ? { scheduleId: data.scheduleId } : { ticketId: data.runId });   // lands on its row, opened
         return { ok: true };
       }
 
@@ -16551,17 +16557,22 @@ function scheduleSyncOpt() {
     onDiverged: state.runTarget === 'workspace' ? null : projectOnDiverged,
   };
 }
-const pendingScheduleInitial = () => (pendingSchedule
+/** What the sheet starts with for a pick in the form's shape: the pending one, or a Schedules example's (an after-run
+ *  example names no predecessor yet: the sheet opens on its After side). */
+const scheduleInitialOf = (p) => (p
   ? {
-    ...(pendingSchedule.after
-      ? { after: pendingSchedule.after, afterPolicy: pendingSchedule.afterPolicy }
-      : pendingSchedule.repeat
-        ? { rule: pendingSchedule.repeat.rule, overlap: pendingSchedule.repeat.overlap, maxFailures: pendingSchedule.repeat.maxFailures, ifMissed: pendingSchedule.ifMissed, graceMin: pendingSchedule.graceMin }
-        : { scheduledFor: pendingSchedule.scheduledFor, ifMissed: pendingSchedule.ifMissed, graceMin: pendingSchedule.graceMin }),
+    ...(p.after
+      ? { after: p.after, afterPolicy: p.afterPolicy }
+      : p.after === null
+        ? { kind: 'after', afterPolicy: p.afterPolicy }
+        : p.repeat
+          ? { rule: p.repeat.rule, overlap: p.repeat.overlap, maxFailures: p.repeat.maxFailures, ifMissed: p.ifMissed, graceMin: p.graceMin }
+          : { scheduledFor: p.scheduledFor, ifMissed: p.ifMissed, graceMin: p.graceMin }),
     // #527: reopening shows the previous Sync choice rather than the form's switch.
-    ...(pendingSchedule.sync ? { sync: pendingSchedule.sync } : {}),
+    ...(p.sync ? { sync: p.sync } : {}),
   }
   : {});
+const pendingScheduleInitial = () => scheduleInitialOf(pendingSchedule);
 /** The schedule line the form and the toast share: "Starts Tue, 02:00", the rule in words, or the predecessor. */
 function scheduleWhenText(pick) {
   if (pick.after) return `Starts when ‘${pick.after.title || 'the run before it'}’ finishes`;
@@ -16594,20 +16605,85 @@ function setPendingSchedule(pick) {
   if (el.wsSourcePrevious) delete el.wsSourcePrevious.dataset.off;   // a NEW pick starts with the switch ON
   syncPreviousBranchEverywhere();
 }
-/** Schedules › Schedule a run (#new/schedule): pick the time first, then describe the task. */
-async function openScheduleForNew() {
+/** Schedules › Schedule a run (#new/schedule): pick the time first, then describe the task. `initial` seeds the sheet
+ *  (a Schedules example's time); only a saved pick waits on the form, so Cancel leaves the form as it was. */
+async function openScheduleForNew(initial = null) {
   if (state.runTarget === 'none') setRunTarget('project', { persist: false });   // P3 (L7): a run without a project cannot be scheduled; the stored choice stays
   const el0 = el.prompt;
   const titleEl = document.getElementById('title');
   const runTitle = titleEl && typeof titleEl.value === 'string' ? titleEl.value.trim() : '';
   const view = document.querySelector('.view[data-view="new"]');
   try {
-    const picked = await openScheduleSheet({ ...newScheduleSheetOpts(runTitle), initial: pendingScheduleInitial() });
+    const picked = await openScheduleSheet({ ...newScheduleSheetOpts(runTitle), initial: initial || pendingScheduleInitial() });
     if (picked) setPendingSchedule(picked);
   } finally {
     view?.classList.remove('sched-first');
   }
   try { el0?.focus(); } catch { /* jsdom */ }
+}
+/** A Schedules page change: the PATCH, the toast ('Schedule changed', or the server's reason), then the page reloads. */
+async function patchSchedule(id, body) {
+  try {
+    await sendJson('PATCH', `/api/schedules/${id}`, body);
+    notify({ tone: 'ok', ...splitMessage('Schedule changed') });
+  } catch (err) { notify({ tone: 'err', ...splitMessage(err.message) }); }
+  await schedulesView.load();
+}
+/** The Schedules page's series Edit: the sheet in series mode, then the PATCH of the rule and its run rules. The one
+ *  call site the New schedule dialog plan rewires. */
+async function editSeries(s) {
+  const res = await openScheduleSheet({ mode: 'series', runTitle: s.title || '', defaults: schedulesView.defaults, initial: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures, ifMissed: s.ifMissed, graceMin: s.graceMin } });
+  if (res) await patchSchedule(s.id, { rule: res.repeat.rule, overlap: res.repeat.overlap, maxFailures: res.repeat.maxFailures, ifMissed: res.ifMissed, graceMin: res.graceMin });
+}
+/** A ticket's Change time / Change… / Reschedule: the sheet in ticket mode, with the after-candidates of the ticket's
+ *  own target (a chained ticket keeps its After side), then the PATCH. */
+async function changeTicket(t) {
+  const chained = !!t.after;
+  const res = await openScheduleSheet({
+    mode: 'ticket', runTitle: t.title || '', defaults: schedulesView.defaults,
+    initial: chained ? { after: t.after, afterPolicy: t.after.policy } : { scheduledFor: t.runAt, ifMissed: t.ifMissed, graceMin: t.graceMin },
+    candidates: async () => {
+      const r = await fetch(`/api/schedules/after-candidates?${t.workspaceId ? `workspaceId=${encodeURIComponent(t.workspaceId)}` : `projectDir=${encodeURIComponent(t.projectDir || '')}`}`);
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw httpError(r, out);
+      return out;
+    },
+  });
+  if (res) await patchSchedule(t.id, res);
+}
+// The Schedules page's "Start from an example": the card's example waits here until the #new/schedule route takes it.
+let pendingScheduleExample = null;
+function openScheduleExample(ex) { pendingScheduleExample = ex; location.hash = 'new/schedule'; }
+function takeScheduleExample() { const ex = pendingScheduleExample; pendingScheduleExample = null; return ex; }
+/** A Schedules example on New run: its task goes in as a chat hand-off puts one (applyAskPrefill: the Prompt source, the
+ *  text, an input event), after asking when the form already holds another task; declined, the form keeps it. Answers
+ *  what the sheet starts with: the example's time, never a pending pick (the sheet's Save sets that). */
+async function applyScheduleExample(ex) {
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  const typed = el.prompt.value.trim();
+  const held = state.activePluginSource || src === 'plan'
+    || (src === 'markdown' && !!(el.promptMarkdown && el.promptMarkdown.value.trim()))
+    || (typed && typed !== ex.task.trim());
+  const take = !held || await confirmModal({
+    title: 'Replace your task?',
+    message: `The form already holds a task. Use the example’s task “${ex.title}” in its place? Keep yours and the example sets only the time.`,
+    confirmLabel: 'Use the example',
+    cancelLabel: 'Keep mine',
+  });
+  if (take) {
+    state.activePluginSource = null;
+    el.sourceRadios.forEach((r) => { r.checked = r.value === 'prompt'; });
+    document.querySelectorAll('#source-seg button[data-src]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.src === 'prompt');
+      b.setAttribute('aria-pressed', String(b.dataset.src === 'prompt'));
+    });
+    document.querySelectorAll('#source-seg button[data-plugin-src]').forEach((b) => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
+    syncSourceToggle();
+    el.prompt.value = ex.task;
+    el.prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
+    refreshMentionHighlights();
+  }
+  return scheduleInitialOf(ex.pick(Date.now(), browserTimeZone(), schedulesView.defaults));
 }
 el.newSchedChange?.addEventListener('click', () => { void openScheduleForNew(); });
 el.newSchedClear?.addEventListener('click', () => setPendingSchedule(null));
@@ -28541,7 +28617,7 @@ function paintHdHeaderMeta(screen, record, data) {
     meta.appendChild(hdDot());
     const a = document.createElement('a');
     a.className = 'hd-sched';
-    a.href = '#schedules';
+    a.href = st.scheduleId ? scheduleHref({ scheduleId: st.scheduleId }) : '#schedules';
     a.textContent = st.scheduleId ? 'Started by a repeating schedule' : 'Started by schedule';
     a.title = `Scheduled for ${fmtDate(st.scheduledFor)}`;
     meta.appendChild(a);
@@ -28822,7 +28898,7 @@ async function scheduleResumeAt({ pipelineId, title, projectDir = null, workspac
     const data = await safeJson(r);
     if (!r.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
     if (btn) btn.disabled = false;
-    location.hash = 'schedules/once';   // where the new one-off ticket lives
+    location.hash = scheduleHref({ ticketId: data.runId });   // the new one-off ticket, opened
   } catch (err) {
     if (btn) btn.disabled = false;
     // The menu has closed by now, so the reason needs a surface of its own.
@@ -36059,12 +36135,23 @@ function renderRunningView({ skipDetail = false } = {}) {
 // AND the Runs list's scheduled rows (next 24 hours); both read GET /api/schedules.
 // ---------------------------------------------------------------------------
 const SCHEDULED_GROUP_WINDOW_MS = 24 * 3600 * 1000;
+let schedulesPipelinesTimer = null;   // pipelines-changed: the debounced Schedules page reload
+/** What a scheduled item runs against, by name only: the workspace, 'No project', else the project (or its folder's
+ *  last part). targetLabel's words without the "Project · " / "Workspace · " kind (the Schedules page rows). */
+function projectLabel(item) {
+  if (!item) return '';
+  if (item.workspaceId) {
+    const ws = (state.workspaces || []).find((w) => w && w.id === item.workspaceId);
+    return ws ? ws.name : item.workspaceId;
+  }
+  if (item.projectKey === NO_PROJECT_KEY) return 'No project';
+  const proj = (state.projects || []).find((x) => x && x.path === item.projectDir);
+  return proj ? proj.name : String(item.projectDir || '').split(/[\\/]/).filter(Boolean).pop() || 'project';
+}
 const schedulesView = createSchedulesView({
-  tabsHost: $('#schedules-tabs'),
-  feedHost: $('#schedules-feed'),
-  onceHost: $('#schedules-once'),
-  repeatingHost: $('#schedules-repeating'),
-  subEl: $('#schedules-sub'),
+  host: $('#schedules-page'),
+  headlineEl: $('#schedules-headline'),
+  dayBtn: $('#schedules-day'),
   msgEl: $('#schedules-msg'),
   deps: {
     confirmModal: (opts) => confirmModal(opts),
@@ -36080,8 +36167,14 @@ const schedulesView = createSchedulesView({
       const proj = (state.projects || []).find((x) => x && x.path === item.projectDir);
       return `Project · ${proj ? proj.name : String(item.projectDir || '').split(/[\\/]/).filter(Boolean).pop() || 'project'}`;
     },
-    // A tab click is a route (#schedules/<tab>), so Back and a reload land on the same tab.
-    route: (tab) => { location.hash = tab === 'activity' ? 'schedules' : `schedules/${tab}`; },
+    projectLabel: (item) => projectLabel(item),
+    // The run sequences (plan 04) the page draws under One after another; a run-groups load repaints the page.
+    runGroups: () => state.runGroups || [],
+    // The empty state's example cards, the series Edit and a ticket's Change time / Change… / Reschedule live here,
+    // beside New run's schedule sheet (the New schedule dialog plan rewires editSeries).
+    openExample: (ex) => openScheduleExample(ex),
+    editSeries: (s) => editSeries(s),
+    changeTicket: (t) => changeTicket(t),
     workflowLabel: (id) => {
       const opt = el.workflowSelect ? [...el.workflowSelect.options].find((o) => o.value === id) : null;
       if (opt) return opt.textContent.trim();
@@ -36465,7 +36558,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     const pk = m.historyKey || m.projectKey || histPk(m.pipelineId);
     const href = r ? `#running/${r.runId}` : m.pipelineId && pk ? `#history/${pk}/${m.pipelineId}`
       // Plan 04 C10: a run sequence's waiting member opens the sequence's page, where its tickets are handled.
-      : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? '#schedules/once' : '#runs';
+      : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? scheduleHref({ ticketId: m.ticketId }) : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
       ...(m.plans ? { plans: true } : {}),       // chat flow C15: a growing sequence's planning run, counted by no reader
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
@@ -36523,6 +36616,7 @@ async function loadRunGroupsOnce() {
   scheduleRunsPaint();
   paintGroupPageNow();
   repaintOpenRunGroupLine();                       // the Group row changes at once after Add to group
+  if (currentView() === 'schedules') schedulesView.repaint();   // the page's run sequences
   pokeAskRuns(null, 'run-groups');                 // Chat cards (a finished one gets no frame) become group cards now
 }
 // ── The group page (runs redesign slice 4, D13 to D17): #group/ID[/tab] ──
@@ -42041,7 +42135,14 @@ function showView(name, param = '') {
   else requirementsView.leave();   // the Feature chat phone sheet and an export dialog make the page inert; leaving the view puts it back
   if (name === 'design') void designView.show(param);
   else designView.leave();
-  if (name === 'schedules') { schedulesView.showTab(param); void withWorkspaces().then(() => schedulesView.load()); }
+  if (name === 'schedules') {
+    // #schedules/t:<id> and /s:<id> open one row; the old tab links (once, repeating, activity) land on the page, and
+    // activity opens Earlier. Run groups too: the page draws run sequences from state.runGroups.
+    const r = parseScheduleParam(param);
+    if (r.legacy) window.history.replaceState(null, '', '#schedules');
+    schedulesView.show(r);
+    void Promise.all([withWorkspaces(), loadRunGroups()]).then(() => schedulesView.load());
+  }
   if (name === 'team-metrics') {
     // #team-metrics/timeline opens the Timeline tab. Switching tabs inside the page only repaints:
     // the records are the same, so there is nothing to fetch again.
@@ -42124,7 +42225,10 @@ function showView(name, param = '') {
     if (param === 'schedule') {
       try { window.history.replaceState(null, '', '#new'); } catch { /* ignore */ }
       document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');   // no empty form behind the sheet
-      setTimeout(() => { void openScheduleForNew(); }, 0);
+      // A Schedules page example card: its task in the task field (asked first over a task already there), its time
+      // in the sheet only; the form waits on what the sheet saves.
+      const ex = takeScheduleExample();
+      setTimeout(() => { void (ex ? applyScheduleExample(ex) : Promise.resolve(null)).then((initial) => openScheduleForNew(initial)); }, 0);
     }
     if (param.startsWith('after/')) {
       const ref = param.slice('after/'.length);

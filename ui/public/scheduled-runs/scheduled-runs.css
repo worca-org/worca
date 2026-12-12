@@ -79,52 +79,6 @@
 .sched-err{margin-top:10px;}
 .sched-err[hidden]{display:none;}
 
-/* the Schedules view: a tab strip (the Statistics .seg) over one pane at a time */
-.sched-tabs{display:flex;margin-bottom:18px;}
-.sched-pane[hidden]{display:none;}
-.sched-item.attention{background:var(--amber-wash);}
-.sched-head{display:flex;align-items:flex-start;gap:13px;}
-.sched-head .rc-sic{align-self:flex-start;}
-.sched-head .rc-title{white-space:normal;}
-.sched-head > .switch{flex:0 0 auto;margin-top:5px;}
-.sched-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
-  margin-top:14px;padding-top:12px;border-top:1px solid var(--line);}
-.sched-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;margin-left:auto;}
-.sched-acts [hidden]{display:none;}
-.sched-sub{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:9px;font-size:var(--fs-meta);color:var(--ink-2);}
-.sched-when{font-variant-numeric:tabular-nums;}
-.sched-sub .sched-when{font-weight:600;color:var(--ink);}
-.sched-target{margin-top:4px;font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere;}
-/* Rows sit on the page, not a white card: the meta line takes --ink-2 to keep 4.5:1. */
-.sched-item .rc-meta{color:var(--ink-2);}
-.sched-resume-target{margin-top:4px;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere;}
-.sched-rule{color:var(--ink-2);font-weight:500;}
-.sched-reason{margin-top:7px;font-size:12px;color:var(--amber-ink);}
-.sched-more{gap:7px;}
-.sched-more:hover{color:var(--ink);}
-.sched-more::before{content:"";width:6px;height:6px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;
-  transform:rotate(-45deg);transition:transform .15s;}
-.sched-more[aria-expanded="true"]::before{transform:rotate(45deg);}
-.sched-more:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:var(--r-sm);}
-.sched-details-body{display:grid;gap:7px;margin-top:12px;}
-.sched-details-body[hidden]{display:none;}
-.sched-kv{display:grid;grid-template-columns:210px minmax(0,1fr);gap:12px;font-size:12px;}
-.sched-k{color:var(--ink-3);}
-.sched-v{color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;}
-@media (max-width:720px){.sched-kv{grid-template-columns:minmax(0,1fr);gap:1px;}.sched-acts{justify-content:flex-start;margin-left:0;}}
-
-.sched-feed{padding:var(--pad-card);}
-.sched-feed-head{flex-wrap:wrap;gap:12px;margin-bottom:8px;}
-.sched-feed-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
-.sched-feed-item.unread td{background:var(--amber-wash);}
-.sched-feed-kind{width:92px;vertical-align:top;}
-.sched-feed-text{font-size:13px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere;}
-.sched-feed-text b{font-weight:600;color:var(--ink);}
-.sched-feed-time{margin-top:2px;font-size:var(--fs-meta);color:var(--ink-3);}
-.sched-feed-resolved{margin-top:2px;font-size:var(--fs-meta);color:var(--ink-2);}
-.sched-feed-acts{text-align:right;}
-.sched-feed-acts > .btn{margin:2px 0 2px 7px;}
-
 /* Ask run card: the scheduled state line */
 .ask-card-sched{display:flex;flex-wrap:wrap;align-items:center;gap:9px;font-size:12px;color:var(--ink-2);}
 .ask-card-sched .badge{}

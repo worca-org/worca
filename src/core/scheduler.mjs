@@ -466,11 +466,11 @@ export function setTicketPipeline(id, pipelineId, { now = Date.now() } = {}) {
 // ── run chains (spec 2026-09-21-run-chains-design.md) ────────────────────────
 
 /** Pipeline statuses that mean "still going" for a predecessor (LIVE_PIPELINE + a parked run). */
-const OPEN_PIPELINE = [...LIVE_PIPELINE, 'paused'];
+export const OPEN_PIPELINE = [...LIVE_PIPELINE, 'paused'];
 // `resumable` = the row still has a resume point (see resumableInterrupted).
 const PIPELINE_REF_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, workspace_meta, updated_at, archived_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
 const BAD_TICKET_REASON = { canceled: 'was canceled', missed: 'was missed', failed: 'could not start', skipped: 'was skipped' };
-const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was stopped', interrupted: 'was interrupted' };
+export const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was stopped', interrupted: 'was interrupted' };
 /** An interrupted run that kept its resume point is parked, not ended: a Resume (by hand, at boot, or a resume
  *  ticket) takes it on, so it counts as still going — like `paused`, under either policy. Without a point
  *  (sweepV1Runs, a restored archive, a crash before the first snapshot) it can never resume: it ended, and
@@ -757,7 +757,7 @@ function chainStillShipping(members, now) {
  * @param {{isLive?: (q:{id:string, pipelineId:string|null}) => boolean, keepDone?: boolean|'all', now?: number}} [opts]
  * @returns {Array<{id:string, title:string|null, members:object[]}>}
  */
-export function runChains({ isLive = null, keepDone = false, now = Date.now() } = {}) {
+export function runChains({ isLive = null, keepDone = false, stoppedOnly = false, now = Date.now() } = {}) {
   const db = getDb();
   const linked = db.prepare(`${CHAIN_TICKET_SQL} WHERE after_id IS NOT NULL ORDER BY created_at ASC, id ASC`).all();
   if (!linked.length) return [];
@@ -857,9 +857,16 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     // #1096: a root that only waits for another run (outside this chain) names it, for "starts after <title>".
     members[0].waitsFor = waitsForOf(root);
     const live = members.some((m) => m.state === 'current' || m.state === 'waiting');
+    // Each member with its raw ticket status (null for a run-only member): the Schedules page counts what waits from
+    // it, never from GET /api/schedules' ticket list, which is capped (listTickets) and cuts chained tickets first.
+    order.forEach((n, i) => { members[i].ticketStatus = n.ticket ? n.ticket.status : null; });
+    // The Schedules page's stopped rows: not live, and a member's TICKET was missed (the cascade after a bad run).
+    if (stoppedOnly) {
+      if (live || !order.some((n) => n.ticket && n.ticket.status === 'missed')) continue;
+    }
     // One ship flow (D8): an all-done chain stays listed (asked for by GET /api/schedules) until it is shipped and its
     // PRs end, or a run is archived; so it can read Ready to ship, then In review.
-    if (!live && !(keepDone && members.every((m) => m.state === 'done') && (keepDone === 'all' || chainStillShipping(members, now)))) continue;
+    else if (!live && !(keepDone && members.every((m) => m.state === 'done') && (keepDone === 'all' || chainStillShipping(members, now)))) continue;
     // A chain without a fork is a stack (each run starts from the branch of the run before it): `source` names the
     // branch its first run started from, which the group model compares with the last run's PR base (`landed`).
     const source = members.every((m, i) => i === 0 || m.after === i) ? sources.get(root.key) || null : null;

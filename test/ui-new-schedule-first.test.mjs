@@ -23,19 +23,26 @@ async function boot(hash = '#new/schedule') {
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
   const runBodies = [];
+  const tickets = [];   // what the server has scheduled: the Schedules page lists it
   window.fetch = (url, opts) => {
     const u = String(url);
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
     if (u.endsWith('/api/run') && opts && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
       runBodies.push(body);
+      if (body.scheduledFor) {
+        tickets.push({ id: 'r-1', kind: 'once', scheduleId: null, title: body.title || 'Scheduled run', projectDir: body.projectDir || null, workspaceId: null,
+          runAt: body.scheduledFor, scheduledFor: body.scheduledFor, status: 'scheduled', ifMissed: 'run', graceMin: 360,
+          summary: { target: 'project', workflowId: 'wf_default', prompt: body.prompt || '', source: null, mock: false } });
+      }
       return Promise.resolve({ ok: true, status: body.scheduledFor || body.repeat ? 202 : 200,
         json: async () => (body.scheduledFor || body.repeat ? { runId: 'r-1', status: 'scheduled', scheduledFor: body.scheduledFor } : { runId: 'run-1' }) });
     }
-    if (u.includes('/api/schedules')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ schedules: [], tickets: [], counts: { scheduled: 0, missed: 0, recurring: 0, unread: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 } }) });
+    if (u.includes('/api/schedules')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ schedules: [], tickets, counts: { scheduled: tickets.length, missed: 0, recurring: 0, unread: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 }, starts: [] }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
+  // DOMParser too: the Schedules page's row icons parse SVG through it (schedules-view.mjs svgIcon).
+  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
@@ -165,7 +172,7 @@ test('Schedule a run from Schedules: no empty form behind the sheet, and a cance
   assert.equal(view.classList.contains('sched-first'), false, 'cancel leaves a plain, visible form');
 });
 
-test('scheduling a run toasts what was scheduled and lands on the Once tab (F-25)', async () => {
+test('scheduling a run toasts what was scheduled and lands on the new ticket\'s row, opened (F-25)', async () => {
   const { window } = await boot();
   const doc = window.document;
   pickTomorrow(window);
@@ -180,7 +187,9 @@ test('scheduling a run toasts what was scheduled and lands on the Once tab (F-25
   const toast = [...doc.querySelectorAll('.toasts .toast')].at(-1);
   assert.match(toast.textContent, /Scheduled/);
   assert.match(toast.textContent, /Upgrade deps · Starts /);
-  assert.equal(window.location.hash, '#schedules/once');
-  assert.ok(doc.querySelector('#schedules-tabs [data-tab="once"]').classList.contains('on'));
-  assert.equal(doc.querySelector('#schedules-tabs [data-tab="activity"]').classList.contains('on'), false);
+  assert.equal(window.location.hash, '#schedules/t:r-1');
+  const row = doc.querySelector('#schedules-page .sx-row[data-key="t:r-1"]');
+  assert.ok(row, doc.getElementById('schedules-page').textContent);
+  assert.equal(row.querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'its row is open');
+  assert.equal(row.querySelector('.sx-title-text').textContent, 'Upgrade deps');
 });

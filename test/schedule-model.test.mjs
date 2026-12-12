@@ -1,0 +1,613 @@
+// test/schedule-model.test.mjs
+// The Schedules page model, built from the mockup's data (boards 1-5) at Fri Dec 11 2026 16:20, Europe/Sofia.
+// The fixtures are hand-built in the shapes GET /api/schedules, /api/schedules/history, /api/notifications and
+// /api/run-groups answer; the asserts are the boards' strings.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { zonedToUtc } from '../src/shared/schedule/recurrence.mjs';
+import { pageModel } from '../ui/public/scheduled-runs/schedule-model.mjs';
+
+const tz = 'Europe/Sofia';
+const L = (d, hh, mm = 0, m = 12) => zonedToUtc({ y: 2026, m, d, hh, mm }, tz);
+const iso = (ms) => new Date(ms).toISOString();
+const now = L(11, 16, 20);
+const MIN = 60_000;
+const AFTER_RUN_AT = '9999-12-31T00:00:00.000Z';   // the server's after-ticket sentinel (src/core/scheduler.mjs)
+
+const summary = (o = {}) => ({ target: 'project', workflowId: 'wf_default', guardrailsId: 'permissive', prompt: 'Do the task.', source: null, sourceBranch: null, featureBranch: null, memoryScope: null, mock: false, extras: 0, ...o });
+const wkRule = (day, time) => ({ freq: 'weekly', interval: 1, weekdays: [day], time, tz, anchor: '2026-11-01', end: { type: 'never' } });
+const series = (o) => ({
+  kind: 'recurring', projectDir: `/code/${o.projectKey}`, workspaceId: null, overlap: 'skip', maxFailures: 3, failureStreak: 0,
+  ifMissed: 'run', graceMin: 360, status: 'active', pauseReason: null, runsCount: 5, createdBy: 'ada@x', updatedBy: 'ada@x',
+  summary: summary(), lastRun: null, ...o,
+});
+const ticket = (o) => ({
+  kind: 'once', scheduleId: null, projectDir: `/code/${o.projectKey}`, workspaceId: null, status: 'scheduled', ifMissed: 'run',
+  graceMin: 360, attempts: 0, retryAt: null, queued: false, forced: false, after: null, resumePipelineId: null,
+  sourceFromPrevious: false, ownerPid: null, pipelineId: null, failReason: null, createdBy: 'ada@x', updatedBy: 'ada@x',
+  summary: summary(), ...o, scheduledFor: o.runAt,
+});
+test('a live row after Cancel the N that wait: no rows and no Add link for the canceled runs; counts come from the chain', () => {
+  // Run 1 still going, runs 2 and 3 canceled (runChains reads a canceled ticket as failed).
+  const mem = (k, o) => ({ ticketId: `tk_y${k}`, pipelineId: null, title: `Y ${k}`, state: 'failed', ticketStatus: 'canceled', projectKey: 'nimbus-web',
+    workspaceId: null, projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  const chain = { id: 'p:p_y1', title: 'Y 1', members: [mem(1, { ticketId: null, pipelineId: 'p_y1', state: 'current', ticketStatus: null }), mem(2), mem(3)] };
+  const w = world();
+  const g = pageModel({ ...w, chains: [chain] }).rows.find((x) => x.key === 'p:p_y1');
+  assert.deepEqual(g.rows.map((r) => r.title), []);
+  assert.deepEqual(g.foot, { addEndHref: '#new/after/p_y1', cancelLabel: null });
+  // A run that still waits after a canceled one is listed, and the canceled one is not.
+  const mixed = { ...chain, members: [chain.members[0], mem(2), mem(3, { state: 'waiting', ticketStatus: 'scheduled', after: 1 })] };
+  const g2 = pageModel({ ...w, chains: [mixed] }).rows.find((x) => x.key === 'p:p_y1');
+  assert.deepEqual(g2.rows.map((r) => [r.title, r.eta]), [['Y 3', 'next']]);
+  assert.deepEqual(g2.foot, { addEndHref: '#new/after/t:tk_y3', cancelLabel: 'Cancel the 1 that waits' });
+  // GET /api/schedules' ticket list is capped: a member whose ticket is not in it is still counted from the chain.
+  const waits = { ...chain, members: [chain.members[0], mem(2, { state: 'waiting', ticketStatus: 'scheduled' }), mem(3, { state: 'waiting', ticketStatus: 'scheduled' })] };
+  const g3 = pageModel({ ...w, tickets: [], chains: [waits] }).rows.find((x) => x.key === 'p:p_y1');
+  assert.equal(g3.foot.cancelLabel, 'Cancel the 2 that wait');
+});
+
+test('a row that extends a finished run sequence: its members are never counted as waiting or started anyway', () => {
+  // Runs 1 and 2 are a finished sequence's; Q (3) failed; P (4) was missed after it. A sequence ticket left missed
+  // (never re-armed) is the sequence's, not the row's.
+  const mem = (k, o) => ({ ticketId: `tk_q${k}`, pipelineId: `p_q${k}`, title: `Q ${k}`, state: 'done', ticketStatus: 'fired', projectKey: 'nimbus-web',
+    workspaceId: null, projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  const chain = { id: 't:tk_q1', title: 'Q 1', members: [mem(1), mem(2, { pipelineId: null, state: 'failed', ticketStatus: 'missed' }),
+    mem(3, { state: 'failed' }), mem(4, { pipelineId: null, state: 'failed', ticketStatus: 'missed' })] };
+  const seq = { id: 'g_done', kind: 'sequence', title: 'Done', projectKey: 'nimbus-web', state: 'done', stop: null,
+    members: [{ position: 1, ticketId: 'tk_q1', pipelineId: 'p_q1' }, { position: 2, ticketId: 'tk_q2', pipelineId: null }] };
+  const w = world();
+  const card = pageModel({ ...w, groups: [seq], stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_q1');
+  assert.deepEqual(card.buttons.map((b) => b.label), ['Start run 4 anyway', 'Cancel the 1 that waits']);
+  assert.equal(card.ref.startTicketId, 'tk_q4');
+  assert.equal(card.ref.waiting, 1);
+  // Without the sequence in view the same row counts its member too.
+  const plain = pageModel({ ...w, stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_q1');
+  assert.deepEqual(plain.buttons.map((b) => b.label), ['Start run 2 anyway', 'Cancel the 2 that wait']);
+});
+
+const start = (o) => ({ scheduleId: null, projectDir: `/code/${o.projectKey}`, workspaceId: null, extraRun: false, startedAt: o.at, durationMs: null, late: null, resolved: true, pipelineId: `p_${o.ticketId}`, ...o });
+const notice = (o) => ({ scope: 'schedule', severity: 'problem', scheduleId: null, ticketId: null, pipelineId: null, projectDir: null, title: null, message: '', readAt: null, resolvedAt: null, unread: true, ...o });
+
+const BILLING = ['Refactor billing module', 'Split invoice service', 'Move tax rules to config', 'Add tests for billing', 'Update billing docs', 'Migrate invoice templates', 'Add proration to upgrades', 'Add refunds API', 'Wire refunds into admin', 'Add dunning emails', 'Load-test billing', 'Update changelog'];
+const NODE = ['Upgrade to Node 24', 'Fix lint warnings', 'Update CI image', 'Bump test runner', 'Rebuild lockfile'];
+
+const deps = (o = {}) => ({
+  personShown: () => '', personLabel: () => '', projectLabel: (i) => i.projectKey || 'No project',
+  groupHrefOf: (g) => `#runs/g:${g.id}`, workflowLabel: (id) => (id === 'wf_default' ? 'Default' : id), gitOn: () => true, ...o,
+});
+
+/** The mockup's world. `problem`: migrate missed this morning and billing stopped at run 3 (board 3). */
+function world({ problem = false, i18nPaused = false } = {}) {
+  const schedules = [
+    series({ id: 'sch_i18n', title: 'Translation sync', projectKey: 'lumen-docs', rule: wkRule('fr', '17:00'),
+      ...(i18nPaused ? { status: 'paused', pauseReason: 'user', nextRunAt: null } : { nextRunAt: iso(L(11, 17)) }),
+      lastRun: { at: iso(L(4, 17)), outcome: 'finished', durationMs: 18 * MIN, pipelineId: 'p_i18n4' } }),
+    series({ id: 'sch_audit', title: 'Nightly dependency audit', projectKey: 'nimbus-crm', rule: { freq: 'daily', interval: 1, time: '02:00', tz, anchor: '2026-11-01', end: { type: 'never' } },
+      nextRunAt: iso(L(12, 2)), lastRun: { at: iso(L(11, 2)), outcome: 'finished', durationMs: 14 * MIN, pipelineId: 'p_a11' } }),
+    series({ id: 'sch_links', title: 'Weekly broken-link sweep', projectKey: 'lumen-docs', rule: wkRule('mo', '07:30'),
+      nextRunAt: iso(L(14, 7, 30)), lastRun: { at: iso(L(7, 7, 30)), outcome: 'finished', durationMs: 22 * MIN, pipelineId: 'p_l7' } }),
+  ];
+  const tickets = [
+    ticket({ id: 'tk_notes', title: 'Release notes draft', projectKey: 'lumen-docs', runAt: iso(L(11, 18)) }),
+    problem
+      ? ticket({ id: 'tk_migrate', title: 'Migrate settings page', projectKey: 'nimbus-web', runAt: iso(L(11, 9)), status: 'missed', failReason: 'Worca was not running.' })
+      : ticket({ id: 'tk_migrate', title: 'Migrate settings page', projectKey: 'nimbus-web', runAt: iso(L(12, 9)) }),
+  ];
+  const bId = (k) => `tk_b${k}`;
+  const billingMembers = BILLING.map((title, i) => {
+    const k = i + 1;
+    const ran = k <= 3;
+    const state = k <= 2 ? 'done' : k === 3 ? (problem ? 'failed' : 'current') : (problem ? 'failed' : 'waiting');
+    return { ticketId: bId(k), pipelineId: ran ? `p_b${k}` : null, title, state, prUrl: null, prState: null, archived: false, canPr: true, stacks: k > 1, endedAt: null, historyKey: ran ? 'nimbus-crm' : null,
+      projectKey: 'nimbus-crm', workspaceId: null, projectDir: '/code/nimbus-crm', after: k === 1 ? null : k - 1, waitsFor: null,
+      ...(problem ? { ticketStatus: ran ? 'fired' : 'missed' } : {}) };
+  });
+  for (let k = 4; k <= 12; k++) {
+    tickets.push(ticket({ id: bId(k), title: BILLING[k - 1], projectKey: 'nimbus-crm', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+      status: problem ? 'missed' : 'scheduled', failReason: problem ? 'The run before it ended with an error.' : null,
+      after: { kind: 'ticket', id: bId(k - 1), policy: 'done', title: BILLING[k - 2], status: k === 4 ? (problem ? 'error' : 'running') : (problem ? 'missed' : 'scheduled'), pipelineId: null } }));
+  }
+  const nodeMembers = NODE.map((title, i) => ({ ticketId: `tk_n${i + 1}`, pipelineId: null, title, state: 'waiting', prUrl: null, prState: null, archived: false, canPr: false, stacks: i > 0, endedAt: null, historyKey: null,
+    projectKey: 'nimbus-web', workspaceId: null, projectDir: '/code/nimbus-web', after: i === 0 ? null : i, waitsFor: null }));
+  tickets.push(ticket({ id: 'tk_n1', title: NODE[0], projectKey: 'nimbus-web', runAt: iso(L(11, 23)) }));
+  for (let k = 2; k <= 5; k++) {
+    tickets.push(ticket({ id: `tk_n${k}`, title: NODE[k - 1], projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+      after: { kind: 'ticket', id: `tk_n${k - 1}`, policy: 'done', title: NODE[k - 2], status: 'scheduled', pipelineId: null } }));
+  }
+  const billing = { id: 'p:p_b1', title: BILLING[0], members: billingMembers };
+  const chains = problem ? [{ id: 't:tk_n1', title: NODE[0], members: nodeMembers }] : [billing, { id: 't:tk_n1', title: NODE[0], members: nodeMembers }];
+  const stoppedChains = problem ? [billing] : [];
+
+  const starts = [];
+  for (let d = 30; d <= 41; d++) {   // the audit at 02:00, Nov 30 .. Dec 11
+    const day = d <= 30 ? L(d, 2, 0, 11) : L(d - 30, 2);
+    const bad = d - 30 === 9;
+    starts.push(start({ ticketId: `tk_a${d}`, scheduleId: 'sch_audit', title: 'Nightly dependency audit', projectKey: 'nimbus-crm', at: iso(day),
+      outcome: bad ? 'error' : 'finished', durationMs: bad ? 3 * MIN : 14 * MIN }));
+  }
+  starts.push(start({ ticketId: 'tk_l30', scheduleId: 'sch_links', title: 'Weekly broken-link sweep', projectKey: 'lumen-docs', at: iso(L(30, 7, 30, 11)), outcome: 'finished', durationMs: 22 * MIN }));
+  starts.push(start({ ticketId: 'tk_l7', scheduleId: 'sch_links', title: 'Weekly broken-link sweep', projectKey: 'lumen-docs', at: iso(L(7, 7, 30)), outcome: 'finished', durationMs: 22 * MIN }));
+  starts.push(start({ ticketId: 'tk_checkout', title: 'Fix checkout rounding bug', projectKey: 'nimbus-web', at: iso(L(10, 14)), outcome: 'finished', durationMs: 31 * MIN }));
+  starts.push(start({ ticketId: 'tk_eslint', title: 'Bump eslint config', projectKey: 'nimbus-web', at: iso(L(11, 11, 30)), outcome: 'finished', durationMs: 9 * MIN }));
+  if (problem) starts.push(start({ ticketId: 'tk_migrate', title: 'Migrate settings page', projectKey: 'nimbus-web', at: iso(L(11, 9)), outcome: 'missed', resolved: false, pipelineId: null }));
+  starts.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+  const problems = [];
+  if (problem) {
+    problems.push(notice({ id: 1, kind: 'run_error', ticketId: 'tk_b3', pipelineId: 'p_b3', title: BILLING[2], message: 'ended with an error: tests failed.', createdAt: iso(L(11, 13)) }));
+    for (let k = 4; k <= 12; k++) problems.push(notice({ id: 10 + k, kind: 'missed', ticketId: bId(k), title: BILLING[k - 1], message: 'The run before it ended with an error.', createdAt: iso(L(11, 13, 1)) }));
+    problems.push(notice({ id: 30, kind: 'missed', ticketId: 'tk_migrate', title: 'Migrate settings page', message: 'Worca was not running.', createdAt: iso(L(11, 16, 5)) }));
+  }
+  const feed = [...problems, notice({ id: 40, kind: 'completed', severity: 'info', unread: false, readAt: iso(L(11, 11, 40)), ticketId: 'tk_eslint', pipelineId: 'p_tk_eslint', title: 'Bump eslint config', message: 'completed', createdAt: iso(L(11, 11, 39)) })];
+  return { schedules, tickets, chains, stoppedChains, groups: [], starts, feed, problems, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 }, now, tz, day: null, deps: deps() };
+}
+
+const words = (rows) => rows.map((r) => [r.t1, r.t2, r.title, r.rule, r.project, r.eta]);
+
+test('board 1: the headline, the groups, the etas, and the two rows of runs', () => {
+  const m = pageModel(world());
+  assert.equal(m.headline, 'Next run starts in 40 min');
+  assert.equal(m.empty, false);
+  assert.deepEqual(m.needs, []);
+  assert.equal(m.nextAt, L(11, 17));
+  assert.deepEqual(m.timed.map((g) => [g.key, g.title, g.sub]), [['today', 'Today', 'Fri, Dec 11'], ['tomorrow', 'Tomorrow', 'Sat, Dec 12'], ['2026-12-14', 'Monday', 'Dec 14']]);
+  assert.deepEqual(words(m.timed[0].rows), [
+    ['17:00', '', 'Translation sync', 'Every Friday', 'lumen-docs', 'in 40 min'],
+    ['18:00', '', 'Release notes draft', 'Once', 'lumen-docs', 'in 1 h 40 min'],
+    ['23:00', '1 of 5', 'Upgrade to Node 24', 'Once', 'nimbus-web', 'in 6 h 40 min'],
+  ]);
+  assert.deepEqual(words(m.timed[1].rows), [
+    ['02:00', '', 'Nightly dependency audit', 'Every day', 'nimbus-crm', 'in 9 h 40 min'],
+    ['09:00', '', 'Migrate settings page', 'Once', 'nimbus-web', 'in 16 h 40 min'],
+  ]);
+  assert.deepEqual(words(m.timed[2].rows), [['07:30', '', 'Weekly broken-link sweep', 'Every Monday', 'lumen-docs', 'in 2 days']]);
+  const [sync, notes, head] = m.timed[0].rows;
+  assert.deepEqual([sync.key, sync.kind, sync.series, sync.etaAt, sync.etaTone, sync.chevron], ['s:sch_i18n', 'series', true, L(11, 17), 'ink', true]);
+  assert.deepEqual([notes.key, notes.kind, notes.series, notes.etaAt], ['t:tk_notes', 'once', false, L(11, 18)]);
+  assert.equal(head.key, 't:tk_n1');
+
+  assert.deepEqual(m.rows.map((g) => [g.kind, g.title, g.rule, g.ruleTone]), [
+    ['chain', 'Row of 12 · nimbus-crm', 'run 3 going', 'muted'],
+    ['chain', 'Row of 5 · nimbus-web', 'starts today at 23:00', 'muted'],
+  ]);
+  const [billing, node] = m.rows;
+  assert.deepEqual(billing.segs, ['done', 'done', 'going', ...Array(9).fill('wait')]);
+  assert.deepEqual(billing.rows.map((r) => [r.t1, r.t2, r.eta, r.etaTone]), BILLING.slice(3).map((_, i) => ['After', `${i + 4} of 12`, i === 0 ? 'next' : 'waits', i === 0 ? 'ink' : 'quiet']));
+  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’, running now');
+  assert.equal(billing.rows[1].rule, 'After ‘Add tests for billing’');
+  assert.deepEqual(billing.rows.map((r) => r.rail), billing.rows.map((_, i) => ({ first: i === 0, last: i === 8, next: i === 0 })));
+  assert.deepEqual(billing.foot, { addEndHref: '#new/after/t:tk_b12', cancelLabel: 'Cancel the 9 that wait' });
+  assert.deepEqual(node.segs, Array(5).fill('wait'));
+  assert.deepEqual(node.rows.map((r) => [r.t2, r.title, r.eta]), [['2 of 5', 'Fix lint warnings', 'next'], ['3 of 5', 'Update CI image', 'waits'], ['4 of 5', 'Bump test runner', 'waits'], ['5 of 5', 'Rebuild lockfile', 'waits']]);
+  assert.equal(node.rows[0].rule, 'After ‘Upgrade to Node 24’');
+  assert.deepEqual(node.foot, { addEndHref: '#new/after/t:tk_n5', cancelLabel: 'Cancel the 5 that wait' });
+  // Earlier: past starts with their outcome, oldest first.
+  const tail = m.earlier.rows.filter((r) => r.at >= L(9, 0)).map((r) => [r.t1, r.t2, r.title, r.rule, r.dot, r.eta]);
+  assert.deepEqual(tail, [
+    ['02:00', 'Wed', 'Nightly dependency audit', 'Ended with an error', 'red', 'Open run'],
+    ['02:00', 'Yesterday', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
+    ['14:00', 'Yesterday', 'Fix checkout rounding bug', 'Finished in 31 min', 'green', 'Open run'],
+    ['02:00', 'Today', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
+    ['11:30', 'Today', 'Bump eslint config', 'Finished in 9 min', 'green', 'Open run'],
+  ]);
+  const eslint = m.earlier.rows.at(-1);
+  assert.deepEqual([eslint.key, eslint.kind, eslint.chevron, eslint.open, eslint.target], ['h:tk_eslint', 'past', false, null, { runId: 'tk_eslint', pipelineId: 'p_tk_eslint', projectDir: '/code/nimbus-web' }]);
+  assert.equal(m.dayView, null);
+});
+
+test('board 2: the opened billing run 4 reads When, its chip, its rule and its actions', () => {
+  const m = pageModel(world());
+  const run4 = m.rows[0].rows[0];
+  assert.equal(run4.key, 't:tk_b4');
+  assert.equal(run4.kind, 'member');
+  assert.equal(run4.open.sentence, 'When run 3, ‘Move tax rules to config’, finishes');
+  assert.deepEqual(run4.open.chips, ['Run 3 is running now']);
+  assert.equal(run4.open.lastLine, '');
+  assert.deepEqual(run4.open.rules, ['Stops if the run before it fails']);
+  assert.deepEqual(run4.open.actions.map((a) => [a.act, a.label, a.tone]), [
+    ['run', 'Run now', 'primary'], ['change', 'Change', 'outline'], ['after', 'Add a run after this one', 'outline'], ['cancel', 'Cancel this run', 'danger'],
+  ]);
+  assert.deepEqual(m.rows[0].rows[1].open.chips, ['1 run waits before it']);
+  assert.deepEqual(m.rows[0].rows[2].open.chips, ['2 runs wait before it']);
+  // A series opens with its sentence, three next starts, its Last run and the series actions.
+  const audit = m.timed[1].rows[0];
+  assert.equal(audit.open.sentence, 'Every day at 02:00');
+  assert.deepEqual(audit.open.chips, ['Sat 02:00', 'Sun 02:00', 'Mon 02:00']);
+  assert.equal(audit.open.lastLine, 'Today at 02:00, finished in 14 min');
+  assert.deepEqual(audit.open.rules, ['Late start if Worca was off: up to 6 h', 'Skipped if the last run is still going', 'Pauses after 3 failures']);
+  assert.deepEqual(audit.open.actions.map((a) => [a.act, a.label, a.tone, a.on]), [
+    ['run', 'Run now', 'primary', undefined], ['skip', 'Skip next', 'outline', undefined], ['edit', 'Edit', 'outline', undefined],
+    ['switch', 'On', 'switch', true], ['delete', 'Delete', 'danger', undefined],
+  ]);
+  assert.deepEqual(m.timed[0].rows[0].open.chips, ['Today 17:00', 'Fri, Dec 18', 'Fri, Dec 25']);
+  // After a Skip next the series' next run moved: the chips and the calendar follow nextRunAt, not the bare rule.
+  const sk = world();
+  sk.schedules.find((s) => s.id === 'sch_audit').nextRunAt = iso(L(13, 2));
+  const ms = pageModel(sk);
+  assert.deepEqual(ms.timed.flatMap((g) => g.rows).find((r) => r.key === 's:sch_audit').open.chips, ['Sun 02:00', 'Mon 02:00', 'Tue 02:00']);
+  assert.equal(ms.calendar.days.find((d) => d.key === '2026-12-12').will, 1);
+  assert.equal(m.timed[0].rows[0].open.lastLine, 'Fri, Dec 4 at 17:00, finished in 18 min');
+  // A one-off and the timed head of a row.
+  const notes = m.timed[0].rows[1];
+  assert.equal(notes.open.sentence, 'Once, today at 18:00');
+  assert.deepEqual(notes.open.chips, ['Today 18:00']);
+  assert.deepEqual(notes.open.rules, ['Late start if Worca was off: up to 6 h']);
+  assert.deepEqual(notes.open.actions.map((a) => [a.act, a.label, a.tone]), [['run', 'Run now', 'primary'], ['change', 'Change time', 'outline'], ['after', 'Add a run after', 'outline'], ['cancel', 'Cancel', 'danger']]);
+  const head = m.timed[0].rows[2];
+  assert.deepEqual(head.open.rules, ['Late start if Worca was off: up to 6 h', 'Row stops if a run fails']);
+});
+
+test('board 3: 2 things need you; the row card and the missed card; run 4 cannot start', () => {
+  const m = pageModel(world({ problem: true }));
+  assert.equal(m.headline, '2 things need you');
+  assert.deepEqual(m.needs.map((c) => [c.title, c.why, c.buttons.map((b) => [b.act, b.label, b.primary])]), [
+    ['A row of 12 runs stopped at run 3', 'Run 3 ended with an error. 9 runs wait behind it.', [['start-anyway', 'Start run 4 anyway', true], ['cancel-waiting', 'Cancel the 9 that wait', false]]],
+    ['‘Migrate settings page’ did not start', 'Due today at 09:00. Worca was closed until 16:05.', [['run', 'Run now', true], ['cancel', 'Cancel it', false], ['reschedule', 'Reschedule', false]]],
+  ]);
+  // Needs you folds the stopped chain's notices (its run error and its nine missed members) into one card.
+  assert.deepEqual(m.needs[0].noticeIds, ['1', ...[4, 5, 6, 7, 8, 9, 10, 11, 12].map((k) => String(10 + k))]);
+  assert.deepEqual(m.needs[0].ref, { kind: 'chain', chainId: 'p:p_b1', startTicketId: 'tk_b4', waiting: 9 });
+  assert.deepEqual(m.needs[1].noticeIds, ['30']);
+  assert.equal(m.needs[1].ref.ticketId, 'tk_migrate');
+  // The missed one-off is no longer an open row.
+  assert.ok(!m.timed.flatMap((g) => g.rows).some((r) => r.key === 't:tk_migrate'));
+  const billing = m.rows.find((g) => g.title === 'Row of 12 · nimbus-crm');
+  assert.deepEqual([billing.rule, billing.ruleTone], ['stopped at run 3', 'warn']);
+  assert.deepEqual(billing.segs, ['done', 'done', 'bad', ...Array(9).fill('wait')]);
+  assert.deepEqual([billing.rows[0].t2, billing.rows[0].eta, billing.rows[0].etaTone], ['4 of 12', 'cannot start', 'warn']);
+  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’, which ended with an error');
+  assert.equal(billing.rows[1].eta, 'waits');
+  // Missed members are never open rows.
+  assert.equal(billing.rows[0].open, null);
+  assert.equal(billing.rows[0].chevron, false);
+  // Its last run was missed: nothing can be added after it (the server refuses "was missed; nothing to wait for").
+  assert.deepEqual(billing.foot, { addEndHref: null, cancelLabel: 'Cancel the 9 that wait' });
+  // The missed start is amber and unread in Earlier.
+  const missed = m.earlier.rows.find((r) => r.key === 'h:tk_migrate');
+  assert.deepEqual([missed.rule, missed.dot, missed.unread, missed.eta, missed.target], ['Did not start', 'amber', true, '', null]);
+  assert.equal(m.earlier.unread, 11);
+  assert.equal(m.calendar.days.find((d) => d.key === '2026-12-11').bad, true);
+  // A resolved missed start stays neutral: a muted dot, and no problem mark on its day.
+  const w = world({ problem: true });
+  w.starts.find((s) => s.ticketId === 'tk_migrate').resolved = true;
+  const m2 = pageModel(w);
+  assert.equal(m2.earlier.rows.find((r) => r.key === 'h:tk_migrate').dot, 'muted');
+  assert.equal(m2.calendar.days.find((d) => d.key === '2026-12-11').bad, false);
+});
+
+test('board 3 words with Worca running: a missed card names its fail reason', () => {
+  const w = world({ problem: true });
+  w.tickets.find((t) => t.id === 'tk_migrate').failReason = 'The project folder is gone.';
+  assert.equal(pageModel(w).needs[1].why, 'Due today at 09:00. The project folder is gone.');
+  const r = w.tickets.find((t) => t.id === 'tk_migrate');
+  r.resumePipelineId = 'p_old';
+  assert.deepEqual(pageModel(w).needs[1].buttons.map((b) => [b.act, b.label]), [['resume', 'Resume now'], ['cancel', 'Cancel it'], ['reschedule', 'Reschedule']]);
+});
+
+test('board 4: the empty model: Nothing is scheduled yet, no Earlier', () => {
+  const m = pageModel({ schedules: [], tickets: [], chains: [], stoppedChains: [], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
+  assert.equal(m.headline, 'Nothing is scheduled yet');
+  assert.equal(m.empty, true);
+  assert.deepEqual([m.needs, m.earlier.rows, m.timed, m.rows, m.nextAt], [[], [], [], [], null]);
+  assert.equal(m.calendar.days.length, 35);
+  assert.ok(m.calendar.days.every((d) => !d.done && !d.bad && d.will === 0));
+  // Past starts alone do not make a page: it is still empty and draws no Earlier.
+  const w = world();
+  const m2 = pageModel({ ...w, schedules: [], tickets: [], chains: [], feed: [] });
+  assert.equal(m2.empty, true);
+  assert.deepEqual(m2.earlier.rows, []);
+});
+
+test('board 5: the calendar has 35 cells from Mon Nov 30; Dec 11 is today; Dec 9 has a problem mark; will marks', () => {
+  const w = world({ i18nPaused: true });
+  w.day = '2026-12-11';
+  const m = pageModel(w);
+  const cal = m.calendar;
+  assert.equal(cal.title, 'December 2026');
+  assert.equal(cal.days.length, 35);
+  assert.deepEqual([cal.days[0].key, cal.days[0].n, cal.days[0].other], ['2026-11-30', 30, true]);
+  assert.deepEqual([cal.days[34].key, cal.days[34].other], ['2027-01-03', true]);
+  const day = (k) => cal.days.find((d) => d.key === k);
+  assert.deepEqual(day('2026-12-11'), { key: '2026-12-11', n: 11, label: 'Dec 11, 4 starts', today: true, other: false, picked: true, done: true, bad: false, will: 2 });
+  assert.deepEqual([day('2026-12-09').bad, day('2026-12-09').done, day('2026-12-09').will], [true, false, 0]);
+  assert.deepEqual([day('2026-12-07').label, day('2026-12-07').done], ['Dec 7, 2 starts', true]);
+  assert.deepEqual([day('2026-12-12').label, day('2026-12-12').will], ['Dec 12, 2 starts', 2]);
+  assert.deepEqual([day('2026-12-13').label, day('2026-12-13').will], ['Dec 13, 1 start', 1]);
+  assert.deepEqual([day('2026-12-14').will, day('2026-12-18').will], [2, 1]);   // Translation sync is paused: Fridays add none
+  assert.equal(day('2026-12-10').today, false);
+  // At most three will marks, however many starts a day has.
+  w.tickets.push(...[9, 10, 11].map((hh) => ticket({ id: `tk_x${hh}`, title: 'X', projectKey: 'nimbus-web', runAt: iso(L(20, hh)) })));
+  const d20 = pageModel(w).calendar.days.find((d) => d.key === '2026-12-20');
+  assert.deepEqual([d20.label, d20.will], ['Dec 20, 4 starts', 3]);
+});
+
+test('a month that needs six weeks has 42 cells', () => {
+  const w = world();
+  const aug = zonedToUtc({ y: 2026, m: 8, d: 15, hh: 12, mm: 0 }, tz);   // Aug 1 2026 is a Saturday
+  const m = pageModel({ ...w, now: aug, schedules: [], tickets: [], chains: [], starts: [], feed: [], problems: [] });
+  assert.equal(m.calendar.title, 'August 2026');
+  assert.equal(m.calendar.days.length, 42);
+  assert.deepEqual([m.calendar.days[0].key, m.calendar.days[41].key], ['2026-07-27', '2026-09-06']);
+});
+
+test('a picked day lists its past starts with outcomes and its future starts; 1 start; Nothing starts on this day', () => {
+  const w = world({ i18nPaused: true });
+  w.day = '2026-12-11';
+  const m = pageModel(w);
+  assert.deepEqual([m.dayView.title, m.dayView.sub], ['Fri, Dec 11', '4 starts']);
+  assert.deepEqual(m.dayView.rows.map((r) => [r.kind, r.t1, r.t2, r.title, r.rule, r.eta]), [
+    ['past', '02:00', '', 'Nightly dependency audit', 'Finished in 14 min', 'Open run'],
+    ['past', '11:30', '', 'Bump eslint config', 'Finished in 9 min', 'Open run'],
+    ['once', '18:00', '', 'Release notes draft', 'Once', 'in 1 h 40 min'],
+    ['once', '23:00', '1 of 5', 'Upgrade to Node 24', 'Once', 'in 6 h 40 min'],
+  ]);
+  assert.deepEqual([m.timed, m.rows, m.earlier.rows], [[], [], []]);
+  w.day = '2026-12-13';
+  const sun = pageModel(w);
+  assert.deepEqual([sun.dayView.title, sun.dayView.sub], ['Sun, Dec 13', '1 start']);
+  assert.deepEqual(sun.dayView.rows.map((r) => [r.key, r.t1, r.title, r.eta]), [[`s:sch_audit@${L(13, 2)}`, '02:00', 'Nightly dependency audit', '']]);
+  w.day = '2026-12-12';   // tomorrow: its starts carry no eta
+  assert.deepEqual(pageModel(w).dayView.rows.map((r) => [r.t1, r.title, r.eta, r.etaAt]), [['02:00', 'Nightly dependency audit', '', null], ['09:00', 'Migrate settings page', '', null]]);
+  w.day = '2026-11-15';
+  assert.deepEqual([pageModel(w).dayView.sub, pageModel(w).dayView.rows], ['Nothing starts on this day', []]);
+});
+
+test('Earlier keeps the latest 20, oldest first; unread rows come from their carried notices; a note row for a notice no start carries', () => {
+  const w = world();
+  const starts = Array.from({ length: 25 }, (_, i) => start({ ticketId: `tk_e${i}`, title: `Run ${i}`, projectKey: 'nimbus-web', at: iso(L(11, 15, 0) - i * 30 * MIN), outcome: 'finished', durationMs: MIN }));
+  const feed = [
+    notice({ id: 7, kind: 'run_error', ticketId: 'tk_e1', pipelineId: 'p_tk_e1', title: 'Run 1', message: 'ended with an error: x.', createdAt: iso(L(11, 14, 40)) }),
+    notice({ id: 8, kind: 'pr_auto', ticketId: 'tk_gone', pipelineId: 'p_gone', projectDir: '/code/nimbus-web', title: 'Fix login', message: 'could not open the pull request', createdAt: iso(L(11, 15, 10)) }),
+    notice({ id: 9, kind: 'skipped', severity: 'info', unread: false, ticketId: 'tk_none', title: 'Nightly', message: 'skipped', createdAt: iso(L(11, 15, 5)), resolvedAt: null }),
+  ];
+  const m = pageModel({ ...w, starts, feed, problems: feed.filter((n) => n.severity === 'problem') });
+  assert.equal(m.earlier.rows.length, 20);
+  const at = m.earlier.rows.map((r) => r.at);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  assert.equal(m.earlier.rows.at(-1).key, 'n:8');
+  assert.equal(m.earlier.rows.at(-2).key, 'n:9');
+  assert.equal(m.earlier.rows[0].key, 'h:tk_e17');   // e0..e17 (18 starts) + 2 notes are the latest 20
+  const e1 = m.earlier.rows.find((r) => r.key === 'h:tk_e1');
+  assert.equal(e1.unread, true);
+  assert.equal(m.earlier.rows.find((r) => r.key === 'h:tk_e2').unread, false);
+  assert.ok(!m.earlier.rows.some((r) => r.key === 'n:7'));   // carried by its start
+  const note = m.earlier.rows.at(-1);
+  assert.deepEqual([note.kind, note.t1, note.t2, note.title, note.rule, note.dot, note.unread, note.eta, note.target], ['note', '15:10', 'Today', 'Fix login', 'could not open the pull request', 'amber', true, 'Open run', { runId: 'tk_gone', pipelineId: 'p_gone', projectDir: '/code/nimbus-web' }]);
+  const skip = m.earlier.rows.at(-2);
+  assert.deepEqual([skip.dot, skip.unread, skip.eta, skip.target], ['muted', false, '', null]);
+  assert.equal(m.earlier.unread, 2);
+  assert.deepEqual(m.needs.map((c) => c.key), ['n:8', 'n:7']);   // Needs you: newest first
+  // A resolved note is muted whatever its kind.
+  feed[1].resolvedAt = iso(now);
+  assert.equal(pageModel({ ...w, starts, feed, problems: [] }).earlier.rows.at(-1).dot, 'muted');
+  // An older start than six days reads its date, not a weekday it shares with this week.
+  const old = pageModel({ ...w, starts: [start({ ticketId: 'tk_old', title: 'Old', projectKey: 'x', at: iso(L(1, 9)), outcome: 'finished', durationMs: MIN })], feed: [], problems: [] });
+  assert.equal(old.earlier.rows[0].t2, 'Dec 1');
+});
+
+const SEQ = () => ({
+  id: 'g_seq', kind: 'sequence', title: 'Billing rework', projectKey: 'nimbus-crm', planning: null, state: 'working', stop: null,
+  members: [
+    { position: 1, title: 'S one', pipelineId: 'p_s1', ticketId: 'tk_s1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
+    { position: 2, title: 'S two', pipelineId: 'p_s2', ticketId: 'tk_s2', status: 'running', pr: null, ticket: null, after: null, adhoc: false },
+    { position: 3, title: 'S three', pipelineId: null, ticketId: 'tk_s3', status: null, pr: null, ticket: { id: 'tk_s3', status: 'scheduled', runAt: null, after: true, held: false }, after: 1, adhoc: false },
+    { position: 4, title: 'S four', pipelineId: null, ticketId: 'tk_s4', status: null, pr: null, ticket: { id: 'tk_s4', status: 'scheduled', runAt: null, after: true, held: false }, after: 2, adhoc: false },
+  ],
+});
+const seqTickets = () => [3, 4].map((k) => ticket({ id: `tk_s${k}`, title: `S ${k === 3 ? 'three' : 'four'}`, projectKey: 'nimbus-crm', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+  after: { kind: 'ticket', id: `tk_s${k - 1}`, policy: 'hold', title: 'prev', status: 'running', pipelineId: null } }));
+const seqChain = () => ({ id: 'p:p_s1', title: 'S one', members: ['S one', 'S two', 'S three', 'S four'].map((title, i) => ({
+  ticketId: `tk_s${i + 1}`, pipelineId: i < 2 ? `p_s${i + 1}` : null, title, state: i === 0 ? 'done' : i === 1 ? 'current' : 'waiting', projectKey: 'nimbus-crm', workspaceId: null, projectDir: '/code/nimbus-crm', after: i ? i : null, waitsFor: null })) });
+
+test('a sequence member is never drawn as a plain row and opens with no actions', () => {
+  const w = world();
+  const m = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], chains: [...w.chains, seqChain()], groups: [SEQ(), { id: 'g_done', kind: 'sequence', state: 'done', members: [] }, { id: 'g_user', kind: 'user', members: [] }] });
+  const all = [...m.timed.flatMap((g) => g.rows), ...m.rows.flatMap((g) => g.rows)];
+  assert.deepEqual(all.filter((r) => /tk_s/.test(r.key)).map((r) => r.key), ['t:tk_s3', 't:tk_s4']);
+  assert.equal(m.rows.filter((g) => g.kind === 'chain').length, 2);
+  const seq = m.rows.find((g) => g.kind === 'sequence');
+  assert.deepEqual([seq.key, seq.title, seq.rule, seq.segs], ['seq:g_seq', 'Row of 4 · nimbus-crm', 'run 2 going', ['done', 'going', 'wait', 'wait']]);
+  assert.deepEqual(seq.rows.map((r) => [r.t2, r.rule, r.eta]), [['3 of 4', 'After ‘S two’, running now', 'next'], ['4 of 4', 'After ‘S three’', 'waits']]);
+  assert.deepEqual(seq.rows[0].open.actions, []);
+  assert.deepEqual(seq.rows[0].open.rules, ['Waits for its run sequence']);
+  assert.equal(seq.rows[0].open.sentence, 'When run 2, ‘S two’, finishes');
+  assert.deepEqual(seq.foot, { addEndHref: null, cancelLabel: 'Cancel the 2 that wait' });
+  // A stopped sequence with no notice still gets its Needs you card, with the run-sequence verbs.
+  const stopped = { ...SEQ(), state: 'stopped', stop: { position: 2, title: 'S two', reason: 'failed', waiting: 2, alsoSkips: ['S three'] } };
+  stopped.members[1].status = 'error';
+  const m2 = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], groups: [stopped] });
+  const card = m2.needs.find((c) => c.ref.kind === 'sequence');
+  assert.deepEqual([card.title, card.why, card.buttons.map((b) => b.label), card.noticeIds], [
+    'A row of 4 runs stopped at run 2', 'Run 2 ended with an error. 2 runs wait behind it.', ['Start run 4 anyway', 'Cancel the 2 that wait'], []]);
+  assert.deepEqual(card.ref, { kind: 'sequence', sequenceId: 'g_seq', href: '#runs/g:g_seq', waiting: 2 });
+  const seq2 = m2.rows.find((g) => g.kind === 'sequence');
+  assert.deepEqual([seq2.rule, seq2.ruleTone, seq2.segs], ['stopped at run 2', 'warn', ['done', 'bad', 'wait', 'wait']]);
+  // A growth stop reads its notice's words, and folds the notices of its runs.
+  const grow = { ...stopped, stop: { position: 1, title: 'S one', reason: 'no-plans', waiting: 3, alsoSkips: [] } };
+  const n = notice({ id: 50, kind: 'sequence_stopped', pipelineId: 'p_s1', title: 'Billing rework', message: 'The planning run left no plans.', createdAt: iso(L(11, 12)) });
+  const m3 = pageModel({ ...w, groups: [grow], problems: [n], feed: [n] });
+  const c3 = m3.needs.find((c) => c.ref.kind === 'sequence');
+  assert.deepEqual([c3.why, c3.noticeIds, c3.buttons.map((b) => b.label)], ['The planning run left no plans.', ['50'], ['Start run 2 anyway', 'Cancel the 3 that wait']]);
+  assert.deepEqual(m3.rows.find((g) => g.kind === 'sequence').foot, { addEndHref: null, cancelLabel: 'Cancel the 3 that wait' });
+});
+
+test('a sequence_stopped notice opens its group page, never its run (plan 04 C10); no group, no Open', () => {
+  const w = world();
+  const n = notice({ id: 60, kind: 'sequence_stopped', ticketId: 'tk_s2', pipelineId: 'p_s2', title: 'Billing rework', message: '“S two” failed.', createdAt: iso(L(11, 12)) });
+  // The group is known but no longer stopped (retried): the notice is a card of its own.
+  const known = pageModel({ ...w, groups: [SEQ()], problems: [n], feed: [n] });
+  const card = known.needs.find((c) => c.key === 'n:60');
+  assert.deepEqual(card.buttons.map((b) => b.act), ['open', 'dismiss']);
+  assert.equal(card.ref.href, '#runs/g:g_seq');
+  const row = known.earlier.rows.find((r) => r.key === 'n:60');
+  assert.deepEqual([row.eta, row.target], ['Open', { href: '#runs/g:g_seq' }]);
+  // Its group is gone: Dismiss only, and a static Earlier row.
+  const gone = pageModel({ ...w, groups: [], problems: [n], feed: [n] });
+  assert.deepEqual(gone.needs.find((c) => c.key === 'n:60').buttons.map((b) => b.act), ['dismiss']);
+  assert.deepEqual(['eta', 'target'].map((k) => gone.earlier.rows.find((r) => r.key === 'n:60')[k]), ['', null]);
+  // Another kind on the same run keeps Open run.
+  const f = { ...n, id: 61, kind: 'failed', message: 'could not start: x.' };
+  assert.deepEqual(pageModel({ ...w, groups: [SEQ()], problems: [f], feed: [f] }).needs.find((c) => c.key === 'n:61').buttons.map((b) => b.act), ['dismiss', 'open-run']);
+});
+
+test('a lone after-run ticket is a wait group with Cancel the 1 that waits', () => {
+  const w = world();
+  const lone = ticket({ id: 'tk_w', title: 'Add tests', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, after: { kind: 'pipeline', id: 'p_x', policy: 'any', title: 'Fix flaky checkout test', status: 'running', pipelineId: 'p_x' } });
+  const m = pageModel({ ...w, tickets: [...w.tickets, lone] });
+  const g = m.rows.find((x) => x.kind === 'wait');
+  assert.deepEqual([g.key, g.title, g.rule, g.segs, g.rows.length], ['wait:tk_w', 'Waits for ‘Fix flaky checkout test’ · nimbus-web', 'running', [], 1]);
+  assert.deepEqual([g.rows[0].key, g.rows[0].t1, g.rows[0].title, g.rows[0].eta], ['t:tk_w', 'After', 'Add tests', 'next']);
+  assert.equal(g.rows[0].open.sentence, 'When ‘Fix flaky checkout test’ ends');
+  assert.deepEqual(g.rows[0].open.rules, ['Starts even if the run before it fails']);
+  assert.deepEqual(g.foot, { addEndHref: '#new/after/t:tk_w', cancelLabel: 'Cancel the 1 that waits' });
+  // A lone run sequence member (its group not loaded yet) offers no bulk cancel: the server refuses a member's cancel (Δ6).
+  const held = ticket({ id: 'tk_h', title: 'Held', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, after: { kind: 'ticket', id: 'tk_x', policy: 'hold', title: 'X', status: 'running', pipelineId: null } });
+  const mh = pageModel({ ...w, tickets: [...w.tickets, held] }).rows.find((x) => x.key === 'wait:tk_h');
+  assert.deepEqual([mh.foot, mh.rows[0].open.actions], [null, []]);
+  // A firing one-off offers nothing and reads "starting now".
+  w.tickets.find((t) => t.id === 'tk_notes').status = 'firing';
+  const firing = pageModel(w).timed[0].rows.find((r) => r.key === 't:tk_notes');
+  assert.deepEqual([firing.eta, firing.open.actions], ['starting now', []]);
+});
+
+test('paused and ended series sit in Paused', () => {
+  const w = world({ i18nPaused: true });
+  w.schedules.push(series({ id: 'sch_bad', title: 'Audit images', projectKey: 'nimbus-web', rule: wkRule('tu', '04:00'), status: 'paused', pauseReason: 'failure_streak', maxFailures: 3, nextRunAt: null }));
+  w.schedules.push(series({ id: 'sch_end', title: 'Old cleanup', projectKey: 'nimbus-web', rule: wkRule('we', '05:00'), status: 'ended', nextRunAt: null }));
+  const m = pageModel(w);
+  const paused = m.timed.at(-1);
+  assert.deepEqual([paused.key, paused.title, paused.sub], ['paused', 'Paused', '']);
+  assert.deepEqual(paused.rows.map((r) => [r.t1, r.title, r.rule, r.eta, r.etaTone, r.etaAt]), [
+    ['Off', 'Audit images', 'Every Tuesday at 04:00', 'paused after 3 failures', 'muted', null],
+    ['Off', 'Old cleanup', 'Every Wednesday at 05:00', 'ended', 'muted', null],
+    ['Off', 'Translation sync', 'Every Friday at 17:00', 'paused by you', 'muted', null],
+  ]);
+  assert.equal(m.headline, 'Next run starts in 1 h 40 min');
+  const sync = paused.rows[2];
+  assert.deepEqual(sync.open.chips, ['Paused, no next start']);
+  assert.deepEqual(sync.open.actions.map((a) => [a.act, a.label, a.on]), [['run', 'Run now', undefined], ['edit', 'Edit', undefined], ['switch', 'Off', false], ['delete', 'Delete', undefined]]);
+  assert.deepEqual(paused.rows[1].open.actions.map((a) => a.act), ['delete']);
+});
+
+test('details: the kept rows and labels; no branch rows with Git off; Created by only when shown', () => {
+  const w = world();
+  const t = ticket({ id: 'tk_d', title: 'Docs', projectKey: 'nimbus-web', runAt: iso(L(12, 10)), sourceFromPrevious: false, createdBy: 'ada@x', updatedBy: 'bo@x',
+    summary: summary({ prompt: 'Write the docs.', featureBranch: 'docs/x', guardrailsId: 'normal', pr: { open: 'draft' }, extras: 2 }), presetId: 'rp_1', presetName: 'Fast', ifMissed: 'run', graceMin: 45, ownerPid: 42 });
+  const chained = ticket({ id: 'tk_c', title: 'After docs', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+    after: { kind: 'ticket', id: 'tk_d', policy: 'any', title: 'Docs', status: 'scheduled', pipelineId: null }, summary: summary({ sameAsSource: true }) });
+  const find = (m, key) => [...m.timed.flatMap((g) => g.rows), ...m.rows.flatMap((g) => g.rows)].find((r) => r.key === key);
+  const m = pageModel({ ...w, tickets: [...w.tickets, t, chained], deps: deps({ personShown: (v) => v }) });
+  assert.deepEqual(find(m, 't:tk_d').open.details, [
+    ['Task', 'Write the docs.'], ['Workflow', 'Default'], ['Project', 'nimbus-web'], ['Created by', 'ada@x'], ['Changed by', 'bo@x'],
+    ['Feature branch', 'docs/x'], ['Guardrails', 'normal'], ['Preset', 'Fast (read when the run starts)'], ['Pull request', 'Create a draft PR'],
+    ['Extra files', '2'], ['If Worca is not running', 'Start it late, at most 45 min'], ['Held by', 'a waiting terminal (worca --wait), which starts the run'],
+  ]);
+  assert.deepEqual(find(m, 't:tk_c').open.details, [
+    ['Task', 'Do the task.'], ['Workflow', 'Default'], ['Project', 'nimbus-web'], ['Created by', 'ada@x'], ['After', 'Docs · scheduled'], ['If it fails', 'Start anyway'],
+    ['Source branch', 'the run before it'], ['Feature branch', 'none (commits onto the source branch)'],
+  ]);
+  const off = pageModel({ ...w, tickets: [...w.tickets, t, chained], deps: deps({ gitOn: () => false }) });
+  assert.deepEqual(find(off, 't:tk_c').open.details.map(([k]) => k), ['Task', 'Workflow', 'Project', 'After', 'If it fails']);
+  assert.ok(!find(off, 't:tk_d').open.details.some(([k]) => k === 'Created by' || k === 'Feature branch'));
+  const audit = find(off, 's:sch_audit');
+  assert.deepEqual(audit.open.details.slice(-4), [['If Worca is not running', 'Start it late, at most 6 h'], ['If the previous run is still going', 'Skip this one'], ['Pause after failures in a row', '3'], ['Runs so far', '5']]);
+});
+
+// ── review cycle 1 ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const every15 = (o = {}) => series({ id: 'sch_q', title: 'Quarter-hour check', projectKey: 'nimbus-web', nextRunAt: iso(L(11, 16, 30)),
+  rule: { freq: 'daily', interval: 1, step: { minutes: 15, from: '00:00', to: '23:45' }, tz, anchor: '2026-11-01', end: { type: 'never' } }, ...o });
+
+test('a sub-daily series: the calendar counts every day of the grid; a repaint between loads costs little', () => {
+  const w = world();
+  const m = pageModel({ ...w, schedules: [every15()] });
+  const day = (k) => m.calendar.days.find((d) => d.key === k);
+  // 96 starts on every day of the grid after today (the old 500-step cap ended them after five days).
+  assert.equal(day('2026-12-20').label, 'Dec 20, 96 starts');
+  assert.equal(day('2027-01-03').label, 'Jan 3, 96 starts', 'the last cell of the grid');
+  assert.equal(day('2027-01-03').will, 3);
+  assert.equal(pageModel({ ...w, schedules: [every15()], day: '2027-01-03' }).dayView.sub, '96 starts');
+  // The starts are worked out once per load (per schedule object): ten such series repaint in well under the old cost.
+  const ten = Array.from({ length: 10 }, (_, i) => every15({ id: `sch_q${i}` }));
+  pageModel({ ...w, schedules: ten });
+  const t = process.cpuUsage();
+  pageModel({ ...w, schedules: ten });
+  const used = process.cpuUsage(t);
+  assert.ok((used.user + used.system) / 1000 < 150, `a repaint took ${(used.user + used.system) / 1000} ms of CPU`);
+});
+
+test('a row of runs that is all done is not drawn and does not keep the page out of its empty state', () => {
+  const done = { id: 'p:p_d1', title: 'D 1', members: [1, 2, 3].map((k) => ({ ticketId: k > 1 ? `tk_d${k}` : null, pipelineId: `p_d${k}`, title: `D ${k}`, state: 'done',
+    projectKey: 'nimbus-web', workspaceId: null, projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, prUrl: 'https://github.com/a/b/pull/1', prState: 'OPEN' })) };
+  const w = world();
+  const m = pageModel({ ...w, chains: [...w.chains, done] });
+  assert.equal(m.rows.some((g) => g.key === 'p:p_d1'), false);
+  const only = pageModel({ ...w, schedules: [], tickets: [], chains: [done], starts: [], feed: [], problems: [] });
+  assert.equal(only.empty, true);
+  assert.equal(only.headline, 'Nothing is scheduled yet');
+  // A row whose last run is still going stays: it can take a run at its end.
+  const going = { ...done, id: 'p:p_g1', members: done.members.map((x, i) => (i === 2 ? { ...x, state: 'current' } : x)) };
+  assert.equal(pageModel({ ...w, chains: [going] }).rows.some((g) => g.key === 'p:p_g1'), true);
+});
+
+test('Start run N anyway is offered only when the run before N ran', () => {
+  // Run 1 was a ticket that was canceled (never ran): runs 2 and 3 were missed after it.
+  const mem = (k, o) => ({ ticketId: `tk_x${k}`, pipelineId: null, title: `X ${k}`, state: 'failed', ticketStatus: 'missed', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  const chain = { id: 't:tk_x1', title: 'X 1', members: [mem(1, { ticketStatus: 'canceled' }), mem(2), mem(3)] };
+  const w = world();
+  const card = pageModel({ ...w, stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_x1');
+  assert.deepEqual(card.buttons.map((b) => b.act), ['cancel-waiting']);
+  assert.equal(card.ref.startTicketId, null);
+  // Run 1 ran and ended badly: run 2 can start anyway.
+  const ran = { ...chain, members: [mem(1, { pipelineId: 'p_x1', ticketStatus: 'fired' }), mem(2), mem(3)] };
+  const c2 = pageModel({ ...w, stoppedChains: [ran] }).needs.find((c) => c.key === 'stop:t:tk_x1');
+  assert.deepEqual(c2.buttons.map((b) => b.label), ['Start run 2 anyway', 'Cancel the 2 that wait']);
+  // A missed first run (it waited on nothing in the row) can always start.
+  const first = { ...chain, members: [mem(1), mem(2), mem(3)] };
+  assert.equal(pageModel({ ...w, stoppedChains: [first] }).needs.find((c) => c.key === 'stop:t:tk_x1').buttons[0].label, 'Start run 1 anyway');
+});
+
+test('details: the source branch (Git only) and a mock run', () => {
+  const w = world();
+  const t = ticket({ id: 'tk_m', title: 'Mocked', projectKey: 'nimbus-web', runAt: iso(L(12, 10)), summary: summary({ sourceBranch: 'main', mock: true }) });
+  const find = (m) => m.timed.flatMap((g) => g.rows).find((r) => r.key === 't:tk_m').open.details;
+  const on = find(pageModel({ ...w, tickets: [...w.tickets, t] }));
+  assert.deepEqual(on.filter(([k]) => k === 'Source branch' || k === 'Mock run'), [['Source branch', 'main'], ['Mock run', 'Yes, no model is called']]);
+  const off = find(pageModel({ ...w, tickets: [...w.tickets, t], deps: deps({ gitOn: () => false }) }));
+  assert.deepEqual(off.filter(([k]) => k === 'Source branch' || k === 'Mock run'), [['Mock run', 'Yes, no model is called']]);
+  // No branch named, not a mock: neither row.
+  const plain = find(pageModel({ ...w, tickets: [...w.tickets, { ...t, summary: summary() }] }));
+  assert.equal(plain.some(([k]) => k === 'Source branch' || k === 'Mock run'), false);
+});
+
+test('model guards over the server\'s real shapes: series tickets, sequences, carried notices', () => {
+  const w = world();
+  // GET /api/schedules lists a series' next occurrence as a ticket too: the series row is its only row.
+  const occ = ticket({ id: 'tk_occ', scheduleId: 'sch_audit', title: 'Nightly dependency audit', projectKey: 'nimbus-crm', runAt: iso(L(12, 2)) });
+  const m1 = pageModel({ ...w, tickets: [...w.tickets, occ] });
+  const keys = m1.timed.flatMap((g) => g.rows).map((r) => r.key);
+  assert.equal(keys.includes('t:tk_occ'), false);
+  assert.equal(keys.filter((k) => k === 's:sch_audit').length, 1);
+  // A stopped plain chain over a live sequence's members is the sequence's: no chain group, no chain card.
+  const stoppedSeq = { id: 'p:p_s1', title: 'S one', members: seqChain().members.map((x, i) => (i > 1 ? { ...x, state: 'failed', ticketStatus: 'missed' } : x)) };
+  const m2 = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], stoppedChains: [stoppedSeq], groups: [SEQ()] });
+  assert.equal(m2.rows.some((g) => g.key === 'p:p_s1'), false);
+  assert.equal(m2.needs.some((c) => c.key === 'stop:p:p_s1'), false);
+  // A finished sequence draws no group.
+  const doneSeq = { ...SEQ(), id: 'g_fin', state: 'done', members: SEQ().members.map((x) => ({ ...x, status: 'done', pipelineId: x.pipelineId || `p_${x.ticketId}`, ticket: null })) };
+  assert.equal(pageModel({ ...w, groups: [doneSeq] }).rows.some((g) => g.key === 'seq:g_fin'), false);
+  // A stopped sequence folds a notice that names only a member's ticket.
+  const stopped = { ...SEQ(), state: 'stopped', stop: { position: 2, title: 'S two', reason: 'failed', waiting: 2, alsoSkips: [] } };
+  stopped.members[1].status = 'error';
+  const n = notice({ id: 70, kind: 'missed', ticketId: 'tk_s3', title: 'S three', message: 'was missed', createdAt: iso(L(11, 12)) });
+  const m3 = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], groups: [stopped], problems: [n], feed: [n] });
+  assert.deepEqual(m3.needs.find((c) => c.key === 'stop:seq:g_seq').noticeIds, ['70']);
+  assert.equal(m3.needs.some((c) => c.key === 'n:70'), false);
+  // A notice on a start's ticket whose kind the start does not carry stays a row of its own in Earlier.
+  const own = notice({ id: 71, kind: 'paused', severity: 'info', ticketId: 'tk_eslint', title: 'Bump eslint config', message: 'paused', createdAt: iso(L(11, 11, 45)) });
+  const e = pageModel({ ...w, feed: [...w.feed, own] }).earlier.rows;
+  assert.ok(e.some((r) => r.key === 'n:71'), e.map((r) => r.key).join(','));
+  assert.equal(e.some((r) => r.key === 'n:40'), false, 'a carried kind is not');
+});

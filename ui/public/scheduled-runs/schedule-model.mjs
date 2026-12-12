@@ -1,0 +1,584 @@
+// ui/public/scheduled-runs/schedule-model.mjs
+// The Schedules page as data: every grouping rule of the page, pure (no DOM, no fetch, no clock). The view
+// (schedules-view.mjs) draws exactly what `pageModel` returns; the words come from schedule-words.mjs.
+//
+//   pageModel({ schedules, tickets, chains, stoppedChains, groups, starts, feed, problems, defaults, now, tz, day,
+//               earlierLimit = 20, deps: { personShown, personLabel, projectLabel, groupHrefOf, workflowLabel, gitOn } })
+//     -> { headline, empty, needs, earlier: { rows, unread }, dayView, timed, rows, calendar, nextAt }
+//
+// Inputs: GET /api/schedules (schedules with lastRun, tickets, chains, stoppedChains), the app's state.runGroups
+// (`groups`), GET /api/schedules/history (`starts`, newest first), the schedule notices (`feed`) and the unresolved
+// problems among them (`problems`). `day` is a picked 'YYYY-MM-DD' or null.
+
+import { nextOccurrence, occurrencesBetween, describeRule, zonedParts } from '../../../src/shared/schedule/recurrence.mjs';
+import { prRowText } from '../pr-auto-view.mjs';
+import {
+  toMs, dayNumber, weekdayOf, dayStart, weekdayShort, MONTHS, MONTHS_LONG, inWords, dayTitle, timeOf, dayWord,
+  chipWords, groupOf, onceSentence, closedRule, graceWords, ruleLines, lastRunLine, outcomeWords, KIND, afterWord,
+  plainFeedMessage, memberRule, memberWhen, memberChip, chainRule, cancelWaitingLabel, headline, isResumeTicket,
+} from './schedule-words.mjs';
+
+// The server parks an after-ticket at this sentinel time (src/core/scheduler.mjs AFTER_RUN_AT, server-only). The page
+// tells timed from after-run tickets by `after`; the literal only keeps a stray sentinel off the clock.
+const AFTER_RUN_AT = '9999-12-31T00:00:00.000Z';
+const DAY = 86_400_000;
+// The calendar's horizon is at most six weeks; a rule's slots are at least 15 minutes apart (recurrence.mjs
+// MIN_SPACING_MINUTES): about 4,000 starts. The cap only guards a malformed rule.
+const OCCURRENCE_CAP = 20_000;
+// A series' coming starts up to a horizon, per schedule object: GET /api/schedules hands new objects on each load, so
+// every paint between two loads reads the list once worked out (the view repaints on every press and frame).
+const occurrenceMemo = new WeakMap();
+const WAITING_STATUS = new Set(['scheduled', 'missed']);
+/** Notice kinds a past start already shows: such a notice is not a row of its own in Earlier. */
+const CARRIED = new Set(['missed', 'failed', 'completed', 'run_error', 'run_paused', 'started', 'skipped', 'late', 'retrying', 'ended', 'canceled']);
+const FAMILY_TONE = { amber: 'amber', red: 'red', green: 'green', blue: 'ink', grey: 'muted', peach: 'amber' };
+const GROWTH_REASONS = new Set(['open-plans', 'no-plans', 'too-many', 'refused']);
+
+const isResolved = (n) => !!n.resolvedAt;
+const isUnread = (n) => !!n.unread && !isResolved(n);
+const quoted = (s) => `‘${s}’`;
+
+function row(o) {
+  return { key: '', kind: 'once', t1: '', t2: '', title: '', rule: '', project: '', series: false, dot: null, unread: false,
+    eta: '', etaTone: 'ink', etaAt: null, chevron: true, item: null, open: null, rail: null, target: null, at: null, ...o };
+}
+
+export function pageModel(input) {
+  const {
+    schedules = [], tickets = [], chains = [], stoppedChains = [], groups = [], starts = [], feed = [], problems = [],
+    now, tz, day = null, earlierLimit = 20,
+  } = input;
+  const deps = {
+    personShown: () => '', personLabel: () => '', projectLabel: () => '', groupHrefOf: () => null,
+    workflowLabel: (id) => id || '', gitOn: () => true, ...(input.deps || {}),
+  };
+  const project = (item) => (item ? deps.projectLabel(item) || '' : '');
+  const shown = (v) => (v ? deps.personShown(v) || '' : '');
+
+  // ── 1. sequences first: their member tickets are never plain rows ────────────────────────────────────────────
+  const allSequences = groups.filter((g) => g && g.kind === 'sequence');
+  const sequences = allSequences.filter((g) => !['done', 'canceled', 'skipped'].includes(g.state));
+  const seqTickets = new Set(sequences.flatMap((g) => (g.members || []).map((m) => m.ticketId).filter(Boolean)));
+  const ticketById = new Map(tickets.map((t) => [t.id, t]));
+  const openTickets = tickets.filter((t) => !seqTickets.has(t.id));
+  const touchesSequence = (c) => (c.members || []).some((m) => m.ticketId && seqTickets.has(m.ticketId));
+  // GET /api/schedules keeps an all-done chain while it ships (D8, for Runs): here it has nothing left to start.
+  const allDone = (c) => (c.members || []).length > 0 && c.members.every((m) => m.state === 'done');
+  const liveChains = chains.filter((c) => !touchesSequence(c) && !allDone(c));
+  const stopped = stoppedChains.filter((c) => !touchesSequence(c));
+  const chainTickets = new Set([...liveChains, ...stopped].flatMap((c) => c.members.map((m) => m.ticketId).filter(Boolean)));
+  const statusOf = (m) => m.ticketStatus || (m.ticketId && ticketById.has(m.ticketId) ? ticketById.get(m.ticketId).status : null);
+  // A member a run sequence owns (a finished one too: a live one hides the whole row): the chain verbs never touch it
+  // (src/core/schedule-chains.mjs), so it is never counted as waiting nor started anyway.
+  const allSeqTickets = new Set(allSequences.flatMap((g) => (g.members || []).map((m) => m.ticketId).filter(Boolean)));
+  const seqOwned = (m) => !!m.ticketId && (allSeqTickets.has(m.ticketId)
+    || !!(ticketById.get(m.ticketId) && ticketById.get(m.ticketId).after && ticketById.get(m.ticketId).after.policy === 'hold'));
+  const waitsHere = (m) => !seqOwned(m) && WAITING_STATUS.has(statusOf(m));
+  // A member with nothing left to start: its ticket was canceled, skipped or failed before it made a run. It is not a
+  // row of the group (it neither waits nor runs) and nothing can be added after it.
+  const gone = (m) => m.state === 'failed' && !m.pipelineId && statusOf(m) !== 'missed';
+
+  // A sequence a start or notice belongs to (every sequence, finished ones too): its group page is where it opens.
+  const groupOfRef = ({ ticketId = null, pipelineId = null }) => allSequences.find((g) => (g.members || [])
+    .some((m) => (ticketId && m.ticketId === ticketId) || (pipelineId && m.pipelineId === pipelineId))) || null;
+
+  // ── details (today's Details list, as pairs) ─────────────────────────────────────────────────────────────────
+  function detailsOf(item) {
+    if (!item) return [];
+    const sm = item.summary || {};
+    const src = sm.source && sm.source.type === 'plugin' ? sm.source : null;
+    const git = deps.gitOn();
+    const recurring = item.kind === 'recurring';
+    const pol = item.after && item.after.policy;
+    return [
+      ['Task', src ? `${src.plugin} · ${src.taskId} (fetched when the run starts)` : (sm.prompt || '—')],
+      ['Workflow', sm.workflowId ? deps.workflowLabel(sm.workflowId) || '' : ''],
+      ['Project', project(item)],
+      ['Created by', shown(item.createdBy)],
+      shown(item.updatedBy) && shown(item.updatedBy) !== shown(item.createdBy) ? ['Changed by', shown(item.updatedBy)] : null,
+      item.after ? ['After', `${(item.after.title || String(item.after.id || '').slice(0, 8))} · ${afterWord(item.after, { waiting: item.status === 'scheduled' })}`] : null,
+      item.after ? ['If it fails', pol === 'any' ? 'Start anyway' : pol === 'hold' ? 'Wait for its run sequence' : 'Do not start'] : null,
+      git ? ['Source branch', item.sourceFromPrevious ? 'the run before it' : (sm.sourceBranch || '')] : null,
+      git ? ['Feature branch', sm.sameAsSource ? 'none (commits onto the source branch)'
+        : (sm.featureBranch ? (recurring ? `${sm.featureBranch}-<date>` : sm.featureBranch) : '')] : null,
+      ['Guardrails', sm.guardrailsId && sm.guardrailsId !== 'permissive' ? sm.guardrailsId : ''],
+      ['Preset', item.presetId ? (item.presetName ? `${item.presetName} (read when the run starts)`
+        : `${item.presetGoneName || 'A preset'} (deleted: the next run will fail)`) : ''],
+      ['Pull request', prRowText(sm.pr)],
+      ['Extra files', sm.extras ? String(sm.extras) : ''],
+      ['Mock run', sm.mock ? 'Yes, no model is called' : ''],
+      item.after ? null : ['If Worca is not running', item.ifMissed === 'skip' ? 'Skip it' : `Start it late, at most ${graceWords(item.graceMin ?? 360)}`],
+      recurring ? ['If the previous run is still going', { skip: 'Skip this one', queue: 'Wait, then start', start: 'Start anyway' }[item.overlap]] : null,
+      recurring ? ['Pause after failures in a row', item.maxFailures ? String(item.maxFailures) : 'Never'] : null,
+      recurring ? ['Runs so far', String(item.runsCount ?? 0)] : null,
+      item.ownerPid != null && item.status === 'scheduled' ? ['Held by', 'a waiting terminal (worca --wait), which starts the run'] : null,
+    ].filter((r) => r && r[1]);
+  }
+
+  // ── open bodies ──────────────────────────────────────────────────────────────────────────────────────────────
+  const runAct = (t) => (isResumeTicket(t) ? { act: 'resume', label: 'Resume now', tone: 'primary' } : { act: 'run', label: 'Run now', tone: 'primary' });
+  function onceBody(t, at, head) {
+    return {
+      sentence: onceSentence(at, now, tz), chips: [chipWords(at, now, tz)], lastLine: '', rules: ruleLines(t, { chainHead: head }),
+      details: detailsOf(t),
+      actions: t.status === 'firing' ? [] : [
+        runAct(t),
+        { act: 'change', label: 'Change time', tone: 'outline' },
+        { act: 'after', label: head ? 'Add a run after this one' : 'Add a run after', tone: 'outline' },
+        { act: 'cancel', label: head ? 'Cancel this run' : 'Cancel', tone: 'danger' },
+      ],
+    };
+  }
+  function memberBody(t, prevPos, prev, before, isNext, { sequence = false } = {}) {
+    const policy = sequence ? 'hold' : (t.after && t.after.policy) || 'done';
+    const hold = policy === 'hold';
+    return {
+      sentence: memberWhen(prevPos, prev, policy), chips: [memberChip(prevPos, prev, before, isNext)], lastLine: '',
+      rules: hold ? ['Waits for its run sequence'] : ruleLines(t), details: detailsOf(t),
+      actions: hold || t.status === 'firing' ? [] : [
+        runAct(t),
+        { act: 'change', label: 'Change', tone: 'outline' },
+        { act: 'after', label: 'Add a run after this one', tone: 'outline' },
+        { act: 'cancel', label: 'Cancel this run', tone: 'danger' },
+      ],
+    };
+  }
+
+  // A series' coming starts: its next run first (a Skip next moves it), then the rule's steps, until `until`.
+  function occurrences(s, until, max = OCCURRENCE_CAP) {
+    const none = { list: [], days: [] };
+    if (!s || s.status !== 'active' || !s.rule) return none;
+    let first = toMs(s.nextRunAt);
+    if (!Number.isFinite(first)) first = nextOccurrence(s.rule, now);
+    if (first == null || !(first < until) || max < 1) return none;
+    const memoKey = `${first}|${until}|${max}|${tz}`;
+    if (!occurrenceMemo.has(s)) occurrenceMemo.set(s, new Map());
+    const memo = occurrenceMemo.get(s);
+    if (!memo.has(memoKey)) {
+      const list = [first, ...occurrencesBetween(s.rule, first, until, max - 1)];
+      // The day of each start in the page's zone, read once with the list: the starts ascend, so the zone is read once
+      // per day boundary, not once per start.
+      const days = [];
+      let no = list.length ? dayNumber(list[0], tz) : 0;
+      let next = dayStart(no + 1, tz);
+      for (const at of list) {
+        while (at >= next) { no += 1; next = dayStart(no + 1, tz); }
+        days.push(no);
+      }
+      memo.set(memoKey, { list, days });
+    }
+    return memo.get(memoKey);
+  }
+  function seriesBody(s) {
+    const paused = s.status === 'paused', ended = s.status !== 'active' && !paused;
+    const chips = paused ? ['Paused, no next start'] : ended ? [] : occurrences(s, Infinity, 3).list.map((at) => chipWords(at, now, tz));
+    const actions = ended ? [{ act: 'delete', label: 'Delete', tone: 'danger' }] : [
+      { act: 'run', label: 'Run now', tone: 'primary' },
+      ...(paused ? [] : [{ act: 'skip', label: 'Skip next', tone: 'outline' }]),
+      { act: 'edit', label: 'Edit', tone: 'outline' },
+      { act: 'switch', label: paused ? 'Off' : 'On', tone: 'switch', on: !paused },
+      { act: 'delete', label: 'Delete', tone: 'danger' },
+    ];
+    return { sentence: describeRule(s.rule), chips, lastLine: lastRunLine(s.lastRun, now, tz), rules: ruleLines(s), details: detailsOf(s), actions };
+  }
+
+  // ── 2. "At a time" ──────────────────────────────────────────────────────────────────────────────────────────
+  const timedTickets = openTickets.filter((t) => (t.status === 'scheduled' || t.status === 'firing') && !t.after && !t.scheduleId
+    && t.runAt !== AFTER_RUN_AT && Number.isFinite(toMs(t.runAt)));
+  // A plain chain whose first run is a timed ticket that has not fired: that ticket heads the row in "At a time".
+  const headChain = new Map();
+  for (const c of liveChains) {
+    const first = c.members[0];
+    const t = first && first.ticketId ? ticketById.get(first.ticketId) : null;
+    if (t && timedTickets.includes(t)) headChain.set(t.id, c);
+  }
+  function onceRow(t, { eta = true } = {}) {
+    const at = toMs(t.runAt);
+    const head = headChain.get(t.id);
+    const firing = t.status === 'firing';
+    return row({
+      key: `t:${t.id}`, kind: 'once', t1: timeOf(at, tz), t2: head ? `1 of ${head.members.length}` : '', title: t.title || 'Scheduled run',
+      rule: closedRule(t), project: project(t), eta: eta ? (firing ? 'starting now' : inWords(at - now)) : '', etaAt: eta ? at : null,
+      item: t, open: onceBody(t, at, !!head), at,
+    });
+  }
+  function seriesRow(s, at = null, { eta = true } = {}) {
+    const live = at != null;
+    const why = s.status === 'paused'
+      ? (s.pauseReason === 'failure_streak' ? `paused after ${s.maxFailures} failure${s.maxFailures === 1 ? '' : 's'}` : s.pauseReason === 'user' ? 'paused by you' : 'paused')
+      : 'ended';
+    return row({
+      key: `s:${s.id}`, kind: 'series', t1: live ? timeOf(at, tz) : 'Off', title: s.title || 'Repeating schedule', rule: closedRule(s),
+      project: project(s), series: true, eta: live ? (eta ? inWords(at - now) : '') : why, etaTone: live ? 'ink' : 'muted',
+      etaAt: live && eta ? at : null, item: s, open: seriesBody(s), at,
+    });
+  }
+  const entries = timedTickets.map((t) => ({ at: toMs(t.runAt), row: onceRow(t) }));
+  const pausedRows = [];
+  for (const s of schedules) {
+    const at = toMs(s.nextRunAt);
+    if (s.status === 'active' && Number.isFinite(at)) entries.push({ at, row: seriesRow(s, at) });
+    else pausedRows.push(seriesRow(s));
+  }
+  entries.sort((a, b) => a.at - b.at || a.row.title.localeCompare(b.row.title));
+  let timed = [];
+  for (const e of entries) {
+    const g = groupOf(e.at, now, tz);
+    const last = timed[timed.length - 1];
+    if (last && last.key === g.key) last.rows.push(e.row);
+    else timed.push({ ...g, rows: [e.row] });
+  }
+  if (pausedRows.length) timed.push({ key: 'paused', title: 'Paused', sub: '', rows: pausedRows.sort((a, b) => a.title.localeCompare(b.title)) });
+  const nextAt = entries.length ? entries[0].at : null;
+
+  // ── 3. "One after another" ───────────────────────────────────────────────────────────────────────────────────
+  // The run a member waits for, as memberRule/memberChip read it.
+  const enrich = (m, own) => ({
+    ...m, ticketStatus: statusOf(m), firing: statusOf(m) === 'firing',
+    interrupted: m.state === 'current' && !!(own && own.after && own.after.status === 'interrupted'),
+  });
+  function prevFromAfter(a) {
+    const st = a && a.status;
+    const base = { title: (a && a.title) || null, pipelineId: (a && (a.pipelineId || (a.kind === 'pipeline' ? a.id : null))) || null };
+    if (st === 'interrupted') return { ...base, state: 'current', interrupted: true };
+    if (['running', 'starting', 'created', 'pausing', 'paused', 'fired', 'firing'].includes(st)) return { ...base, state: 'current', firing: st === 'firing' };
+    if (st === 'done') return { ...base, state: 'done' };
+    if (['error', 'stopped'].includes(st)) return { ...base, state: 'failed' };
+    if (['missed', 'canceled', 'skipped', 'failed'].includes(st)) return { ...base, state: 'failed', pipelineId: null, ticketStatus: 'missed' };
+    return { ...base, state: 'waiting' };
+  }
+  const memberStarted = (m) => m.state === 'done' || m.state === 'current' || m.state === 'skipped'
+    || (m.state === 'failed' && !!m.pipelineId && statusOf(m) !== 'missed');
+
+  function chainGroup(c, isStopped) {
+    const ms = c.members;
+    const n = ms.length;
+    const stopIdx = isStopped ? ms.findIndex((m) => m.state === 'failed') : -1;
+    const headTicket = ms[0] && ms[0].ticketId && headChain.get(ms[0].ticketId) === c ? ticketById.get(ms[0].ticketId) : null;
+    const segs = ms.map((m, i) => (m.state === 'done' ? 'done' : m.state === 'current' ? 'going'
+      : m.state === 'failed' ? (isStopped && i > stopIdx && statusOf(m) === 'missed' ? 'wait' : 'bad') : 'wait'));
+    const from = ms.findIndex((m) => !memberStarted(m));
+    const listed = from < 0 ? [] : ms.map((m, i) => ({ m, i })).slice(from).filter(({ m, i }) => !(i === 0 && headTicket) && !gone(m));
+    const rows = listed.map(({ m, i }, idx) => {
+      const t = m.ticketId ? ticketById.get(m.ticketId) : null;
+      const prevPos = m.after || null;
+      const prev = prevPos ? enrich(ms[prevPos - 1], t) : prevFromAfter(t && t.after);
+      const isNext = idx === 0;
+      const openable = !!t && statusOf(m) !== 'missed';
+      return row({
+        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, kind: 'member', t1: 'After', t2: `${i + 1} of ${n}`,
+        title: m.title || (t && t.title) || 'Scheduled run', rule: prevPos || (t && t.after) ? memberRule(prev) : 'Once',
+        project: project(m), eta: isNext ? (isStopped ? 'cannot start' : (t && t.status === 'firing' ? 'starting now' : 'next')) : 'waits',
+        etaTone: isNext ? (isStopped ? 'warn' : 'ink') : 'quiet', chevron: openable, item: t || m,
+        open: openable ? memberBody(t, prevPos, prev, idx, isNext) : null,
+        rail: { first: idx === 0, last: idx === listed.length - 1, next: idx === 0 },
+      });
+    });
+    // The row's end, past any member with nothing left to start; a run is added after it only when it can still be
+    // waited on (done, going or waiting: never a missed or failed one).
+    const last = [...ms].reverse().find((m) => !gone(m));
+    const waitable = last && ['done', 'current', 'waiting'].includes(last.state);
+    const addEndHref = !waitable ? null : last.pipelineId ? `#new/after/${last.pipelineId}` : last.ticketId ? `#new/after/t:${last.ticketId}` : null;
+    const waiting = ms.filter(waitsHere).length;
+    const cancelLabel = waiting > 0 ? cancelWaitingLabel(waiting) : null;
+    return {
+      key: c.id, kind: 'chain', title: `Row of ${n} · ${project(ms[0])}`,
+      rule: chainRule({ members: ms, headAt: headTicket ? toMs(headTicket.runAt) : null, stoppedAt: isStopped && stopIdx >= 0 ? stopIdx + 1 : null }, now, tz),
+      ruleTone: isStopped ? 'warn' : 'muted', segs, rows, foot: addEndHref || cancelLabel ? { addEndHref, cancelLabel } : null, ref: { chainId: c.id },
+    };
+  }
+
+  // A sequence member's state, from its run row's status or its ticket's.
+  function seqState(m) {
+    if (m.pipelineId) {
+      if (m.status === 'done') return 'done';
+      if (['error', 'stopped', 'failed'].includes(m.status)) return 'failed';
+      return 'current';
+    }
+    const st = (m.ticketId && ticketById.has(m.ticketId) ? ticketById.get(m.ticketId).status : null) || (m.ticket && m.ticket.status) || null;
+    if (!st || st === 'scheduled') return 'waiting';
+    if (st === 'firing' || st === 'fired') return 'current';
+    if (st === 'skipped') return 'skipped';
+    return 'failed';
+  }
+  const seqTicketOf = (m) => (m.ticketId && ticketById.get(m.ticketId)) || (m.ticket ? { ...m.ticket, title: m.title, after: { policy: 'hold' } } : null);
+  function sequenceGroup(g) {
+    const ms = (g.members || []).map((m) => ({ ...m, state: seqState(m), ticketStatus: (seqTicketOf(m) || {}).status || null }));
+    const n = ms.length;
+    const isStopped = g.state === 'stopped' && !!g.stop;
+    const stopIdx = isStopped ? g.stop.position - 1 : -1;
+    const segs = ms.map((m, i) => (m.state === 'done' ? 'done' : m.state === 'current' ? 'going'
+      : m.state === 'failed' ? (isStopped && i > stopIdx && m.ticketStatus === 'missed' ? 'wait' : 'bad') : 'wait'));
+    const started = (m) => m.state === 'done' || m.state === 'current' || m.state === 'skipped' || (m.state === 'failed' && !!m.pipelineId);
+    const from = ms.findIndex((m) => !started(m));
+    const listed = from < 0 ? [] : ms.slice(from);
+    const rows = listed.map((m, idx) => {
+      const t = seqTicketOf(m);
+      const prevPos = m.position > 1 ? m.position - 1 : null;
+      const prevM = prevPos ? ms[prevPos - 1] : null;
+      const prev = prevM ? { ...prevM, firing: prevM.ticketStatus === 'firing' } : null;
+      const isNext = idx === 0;
+      const openable = !!t && m.ticketStatus !== 'missed';
+      return row({
+        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, kind: 'member', t1: 'After', t2: `${m.position} of ${n}`,
+        title: m.title || 'Scheduled run', rule: prev ? memberRule(prev) : 'Once', project: project(g),
+        eta: isNext ? (isStopped ? 'cannot start' : 'next') : 'waits', etaTone: isNext ? (isStopped ? 'warn' : 'ink') : 'quiet',
+        chevron: openable, item: t || m, open: openable ? memberBody(t, prevPos, prev, idx, isNext, { sequence: true }) : null,
+        rail: { first: idx === 0, last: idx === listed.length - 1, next: idx === 0 },
+      });
+    });
+    const first = ms[0] && seqTicketOf(ms[0]);
+    const headAt = first && first.status === 'scheduled' && !first.after && first.runAt && first.runAt !== AFTER_RUN_AT ? toMs(first.runAt) : null;
+    const waiting = isStopped ? g.stop.waiting || 0 : ms.filter((m) => m.ticketStatus === 'scheduled').length;
+    return {
+      key: `seq:${g.id}`, kind: 'sequence', title: `Row of ${n} · ${project(g)}`,
+      rule: chainRule({ members: ms, headAt: Number.isFinite(headAt) ? headAt : null, stoppedAt: isStopped ? g.stop.position : null }, now, tz),
+      ruleTone: isStopped ? 'warn' : 'muted', segs, rows, foot: waiting > 0 ? { addEndHref: null, cancelLabel: cancelWaitingLabel(waiting) } : null,
+      ref: { sequenceId: g.id },
+    };
+  }
+
+  // A lone after-run ticket (no row of runs holds it) waits for a run outside the page.
+  function waitGroup(t) {
+    const prev = prevFromAfter(t.after);
+    const name = (t.after && t.after.title) || 'the run before it';
+    return {
+      key: `wait:${t.id}`, kind: 'wait', title: `Waits for ${quoted(name)} · ${project(t)}`, rule: afterWord(t.after, { waiting: true }),
+      ruleTone: 'muted', segs: [],
+      rows: [row({
+        key: `t:${t.id}`, kind: 'member', t1: 'After', title: t.title || 'Scheduled run', rule: memberRule(prev), project: project(t),
+        eta: t.status === 'firing' ? 'starting now' : 'next', item: t, open: memberBody(t, null, prev, 0, true),
+        rail: { first: true, last: true, next: true },
+      })],
+      // A run sequence's member (its group not loaded) is answered from its group page: the server refuses its cancel (Δ6).
+      foot: t.after && t.after.policy === 'hold' ? null : { addEndHref: `#new/after/t:${t.id}`, cancelLabel: cancelWaitingLabel(1) }, ref: { ticketId: t.id },
+    };
+  }
+  const loneWaits = openTickets.filter((t) => t.after && (t.status === 'scheduled' || t.status === 'firing') && !chainTickets.has(t.id));
+  let chainRows = [
+    ...liveChains.map((c) => chainGroup(c, false)),
+    ...stopped.map((c) => chainGroup(c, true)),
+    ...sequences.map(sequenceGroup),
+    ...loneWaits.map(waitGroup),
+  ];
+
+  // ── 6. Needs you ─────────────────────────────────────────────────────────────────────────────────────────────
+  const open = problems.filter((n) => !isResolved(n));
+  const used = new Set();
+  const needs = [];
+  const behind = (w) => (w === 1 ? ' 1 run waits behind it.' : w > 1 ? ` ${w} runs wait behind it.` : '');
+  for (const c of stopped) {
+    const ms = c.members;
+    const ids = new Set(ms.map((m) => m.ticketId).filter(Boolean));
+    const folded = open.filter((n) => n.ticketId && ids.has(n.ticketId));
+    folded.forEach((n) => used.add(n.id));
+    const stopIdx = Math.max(0, ms.findIndex((m) => m.state === 'failed'));
+    const km = ms[stopIdx];
+    const k = stopIdx + 1;
+    const ranBad = !!km.pipelineId && statusOf(km) !== 'missed';
+    const w = ms.filter((m, i) => i > stopIdx && waitsHere(m)).length;
+    const startIdx = ms.findIndex((m) => !seqOwned(m) && statusOf(m) === 'missed');
+    const waiting = ms.filter(waitsHere).length;
+    // Run N starts on the branch of the run before it: when that run never ran, run-now refuses N (409).
+    const before = startIdx >= 0 && ms[startIdx].after ? ms[ms[startIdx].after - 1] : null;
+    const canStart = startIdx >= 0 && (!before || !!before.pipelineId);
+    const buttons = [
+      ...(canStart ? [{ act: 'start-anyway', label: `Start run ${startIdx + 1} anyway`, primary: true }] : []),
+      ...(waiting ? [{ act: 'cancel-waiting', label: cancelWaitingLabel(waiting), primary: false }] : []),
+    ];
+    needs.push({
+      key: `stop:${c.id}`, title: `A row of ${ms.length} runs stopped at run ${k}`,
+      why: `${ranBad ? `Run ${k} ended with an error.` : `Run ${k} could not start.`}${behind(w)}`,
+      buttons: buttons.length ? buttons : [{ act: 'dismiss', label: 'Dismiss', primary: false }], noticeIds: folded.map((n) => String(n.id)),
+      ref: { kind: 'chain', chainId: c.id, startTicketId: canStart ? ms[startIdx].ticketId : null, waiting },
+    });
+  }
+  for (const g of sequences.filter((x) => x.state === 'stopped' && x.stop)) {
+    const tids = new Set((g.members || []).map((m) => m.ticketId).filter(Boolean));
+    const pids = new Set((g.members || []).map((m) => m.pipelineId).filter(Boolean));
+    const folded = open.filter((n) => !used.has(n.id) && ((n.pipelineId && pids.has(n.pipelineId)) || (n.ticketId && tids.has(n.ticketId))));
+    folded.forEach((n) => used.add(n.id));
+    const { position: k, reason, waiting = 0, alsoSkips = [] } = g.stop;
+    let why;
+    if (GROWTH_REASONS.has(reason)) {
+      const own = folded.find((n) => n.kind === 'sequence_stopped') || folded[0];
+      why = own ? plainFeedMessage(own.message).text : `Run ${k} stopped.`;
+    } else {
+      why = `${reason === 'stopped' ? `Run ${k} was stopped.` : reason === 'not-started' ? `Run ${k} could not start.` : `Run ${k} ended with an error.`}${behind(waiting)}`;
+    }
+    const skips = new Set(alsoSkips);
+    const nextM = (g.members || []).find((m) => m.position > k && !skips.has(m.title) && seqState(m) !== 'done');
+    const buttons = [
+      ...(nextM ? [{ act: 'start-anyway', label: `Start run ${nextM.position} anyway`, primary: true }] : []),
+      ...(waiting ? [{ act: 'cancel-waiting', label: cancelWaitingLabel(waiting), primary: false }] : []),
+    ];
+    needs.push({
+      key: `stop:seq:${g.id}`, title: `A row of ${(g.members || []).length} runs stopped at run ${k}`, why,
+      buttons: buttons.length ? buttons : [{ act: 'dismiss', label: 'Dismiss', primary: false }], noticeIds: folded.map((n) => String(n.id)),
+      ref: { kind: 'sequence', sequenceId: g.id, href: deps.groupHrefOf(g) || null, waiting },
+    });
+  }
+  const scheduleById = new Map(schedules.map((s) => [s.id, s]));
+  const dismiss = { act: 'dismiss', label: 'Dismiss', primary: false };
+  const openRun = (primary = false) => ({ act: 'open-run', label: 'Open run', primary });
+  const dueWords = (t, n) => {
+    const due = toMs(t.runAt);
+    if (t.after || t.runAt === AFTER_RUN_AT || !Number.isFinite(due)) return t.failReason || plainFeedMessage(n.message).text;
+    const lead = `Due ${dayWord(due, now, tz)} at ${timeOf(due, tz)}.`;
+    if (t.failReason === 'Worca was not running.') {
+      const back = toMs(n.createdAt);
+      return Number.isFinite(back) ? `${lead} Worca was closed until ${timeOf(back, tz)}.` : `${lead} ${t.failReason}`;
+    }
+    return t.failReason ? `${lead} ${t.failReason}` : lead;
+  };
+  const rest = open.filter((n) => !used.has(n.id)).sort((a, b) => (toMs(b.createdAt) || 0) - (toMs(a.createdAt) || 0) || Number(b.id) - Number(a.id));
+  for (const n of rest) {
+    const t = n.ticketId ? ticketById.get(n.ticketId) : null;
+    const s = scheduleById.get(n.scheduleId || (t && t.scheduleId)) || null;
+    const title = (t && t.title) || (s && s.title) || n.title || 'Scheduled run';
+    const plain = plainFeedMessage(n.message).text;
+    const group = groupOfRef(n);
+    const ref = { kind: 'notice', ticketId: n.ticketId || null, scheduleId: n.scheduleId || (t && t.scheduleId) || null, pipelineId: n.pipelineId || null,
+      projectDir: n.projectDir || (t && t.projectDir) || null, href: group ? deps.groupHrefOf(group) || null : null, item: t || s || null };
+    let card;
+    if (n.kind === 'missed' && t && t.status === 'missed' && !t.scheduleId) {
+      card = { title: `${quoted(title)} did not start`, why: dueWords(t, n), ref: { ...ref, kind: 'ticket' },
+        buttons: [{ ...runAct(t), primary: true, tone: undefined }, { act: 'cancel', label: 'Cancel it', primary: false }, { act: 'reschedule', label: 'Reschedule', primary: false }] };
+    } else if (n.kind === 'missed' && s) {
+      card = { title: `${quoted(title)} did not start`, why: t ? dueWords(t, n) : plain, ref: { ...ref, kind: 'series' },
+        buttons: [{ act: 'run-series', label: 'Run now', primary: true }, dismiss] };
+    } else if (n.kind === 'failed') {
+      card = { title: `${quoted(title)} could not start`, why: (t && t.failReason) || plain, ref, buttons: [dismiss, ...(n.pipelineId ? [openRun()] : [])] };
+    } else if (n.kind === 'paused') {
+      const max = s ? s.maxFailures : null;
+      card = { title: `${quoted(title)} paused after ${max} failure${max === 1 ? '' : 's'}`, why: plain, ref: { ...ref, kind: 'series' },
+        buttons: [{ act: 'resume-series', label: 'Resume schedule', primary: true }, dismiss] };
+    } else if (n.kind === 'run_error') {
+      card = { title: `${quoted(title)} ended with an error`, why: plain, ref, buttons: [openRun(true), dismiss] };
+    } else if (n.kind === 'run_paused') {
+      card = { title: `${quoted(title)} is paused`, why: plain, ref, buttons: [openRun(), dismiss] };
+    } else {
+      // Plan 04 C10: a stopped sequence's notice opens its group page, never its run; no group, no Open.
+      const open1 = ref.href ? [{ act: 'open', label: 'Open', primary: false }] : [];
+      const go = n.kind === 'sequence_stopped' ? open1 : n.pipelineId ? [openRun()] : open1;
+      card = { title: n.title || (KIND[n.kind] ? KIND[n.kind][0] : 'Notice'), why: plain, ref, buttons: [...go, dismiss] };
+    }
+    card.buttons = card.buttons.map(({ act, label, primary }) => ({ act, label, primary: !!primary }));
+    needs.push({ key: `n:${n.id}`, ...card, noticeIds: [String(n.id)] });
+  }
+
+  // ── 10. empty, headline ──────────────────────────────────────────────────────────────────────────────────────
+  const empty = !schedules.length && !tickets.length && !liveChains.length && !stopped.length && !sequences.length && !open.length;
+
+  // ── 7. Earlier ───────────────────────────────────────────────────────────────────────────────────────────────
+  const startTickets = new Set(starts.map((s) => s.ticketId).filter(Boolean));
+  const carried = (n) => !!n.ticketId && startTickets.has(n.ticketId) && CARRIED.has(n.kind);
+  const carriedBy = new Map();
+  for (const n of feed) if (carried(n)) carriedBy.set(n.ticketId, [...(carriedBy.get(n.ticketId) || []), n]);
+  const pastDay = (at) => {
+    const d = dayNumber(at, tz) - dayNumber(now, tz);
+    if (d === 0) return 'Today';
+    if (d === -1) return 'Yesterday';
+    if (d >= -6 && d < 0) return weekdayShort(at, tz);
+    const p = zonedParts(at, tz);
+    return `${MONTHS[p.m - 1]} ${p.d}`;
+  };
+  const people = { personShown: deps.personShown, personLabel: deps.personLabel };
+  function pastRow(s, { t2 = true } = {}) {
+    const at = toMs(s.at);
+    const out = outcomeWords(s, people);
+    const group = s.pipelineId ? null : groupOfRef({ ticketId: s.ticketId });
+    const href = group ? deps.groupHrefOf(group) || null : null;
+    return row({
+      key: `h:${s.ticketId}`, kind: 'past', t1: timeOf(at, tz), t2: t2 ? pastDay(at) : '', title: s.title || 'Scheduled run', rule: out.text,
+      project: project(s), series: !!s.scheduleId, dot: out.tone, unread: (carriedBy.get(s.ticketId) || []).some(isUnread),
+      eta: s.pipelineId ? 'Open run' : href ? 'Open' : '', chevron: false, item: s, at,
+      target: s.pipelineId ? { runId: s.ticketId, pipelineId: s.pipelineId, projectDir: s.projectDir || null } : href ? { href } : null,
+    });
+  }
+  function noteRow(n) {
+    const at = toMs(n.createdAt);
+    const fam = KIND[n.kind] ? KIND[n.kind][1] : 'grey';
+    const seqStop = n.kind === 'sequence_stopped';
+    const group = n.pipelineId && !seqStop ? null : groupOfRef(n);
+    const href = group ? deps.groupHrefOf(group) || null : null;
+    const toRun = !!n.pipelineId && !seqStop;
+    return row({
+      key: `n:${n.id}`, kind: 'note', t1: timeOf(at, tz), t2: pastDay(at), title: n.title || (KIND[n.kind] ? KIND[n.kind][0] : 'Notice'),
+      rule: plainFeedMessage(n.message).text, project: n.projectDir ? project({ projectDir: n.projectDir }) : '',
+      dot: isResolved(n) ? 'muted' : FAMILY_TONE[fam] || 'muted', unread: isUnread(n), eta: toRun ? 'Open run' : href ? 'Open' : '',
+      chevron: false, item: n, at,
+      target: toRun ? { runId: n.ticketId || null, pipelineId: n.pipelineId, projectDir: n.projectDir || null } : href ? { href } : null,
+    });
+  }
+  const earlierRows = (empty || day) ? [] : [...starts.map((s) => pastRow(s)), ...feed.filter((n) => !carried(n)).map(noteRow)]
+    .filter((r) => Number.isFinite(r.at))
+    .sort((a, b) => b.at - a.at || a.key.localeCompare(b.key))
+    .slice(0, Math.max(0, earlierLimit))
+    .reverse();
+  const earlier = { rows: earlierRows, unread: feed.filter(isUnread).length };
+
+  // ── 9. calendar (and the future starts the day view shares) ─────────────────────────────────────────────────
+  const np = zonedParts(now, tz);
+  const firstNo = Math.floor(Date.UTC(np.y, np.m - 1, 1) / DAY);
+  const lastNo = Math.floor(Date.UTC(np.y, np.m, 0) / DAY);
+  const gridStart = firstNo - weekdayOf(firstNo);
+  const gridEnd = lastNo + (6 - weekdayOf(lastNo));
+  const pickedNo = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Math.floor(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) / DAY) : null;
+  const horizon = dayStart(Math.max(gridEnd, pickedNo ?? gridEnd) + 1, tz);
+  const future = timedTickets.map((t) => ({ at: toMs(t.runAt), t, day: dayNumber(toMs(t.runAt), tz) }));
+  for (const s of schedules) {
+    const { list, days } = occurrences(s, horizon);
+    for (let i = 0; i < list.length; i++) future.push({ at: list[i], s, day: days[i] });
+  }
+  const startsByDay = new Map();
+  for (const s of starts) {
+    const at = toMs(s.at);
+    if (!Number.isFinite(at)) continue;
+    const k = dayNumber(at, tz);
+    startsByDay.set(k, [...(startsByDay.get(k) || []), s]);
+  }
+  const futureByDay = new Map();
+  for (const f of future) {
+    if (!futureByDay.has(f.day)) futureByDay.set(f.day, []);
+    futureByDay.get(f.day).push(f);
+  }
+  const todayNo = dayNumber(now, tz);
+  const days = [];
+  for (let no = gridStart; no <= gridEnd; no++) {
+    const d = new Date(no * DAY);
+    const m = d.getUTCMonth() + 1, dn = d.getUTCDate();
+    const past = startsByDay.get(no) || [];
+    const will = (futureByDay.get(no) || []).length;
+    const count = past.length + will;
+    days.push({
+      key: `${d.getUTCFullYear()}-${String(m).padStart(2, '0')}-${String(dn).padStart(2, '0')}`, n: dn,
+      label: `${MONTHS[m - 1]} ${dn}, ${count} ${count === 1 ? 'start' : 'starts'}`, today: no === todayNo, other: m !== np.m,
+      picked: no === pickedNo, done: past.some((s) => s.outcome === 'finished'),
+      bad: past.some((s) => s.outcome === 'error' || s.outcome === 'failed' || (s.outcome === 'missed' && !s.resolved)),
+      will: Math.min(3, will),
+    });
+  }
+  const calendar = { title: `${MONTHS_LONG[np.m - 1]} ${np.y}`, days };
+
+  // ── 8. day view ──────────────────────────────────────────────────────────────────────────────────────────────
+  let dayView = null;
+  if (pickedNo != null) {
+    const isToday = pickedNo === todayNo;
+    const list = [
+      ...(startsByDay.get(pickedNo) || []).map((s) => pastRow(s, { t2: false })),
+      ...(futureByDay.get(pickedNo) || []).map((f) => (f.t ? onceRow(f.t, { eta: isToday })
+        : { ...seriesRow(f.s, f.at, { eta: isToday }), key: `s:${f.s.id}@${f.at}` })),
+    ].sort((a, b) => a.at - b.at);
+    const startMs = dayStart(pickedNo, tz);
+    dayView = { title: dayTitle(startMs, tz), sub: list.length ? `${list.length} ${list.length === 1 ? 'start' : 'starts'}` : 'Nothing starts on this day', rows: list };
+    timed = [];
+    chainRows = [];
+  }
+
+  return {
+    headline: headline({ needs: needs.length, next: nextAt, empty, now }), empty, needs, earlier, dayView, timed, rows: chainRows,
+    calendar, nextAt,
+  };
+}
+

@@ -2233,7 +2233,6 @@
  "test/ui-schedule-sheet-subdaily.test.mjs": 1.06,
  "test/ui-schedule-sheet-sync.test.mjs": 1.47,
  "test/ui-schedules-after-card.test.mjs": 7.63,
- "test/ui-schedules-tabs.test.mjs": 5.56,
  "test/ui-script-bench.test.mjs": 2.62,
  "test/ui-script-detail.test.mjs": 4.08,
  "test/ui-script-forms.test.mjs": 1.05,
