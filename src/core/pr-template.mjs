@@ -276,11 +276,9 @@ function matchSections(tplSections, draftSections) {
 
 const normItem = (t) => t.toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim();
 const words = (t) => new Set(String(t).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []);
-/** The share of `tpl`'s words that `text` keeps (0 when `tpl` has none). */
-function kept(tpl, text) {
-  const want = words(tpl);
+/** The share of the template's words (`want`, a words() set) that `have` keeps (0 when `want` is empty). */
+function kept(want, have) {
   if (!want.size) return 0;
-  const have = words(text);
   let n = 0;
   for (const w of want) if (have.has(w)) n++;
   return n / want.size;
@@ -356,10 +354,10 @@ function normalizedWithOrigin(segs) {
 }
 
 /** Where a draft unit begins with a template item's fixed text at a word boundary: the segment the match ends in and
- *  what follows it there (leading `` ` * _ `` dropped; '' when only punctuation follows); null when it does not. */
-function prefixMatch(fixed, d) {
-  const { s, at } = normalizedWithOrigin(d.segs);
-  for (const nf of [...new Set([normItem(fixed), normTail(fixed)])]) {
+ *  what follows it there (leading `` ` * _ `` dropped; '' when only punctuation follows); null when it does not.
+ *  `forms`: the fixed text's normalized forms; the last argument: the unit's normalizedWithOrigin. */
+function prefixMatch(forms, d, { s, at }) {
+  for (const nf of forms) {
     if (!nf || !s.startsWith(nf)) continue;
     if (WORD_CHAR.test(nf[nf.length - 1]) && WORD_CHAR.test(s[nf.length] || '')) continue;   // `*_ are already gone from `s`
     const [si, i] = at[nf.length - 1];
@@ -376,16 +374,23 @@ function matchUnits(tplUnits, draftUnits) {
   const hits = tplUnits.map(() => null);
   const used = new Set();
   const claim = (k, d, prefix = null) => { hits[k] = { d, prefix }; used.add(d); };
+  // Each unit's normalized text and word set, computed once for the pair loops.
+  const tNorm = tplUnits.map((t) => normTail(t.text));
+  const tForms = tplUnits.map((t) => { const f = fixedText(t.text); return [...new Set([normItem(f), normTail(f)])]; });
+  const tWords = tplUnits.map((t) => words(t.text));
+  const dNorm = new Map(draftUnits.map((d) => [d, normTail(d.text)]));
+  const dOrigin = new Map(draftUnits.map((d) => [d, normalizedWithOrigin(d.segs)]));
+  const dWords = new Map(draftUnits.map((d) => [d, words(d.text)]));
   tplUnits.forEach((t, k) => {
-    const d = draftUnits.find((x) => !used.has(x) && normTail(x.text) === normTail(t.text));
+    const d = draftUnits.find((x) => !used.has(x) && dNorm.get(x) === tNorm[k]);
     if (d) claim(k, d);
   });
-  const byLength = tplUnits.map((t, k) => k).filter((k) => !hits[k])
-    .sort((a, b) => normTail(fixedText(tplUnits[b].text)).length - normTail(fixedText(tplUnits[a].text)).length);
+  const fixedLength = tplUnits.map((t) => normTail(fixedText(t.text)).length);
+  const byLength = tplUnits.map((t, k) => k).filter((k) => !hits[k]).sort((a, b) => fixedLength[b] - fixedLength[a]);
   for (const k of byLength) {
     for (const d of draftUnits) {
       if (used.has(d)) continue;
-      const p = prefixMatch(fixedText(tplUnits[k].text), d);
+      const p = prefixMatch(tForms[k], d, dOrigin.get(d));
       if (p) { claim(k, d, p); break; }
     }
   }
@@ -394,7 +399,7 @@ function matchUnits(tplUnits, draftUnits) {
     if (used.has(d)) return;
     tplUnits.forEach((t, k) => {
       if (hits[k]) return;
-      const score = kept(t.text, d.text);
+      const score = kept(tWords[k], dWords.get(d));
       if (score >= WORD_MATCH) pairs.push({ d, k, score });
     });
   });
@@ -402,7 +407,7 @@ function matchUnits(tplUnits, draftUnits) {
   const shared = new Set();
   for (const { d, k, score } of pairs) {
     if (used.has(d) || hits[k] || shared.has(d)) continue;
-    const ties = tplUnits.filter((t, j) => !hits[j] && kept(t.text, d.text) === score).length;
+    const ties = tplUnits.filter((t, j) => !hits[j] && kept(tWords[j], dWords.get(d)) === score).length;
     if (ties > 1) shared.add(d);
     else claim(k, d);
   }
@@ -506,10 +511,11 @@ function paragraphs({ lines, states }, skip = () => false) {
 function holdFixedText(draft, tpl) {
   const units = checklistUnits(tpl);
   const inBlock = (i) => units.length > 0 && i >= units[0].start && i <= units[units.length - 1].end;
-  const fixed = paragraphs(tpl, inBlock).filter((p) => words(p.text).size >= FIXED_MIN_WORDS
+  // Each paragraph's word set, computed once for the pair loop.
+  const fixed = paragraphs(tpl, inBlock).map((p) => ({ ...p, words: words(p.text) })).filter((p) => p.words.size >= FIXED_MIN_WORDS
     && !tpl.lines.slice(p.start, p.end + 1).some((l) => EMPTY_ISSUE_LINE.test(l)));
   if (!fixed.length) return draft;
-  const own = paragraphs(draft);
+  const own = paragraphs(draft).map((p) => ({ ...p, words: words(p.text) }));
   const used = new Set();
   const restore = [];
   for (const f of fixed) {
@@ -517,13 +523,12 @@ function holdFixedText(draft, tpl) {
     let score = WORD_MATCH;
     for (const p of own) {
       if (used.has(p)) continue;
-      const k = kept(f.text, p.text);
+      const k = kept(f.words, p.words);
       if (k >= score && (!best || k > score)) { best = p; score = k; }
     }
     if (!best) continue;
     used.add(best);
-    const want = words(f.text);
-    if ([...words(best.text)].every((w) => want.has(w))) restore.push({ p: best, f });
+    if ([...best.words].every((w) => f.words.has(w))) restore.push({ p: best, f });
   }
   const out = { lines: [...draft.lines], states: [...draft.states] };
   for (const { p, f } of restore.sort((a, b) => b.p.start - a.p.start)) {

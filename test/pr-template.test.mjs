@@ -548,3 +548,14 @@ test('enforceTemplate: an empty issue line among the template\'s items stays out
   assert.equal(enforceTemplate('## Checklist\n- [x] one\n- [ ] two\n', tpl), '## Checklist\n- [x] one\n- [ ] two\n');
   assert.equal(enforceTemplate('## Checklist\nDone.\n', tpl), '## Checklist\nDone.\n- [ ] one\n- [ ] two\n', 'no draft item: the block alone');
 });
+
+test('enforceTemplate: a long checklist against a longer draft is matched quickly', () => {
+  const tpl = `## Checklist\n${Array.from({ length: 500 }, (_, i) => `- [ ] abcd x${i}\n`).join('')}`;
+  const draft = `## Checklist\n${Array.from({ length: 800 }, (_, i) => `- [x] abcd y${i}`).join('\n')}\n`;
+  assert.ok(tpl.length > 7_800 && tpl.length <= PR_TEMPLATE_CAP, `template: ${tpl.length}`);
+  const t0 = performance.now();
+  const out = enforceTemplate(draft, tpl);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 400, `took ${ms.toFixed(0)} ms`);
+  assert.equal(out.split('\n').filter((l) => /^- \[[ x]\] abcd x\d+$/.test(l)).length, 500, 'the template\'s items, held');
+});
