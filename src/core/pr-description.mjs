@@ -378,20 +378,22 @@ export async function generatePrDescription(key, id, {
     subagentType: 'pr-description',
   });
 
+  const reply = typeof text === 'string' ? text.replace(/\r\n?/g, '\n') : text;
   if (!template) {
-    const description = sanitizePrDescription(text);
+    const description = sanitizePrDescription(reply);
     if (!description) throw new Error('the model returned an empty description');
     return description;
   }
   // A template's checklist and fixed text are held to the template, whatever the model did with them. The draft is
-  // unfenced and cut first, so holding it (which adds at most the template) still fits under the cap.
-  const draft = dropEmptyIssueRefs(sanitizePrDescription(text, { cap: DESCRIPTION_CAP - template.length })).trim();
-  if (!draft) throw new Error('the model returned an empty description');
+  // unfenced and cut first, so holding it (which adds at most the template) still fits under the cap. A block the draft
+  // leaves open is closed before holding, so the sections held after it stay outside it.
+  const cut = dropEmptyIssueRefs(sanitizePrDescription(reply, { cap: DESCRIPTION_CAP - template.length })).trim();
+  if (!cut) throw new Error('the model returned an empty description');
+  const draft = closeOpenBlocks(cut);
   const full = closeOpenBlocks(capAtLineBreak(enforceTemplate(draft, template).trim(), DESCRIPTION_CAP));
   if (forge === 'azure' && full.length > DESCRIPTION_MAX) {
     // Azure DevOps keeps 4,000 characters: the model's own draft when it fits, rather than a held one cut at the end.
-    const own = closeOpenBlocks(draft);
-    return own.length <= DESCRIPTION_MAX ? own : full;
+    return draft.length <= DESCRIPTION_MAX ? draft : full;
   }
   return full;
 }

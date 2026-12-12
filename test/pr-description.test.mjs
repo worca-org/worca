@@ -5,13 +5,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
   PR_DESCRIPTION_SYSTEM_PROMPT, DESCRIPTION_CAP, buildPrDescriptionPrompt, sanitizePrDescription,
   resolvePrDescriptionModel, generatePrDescription, prDescriptionSystemPrompt, readPrTargetDiff,
 } from '../src/core/pr-description.mjs';
+import { scanBlocks } from '../src/core/pr-template.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { persistResults, persistDiffPatch } from '../src/core/results.mjs';
@@ -510,4 +511,30 @@ test('generatePrDescription: with a template a comment left open is closed at th
   const reply = '## What\n<!-- hint\nAdds x.';
   assert.equal(await draftWith(reply, '## What\n<!-- hint -->\n'), '## What\n<!-- hint\nAdds x.\n-->');
   assert.equal(await draftWith(reply, null), reply);
+});
+
+test('generatePrDescription: a block the reply leaves open is closed before the template\'s sections are held after it', async () => {
+  const tpl = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
+  const heldAsText = (out, label) => {
+    const lines = out.split('\n');
+    const { states } = scanBlocks(lines);
+    const from = lines.indexOf('## Checklist');
+    assert.ok(from > 0 && lines.indexOf('## Contributor terms') > from, `${label}: both sections present`);
+    lines.slice(from).forEach((l, i) => assert.equal(states[from + i], 'text', `${label}: ${JSON.stringify(l)}`));
+  };
+  heldAsText(await draftWith('## What and why\nx <!-- note\n\n## Changes\n- a\n', tpl), 'open comment');
+  heldAsText(await draftWith('## What and why\nx\n\n```js\nconst a = 1;\n\n## Changes\n- a\n', tpl), 'open fence');
+  const long = await draftWith(`## What and why\nx\n\n## Changes\n\`\`\`\n${'a line of code in a fence\n'.repeat(1200)}`, tpl);
+  assert.ok(long.length <= DESCRIPTION_CAP, `capped: ${long.length}`);
+  heldAsText(long, 'open fence cut early');
+});
+
+test('generatePrDescription: a reply with CRLF line ends is held as one with LF', async () => {
+  const tpl = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
+  const reply = '## What and why\nAdds x.\n\n## Changes\n- x\n\n## Testing\nRan it.\n\n## Screenshots\nNone.\n\n## Checklist\n- [x] Base branch is `dev`\n- [ ] `npm test` passes locally\n\n## Contributor terms\n\nOk.\n';
+  const lf = await draftWith(reply, tpl);
+  assert.equal(await draftWith(reply.replace(/\n/g, '\r\n'), tpl), lf);
+  assert.equal(await draftWith(reply.replace(/\n/g, '\r'), tpl), lf, 'a lone CR too');
+  assert.equal((lf.match(/## Checklist/g) || []).length, 1);
+  assert.equal(await draftWith(reply.replace(/\n/g, '\r\n'), null), await draftWith(reply, null), 'without a template too');
 });
