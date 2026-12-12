@@ -966,6 +966,36 @@ The page adds no `[hidden]` rule (the global one hides its parts) and no colour 
 | calendar shadow | `var(--shadow-pop)` plus `1px solid var(--line-2)`, wide only |
 | picked calendar day, solid ink | `--field` fill, `1px solid var(--ink)`, ink text (a selected filter) |
 
+**The New schedule dialog** (`#schedule-dialog`; `ui/public/scheduled-runs/schedule-dialog.mjs`,
+`ui/public/scheduled-runs/schedule-dialog.css`) is drawn from boards 6-8 of the same mockup. Its rules are `.sx-ns-` classes
+in their own part, listed right after `scheduled-runs/schedules-page.css`. It is a `.viewer-modal` (the app's backdrop and
+centring) with a `.dlg` card whose regions carry their own padding (the card sets `--pad-card:0`, so the regions do not
+bleed). Pressed chips and day chips are a selected filter, as the picked calendar day: solid ink stays the primary
+button's and the first of the three next-start pills'. Close, Cancel and Schedule are 40px pills, and they, the day chips
+and the More and Change text buttons are listed in `BUTTON_SPEC.controls` (`tools/button-audit.mjs`). At 560px and below
+the dialog fills the screen (no corner, no shadow) and Cancel and Schedule share the foot's width; at 720px, the boards'
+width, it stays the drawn card. Reduced motion drops its rise.
+
+| Board | Part |
+|---|---|
+| card max-width 640, radius 24, shadow `0 16px 48px` | `width:min(640px,100%)`, `--r-lg`, `--shadow-sheet`, `wr-rise` |
+| head padding 20 28 4, body 12 28 24 (gap 26), foot 16 28 24 | the same, on `.dlg-head`, `.dlg-body`, `.dlg-foot` |
+| title 22/600 | `--fs-page` |
+| close 44×44 round | `.btn-lg.btn-icon` 40×40, `--r-pill`, `--ink-2` |
+| step 15/600, number 24×24 round | `--fs-section`; `--r-pill`, `--ink` fill, `--on-ink`, `--fs-meta` |
+| task min-height 84, radius 14, `#F6F6F4` | 84px (two classes beat the global textarea's 120), `--r-lg`, `--field` |
+| selects and date/time fields 44, radius 12 | the house 32px field |
+| chips and day chips 44, radius 999 | 40px, `--r-pill`, `--line-2` edge, `--panel`; hover `--hover-outline` |
+| pressed chip or day, solid ink | `--field` fill, `1px solid var(--ink)`, ink text, 600 |
+| option row 56, radius 14; on: ink line, `#F6F6F4` | 56px, `--r-lg`; `is-on`: `--ink` edge, `--field` |
+| check panel radius 16, `#F6F6F4` | `--r-lg`, `--field` |
+| sentence 17 | `--fs-subpage` (18) |
+| next-start pills, first in ink | `--r-pill`, `--panel`; the first `--ink` fill, `--on-ink` |
+| More and Change 44 | 40px, underlined, no border |
+| warning | `--amber-wash`, `1px solid var(--amber-line)`, `--r-sm` |
+| error | `--red-ink` |
+| Cancel and Schedule 44, radius 999 | `.btn-lg` 40px, `--r-pill` |
+
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the

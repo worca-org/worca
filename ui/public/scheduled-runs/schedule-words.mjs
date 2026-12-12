@@ -284,7 +284,7 @@ function nextLocal(now, tz, hh, mm) {
   return now + DAY;
 }
 
-/** The empty state's examples. `pick` gives what the schedule sheet starts with (pendingScheduleInitial's shape). */
+/** The empty state's examples. `pick` gives what the New schedule dialog starts with (pendingScheduleInitial's shape). */
 export const SCHEDULE_EXAMPLES = Object.freeze([
   Object.freeze({
     id: 'deps', time: '02:00', title: 'Upgrade dependencies and create a PR', sub: 'Once, tonight',

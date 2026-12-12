@@ -558,21 +558,21 @@ const em = await ev(`({ h1: ${q('#schedules-headline')}.textContent, h2: ${q('.s
   ex: [...document.querySelectorAll('.sx-example')].map((x) => Math.round(x.getBoundingClientRect().height)), earlier: !!${q('.sx-earlier')} })`);
 check(17, 'Home B: "Nothing is scheduled yet", "Start from an example", three 64px examples, no Earlier strip',
   em.h1 === 'Nothing is scheduled yet' && em.h2 === 'Start from an example' && em.ex.length === 3 && em.ex.every((x) => x === 64) && !em.earlier, JSON.stringify(em));
-// 18. The "Every Monday" example opens New run with the sheet on Weekly, Monday, 07:30.
+// 18. The "Every Monday" example opens New run with the New schedule dialog on Weekly, Monday, 07:30.
 {
   const ex = `[...document.querySelectorAll('.sx-example')].find((x) => x.querySelector('.sx-ex-sub')?.textContent === 'Every Monday')`;
   const found = await ev(`!!(${ex})`);
   if (found) await click(ex);
-  const landed = found && await tryWait(`location.hash === '#new' && !!${q('#schedule-modal')}`, 8000);
+  const landed = found && await tryWait(`location.hash === '#new' && !!${q('#schedule-dialog .sx-ns')}`, 8000);
   await settle();
-  const sheet = await ev(`(() => { const m = ${q('#schedule-modal')}; if (!m) return { hash: location.hash };
-    return { hash: location.hash, shown: m.getClientRects().length > 0 && !m.hidden,
-      preset: [...m.querySelectorAll('.sched-presets button[aria-pressed="true"]')].map((b) => b.dataset.preset),
-      days: [...m.querySelectorAll('.sched-day[aria-pressed="true"]')].map((b) => b.dataset.day), time: m.querySelector('#sched-time')?.value }; })()`);
-  await shot('example-sheet-1440');
-  check(18, 'the "Every Monday" example lands on #new with the sheet open on Weekly, Monday, 07:30',
-    landed && sheet.hash === '#new' && sheet.shown && JSON.stringify(sheet.preset) === '["weekly"]' && JSON.stringify(sheet.days) === '["mo"]' && sheet.time === '07:30',
-    JSON.stringify(sheet));
+  const dlg = await ev(`(() => { const m = ${q('#schedule-dialog')}; if (!m) return { hash: location.hash, sheet: !!${q('#schedule-modal')} };
+    return { hash: location.hash, shown: m.getClientRects().length > 0 && !m.hidden, sheet: !!${q('#schedule-modal')},
+      preset: [...m.querySelectorAll('.sx-ns-presets [aria-pressed="true"]')].map((b) => b.dataset.preset),
+      days: [...m.querySelectorAll('.sx-ns-day[aria-pressed="true"]')].map((b) => b.dataset.day), time: m.querySelector('#sx-ns-at')?.value }; })()`);
+  await shot('example-dialog-1440');
+  check(18, 'the "Every Monday" example lands on #new with the dialog open on Weekly, Monday, 07:30',
+    landed && dlg.hash === '#new' && dlg.shown && !dlg.sheet && JSON.stringify(dlg.preset) === '["weekly"]' && JSON.stringify(dlg.days) === '["mo"]' && dlg.time === '07:30',
+    JSON.stringify(dlg));
 }
 check(16, 'no page exceptions', errors.length === 0, errors.slice(0, 4).join(' | '));
 await finish();

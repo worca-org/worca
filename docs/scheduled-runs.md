@@ -117,9 +117,9 @@ one left.
 - **Edit.** *Change…* on the card switches between a time and a predecessor. Canceling a
   predecessor, or archiving its pipeline (**Archive** on Runs or the run's page keeps the row but removes its
   local branch), names the runs that wait for it; they are marked missed on the next tick. A run cannot wait for itself, directly or through a chain.
-- **Entry points.** **Run after** (*Schedule a run after this*) on a run's page;
-  *Schedule next…* on a scheduled run's card; the **After a run** side of the schedule sheet's kind switch.
-  All open New run with the pick made (`#new/after/<id>`).
+- **Entry points.** **Run after** (*Schedule a run after this*) on a run's page and
+  *Schedule next…* on a scheduled run's card open New run with the pick made (`#new/after/<id>`);
+  the New schedule dialog's **After a run** choice picks the run in the dialog itself.
 - **A run of a run sequence.** The runs of a [run sequence](run-sequences.md) wait under a third policy, `hold`,
   that only a sequence sets: when the run before ends badly they keep waiting instead of being marked missed, and no
   notice is sent for each. Their *If it fails* row reads *Wait for its run sequence*. Such a run is changed only from
@@ -236,7 +236,10 @@ GET    /api/schedules[?projectDir=|workspaceId=][&all=1]  -> { schedules, ticket
                                   each series row: lastRun { at, outcome, durationMs, pipelineId } | null
 GET    /api/schedules/history?limit=&from=&to=          -> { starts }  past starts, newest first, with outcome
 GET    /api/schedules/:id                                 -> { kind, item, history, notifications }
-GET    /api/schedules/after-candidates?projectDir=|workspaceId=  -> { runs, tickets }
+GET    /api/schedules/after-candidates?projectDir=|workspaceId=  -> { runs, tickets, options }
+                                  each option: { kind, id, title, status, startsAt, waitsFor, row, finishedAt, branchGone }
+                                  a line of runs is one option, its last run (row { size, current, currentStatus });
+                                  runs finished done in the last week come last (src/core/after-options.mjs)
 GET    /api/schedules/after/:id                                  -> { kind, id, title, status, projectDir, workspaceId }
 PATCH  /api/schedules/:id         ticket: { scheduledFor?, ifMissed?, graceMin? }
                                   series: { title?, rule?, overlap?, maxFailures?, ifMissed?, graceMin? }
@@ -264,24 +267,30 @@ the caller's zone) and so is a time in the past.
 
 ![The Schedules page: the headline with the next start, Any day and New schedule, and three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each row with its time, title and project](screenshots/schedules.png)
 
-- **New run**: *Start run* is a split button;
-  *Schedule…* opens the schedule sheet at once (before the prompt is typed) and the
-  pick waits on the form while *Start run* reads as **Schedule**. The sheet builds a
-  sentence and shows the next three dates; presets are Once, Every day, Weekdays,
-  Weekly, Monthly, Custom; *Times a day* picks one time, a list of times, or every N
-  minutes/hours, optionally only between two times. A chat run proposal that names a time reads
-  **Schedule · <when>** instead of **Start**; **Advanced** opens New run with the rest of the card, to pick another
-  time or start at once. Once scheduled it is one line whose **Edit** opens the Schedules page.
-- **Schedules › Schedule a run** picks the time FIRST: it opens New run with the
-  schedule sheet already up (`#new/schedule`); the pick then waits on the form
-  ("Scheduled · Starts Sat Sep 19, 02:00 · Change… · Start now instead") and *Start run*
-  reads as **Schedule**, so describing the task and one click schedules it. The pick is
-  never persisted (a reload is a plain form) and the menu's *Start run now* ignores it.
+- **The New schedule dialog** asks in three numbered steps. *What should run?* takes the task, the project
+  (and, at Advanced and up, a workspace) and the workflow (Auto reads "Auto, Worca picks"; Memory defragment is not
+  offered). *When?* offers Once (quick picks such as In 1 hour, Tonight at 02:00, Tomorrow at 09:00, or a date and
+  time), After a run, Every day, Weekdays, Weekly and Monthly; *More than once a day* picks a list of times or every N
+  minutes or hours, optionally only between two times. After a run lists the runs of that project or workspace that
+  are going, waiting or timed, a line of runs offered by its last run, and runs finished in the last week. *Check*
+  says the schedule as a sentence and shows its next three starts; *Change* opens its rules (if it misses its time,
+  the time zone and, for a repeat, overlap and failures). The **New schedule** button and the example cards on the
+  Schedules page open it over New run (`#new/schedule`, an example seeding its task and time); **Schedule** lands on
+  the new row, opened, and **Cancel**, Close or Escape land on the Schedules page. A repeating row's **Edit** opens it as *Edit schedule*:
+  the task is read only, Once and After a run are not offered, and **Save** changes the rule and its run rules.
+- **New run**: *Start run* is a split button; *Schedule…* opens the same dialog as *Schedule this run*, with no task
+  step (the form holds the task), and **Set time** puts the pick on the form ("Scheduled · Starts Sat Sep 19, 02:00 ·
+  Change… · Start now instead") while *Start run* reads as **Schedule**; *Change…* opens it again. The pick is never
+  persisted (a reload is a plain form) and the menu's *Start run now* ignores it. A chat run proposal that names a time
+  reads **Schedule · <when>** instead of **Start**; **Advanced** opens New run with the rest of the card, to pick
+  another time or start at once. Once scheduled it is one line whose **Edit** opens the Schedules page.
+- **The schedule sheet** is left for a one-off run only: its *Change time*, *Change…* and *Reschedule*, and a paused
+  run's *Resume at…*.
 - **Schedules** (sidebar) is one page, `#schedules`. Its headline says what comes next ("Next run starts in
   1 h 40 min", "Nothing has a start time", "1 thing needs you") and the countdown moves every minute. **Any day**
   opens a month calendar that marks the days with runs that will start, finished or had a problem; a picked day
-  lists that day's starts, past ones with their outcome, until **Back to all days**. **New schedule** opens New run
-  with the schedule sheet up (`#new/schedule`). The page's parts:
+  lists that day's starts, past ones with their outcome, until **Back to all days**. **New schedule** opens the New
+  schedule dialog (`#new/schedule`). The page's parts:
   - **Needs you**: every unresolved problem as a card with its buttons; acting on one resolves it.
   - **Earlier** (behind Show / Hide): past starts, oldest first, with their outcome and *Open run*; an unread
     one carries a dot, and **Mark all read** clears them.
@@ -350,7 +359,7 @@ the issue as it is when it starts, and can write its result back.
   (`tomorrow 02:00`, `+90m`, `weekdays 02:00`, `month last 03:00`, `30m 09:00-18:00 weekdays`) and never computes a
   date: `src/core/ask/schedule-spec.mjs` reads them in the timezone your browser reports
   (sent with every message, shown in the context block as *user's time*), with the same
-  shared module the schedule sheet uses. A series keeps its own zone when edited.
+  shared module the dialog and the sheet use. A series keeps its own zone when edited.
 - **Validated twice.** Like every Ask card, the MCP child validates for the model and the
   server re-validates the tool input against the live rows before a card appears; a
   change the rows no longer allow becomes a notice, never a card. Applying a schedule

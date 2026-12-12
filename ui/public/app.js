@@ -350,6 +350,7 @@ import { loadSecretVaultCard } from './settings/secret-vault-card.mjs';
 import { createUpdateUi } from './update-view.mjs';
 import { renderReasonOptions, renderOptIns, previewText, reportBlobParts, REPORT_PREVIEW_DEBOUNCE_MS } from './report-run.mjs';
 import { openScheduleSheet, closeScheduleSheet, browserTimeZone } from './schedule-sheet.mjs';
+import { openScheduleDialog, closeScheduleDialog } from './scheduled-runs/schedule-dialog.mjs';
 import {
   freshSyncState, ago, listRowModel, projectBarModel, wsRollupModel, ffRefusalCopy, syncStageLabel, syncStageTitle, fetchedAgo, isSyncableBranchName,
   runOutcomeModel, openSyncDialog, chooseSyncRefusal, NO_COMMITS_HINT,
@@ -4434,6 +4435,29 @@ async function loadEnabledPluginNames() {
   enabledPluginNames = null;
 }
 
+/**
+ * The workflow picker's rows: Auto first (a client-side constant, D24: /api/workflows never lists wf_auto), then Default
+ * or the saved list. Simple mode (docs/ui-levels.md) offers Auto, Default and the workflows Chat saved (origin 'auto',
+ * #1126); the workflow already wanted stays listed whatever it is, so a non-default value is never hidden from the run
+ * it applies to. Memory defragment holds exactly one scope, and a workspace run has no single project to resolve
+ * `project` against (the server 400s), so it is disabled on a workspace target. Pure.
+ * @returns {Array<{ id: string, label: string, disabled: boolean, needsRepo: boolean }>}
+ */
+function workflowChoices(workflows, { simple = false, want = '', workspace = false } = {}) {
+  const list = [AUTO_WORKFLOW, ...(workflows.length ? workflows : [{ id: 'wf_default', name: 'Default' }])];
+  const out = [];
+  for (const wf of list) {
+    if (simple && wf.id !== AUTO_WORKFLOW_ID && wf.id !== 'wf_default' && wf.origin !== 'auto' && wf.id !== want) continue;
+    out.push({
+      id: wf.id,
+      label: wf.id === AUTO_WORKFLOW_ID ? wf.name : (workflowPickerLabel(wf, enabledPluginNames) || wf.id),
+      disabled: wf.id === MEMORY_DEFRAG_WORKFLOW_ID && workspace,
+      needsRepo: !!wf.needsRepo,
+    });
+  }
+  return out;
+}
+
 // Fill #workflowSelect with Default + saved names, preserving/falling back to
 // the active selection (state.workflowId), then render that workflow's config.
 async function loadWorkflowsInto(selectId) {
@@ -4452,26 +4476,19 @@ async function loadWorkflowsInto(selectId) {
     return;
   }
   const isWorkspace = state.runTarget === 'workspace';
-  // Auto is a client-side constant (D24): /api/workflows never lists wf_auto and the row stub has no graph.
-  const list = [AUTO_WORKFLOW, ...(workflows.length ? workflows : [{ id: 'wf_default', name: 'Default' }])];
   const want = selectId || state.workflowId || AUTO_WORKFLOW_ID;
   sel.innerHTML = '';
-  // Simple mode (docs/ui-levels.md) offers Auto, Default and the workflows Chat saved (origin 'auto', #1126).
-  // The workflow already selected stays listed whatever it is: a non-default value is never hidden from the
-  // run it applies to.
-  const simplePicker = !levelAtLeast('advanced');
-  list.forEach((wf) => {
-    if (simplePicker && wf.id !== AUTO_WORKFLOW_ID && wf.id !== 'wf_default' && wf.origin !== 'auto' && wf.id !== want) return;
-    const o = option(wf.id, wf.id === AUTO_WORKFLOW_ID ? wf.name : (workflowPickerLabel(wf, enabledPluginNames) || wf.id));
-    // Memory defragment holds exactly one scope, and a workspace run has no single project to
-    // resolve `project` against (the server 400s) — so it is disabled on a workspace target.
-    if (wf.id === MEMORY_DEFRAG_WORKFLOW_ID && isWorkspace) { o.disabled = true; o.title = 'Memory defragment runs on one project'; }
-    o.dataset.needsRepo = wf.needsRepo ? '1' : '';
+  const choices = workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want, workspace: isWorkspace });
+  for (const c of choices) {
+    const o = option(c.id, c.label);
+    if (c.disabled) { o.disabled = true; o.title = 'Memory defragment runs on one project'; }
+    o.dataset.needsRepo = c.needsRepo ? '1' : '';
     sel.appendChild(o);
-  });
+  }
   // Fall back to Default if the wanted id is gone (a deleted workflow). Memory defragment holds one
-  // project scope, so a workspace target SHOWS Default in its place but never persists it.
-  const known = list.some((wf) => wf.id === want);
+  // project scope, so a workspace target SHOWS Default in its place but never persists it. The Simple
+  // filter never drops the wanted id, so the rows know it exactly when the whole list does.
+  const known = choices.some((c) => c.id === want);
   if (!known) state.pinWorkflowId = null;   // U-T9: a pinned workflow that is gone leaves no stale pin
   state.workflowId = !known || (isWorkspace && want === MEMORY_DEFRAG_WORKFLOW_ID) ? 'wf_default' : want;
   sel.value = state.workflowId;
@@ -16532,20 +16549,25 @@ el.form.addEventListener('submit', async (e) => {
 // the hidden inline add-project panel's .add-project-actions.
 function newFormCard() { return el.form; }
 
-// The split Start button's menu. "Schedule…" is a MODE, not a submit: it opens the sheet at
-// once, before any prompt is typed, exactly like Schedules › Schedule a run (#new/schedule).
-// A time picked before the task waits on the form; Change… on the line re-opens the sheet.
-// The sheet's answer waits on the
-// form ({scheduledFor}|{repeat}, ifMissed, graceMin) and Start run reads as Schedule until it
-// is used or dropped. Never persisted: a reload is a plain form.
+// The split Start button's menu. "Schedule…" is a MODE, not a submit: it opens the New schedule
+// dialog in its `when` mode at once, before any prompt is typed. A time picked before the task
+// waits on the form; Change… on the line re-opens the dialog. The dialog's answer waits on the
+// form ({scheduledFor}|{repeat}|{after}, ifMissed, graceMin) and Start run reads as Schedule until
+// it is used or dropped. Never persisted: a reload is a plain form.
 let pendingSchedule = null;
-const newScheduleSheetOpts = (runTitle = '') => ({
-  mode: 'create', runTitle, defaults: schedulesView.defaults, candidates: fetchAfterCandidates,
-  confirmLabel: 'Set time',   // the form's Schedule button schedules; this one only sets the time
+/** The New run form's target as the dialog's After a run options read it: its workspace, else its project. */
+const formScheduleTarget = () => (state.runTarget === 'workspace'
+  ? { kind: 'workspace', workspaceId: state.selectedWorkspaceId || '' }
+  : { kind: 'project', projectDir: selectedProjectPath() });
+/** The `when` dialog for the New run form (Schedule…, Change…): no task step, the form holds the task. No `gitOn`: the
+ *  form's own source branch picker already offers the branch of the run before it (PREVIOUS_BRANCH). */
+const newScheduleDialogOpts = () => ({
+  mode: 'when', defaults: schedulesView.defaults,   // confirms as Set time: the form's Schedule button schedules
+  loadOptions: () => fetchAfterOptions(formScheduleTarget()),
   warning: 'A scheduled run is unattended. If this workflow asks questions, the run waits for your answer. Chat notifications can reach you.',
   sync: scheduleSyncOpt(),
 });
-/** The sheet's opt-in Sync block (#527, D16): form state, not server defaults. A scheduled run
+/** The dialog's opt-in Sync block (#527, D16): form state, not server defaults. A scheduled run
  *  cannot ask, so the project's 'ask' reads as 'origin' (D2); workspace = each member's own. */
 function scheduleSyncOpt() {
   const od = state.sync.block?.settings?.onDiverged;
@@ -16557,17 +16579,14 @@ function scheduleSyncOpt() {
     onDiverged: state.runTarget === 'workspace' ? null : projectOnDiverged,
   };
 }
-/** What the sheet starts with for a pick in the form's shape: the pending one, or a Schedules example's (an after-run
- *  example names no predecessor yet: the sheet opens on its After side). */
+/** What the dialog starts with for the pick waiting on the form. */
 const scheduleInitialOf = (p) => (p
   ? {
     ...(p.after
       ? { after: p.after, afterPolicy: p.afterPolicy }
-      : p.after === null
-        ? { kind: 'after', afterPolicy: p.afterPolicy }
-        : p.repeat
-          ? { rule: p.repeat.rule, overlap: p.repeat.overlap, maxFailures: p.repeat.maxFailures, ifMissed: p.ifMissed, graceMin: p.graceMin }
-          : { scheduledFor: p.scheduledFor, ifMissed: p.ifMissed, graceMin: p.graceMin }),
+      : p.repeat
+        ? { rule: p.repeat.rule, overlap: p.repeat.overlap, maxFailures: p.repeat.maxFailures, ifMissed: p.ifMissed, graceMin: p.graceMin }
+        : { scheduledFor: p.scheduledFor, ifMissed: p.ifMissed, graceMin: p.graceMin }),
     // #527: reopening shows the previous Sync choice rather than the form's switch.
     ...(p.sync ? { sync: p.sync } : {}),
   }
@@ -16605,17 +16624,26 @@ function setPendingSchedule(pick) {
   if (el.wsSourcePrevious) delete el.wsSourcePrevious.dataset.off;   // a NEW pick starts with the switch ON
   syncPreviousBranchEverywhere();
 }
-/** Schedules › Schedule a run (#new/schedule): pick the time first, then describe the task. `initial` seeds the sheet
- *  (a Schedules example's time); only a saved pick waits on the form, so Cancel leaves the form as it was. */
-async function openScheduleForNew(initial = null) {
-  if (state.runTarget === 'none') setRunTarget('project', { persist: false });   // P3 (L7): a run without a project cannot be scheduled; the stored choice stays
+/** New run's Schedule… and Change…: the `when` dialog seeded with the pick waiting on the form; only a set time waits
+ *  on the form, so Cancel leaves it as it was. The form's target never changes here. */
+async function openScheduleForNew() {
   const el0 = el.prompt;
-  const titleEl = document.getElementById('title');
-  const runTitle = titleEl && typeof titleEl.value === 'string' ? titleEl.value.trim() : '';
   const view = document.querySelector('.view[data-view="new"]');
   try {
-    const picked = await openScheduleSheet({ ...newScheduleSheetOpts(runTitle), initial: initial || pendingScheduleInitial() });
-    if (picked) setPendingSchedule(picked);
+    const opts = newScheduleDialogOpts();
+    // The options the dialog listed: a run picked from them carries whether its branch is gone (a form hint).
+    let listed = [];
+    const loadOptions = async () => { listed = await opts.loadOptions(); return listed; };
+    const picked = await openScheduleDialog({ ...opts, loadOptions, initial: pendingScheduleInitial() });
+    if (picked) {
+      if (picked.after) {
+        const same = (o) => o && o.kind === picked.after.kind && o.id === picked.after.id;
+        const was = pendingSchedule && same(pendingSchedule.after) ? pendingSchedule.after : null;
+        const opt = listed.find(same);
+        picked.after = { ...picked.after, branchGone: !!(opt ? opt.branchGone : was?.branchGone) };
+      }
+      setPendingSchedule(picked);
+    }
   } finally {
     view?.classList.remove('sched-first');
   }
@@ -16629,18 +16657,30 @@ async function patchSchedule(id, body) {
   } catch (err) { notify({ tone: 'err', ...splitMessage(err.message) }); }
   await schedulesView.load();
 }
-/** The Schedules page's series Edit: the sheet in series mode, then the PATCH of the rule and its run rules. The one
- *  call site the New schedule dialog plan rewires. */
+/** The Schedules page's series Edit: the dialog in edit mode, seeded with every stored run rule (a seed with less would
+ *  PATCH defaults over them). Its Save PATCHes the rule and its run rules; a refusal stays in the dialog. */
 async function editSeries(s) {
-  const res = await openScheduleSheet({ mode: 'series', runTitle: s.title || '', defaults: schedulesView.defaults, initial: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures, ifMissed: s.ifMissed, graceMin: s.graceMin } });
-  if (res) await patchSchedule(s.id, { rule: res.repeat.rule, overlap: res.repeat.overlap, maxFailures: res.repeat.maxFailures, ifMissed: res.ifMissed, graceMin: res.graceMin });
+  const res = await openScheduleDialog({
+    mode: 'edit', task: s.title || 'Untitled run', targetLabel: projectLabel(s),
+    initial: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures, ifMissed: s.ifMissed, graceMin: s.graceMin, runsCount: s.runsCount },
+    defaults: schedulesView.defaults,
+    submit: async (r) => {
+      try {
+        await sendJson('PATCH', `/api/schedules/${s.id}`, { rule: r.repeat.rule, overlap: r.repeat.overlap, maxFailures: r.repeat.maxFailures, ifMissed: r.ifMissed, graceMin: r.graceMin });
+        return { ok: true };
+      } catch (err) { return { error: err.message }; }
+    },
+  });
+  if (!res) return;
+  notify({ tone: 'ok', ...splitMessage('Schedule changed') });
+  await schedulesView.load();
 }
-/** A ticket's Change time / Change… / Reschedule: the sheet in ticket mode, with the after-candidates of the ticket's
+/** A ticket's Change time / Change… / Reschedule: the schedule sheet, with the after-candidates of the ticket's
  *  own target (a chained ticket keeps its After side), then the PATCH. */
 async function changeTicket(t) {
   const chained = !!t.after;
   const res = await openScheduleSheet({
-    mode: 'ticket', runTitle: t.title || '', defaults: schedulesView.defaults,
+    runTitle: t.title || '', defaults: schedulesView.defaults,
     initial: chained ? { after: t.after, afterPolicy: t.after.policy } : { scheduledFor: t.runAt, ifMissed: t.ifMissed, graceMin: t.graceMin },
     candidates: async () => {
       const r = await fetch(`/api/schedules/after-candidates?${t.workspaceId ? `workspaceId=${encodeURIComponent(t.workspaceId)}` : `projectDir=${encodeURIComponent(t.projectDir || '')}`}`);
@@ -16655,36 +16695,6 @@ async function changeTicket(t) {
 let pendingScheduleExample = null;
 function openScheduleExample(ex) { pendingScheduleExample = ex; location.hash = 'new/schedule'; }
 function takeScheduleExample() { const ex = pendingScheduleExample; pendingScheduleExample = null; return ex; }
-/** A Schedules example on New run: its task goes in as a chat hand-off puts one (applyAskPrefill: the Prompt source, the
- *  text, an input event), after asking when the form already holds another task; declined, the form keeps it. Answers
- *  what the sheet starts with: the example's time, never a pending pick (the sheet's Save sets that). */
-async function applyScheduleExample(ex) {
-  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
-  const typed = el.prompt.value.trim();
-  const held = state.activePluginSource || src === 'plan'
-    || (src === 'markdown' && !!(el.promptMarkdown && el.promptMarkdown.value.trim()))
-    || (typed && typed !== ex.task.trim());
-  const take = !held || await confirmModal({
-    title: 'Replace your task?',
-    message: `The form already holds a task. Use the example’s task “${ex.title}” in its place? Keep yours and the example sets only the time.`,
-    confirmLabel: 'Use the example',
-    cancelLabel: 'Keep mine',
-  });
-  if (take) {
-    state.activePluginSource = null;
-    el.sourceRadios.forEach((r) => { r.checked = r.value === 'prompt'; });
-    document.querySelectorAll('#source-seg button[data-src]').forEach((b) => {
-      b.classList.toggle('on', b.dataset.src === 'prompt');
-      b.setAttribute('aria-pressed', String(b.dataset.src === 'prompt'));
-    });
-    document.querySelectorAll('#source-seg button[data-plugin-src]').forEach((b) => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
-    syncSourceToggle();
-    el.prompt.value = ex.task;
-    el.prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
-    refreshMentionHighlights();
-  }
-  return scheduleInitialOf(ex.pick(Date.now(), browserTimeZone(), schedulesView.defaults));
-}
 el.newSchedChange?.addEventListener('click', () => { void openScheduleForNew(); });
 el.newSchedClear?.addEventListener('click', () => setPendingSchedule(null));
 // Run chains: with a predecessor picked, the project-mode Source branch select leads with
@@ -16742,14 +16752,116 @@ const flipWsSourcePrevious = () => {
 el.wsSourcePrevious?.addEventListener('click', flipWsSourcePrevious);
 el.wsSourcePrevious?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); flipWsSourcePrevious(); } });
 
-async function fetchAfterCandidates() {
-  const q = state.runTarget === 'workspace'
-    ? (state.selectedWorkspaceId ? `workspaceId=${encodeURIComponent(state.selectedWorkspaceId)}` : '')
-    : (selectedProjectPath() ? `projectDir=${encodeURIComponent(selectedProjectPath())}` : '');
-  if (!q) return { runs: [], tickets: [] };
+/** The New schedule dialog's After a run options for a target (`{ kind, projectDir? | workspaceId? }`); none without a
+ *  target. A failed read throws, and the dialog offers Try again. */
+async function fetchAfterOptions(target) {
+  const q = target?.kind === 'workspace'
+    ? (target.workspaceId ? `workspaceId=${encodeURIComponent(target.workspaceId)}` : '')
+    : (target?.projectDir ? `projectDir=${encodeURIComponent(target.projectDir)}` : '');
+  if (!q) return [];
   const res = await fetch(`/api/schedules/after-candidates?${q}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  const data = await safeJson(res);
+  return Array.isArray(data?.options) ? data.options : [];
+}
+
+/** The New schedule dialog's targets: every project, and at Advanced and up every workspace. It starts on the New run
+ *  form's target; with No project, on the last project used (`worca-cc.lastProject` holds its name), else the first.
+ *  The form's own target is never changed. */
+function scheduleTargets() {
+  const targets = (state.projects || []).filter((p) => p && p.path)
+    .map((p) => ({ value: `p:${p.path}`, label: p.name || p.path, kind: 'project', projectDir: p.path }));
+  if (levelAtLeast('advanced')) {
+    for (const w of state.workspaces || []) if (w && w.id) targets.push({ value: `w:${w.id}`, label: w.name || w.id, kind: 'workspace', workspaceId: w.id });
+  }
+  const has = (v) => targets.some((t) => t.value === v);
+  let target = '';
+  if (state.runTarget === 'workspace') target = state.selectedWorkspaceId ? `w:${state.selectedWorkspaceId}` : '';
+  else if (state.runTarget === 'project') target = selectedProjectPath() ? `p:${selectedProjectPath()}` : '';
+  if (!has(target)) {
+    const last = localStorage.getItem(LAST_PROJECT_KEY) || '';
+    const byName = last ? (state.projects || []).find((p) => p && p.path && p.name === last) : null;
+    target = byName ? `p:${byName.path}` : (targets.find((t) => t.kind === 'project')?.value || '');
+  }
+  return { targets, target };
+}
+
+/** The dialog's workflows: the New run picker's rows (its Simple filter, its labels) with Auto read as "Auto, Worca
+ *  picks", and no Memory defragment (a schedule cannot carry the memory scope it needs, so it would fail at start). A
+ *  failed list gives Auto and Default. */
+async function newScheduleWorkflows(target) {
+  const workflows = await listWorkflowsApi();
+  const auto = 'Auto, Worca picks';
+  if (workflows === null) return [{ id: AUTO_WORKFLOW_ID, label: auto, disabled: false }, { id: 'wf_default', label: 'Default', disabled: false }];
+  return workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want: state.workflowId, workspace: target?.kind === 'workspace' })
+    .filter((w) => w.id !== MEMORY_DEFRAG_WORKFLOW_ID)
+    .map((w) => ({ id: w.id, label: w.id === AUTO_WORKFLOW_ID ? auto : w.label, disabled: w.disabled }));
+}
+
+/** Post the New schedule dialog's result: the task, the workflow, the target and the When fields, nothing else (the run
+ *  takes the project's settings, as a schedule made from Chat does). A team cap asks once and posts again, as the
+ *  form does. Answers the dialog's `{ ok: true, answer }` or `{ error }`. */
+async function submitNewSchedule(result) {
+  const { task, target, workflowId, sync: _sync, ...when } = result;
+  const body = {
+    prompt: task, workflowId,
+    ...(target.kind === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }),
+    ...when,
+  };
+  // branchGone is a form hint, never part of the wire's { kind, id, title }.
+  if (body.after && 'branchGone' in body.after) { const { branchGone: _bg, ...a } = body.after; body.after = a; }
+  try {
+    const post = (b) => fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    let res = await post(body);
+    let data = await safeJson(res);
+    if (!res.ok && data && (data.needsPolicyAck || data.code === 'reason_required')) {
+      const choice = await policyRefusalRetry(data, res.status);
+      if (choice) {
+        res = await post({ ...body, pastTeamCap: true, ...(choice.reason ? { policyReason: choice.reason } : {}) });
+        data = await safeJson(res);
+      }
+    }
+    if (res.status === 202 && data && data.runId) {
+      notify({ tone: 'ok', title: 'Scheduled', detail: scheduleWhenText(result) });
+      return { ok: true, answer: data };
+    }
+    return { error: (data && data.error) || 'The schedule could not be saved.' };
+  } catch {
+    return { error: 'Worca could not be reached. Try again.' };
+  }
+}
+
+/** Schedules › New schedule (#new/schedule) and the page's example cards: the New schedule dialog over New run. Schedule
+ *  lands on the new item; Cancel, Close and Escape land on the Schedules page. Leaving New run closes it and stays; a
+ *  newer #new/schedule (a second click) owns the dialog, so the one it replaced lands nowhere. */
+let newScheduleSeq = 0;
+async function openNewScheduleDialog(ex = null) {
+  const my = ++newScheduleSeq;
+  const view = document.querySelector('.view[data-view="new"]');
+  const here = () => my === newScheduleSeq && currentShownView === 'new';
+  try {
+    try { await bootProjects; } catch { /* not loaded yet: the list as it is */ }
+    if (levelAtLeast('advanced')) { try { await withWorkspaces(); } catch { /* projects only */ } }
+    const { targets, target } = scheduleTargets();
+    const workflows = await newScheduleWorkflows(targets.find((t) => t.value === target) || null);
+    if (!here()) return;
+    let answer = null;
+    const result = await openScheduleDialog({
+      mode: 'new', task: ex?.task || '', targets, target, workflows, workflowId: state.workflowId,
+      initial: ex ? ex.pick(Date.now(), browserTimeZone(), schedulesView.defaults) : null,
+      defaults: schedulesView.defaults,
+      loadOptions: fetchAfterOptions, gitOn: gitOn(),
+      submit: async (r) => {
+        const out = await submitNewSchedule(r);
+        if (out.ok) answer = out.answer;
+        return out;
+      },
+    });
+    if (result && answer) location.hash = scheduleHref(answer.scheduleId ? { scheduleId: answer.scheduleId } : { ticketId: answer.runId });
+    else if (!result && here()) location.hash = 'schedules';
+  } finally {
+    if (my === newScheduleSeq) view?.classList.remove('sched-first');
+  }
 }
 
 /** #new/after/<pipelineId> | #new/after/t:<ticketId>: pick the predecessor first, then describe the task. */
@@ -28873,7 +28985,6 @@ async function scheduleResumeAt({ pipelineId, title, projectDir = null, workspac
   } : null;
   const res = await openScheduleSheet({
     engine: others.length ? { choices: [saved, ...others].map((e) => [e, engineLabel(e)]), value: saved } : null,
-    mode: 'ticket',
     candidates,
     initial: { ifMissed: 'skip' },        // pre-selected, not locked — "Start it late" stays available
     runTitle: `Resume ‘${title || pipelineId}’`,
@@ -36170,8 +36281,8 @@ const schedulesView = createSchedulesView({
     projectLabel: (item) => projectLabel(item),
     // The run sequences (plan 04) the page draws under One after another; a run-groups load repaints the page.
     runGroups: () => state.runGroups || [],
-    // The empty state's example cards, the series Edit and a ticket's Change time / Change… / Reschedule live here,
-    // beside New run's schedule sheet (the New schedule dialog plan rewires editSeries).
+    // The empty state's example cards and the series Edit open the New schedule dialog; a ticket's Change time /
+    // Change… / Reschedule open the schedule sheet.
     openExample: (ex) => openScheduleExample(ex),
     editSeries: (s) => editSeries(s),
     changeTicket: (t) => changeTicket(t),
@@ -42057,8 +42168,8 @@ function showView(name, param = '') {
   const prevView = currentShownView;
   if (prevView === 'new' && name !== 'new') { setFormMsg(''); clearRerun(); state.askLink = null; newFormVisit++; }
   if (name !== 'new') newPipelinePrefill = null;   // a prefill (a Rerun, an Ask handoff) is for the New run it opened, not a later visit
-  // The schedule sheet and the Start menu are body-level overlays of the view that opened them.
-  if (prevView !== name) { closeScheduleSheet(); closeStartMenu(); }
+  // The schedule sheet, the schedule dialog and the Start menu are body-level overlays of the view that opened them.
+  if (prevView !== name) { closeScheduleSheet(); closeScheduleDialog(); closeStartMenu(); }
   currentShownView = name;
   searchUnlock.routed(name, param);
   paintLevelBanner();
@@ -42220,15 +42331,14 @@ function showView(name, param = '') {
     // Drop the per-id workflow memo on every (re-)entry so a workflow re-saved
     // in the Workflows view repaints with its new topology rather than the cached one.
     state.workflowCache = {};
-    // #new/schedule (Schedules › Schedule a run): the sheet opens first, the task comes after.
-    // The hash is then plain #new, so Back and a reload never re-open it.
+    // #new/schedule (Schedules › New schedule): the New schedule dialog over New run. The hash is then plain #new,
+    // so Back and a reload never re-open it.
     if (param === 'schedule') {
       try { window.history.replaceState(null, '', '#new'); } catch { /* ignore */ }
-      document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');   // no empty form behind the sheet
-      // A Schedules page example card: its task in the task field (asked first over a task already there), its time
-      // in the sheet only; the form waits on what the sheet saves.
+      document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');   // no empty form behind the dialog
+      // A Schedules page example card: its task and its time seed the dialog; the New run form is left alone.
       const ex = takeScheduleExample();
-      setTimeout(() => { void (ex ? applyScheduleExample(ex) : Promise.resolve(null)).then((initial) => openScheduleForNew(initial)); }, 0);
+      setTimeout(() => { void openNewScheduleDialog(ex); }, 0);
     }
     if (param.startsWith('after/')) {
       const ref = param.slice('after/'.length);

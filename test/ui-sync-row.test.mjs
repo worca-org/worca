@@ -442,24 +442,26 @@ test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls act
       const openSheet = async () => {
         click(ctx.window, $(ctx.doc, '#start-more'));
         click(ctx.window, $(ctx.doc, '#start-menu-schedule'));
-        await waitFor(() => $(ctx.doc, '.sched-ok'));
+        await waitFor(() => $(ctx.doc, '#schedule-dialog .sx-ns-ok'));
+        // The Sync block sits in the dialog's rules panel: Change opens it.
+        click(ctx.window, $(ctx.doc, '#schedule-dialog .sx-ns-change'));
       };
-      // Untouched sheet and choice: nothing.
+      // Untouched dialog and choice: nothing.
       await openSheet();
-      assert.ok($(ctx.doc, '#sched-sync-auto'), 'the New-pipeline Schedule path opts in to the Sync block');
-      click(ctx.window, $(ctx.doc, '.sched-ok'));
+      assert.ok($(ctx.doc, '#sx-ns-sync-auto'), 'the New-pipeline Schedule path opts in to the Sync block');
+      click(ctx.window, $(ctx.doc, '.sx-ns-ok'));
       await waitFor(() => !$(ctx.doc, '#new-sched').hidden);
       await submit(ctx);
       assert.equal('syncBeforeStart' in ctx.posted[0], false);
       assert.equal('syncOnDiverged' in ctx.posted[0], false);
-      assert.equal('sync' in ctx.posted[0], false, 'the sheet key never reaches the wire');
-      // Both touched in the sheet.
+      assert.equal('sync' in ctx.posted[0], false, 'the dialog key never reaches the wire');
+      // Both touched in the dialog.
       await openSheet();
-      const auto = $(ctx.doc, '#sched-sync-auto');
+      const auto = $(ctx.doc, '#sx-ns-sync-auto');
       auto.checked = false; change(ctx.window, auto);
-      const pol = $(ctx.doc, '#sched-sync-diverged');
+      const pol = $(ctx.doc, '#sx-ns-sync-diverged');
       pol.value = 'fail'; change(ctx.window, pol);
-      click(ctx.window, $(ctx.doc, '.sched-ok'));
+      click(ctx.window, $(ctx.doc, '.sx-ns-ok'));
       await waitFor(() => !$(ctx.doc, '#new-sched').hidden);
       await submit(ctx);
       assert.equal(ctx.posted[1].syncBeforeStart, false);
@@ -475,9 +477,10 @@ test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls act
       assert.equal(rowShown(ctx.doc), true);
       click(ctx.window, $(ctx.doc, '#start-more'));
       click(ctx.window, $(ctx.doc, '#start-menu-schedule'));
-      await waitFor(() => $(ctx.doc, '.sched-ok'));
-      assert.equal($(ctx.doc, '#sched-sync-diverged').value, '', 'the select opens on Project setting');
-      click(ctx.window, $(ctx.doc, '.sched-ok'));
+      await waitFor(() => $(ctx.doc, '#schedule-dialog .sx-ns-ok'));
+      click(ctx.window, $(ctx.doc, '#schedule-dialog .sx-ns-change'));
+      assert.equal($(ctx.doc, '#sx-ns-sync-diverged').value, '', 'the select opens on Project setting');
+      click(ctx.window, $(ctx.doc, '.sx-ns-ok'));
       await waitFor(() => !$(ctx.doc, '#new-sched').hidden);
       await submit(ctx);
       assert.equal('syncOnDiverged' in ctx.posted[0], false);

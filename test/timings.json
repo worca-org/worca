@@ -2230,8 +2230,6 @@
  "test/ui-same-as-source.test.mjs": 5.53,
  "test/ui-schedule-sheet-after.test.mjs": 1.45,
  "test/ui-schedule-sheet-chips.test.mjs": 1.13,
- "test/ui-schedule-sheet-subdaily.test.mjs": 1.06,
- "test/ui-schedule-sheet-sync.test.mjs": 1.47,
  "test/ui-schedules-after-card.test.mjs": 7.63,
  "test/ui-script-bench.test.mjs": 2.62,
  "test/ui-script-detail.test.mjs": 4.08,

@@ -27,7 +27,7 @@ const NO_FOOT = new Set(['#viewer-card']);
 const INNER_OK = ['.export-plan', '.export-pr-preview > pre', '.proj-bulk-list', '.report-modal #report-preview', '.viewer', '.artifact-view'];
 
 // The JS builders' modal and column classes, as they build them (branch-sync.mjs:432/530, folder-changes.mjs:123,
-// schedule-sheet.mjs:267, setup-assistant.mjs, modal-guard.mjs:152, app.js openModelEditorDialog → #mv-editor-host), so the CSS census
+// schedule-sheet.mjs:152, scheduled-runs/schedule-dialog.mjs:312, setup-assistant.mjs, modal-guard.mjs:152, app.js openModelEditorDialog → #mv-editor-host), so the CSS census
 // covers the JS-built dialogs too. The builders' real output is pinned by the extended suites below.
 const REGIONS = '<div class="dlg-head"></div><div class="dlg-body"></div><div class="dlg-foot"></div>';
 page.body.insertAdjacentHTML('beforeend', `
@@ -35,6 +35,7 @@ page.body.insertAdjacentHTML('beforeend', `
   <div class="viewer-modal confirm-modal sync-modal"><div class="card" data-js="refusal-card"><div class="qpanel dlg" data-js="refusal">${REGIONS}</div></div></div>
   <div class="viewer-modal confirm-modal fc-modal"><div class="card fc-dlg dlg" data-js="apply">${REGIONS}</div></div>
   <div class="viewer-modal confirm-modal sched-modal"><div class="card sched-card dlg" data-js="schedule">${REGIONS}</div></div>
+  <div class="viewer-modal sx-ns-modal"><div class="card sx-ns dlg" data-js="schedule-dialog">${REGIONS}</div></div>
   <div class="viewer-modal confirm-modal setup-modal"><div class="card setup-card dlg" data-js="setup">${REGIONS}</div></div>
   <dialog class="viewer-modal confirm-modal discard-modal"><div class="card dlg" data-js="discard">${REGIONS}</div></dialog>`);
 page.getElementById('mv-editor-host').innerHTML = `<section class="card mv-editor dlg" data-js="model-editor">${REGIONS}</section>`;
@@ -207,6 +208,7 @@ test('already-pinned dialogs keep their own head outside their scroller', () => 
 test('JS builders route through the shared helper', () => {
   for (const f of ['ui/public/schedule-sheet.mjs', 'ui/public/branch-sync.mjs', 'ui/public/folder-changes.mjs', 'ui/public/modal-guard.mjs', 'ui/public/app.js'])
     assert.match(read(f), /import \{[^}]*\blayoutDialog\b[^}]*\} from '\.\/dialog-layout\.mjs';/, f);
+  assert.match(read('ui/public/scheduled-runs/schedule-dialog.mjs'), /import \{[^}]*\blayoutDialog\b[^}]*\} from '\.\.\/dialog-layout\.mjs';/, 'the New schedule dialog');
   assert.equal((read('ui/public/branch-sync.mjs').match(/layoutDialog\(/g) || []).length, 2, 'sync dialog + sync refusal');
   assert.match(read('ui/public/app.js'), /watchDialogEdges\(document\)/);
 });

@@ -249,6 +249,27 @@ test('the Schedules page\'s pills, row toggles, Earlier strip and calendar days 
   assert.deepEqual([...new Set(run('<button id="p" class="btn">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
 });
 
+test('the New schedule dialog\'s pills, day chips and text buttons are controls (new schedule dialog, 2026-12-12)', () => {
+  // docs/design-system.md › Schedules page › New schedule dialog: Close, Cancel and Schedule are 40px pills (999px
+  // corner), the day chips and the More / Change text buttons are the boards' own look. Task 8's check 19 audits
+  // #schedule-dialog with BUTTON_SPEC as is.
+  for (const hook of ['.sx-ns-close', '.sx-ns-cancel', '.sx-ns-ok', 'button.sx-ns-day', 'button.sx-ns-more', 'button.sx-ns-change',
+    'button.sx-ns-tz-change', 'button.sx-ns-retry']) {
+    assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+  }
+  const pill = { borderTopLeftRadius: '999px', borderTopRightRadius: '999px', borderBottomRightRadius: '999px', borderBottomLeftRadius: '999px' };
+  assert.deepEqual(run(`<div id="schedule-dialog" class="viewer-modal sx-ns-modal"><div class="card sx-ns dlg">
+    <div class="dlg-head"><button id="x" class="btn btn-quiet btn-icon btn-lg sx-ns-close" data-h="40" aria-label="Close"></button></div>
+    <div class="dlg-body"><button class="sx-ns-chip" aria-pressed="true" data-h="40">Every day</button>
+    <button id="d" class="sx-ns-day" aria-pressed="false" data-h="40" aria-label="Monday">Mo</button>
+    <button class="sx-ns-more" data-h="40">More than once a day</button><button class="sx-ns-change" data-h="40">Change</button>
+    <button class="sx-ns-tz-change" data-h="40">Change</button><button class="sx-ns-retry" data-h="40">Try again</button></div>
+    <div class="dlg-foot"><button id="c" class="btn btn-lg sx-ns-cancel" data-h="40">Cancel</button>
+    <button id="o" class="btn btn-primary btn-lg sx-ns-ok" data-h="40">Schedule</button></div></div></div>`, { x: pill, d: pill, c: pill, o: pill }), []);
+  // The excuse is the dialog's own: a plain .btn with that corner still fails.
+  assert.deepEqual([...new Set(run('<button id="p" class="btn btn-lg" data-h="40">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
+});
+
 test('the Marketplace tile and facet rows are controls, not §1.2 buttons (marketplace L10)', () => {
   const doc = new JSDOM('<div id="v"><button class="mk-tile" data-key="off/a">a</button><button class="mk-facet" aria-pressed="true">All plugins</button></div>').window.document;
   const controls = BUTTON_SPEC.controls.join(',');

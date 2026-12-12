@@ -70,19 +70,19 @@ async function openSchedules(hash = 'schedules') {
   await app.settle(12);
 }
 
-/** Confirm the open sheet as a one-off run tomorrow at 02:00 (test/ui-new-schedule-first.test.mjs). */
+const dialog = () => doc().getElementById('schedule-dialog');
+const dq = (sel) => dialog()?.querySelector(sel) || null;
+const pressedIn = (sel) => [...dialog().querySelectorAll(`${sel} [aria-pressed="true"]`)].map((b) => b.dataset.preset || b.dataset.day);
+/** Set the open dialog to a one-off run tomorrow at 02:00 and confirm it (test/ui-new-schedule-first.test.mjs). */
 function pickTomorrow(window) {
-  const d = window.document;
-  const modal = d.getElementById('schedule-modal');
-  assert.ok(modal, 'the schedule sheet is open');
+  const modal = dialog();
+  assert.ok(modal, 'the schedule dialog is open');
   const t = new Date(Date.now() + 86_400_000);
-  const date = d.getElementById('sched-date');
-  date.value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-  date.dispatchEvent(new window.Event('change', { bubbles: true }));
-  const time = d.getElementById('sched-time');
-  time.value = '02:00';
-  time.dispatchEvent(new window.Event('change', { bubbles: true }));
-  modal.querySelector('.sched-ok').click();
+  const set = (node, v) => { node.value = v; node.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  modal.querySelector('[data-preset="once"]').click();
+  set(modal.querySelector('#sx-ns-date'), `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`);
+  set(modal.querySelector('#sx-ns-date-time'), '02:00');
+  modal.querySelector('.sx-ns-ok').click();
 }
 
 /** New run: Schedule… first, then the task, then Schedule — the 202 answer comes from box.runAnswer. */
@@ -227,7 +227,7 @@ test('a run-groups load repaints the page\'s sequences', async () => {
   assert.ok(seqNode(), 'the sequence is drawn once the groups land');
 });
 
-test('a series\' Edit and a ticket\'s Change open the sheet from app.js and PATCH its answer; a chained ticket keeps its After side', async () => {
+test('a series\' Edit opens the dialog and a ticket\'s Change the sheet from app.js and PATCH its answer; a chained ticket keeps its After side', async () => {
   const AFTER = '9999-12-31T00:00:00.000Z';
   // Stored run rules that differ from every default the sheet falls back to (02:00, skip, 3, run, 360): a sheet seeded
   // with less than what is stored would PATCH the defaults over them (review cycle 1, M15).
@@ -251,14 +251,16 @@ test('a series\' Edit and a ticket\'s Change open the sheet from app.js and PATC
   await app.fresh({ fetchHandler: page });
   const act = (key, a) => rowOf(key)?.querySelector(`.sx-acts [data-act="${a}"]`);
   const title = () => doc().getElementById('sched-title')?.textContent;
+  const dialogTitle = () => doc().getElementById('sx-ns-title')?.textContent;
 
   const loads = () => app.calls.filter((c) => c.url.split('?')[0] === '/api/schedules').length;
   await openSchedules('schedules/s:sch_a');
   const beforeEdit = loads();
   act('s:sch_a', 'edit').click();
   await app.settle(4);
-  assert.equal(title(), 'Edit schedule', 'the series opens the sheet in series mode');
-  doc().querySelector('#schedule-modal .sched-ok').click();
+  assert.equal(dialogTitle(), 'Edit schedule', 'the series opens the New schedule dialog in edit mode');
+  assert.equal(doc().getElementById('schedule-modal'), null, 'not the sheet');
+  dq('.sx-ns-ok').click();
   await app.settle(10);
   assert.equal(patches.length, 1);
   assert.equal(patches[0][0], '/api/schedules/sch_a');
@@ -290,7 +292,7 @@ test('a series\' Edit and a ticket\'s Change open the sheet from app.js and PATC
   assert.equal(patches.length, 2, 'a cancelled sheet changes nothing');
 });
 
-test('an example card opens New run with the task and the example\'s time in the sheet', async () => {
+test('an example card opens the New schedule dialog with the task and the example\'s time', async () => {
   box.schedules = [];
   box.tickets = [];
   await openSchedules();
@@ -300,23 +302,22 @@ test('an example card opens New run with the task and the example\'s time in the
   card.click();
   await app.settle(12);
   assert.equal(app.window.location.hash, '#new', 'the intent is consumed');
-  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('hidden'), false, 'New run shows');
-  assert.equal(doc().getElementById('prompt').value, 'Find broken links in the docs and fix the ones with an obvious new address.', 'the example\'s task is in the task field');
-  const modal = doc().getElementById('schedule-modal');
-  assert.ok(modal, 'the sheet opened');
-  assert.equal(doc().getElementById('sched-time').value, '07:30', 'the example\'s time is in the sheet (the default is 02:00)');
-  assert.equal(doc().querySelector('input[name="source"][value="prompt"]').checked, true, 'the task source is Prompt');
-  modal.querySelector('.sched-cancel').click();
-  await app.settle(3);
-  // Only a saved pick waits on the form (review cycle 1, M9): Cancel leaves no schedule behind.
-  assert.equal(doc().getElementById('new-sched').hidden, true, 'a cancelled sheet leaves nothing pending');
-  assert.equal(doc().getElementById('start-btn-label')?.textContent ?? 'Start run', 'Start run');
-  // The example is taken once: a later plain #new/schedule opens the sheet with no example.
-  doc().getElementById('prompt').value = '';
+  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('hidden'), false, 'New run shows behind it');
+  assert.ok(dialog(), 'the dialog opened');
+  assert.equal(dq('#sx-ns-task').value, 'Find broken links in the docs and fix the ones with an obvious new address.', 'the example\'s task is in the dialog');
+  assert.deepEqual(pressedIn('.sx-ns-presets'), ['weekly'], 'Every Monday is Weekly');
+  assert.deepEqual(pressedIn('.sx-ns-days'), ['mo'], 'Monday pressed');
+  assert.equal(dq('#sx-ns-at').value, '07:30', 'At 07:30 (the default is 02:00)');
+  dq('.sx-ns-cancel').click();
+  await app.settle(6);
+  assert.equal(app.window.location.hash, '#schedules', 'Cancel lands on the Schedules page');
+  assert.equal(doc().getElementById('new-sched').hidden, true, 'a cancelled dialog leaves nothing pending on the form');
+  assert.equal(box.posts.filter((p) => p === '/api/run').length, 0);
+  // The example is taken once: a later plain #new/schedule opens the dialog with no example.
   app.go('new/schedule');
   await app.settle(12);
-  assert.equal(doc().getElementById('prompt').value, '', 'no example the second time');
-  doc().querySelector('#schedule-modal .sched-cancel')?.click();
+  assert.equal(dq('#sx-ns-task').value, '', 'no example the second time');
+  dq('.sx-ns-cancel')?.click();
   await app.settle(3);
 });
 
@@ -330,70 +331,46 @@ async function openExample(id) {
 }
 const confirmShown = () => { const m = doc().getElementById('confirm-modal'); return !!m && !m.classList.contains('hidden') && !m.hidden; };
 
-test('an example over a task already on the form asks first: Keep mine keeps the text and its source, Use the example replaces both (review cycle 1, M8)', async () => {
+test('an example over a task already on the form leaves that task alone: the dialog holds the example\'s task and asks nothing', async () => {
   const d = doc();
   app.go('new');
   await app.settle(8);
-  // A Markdown task on the form.
   d.querySelector('#source-seg button[data-src="markdown"]').click();
   d.getElementById('promptMarkdown').value = '# Release notes\n\nWrite them.';
-  await openExample('deps');
-  assert.equal(confirmShown(), true, 'the example asks before it replaces the task');
-  assert.equal(d.getElementById('schedule-modal'), null, 'the sheet waits for the answer');
-  d.getElementById('confirm-cancel').click();
-  await app.settle(6);
-  assert.equal(d.querySelector('input[name="source"][value="markdown"]').checked, true, 'Keep mine keeps the Markdown source');
-  assert.equal(d.getElementById('promptMarkdown').value, '# Release notes\n\nWrite them.');
-  assert.ok(d.getElementById('schedule-modal'), 'the sheet still opens with the example\'s time');
-  assert.equal(d.getElementById('sched-time').value, '02:00');
-  d.querySelector('#schedule-modal .sched-cancel').click();
-  await app.settle(3);
-
-  // A typed prompt, then Use the example: the Prompt source, the example's text and an input event.
   d.querySelector('#source-seg button[data-src="prompt"]').click();
   d.getElementById('prompt').value = 'My own task.';
-  const inputs = [];
-  const onInput = () => inputs.push(d.getElementById('prompt').value);
-  d.getElementById('prompt').addEventListener('input', onInput);
   try {
-    d.querySelector('#source-seg button[data-src="markdown"]').click();   // the source moved away, the typed text stays
-    await openExample('links');
-    assert.equal(confirmShown(), true);
-    d.getElementById('confirm-ok').click();
+    await openExample('deps');
+    assert.equal(confirmShown(), false, 'nothing to replace: the dialog never writes the New run task');
+    assert.ok(dialog(), 'the dialog opens at once');
+    assert.equal(dq('#sx-ns-task').value, 'Upgrade dependencies and create a PR.', 'the example\'s task is the dialog\'s');
+    assert.deepEqual(pressedIn('.sx-ns-presets'), ['once']);
+    assert.equal(dq('#sx-ns-date-time').value, '02:00');
+    dq('.sx-ns-cancel').click();
     await app.settle(6);
-    assert.equal(d.querySelector('input[name="source"][value="prompt"]').checked, true, 'the example\'s task is a Prompt task');
-    assert.equal(d.querySelector('#source-seg button[data-src="prompt"]').classList.contains('on'), true);
-    assert.equal(d.getElementById('prompt').value, 'Find broken links in the docs and fix the ones with an obvious new address.');
-    assert.deepEqual(inputs, ['Find broken links in the docs and fix the ones with an obvious new address.'], 'the form hears the new text');
-    assert.equal(d.getElementById('sched-time').value, '07:30');
-    d.querySelector('#schedule-modal .sched-cancel').click();
-    await app.settle(3);
-    // The same task again asks nothing.
-    await openExample('links');
-    assert.equal(confirmShown(), false, 'the example\'s own text is not a task to keep');
-    d.querySelector('#schedule-modal .sched-cancel').click();
-    await app.settle(3);
+    assert.equal(d.getElementById('prompt').value, 'My own task.', 'the typed task is left alone');
+    assert.equal(d.querySelector('input[name="source"][value="prompt"]').checked, true, 'and its source');
+    assert.equal(d.getElementById('promptMarkdown').value, '# Release notes\n\nWrite them.');
   } finally {
-    d.getElementById('prompt').removeEventListener('input', onInput);
     d.getElementById('prompt').value = '';
+    d.getElementById('promptMarkdown').value = '';
   }
 });
 
-test('the after-run example opens the sheet on its After side; with no run picked nothing waits on the form and nothing starts (review cycle 1, M9)', async () => {
+test('the after-run example opens the dialog on After a run with the box checked; with no run to pick nothing is posted and nothing waits on the form', async () => {
   const d = doc();
-  d.getElementById('prompt').value = '';
   await openExample('tests');
-  const modal = d.getElementById('schedule-modal');
-  assert.ok(modal, 'the sheet opened');
-  assert.equal(modal.querySelector('.sched-kind button[data-kind="after"]')?.classList.contains('on'), true, 'the After side is on');
-  modal.querySelector('.sched-ok').click();   // no run picked: Save stays put
+  assert.ok(dialog(), 'the dialog opened');
+  assert.deepEqual(pressedIn('.sx-ns-presets'), ['after'], 'After a run is on');
+  assert.equal(dq('#sx-ns-branch').checked, true, 'Start on the branch that run leaves is checked');
+  assert.equal(dq('.sx-ns-ok').disabled, true, 'no run to wait for: Schedule waits');
+  dq('.sx-ns-ok').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
   await app.settle(4);
-  assert.ok(d.getElementById('schedule-modal'), 'Save with no run picked keeps the sheet open');
-  d.querySelector('#schedule-modal .sched-cancel').click();
+  assert.ok(dialog(), 'the dialog stays open');
+  dq('.sx-ns-cancel').click();
   await app.settle(3);
   assert.equal(d.getElementById('new-sched').hidden, true, 'nothing waits on the form');
   assert.equal(box.posts.filter((p) => p === '/api/run').length, 0, 'nothing started');
-  d.getElementById('prompt').value = '';
 });
 
 test('the Runs list\'s scheduled row and the search rows link to the item', async () => {

@@ -103,6 +103,7 @@
     "verify:run-page": "node --disable-warning=ExperimentalWarning tools/verify-run-page-cdp.mjs",
     "verify:tool-panel-head": "node --disable-warning=ExperimentalWarning tools/verify-tool-panel-head-cdp.mjs",
     "verify:schedules": "node tools/verify-schedules-cdp.mjs",
+    "verify:schedule-dialog": "node tools/verify-schedule-dialog-cdp.mjs",
     "split:verify": "node --disable-warning=ExperimentalWarning tools/split-verify.mjs",
     "split:go-no-go": "node --disable-warning=ExperimentalWarning tools/split-go-no-go.mjs",
     "split:catch-up": "node --disable-warning=ExperimentalWarning tools/split-catch-up.mjs",

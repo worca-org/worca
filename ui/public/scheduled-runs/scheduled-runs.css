@@ -35,35 +35,18 @@
 /* the schedule sheet */
 .sched-modal .card.sched-card{width:min(600px,100%);animation:wr-rise .28s cubic-bezier(.2,.7,.3,1) both;}
 .sched-run-title{margin:-10px 0 16px;color:var(--ink-2);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.sched-presets{display:flex;flex-wrap:wrap;margin-bottom:16px;}
-.sched-presets button{flex:1 1 auto;white-space:nowrap;}
 .sched-quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;}
 .sched-quick[hidden]{display:none;}
 .sched-kind{display:flex;margin-bottom:14px;}
 .sched-kind button{flex:1 1 0;}
 .sched-after{display:grid;gap:10px;}
-/* paint() hides the presets seg and the After block by the `hidden` PROPERTY. `.sched-presets`
-   (display:flex) and `.sched-after` (display:grid) are AUTHOR display rules and outrank the UA
-   [hidden]{display:none} — the .sched-quick[hidden] footgun above. Restate both. */
-.sched-presets[hidden],.sched-after[hidden]{display:none;}
+/* paint() hides the After block by the `hidden` PROPERTY. `.sched-after` (display:grid) is an AUTHOR
+   display rule and outranks the UA [hidden]{display:none} — the .sched-quick[hidden] footgun above. Restate it. */
+.sched-after[hidden]{display:none;}
 .sched-chip{border:1.5px solid transparent;cursor:pointer;font-family:inherit;transition:background .14s,border-color .14s;}
 .sched-chip:hover{border-color:var(--hover-outline);}
 .sched-chip.on{background:var(--surface);border-color:var(--ink);color:var(--ink);}
-.sched-chip:focus-visible,.sched-day:focus-visible,.sched-tz-change:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.sched-days{display:flex;flex-wrap:wrap;gap:6px;}
-.sched-day{width:42px;height:38px;border-radius:var(--r-sm);border:1.5px solid transparent;background:var(--field);color:var(--ink-2);
-  font:600 12px var(--sans);cursor:pointer;transition:background .14s,color .14s;}
-.sched-day:hover{border-color:var(--hover-outline);}
-.sched-day.on{background:var(--ink);color:var(--on-ink);}
-.sched-inline{display:flex;gap:9px;align-items:center;}
-.sched-inline > *{flex:1 1 0;min-width:0;}
-.sched-inline > input[type="number"]{flex:0 0 92px;}
-.sched-inline > [hidden]{display:none;}
-/* The range sits in one half of .field-grid-2: the label takes its own line so From/To share the width. */
-.sched-range{margin-top:8px;flex-wrap:wrap;row-gap:6px;}
-.sched-range > input[type="time"]{flex:1 1 0;min-width:7.5em;}
-.sched-range > .sched-between{flex:1 0 100%;display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2);}
-.sched-range > .sched-range-dash{flex:0 0 auto;}
+.sched-chip:focus-visible,.sched-tz-change:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .sched-card .field-grid-2[hidden],.sched-card .field[hidden]{display:none;}
 .sched-sentence{margin:4px 0 8px;padding:13px 15px;border-radius:var(--r-ctrl);background:var(--blue-wash);
   border:1px solid var(--blue-bg);font-size:13px;line-height:1.45;}
