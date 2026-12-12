@@ -6,7 +6,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CODEX_PRICES } from './list-prices.mjs';
-import { CODEX_EFFORTS } from './model-env.mjs';
+import { CODEX_EFFORTS, CODEX_DEFAULT_EFFORTS } from './model-env.mjs';
 
 const CODEX_EFFORT_SET = new Set(CODEX_EFFORTS);
 
@@ -19,16 +19,33 @@ export function codexModelLabel(id) {
   return `GPT-${version}${rest.length ? ` ${rest.map(word).join(' ')}` : ''}`;
 }
 
+// Each built-in's efforts as codex-cli 0.177.1's models_cache.json listed them (2026-12-12, levels outside CODEX_EFFORTS
+// left out). A built-in not listed here takes CODEX_DEFAULT_EFFORTS: its support is unknown.
+const CODEX_BUILTIN_EFFORTS = Object.freeze({
+  'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6.2-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6.1-terra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6.1-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
+  'gpt-5.6-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-5.6-terra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  'gpt-5.6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
+});
+
 /** Deterministic static Codex built-ins derived from CODEX_PRICES (fallback when models_cache.json is absent). */
 export const CODEX_BUILTIN_MODELS = Object.freeze(Object.keys(CODEX_PRICES).map((id) => Object.freeze({
-  id, label: codexModelLabel(id), efforts: Object.freeze([...CODEX_EFFORTS]),
+  id, label: codexModelLabel(id), efforts: Object.freeze([...(CODEX_BUILTIN_EFFORTS[id] || CODEX_DEFAULT_EFFORTS)]),
 })));
 
 /**
  * Parse Codex CLI's `$CODEX_HOME/models_cache.json` document into visible model rows, sorted by priority.
  * Models with `visibility: "hide"` (or any visibility other than `"list"` when present) are omitted from the
- * visible list. Per-model `supported_reasoning_levels` are narrowed to CODEX_EFFORTS (falling back to all
- * CODEX_EFFORTS when absent or empty). Pure; never throws.
+ * visible list. Per-model `supported_reasoning_levels` are narrowed to CODEX_EFFORTS: a list with none of them
+ * (`[]`, or only levels such as `none`) gives no efforts (the spawn then sends none); no list at all (support
+ * unknown) gives CODEX_DEFAULT_EFFORTS. Pure; never throws.
  * @param {string|object} raw
  * @returns {Array<{id:string, label:string, efforts:readonly string[]}>|null}
  */
@@ -47,7 +64,8 @@ export function parseCodexModelsCache(raw) {
     if (typeof m.visibility === 'string' && m.visibility !== 'list') continue;
     const priority = typeof m.priority === 'number' && Number.isFinite(m.priority) ? m.priority : Number.MAX_SAFE_INTEGER;
     const label = (typeof m.display_name === 'string' && m.display_name.trim()) || codexModelLabel(id);
-    const rawEfforts = Array.isArray(m.supported_reasoning_levels)
+    const listed = Array.isArray(m.supported_reasoning_levels);
+    const rawEfforts = listed
       ? m.supported_reasoning_levels.map((r) => (typeof r === 'string' ? r : r?.effort)).filter((e) => typeof e === 'string' && CODEX_EFFORT_SET.has(e))
       : [];
     const seenEffort = new Set();
@@ -60,7 +78,7 @@ export function parseCodexModelsCache(raw) {
       row: Object.freeze({
         id,
         label,
-        efforts: Object.freeze(efforts.length ? efforts : [...CODEX_EFFORTS]),
+        efforts: Object.freeze(listed ? efforts : [...CODEX_DEFAULT_EFFORTS]),
         ...(contextWindow ? { contextWindow } : {}),
       }),
     });

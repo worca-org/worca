@@ -65,7 +65,7 @@ import { join, resolve, dirname } from 'node:path';
 import { homedir, availableParallelism } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import {
-  EFFORTS, effortsForEngine, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
+  EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
   OPENCODE_ZEN_RE,
   assertModelUpstream, upstreamEnvConflict, modelEnvRef, codexUpstreamProblem,
   UPSTREAM_PROVIDERS, COPILOT_ACCOUNT_TYPES, DEFAULT_PROVIDER_CONCURRENCY, MAX_PROVIDER_CONCURRENCY,
@@ -2638,7 +2638,7 @@ function sanitizeGlobalModel(raw) {
   return {
     id,
     label,
-    efforts: zen ? [] : (effortsForEngine(engine).length ? (efforts.length ? efforts : [...effortsForEngine(engine)]) : []),
+    efforts: zen ? [] : (effortsForEngine(engine).length ? (efforts.length ? efforts : [...defaultEffortsFor(engine)]) : []),
     ...(engine !== 'claude' ? { engine } : {}),
     ...(Object.keys(env).length ? { env } : {}),
     ...(cost ? { cost } : {}),
@@ -2716,7 +2716,7 @@ function assertModelId(id) {
   return v;
 }
 
-/** @throws {Error} unless every member is a known effort; returns EFFORTS-ordered subset ([] = default/full). */
+/** @throws {Error} unless every member is a known effort; returns the engine-ordered subset ([] = the engine's defaults, defaultEffortsFor). */
 function assertEfforts(input, engine = 'claude') {
   const allowed = effortsForEngine(engine);
   if (isClearInput(input) || (Array.isArray(input) && input.length === 0)) return [];
@@ -2803,7 +2803,8 @@ function storedModelShape(id, label, efforts, env, cost, upstream, engine = 'cla
     id,
     ...(label && label !== id ? { label } : {}),
     ...(engine !== 'claude' ? { engine } : {}),
-    ...(efforts.length && efforts.length !== effortsForEngine(engine).length ? { efforts } : {}),
+    // No key = the engine's default efforts (defaultEffortsFor; Codex's four): only a list that differs from them is stored.
+    ...(efforts.length && efforts.join() !== defaultEffortsFor(engine).join() ? { efforts } : {}),
     ...(Object.keys(env).length ? { env } : {}),
     ...(cost ? { cost } : {}),
     ...(upstream ? { upstream } : {}),
@@ -2833,7 +2834,7 @@ function rawModels(settings) {
 
 /**
  * Add a global catalog entry. `label` defaults to the id; `efforts` must be a
- * subset of EFFORTS (empty/absent = all); `env` keys must not be reserved;
+ * subset of the engine's efforts (empty/absent = its defaults, defaultEffortsFor); `env` keys must not be reserved;
  * `cost` is an optional per-model override ({free} | {perMtok}, see assertModelCost).
  * `dryRun` validates exactly as a write would and returns the would-be entry
  * without persisting (Ask Worca's model card validates with it). `copied` (the server's copy path only) names the
@@ -2877,7 +2878,7 @@ export async function addGlobalModel({ id, label, efforts, env, cost, upstream, 
 
 /**
  * Patch a global catalog entry. Omitted fields are kept. `label`: ''/null
- * resets to the id. `efforts`: []/null resets to all. `env`: null clears the
+ * resets to the id. `efforts`: []/null resets to the engine's defaults (defaultEffortsFor). `env`: null clears the
  * whole map; an object merges per key, where a null value DELETES that key and
  * a string sets it (write-only PATCH semantics, design §4.10). `cost`: null/''
  * removes the override; an object replaces it wholesale. `dryRun` as addGlobalModel.

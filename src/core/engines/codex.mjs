@@ -31,9 +31,10 @@ import { createRedactor } from '../redact.mjs';
 import { strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
-import { CODEX_EFFORTS } from '../model-env.mjs';
+import { CODEX_DEFAULT_EFFORTS } from '../model-env.mjs';
 import { isCodexBuiltinId } from '../codex-catalog.mjs';
-import { codexEndpointSpawn, findCodexEndpointEntry, hasCodexEndpoint } from './codex-endpoint.mjs';
+import { effortWithin } from '../../shared/connections.mjs';
+import { codexEndpointSpawn, codexModelEfforts, findCodexEndpointEntry, hasCodexEndpoint } from './codex-endpoint.mjs';
 import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
@@ -434,7 +435,7 @@ const DEFAULT_INVESTIGATOR_PROMPT = 'You are a read-only investigator dispatched
  * so read-only is the role's instruction, as it is for Claude's investigator (which keeps Bash).
  * @returns {{description:string, toml:string, model:string|null}} `model`: the role's own, null when it inherits the parent's
  */
-export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritModel = false } = {}) {
+export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritModel = false, parentModel } = {}) {
   const def = agents && typeof agents === 'object' ? Object.values(agents)[0] : null;
   const prompt = [typeof def?.prompt === 'string' && def.prompt.trim() ? def.prompt.trim() : DEFAULT_INVESTIGATOR_PROMPT,
     typeof subagentSystemPrompt === 'string' ? subagentSystemPrompt.trim() : ''].filter(Boolean).join('\n\n');
@@ -442,8 +443,10 @@ export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritMod
   // On a custom endpoint the role inherits the parent's model with its provider: a built-in id would go to the endpoint.
   const model = !inheritModel && def?.model && (codexModelPriced(def.model) || isCodexBuiltinId(def.model)) ? def.model : null;
   if (model) lines.push(`model = ${tomlString(model)}`);
-  const effort = def?.effort;
-  if (CODEX_EFFORTS.includes(effort)) lines.push(`model_reasoning_effort = ${tomlString(effort)}`);
+  // The role's effort as the model it runs on takes it: its own model, else the parent's (codexEffortFor; neither:
+  // codex's own default, whose efforts are unknown).
+  const effort = codexEffortFor(model || parentModel, def?.effort, { cliDefault: !(model || parentModel) });
+  if (effort) lines.push(`model_reasoning_effort = ${tomlString(effort)}`);
   return { description: typeof def?.description === 'string' && def.description ? def.description : 'Read-only investigator for one area; reports its findings to the agent that dispatched it.',
     toml: `${lines.join('\n')}\n`, model };
 }   // the Ask turn's own 30-minute clock bounds it (propose_workflow classifies, test_script runs)
@@ -545,6 +548,19 @@ export function codexModelPriced(model) {
   if (endpoint) return !!endpoint.cost;
   if (typeof m !== 'string') return false;
   return Object.hasOwn(CODEX_PRICES, m.trim().toLowerCase());
+}
+
+/**
+ * The effort a codex spawn of catalog model `model` sends for `effort`: within the model's own efforts
+ * (codex-endpoint.mjs codexModelEfforts; CODEX_DEFAULT_EFFORTS for a model no catalog layer knows, and for codex's own
+ * default under `cliDefault`), by connections.mjs effortWithin: the effort itself, else the highest one below it the
+ * model takes, else its lowest. null: send no `model_reasoning_effort` (no effort, or a model that takes none).
+ * `model` empty without `cliDefault` is CODEX_DEFAULT_MODEL, as runCodexProcess runs it. Every codex spawn passes here.
+ */
+export function codexEffortFor(model, effort, { cliDefault = false } = {}) {
+  if (!effort) return null;
+  const id = model || (cliDefault ? null : CODEX_DEFAULT_MODEL);
+  return effortWithin(effort, (id && codexModelEfforts(id)) || CODEX_DEFAULT_EFFORTS);
 }
 
 /** codex's answer to `exec resume <unknown thread>` (plans/ask-on-codex-spike.md (g)). */
@@ -984,7 +1000,7 @@ export async function runCodexProcess({
   const ownEnv = { ...serverEnv, ...(askEnv ?? {}) };
   // Fan-out (the runner granted the sub-agent tool): worca's investigator becomes a codex agent role for this call.
   const role = Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task') && !askLockdown
-    ? codexInvestigatorRole({ agents, subagentSystemPrompt: appendSubagentSystemPrompt, inheritModel: !!endpoint }) : null;
+    ? codexInvestigatorRole({ agents, subagentSystemPrompt: appendSubagentSystemPrompt, inheritModel: !!endpoint, parentModel: model }) : null;
   const normalizer = createCodexNormalizer({ model, priorUsage: thread ? loadUsage(usageDir, thread) : null, unpriced: !!endpoint,
     subagent: role ? { type: CODEX_INVESTIGATOR_ROLE, model: role.model } : null });
   // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
@@ -1029,7 +1045,12 @@ export async function runCodexProcess({
     // The endpoint's key and headers join codex's env only now, so no MCP server is handed them.
     Object.assign(env, endpoint.env); extra.push(...endpoint.args);
   }
-  const args = buildCodexArgs({ systemPrompt: sys, model: endpoint ? endpoint.model : model, effort, resumeThreadId: thread, addDirs: dirs, sandbox, mcp: [...mcp.args, ...extra],
+  // The effort the model takes (codexEffortFor): a pick it does not list runs at the nearest one it does, said once.
+  const sentEffort = codexEffortFor(model, effort, { cliDefault: !model });
+  if (effort && sentEffort !== effort) {
+    safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: ${model || "codex's default model"} does not take effort "${effort}"; ${sentEffort ? `running at "${sentEffort}"` : 'running at its own default'}` });
+  }
+  const args = buildCodexArgs({ systemPrompt: sys, model: endpoint ? endpoint.model : model, effort: sentEffort, resumeThreadId: thread, addDirs: dirs, sandbox, mcp: [...mcp.args, ...extra],
     ...(askLockdown ? { lockdown, images } : {}) });
   // The sandbox env: codex's own allowlist, the relay route's dummy key, and CODEX_HOME in the sandbox HOME holding the
   // rules. The template's codex is looked up before anything goes into that HOME.

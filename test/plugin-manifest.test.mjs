@@ -825,7 +825,9 @@ test('models: a Codex model names its engine, takes Codex efforts and refuses ro
   const [a, b] = ok.manifest.models;
   assert.equal(a.engine, 'codex');
   assert.deepEqual(a.efforts, ['low', 'high'], 'Codex effort order');
-  assert.deepEqual(b.efforts, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'absent efforts -> the full Codex set');
+  assert.deepEqual(b.efforts, ['minimal', 'low', 'medium', 'high'], 'absent efforts -> the four Codex defaults');
+  const all = normalizeManifest({ name: 'p', models: [{ id: 'cx', engine: 'codex', efforts: ['ultra', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }] });
+  assert.deepEqual(all.manifest.models[0].efforts, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'all seven, named: kept');
   const claude = normalizeManifest({ name: 'p', models: [{ id: 'bare' }] });
   assert.equal('engine' in claude.manifest.models[0], false, 'a Claude model carries no engine key');
   const env = normalizeManifest({ name: 'p', models: [{ id: 'cx', engine: 'codex', env: { ANTHROPIC_BASE_URL: 'https://x' } }] });

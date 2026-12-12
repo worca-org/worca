@@ -118,7 +118,7 @@ const PLUGIN_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // Zero-import leaves only: model-env for the bridged-model `upstream` validator every
 // catalog layer shares (model-bridge-design.md §6.3), night/config for the night.* rules.
-import { assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem, MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, modelIdProblem, effortsForEngine } from '../model-env.mjs';
+import { assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem, MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, modelIdProblem, effortsForEngine, defaultEffortsFor } from '../model-env.mjs';
 import { fieldError as nightFieldError, NIGHT_EFFORTS } from '../night/config.mjs';
 // The MCP definition rules (MCP registry spec §4.1, §4.3): pure, shared with manual definitions.
 import { validateMcpDefinition, screenNonSecretValue, SERVER_NAME_RE } from '../mcp/definitions.mjs';
@@ -443,7 +443,7 @@ function normalizeModels(raw, warnings) {
     const codex = engine === 'codex';                 // KEEP: the upstream check below reads `codex`
     const allowed = engine === 'claude' ? EFFORTS : effortsForEngine(engine);
     const efforts = Array.isArray(m.efforts) ? m.efforts.filter((e) => allowed.includes(e)) : [];
-    entry.efforts = efforts.length ? efforts : (engine === 'claude' ? ['medium', 'high'] : [...allowed]);
+    entry.efforts = efforts.length ? efforts : (engine === 'claude' ? ['medium', 'high'] : [...defaultEffortsFor(engine)]);   // Codex: its four defaults
     if (OWN_SIGNIN_ENGINES.includes(engine)) {
       // A model of an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) runs through the engine's own sign-in: no routing env, no upstream.
       if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: ${aModelOf(engine)} takes no env; entry dropped`); continue; }

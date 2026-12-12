@@ -163,7 +163,7 @@ test('a stored codex pick re-saved with the engine untouched keeps engine codex;
   setSettings({ workspaceScan: CODEX_PICK }); await openSettings();
   const doc = window.document;
   assert.equal(doc.getElementById('wsScanEngine').value, 'codex');
-  assert.deepEqual([...doc.getElementById('wsScanEffort').options].map((o) => o.value), ['minimal', 'medium', 'high', 'max'], 'codex efforts, mapping unsupported none to minimal');
+  assert.deepEqual([...doc.getElementById('wsScanEffort').options].map((o) => o.value), ['minimal', 'medium', 'high'], 'a Claude Code model on codex: its efforts mapped onto codex\'s four defaults (none as minimal, max as high)');
   assert.equal(doc.getElementById('wsScanModelsSave').disabled, true);
   edit(window, doc.getElementById('wsScanEffort'), 'high');
   doc.getElementById('wsScanModelsSave').click(); await tick(); await tick();

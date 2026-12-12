@@ -185,7 +185,7 @@ test('catalog models: a Codex entry keeps its engine, Codex efforts and a Respon
   });
   assert.deepEqual(doc.catalogs.models, [
     { id: 'acme-codex', label: 'acme-codex', efforts: ['low', 'max'], engine: 'codex' },
-    { id: 'acme-codex-local', label: 'acme-codex-local', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], engine: 'codex',
+    { id: 'acme-codex-local', label: 'acme-codex-local', efforts: ['minimal', 'low', 'medium', 'high'], engine: 'codex',
       upstream: { provider: 'openai', api: 'openai-responses', model: 'qwen', baseUrl: 'http://gw.acme:8000/v1', apiKey: '${ACME_KEY}' } },
     { id: 'acme-claude', label: 'acme-claude', efforts: ['high'] },
   ]);

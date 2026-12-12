@@ -11,7 +11,7 @@ import { listModels, engineOfModel, catalogHasModel } from '../src/core/config.m
 import { modelFacts } from '../src/core/model-tiers.mjs';
 import { estimateCodexCostUsd, codexModelPriced } from '../src/core/engines/codex.mjs';
 import { openaiListRates } from '../src/core/engines/chat-descriptor.mjs';
-import { CODEX_EFFORTS } from '../src/core/model-env.mjs';
+import { CODEX_DEFAULT_EFFORTS } from '../src/core/model-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
@@ -60,9 +60,18 @@ test('parseCodexModelsCache filters visibility, orders by priority, and keeps pe
   assert.equal(rows[0].label, 'GPT-6.3-Astra');
   assert.deepEqual([...rows[0].efforts], ['high', 'xhigh', 'max']);
   assert.deepEqual([...rows[1].efforts], ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-  assert.deepEqual([...rows[2].efforts], CODEX_EFFORTS, 'missing levels fall back to full CODEX_EFFORTS');
+  assert.deepEqual([...rows[2].efforts], CODEX_DEFAULT_EFFORTS, 'no levels listed: support unknown, the four defaults');
   assert.equal(parseCodexModelsCache('not-json'), null);
   assert.equal(parseCodexModelsCache({ models: [] }), null);
+});
+
+test('parseCodexModelsCache: an empty level list, or one of levels worca does not know, gives no efforts', () => {
+  const rows = parseCodexModelsCache({ models: [
+    { slug: 'gpt-empty', visibility: 'list', priority: 1, supported_reasoning_levels: [] },
+    { slug: 'gpt-none', visibility: 'list', priority: 2, supported_reasoning_levels: [{ effort: 'none' }] },
+    { slug: 'gpt-strings', visibility: 'list', priority: 3, supported_reasoning_levels: ['low', 'persistent', 'high'] },
+  ] });
+  assert.deepEqual(rows.map((r) => [r.id, [...r.efforts]]), [['gpt-empty', []], ['gpt-none', []], ['gpt-strings', ['low', 'high']]]);
 });
 
 test('codexBuiltinModels reads $CODEX_HOME/models_cache.json live without restart and keeps hidden fallbacks resolvable', async () => {
