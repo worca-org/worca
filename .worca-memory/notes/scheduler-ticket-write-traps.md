@@ -1,8 +1,8 @@
 ---
 name: scheduler-ticket-write-traps
-description: Facts about scheduler tickets that break new verbs and readers built on them (stale tick writes, run-now refusals, run_at after Run now)
+description: Facts about scheduler tickets that break new verbs and readers built on them (stale tick writes, run-now answers incl. skipped, run_at after Run now and resumes
 paths: src/core/scheduler.mjs, src/core/schedule-*.mjs, ui/routes/scheduled-runs/*.mjs
-updated: 2026-12-12T02:04:50.584Z
+updated: 2026-12-12T02:23:57.093Z
 author: Denislav Prinov
 ---
 
@@ -20,10 +20,25 @@ predecessor is a canceled, failed or skipped ticket (no pipeline), or a run with
 `runChains` chain past the root has `sourceFromPrevious` (#1096), so a verb that writes (re-arms, resolves notices)
 BEFORE calling run-now leaves those writes behind on this 409; the next ticks re-miss the re-armed tickets with fresh
 problem notices. Check the predecessor first or write after run-now succeeds.
-"Succeeds" means `status === 200` AND `body.status !== 'failed'`: a fire that fails at start answers 200 with
-`{ status: 'failed', failReason }`, so a `status === 200` check alone still writes after a run that never started
-(fix cycle 1: `startChainAnyway` gates its re-arms on both; pinned in `test/api-schedule-page.test.mjs`).
+"Succeeds" means `status === 200` AND `body.status` is `fired` (or `scheduled`/`firing`, still due to fire). Run-now
+answers 200 with the TICKET's status: `failed` (start failed) and also `skipped` (the fire-time tag rule refused,
+`ui/server.mjs` ~:4199, or a resume ticket whose run is no longer paused, ~:4082). A gate excluding only `failed` still
+writes after a skip (review cycle 2 found exactly that in `startChainAnyway`). Allow-list the starting statuses.
 
 **Run now on a waiting one-off keeps its FUTURE `run_at`.** `requestRunNow` sets `forced = 1` only; `markFired` never
 moves `run_at` (D11 moves it for after-tickets only). A reader that treats `run_at <= now` as "already started" misses a
-run started early until its old slot passes, then dates it there. Use the run's `pipelines.started_at` for a fired ticket.
+run started early until its old slot passes, then dates it there. Use the run's `pipelines.started_at` for a fired
+ticket, EXCEPT a resume ticket (`resume_pipeline_id` set): its `pipeline_id` is the paused run's own id, whose
+`started_at` is the ORIGINAL start, days earlier (review cycle 2: Earlier misdated usage-limit resumes).
+
+**A bulk verb over tickets must repeat every side effect of the one-ticket route.** `DELETE /api/schedules/:id` also
+calls `releaseAskCard(t)` (a Chat card that scheduled the ticket goes back to `proposed`); a verb that loops
+`cancelTicket` leaves such cards `scheduled` on a canceled ticket. Read the single route's whole branch before writing
+the loop.
+
+**The page's offer and the server's refusal must read the same facts.** Seen in review cycle 2: the model hid chains for
+UNFINISHED sequences only while `sequenceOwned` refuses any `run_sequence_members` row, and `canStart` read the
+predecessor's `pipelineId` while run-now needs `previousBranchesOf`. Each mismatch is a button that 409s on every press.
+Likewise a count sent for a re-check (`expect`) must come from data the server also counts: `GET /api/schedules`
+tickets are `LIMIT 500` by `run_at` (sentinel after-tickets cut first, missed ones never purged), so count chain members
+from a server-given `ticketStatus`, never from that list.

@@ -2,7 +2,7 @@
 name: schedules-page-app-boot-traps
 description: Read before writing or porting a jsdom test that boots app.js onto #schedules or drives schedules-view.mjs (the one-page Schedules view)
 paths: test/ui-*.test.mjs, test/schedules-view*.test.mjs, ui/public/schedules-view.mjs, ui/public/scheduled-runs/*.mjs
-updated: 2026-12-12T01:47:00.826Z
+updated: 2026-12-12T02:23:57.093Z
 author: Denislav Prinov
 ---
 
@@ -16,4 +16,12 @@ These are traps on the one-page Schedules view (2026-12-12, plan 12-12-26-schedu
 - **`currentView()` (app.js) is `parseHash()`, not the shown section.** A `history.replaceState` written by a view while its section is hidden (the Runs list, group page and chat cards all call `schedulesView.load()`) flips every `currentView()`/`inRunsView()` gate while the old page stays on screen: the Runs list stops following frames. Any view code that rewrites the hash after an await must first check its section is shown (`shown()`). Probe: `show({ open: unknown })`, add `hidden` to the section, set `#runs`, `await load()`, read `location.hash` (lane C review, 2026-12-12: it read `#schedules`).
 - **jsdom refuses focus on a disabled control** (`helpers/focusing.js` `isDisabled`), as Chrome does: a hold repaint that rebuilds the pressed button `disabled` drops a keyboard press's focus to `<body>`, and a jsdom row CAN pin it (focus the button, dispatch `click` with `detail: 0`, settle, read `activeElement`). The calendar's outside-click close reads `getComputedStyle(aside).position`, which is `''` in jsdom: stub `window.getComputedStyle` to answer `absolute` to pin it.
 - **Edit/Change seeding rows need NON-default fixture values.** The app test's `series()`/`ticket()` fixtures carry `overlap: 'skip', maxFailures: 3, ifMissed: 'run', graceMin: 360`, the same as the page `defaults`. So `editSeries` seeding only `rule`, or `changeTicket` seeding `{}` for a one-off, stayed green (lane D review, 2026-12-12). A broken seed silently resets stored run rules on Save. Seed `overlap: 'queue', maxFailures: 5, ifMissed: 'skip', graceMin: 30` and a `runAt` that is not 02:00, then assert the PATCH body's values, not only its keys. Related: the pipelines-changed timer's INNER `currentView()` check runs only for a frame on the page followed by leaving within 1 s; "a frame off the page" is stopped by the outer check.
+- **`#confirm-modal` survives a route change; the schedule sheet does not.** `showView` calls `closeScheduleSheet()` and
+  `closeStartMenu()` only. A New run hand-off that awaits `confirmModal` and THEN opens the sheet (the example's
+  "Replace your task?") opens it over whatever page the person went to, and Save arms the hidden form's pending pick
+  (fix-cycle 2 review probe: `app.go('runs')` with the confirm up, answer it, `#schedule-modal` sits over `#runs`).
+  After any await in such a hand-off re-check `visit === newFormVisit && currentShownView === 'new'` (`applyCardSettings`).
+- **A series' Run now resolves no notice on the server** (`runScheduleNow` makes a forced ticket and returns; a ticket's
+  `requestRunNow` resolves its missed/failed notices). A Needs you "missed series" card whose client-side resolve fails
+  stays with Run now enabled after a "Run started" toast, and a second press starts a second paid run.
 - **Equivalent mutant: an `etaAt` on a member row.** `etaNode` makes an eta live only when it reads `in …`/`now`, so `'next'` never counts down. Mutate the eta words too, or drop both At-a-time filters (`!t.after` and `t.runAt !== AFTER_RUN_AT`): each filter alone is equivalent.
