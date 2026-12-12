@@ -1,24 +1,53 @@
 // test/pr-template.test.mjs — the repo's PR template: lookup per forge, size cap, `Closes #` handling, fixed parts kept.
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { devNull } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {
-  findPrTemplate, templateDirs, capTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, PR_TEMPLATE_CAP,
+  findPrTemplate, templateRefs, templateDirs, capTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, PR_TEMPLATE_CAP,
   scanBlocks, closeOpenBlocks,
 } from '../src/core/pr-template.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
+import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-// A fake git over { ref: { path: text } }: ls-tree lists one directory level, show reads a blob.
-function fakeGit(tree) {
-  return async (args) => {
-    const [cmd, a] = args.filter((x) => x !== '--name-only' && x !== '--full-tree');
-    const files = tree[cmd === 'ls-tree' ? a : a.split(':')[0]];
-    if (!files) return null;
-    if (cmd === 'show') return files[a.slice(a.indexOf(':') + 1)] ?? null;
-    const dir = args[args.length - 1].endsWith('/') ? args[args.length - 1] : '';
-    return Object.keys(files).filter((p) => (dir ? p.startsWith(dir) && !p.slice(dir.length).includes('/') : !p.includes('/'))).join('\n');
+// A fake git over { ref: { path: text } }: `ls-tree -z` lists one directory level with modes and ids (a `{ link }`
+// value is a symbolic link, mode 120000; a deeper path is a tree), and `readBlob` reads by id; `failRead` makes
+// every read fail. `readBlob.reads` records each read.
+function fakeGit(tree, { failRead = false } = {}) {
+  const blobs = [];
+  const oidOf = (text) => {
+    const i = blobs.indexOf(text) === -1 ? blobs.push(text) - 1 : blobs.indexOf(text);
+    return String(i + 1).padStart(40, '0');
   };
+  const git = async (args) => {
+    assert.deepEqual(args.slice(0, 3), ['ls-tree', '--full-tree', '-z']);
+    const [ref, dir = ''] = args.slice(3);
+    const files = tree[ref];
+    if (!files) return null;
+    const trees = new Set();
+    return Object.entries(files).map(([path, v]) => {
+      if (!path.startsWith(dir)) return '';
+      const rest = path.slice(dir.length);
+      if (rest.includes('/')) {
+        const sub = dir + rest.slice(0, rest.indexOf('/'));
+        if (trees.has(sub)) return '';
+        trees.add(sub);
+        return `040000 tree ${'e'.repeat(40)}\t${sub}\0`;
+      }
+      return typeof v === 'object' ? `120000 blob ${oidOf(v.link)}\t${path}\0` : `100644 blob ${oidOf(v)}\t${path}\0`;
+    }).join('');
+  };
+  const readBlob = async (projectDir, oid, o) => {
+    readBlob.reads.push({ projectDir, oid, remote: o?.remote });
+    return failRead ? { ok: false, kind: 'auth', error: 'fatal: Authentication failed' } : { ok: true, text: blobs[Number(oid) - 1] };
+  };
+  readBlob.reads = [];
+  return { git, readBlob };
 }
 
 test('templateDirs: per host', () => {
@@ -29,49 +58,106 @@ test('templateDirs: per host', () => {
 });
 
 test('findPrTemplate: GitHub finds .github first, case-insensitively', async () => {
-  const git = fakeGit({ main: { '.github/PULL_REQUEST_TEMPLATE.md': '## What\n', 'pull_request_template.md': 'root' } });
-  assert.equal(await findPrTemplate('/p', { refs: ['main'], git }), '## What\n');
+  const f = fakeGit({ main: { '.github/PULL_REQUEST_TEMPLATE.md': '## What\n', 'pull_request_template.md': 'root' } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...f }), '## What\n');
 });
 
 test('findPrTemplate: root and docs are found; a PULL_REQUEST_TEMPLATE/ directory is ignored', async () => {
-  assert.equal(await findPrTemplate('/p', { refs: ['main'], git: fakeGit({ main: { 'pull_request_template.md': 'root' } }) }), 'root');
-  assert.equal(await findPrTemplate('/p', { refs: ['main'], git: fakeGit({ main: { 'docs/pull_request_template.md': 'docs' } }) }), 'docs');
-  assert.equal(await findPrTemplate('/p', { refs: ['main'], git: fakeGit({ main: { '.github/PULL_REQUEST_TEMPLATE/a.md': 'a' } }) }), null);
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { 'pull_request_template.md': 'root' } }) }), 'root');
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { 'docs/pull_request_template.md': 'docs' } }) }), 'docs');
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { '.github/PULL_REQUEST_TEMPLATE/a.md': 'a' } }) }), null);
 });
 
 test('findPrTemplate: Azure looks in .azuredevops, not .github; Bitbucket looks nowhere', async () => {
-  const git = fakeGit({ main: { '.github/pull_request_template.md': 'gh', '.azuredevops/pull_request_template.md': 'az' } });
-  assert.equal(await findPrTemplate('/p', { forge: 'azure', refs: ['main'], git }), 'az');
-  assert.equal(await findPrTemplate('/p', { forge: 'azure', refs: ['main'], git: fakeGit({ main: { '.github/pull_request_template.md': 'gh' } }) }), null);
-  assert.equal(await findPrTemplate('/p', { forge: 'bitbucket', refs: ['main'], git }), null);
+  const f = fakeGit({ main: { '.github/pull_request_template.md': 'gh', '.azuredevops/pull_request_template.md': 'az' } });
+  assert.equal(await findPrTemplate('/p', { forge: 'azure', baseRefs: ['main'], ...f }), 'az');
+  assert.equal(await findPrTemplate('/p', { forge: 'azure', baseRefs: ['main'], ...fakeGit({ main: { '.github/pull_request_template.md': 'gh' } }) }), null);
+  assert.equal(await findPrTemplate('/p', { forge: 'bitbucket', baseRefs: ['main'], ...f }), null);
 });
 
 test('findPrTemplate: falls through unresolved refs to HEAD; none found is null', async () => {
-  const git = fakeGit({ HEAD: { '.github/pull_request_template.md': 'head' } });
-  assert.equal(await findPrTemplate('/p', { refs: ['gone', undefined, 'HEAD'], git }), 'head');
-  assert.equal(await findPrTemplate('/p', { refs: ['HEAD'], git: fakeGit({ HEAD: { 'README.md': 'x' } }) }), null);
-  assert.equal(await findPrTemplate('', { git }), null);
+  const f = fakeGit({ HEAD: { '.github/pull_request_template.md': 'head' } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['gone', undefined], fallbackRefs: ['HEAD'], ...f }), 'head');
+  assert.equal(await findPrTemplate('/p', { fallbackRefs: ['HEAD'], ...fakeGit({ HEAD: { 'README.md': 'x' } }) }), null);
+  assert.equal(await findPrTemplate('', f), null);
 });
 
-test('findPrTemplate: the first ref that resolves decides; a base with no template never falls through to the run\'s branch', async () => {
-  const git = fakeGit({ main: { 'README.md': 'x' }, 'worca/x': { '.github/pull_request_template.md': 'the run wrote this' } });
-  assert.equal(await findPrTemplate('/p', { refs: ['main', 'worca/x'], git }), null);
-  assert.equal(await findPrTemplate('/p', { refs: ['gone', 'worca/x'], git }), 'the run wrote this', 'only when no earlier ref resolves');
+test('findPrTemplate: base refs hand on to each other; a base with no template never falls through to the run\'s branch', async () => {
+  const f = fakeGit({ main: { 'README.md': 'x' }, 'worca/x': { '.github/pull_request_template.md': 'the run wrote this' } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], fallbackRefs: ['worca/x'], ...f }), null);
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['gone'], fallbackRefs: ['worca/x'], ...f }), 'the run wrote this', 'only when no base ref resolves');
 });
 
-test('findPrTemplate: by default git runs through git-info\'s guarded runner', async () => {
-  const seen = [];
+test('findPrTemplate: by default ls-tree runs on git-info\'s guarded runner and the blob is read by id on git-sync\'s', async () => {
+  const oid = 'c'.repeat(40);
+  const info = [];
+  const sync = [];
   gitInfo.setRunner(async (cmd, args, o) => {
-    seen.push([cmd, args[0], o.cwd]);
-    return args[0] === 'ls-tree' ? { ok: true, stdout: '.github/pull_request_template.md\n', stderr: '', code: 0 }
-      : { ok: true, stdout: '## T\n', stderr: '', code: 0 };
+    info.push([cmd, args[0], o.cwd]);
+    return args[0] === 'ls-tree' ? { ok: true, stdout: `100644 blob ${oid}\t.github/pull_request_template.md\0`, stderr: '', code: 0 }
+      : { ok: false, stdout: '', stderr: 'unexpected', code: 1 };
+  });
+  gitSync.setRunner(async (args, o) => {
+    sync.push([...args, o.cwd]);
+    return args[0] === 'cat-file' ? { ok: true, stdout: '## T\n', stderr: '', code: 0, timedOut: false }
+      : { ok: false, stdout: '', stderr: 'error: No such remote', code: 2, timedOut: false };
   });
   try {
     await withEnv({ WORCA_GIT: '1' }, async () => {
-      assert.equal(await findPrTemplate('/p', { refs: ['main'] }), '## T\n');
+      assert.equal(await findPrTemplate('/p', { baseRefs: ['main'] }), '## T\n');
     });
-    assert.deepEqual(seen, [['git', 'ls-tree', '/p'], ['git', 'show', '/p']]);
-  } finally { gitInfo.reset(); }
+    assert.deepEqual(info, [['git', 'ls-tree', '/p']]);
+    assert.deepEqual(sync.filter((c) => c[0] === 'cat-file'), [['cat-file', 'blob', oid, '/p']]);
+  } finally { gitInfo.reset(); gitSync.reset(); }
+});
+
+test('templateRefs: the base remote\'s default, the base on that remote, on origin, the local base; then the run\'s branch and HEAD', () => {
+  assert.deepEqual(templateRefs({ remote: 'upstream', base: 'dev', feature: 'worca/x' }), {
+    baseRefs: ['refs/remotes/upstream/HEAD', 'refs/remotes/upstream/dev', 'refs/remotes/origin/dev', 'dev'],
+    fallbackRefs: ['worca/x', 'HEAD'],
+  });
+  assert.deepEqual(templateRefs({ remote: 'origin', base: 'main', feature: 'worca/x' }).baseRefs,
+    ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'main']);
+  assert.deepEqual(templateRefs({ remote: '-x' }), { baseRefs: ['refs/remotes/-x/HEAD'], fallbackRefs: ['HEAD'] });
+  assert.equal(templateRefs({ remote: 'team/fork' }).baseRefs[0], 'refs/remotes/team/fork/HEAD');
+  assert.deepEqual(templateRefs({ remote: '', base: '-b', feature: '-f' }), { baseRefs: ['refs/remotes/origin/HEAD', 'refs/remotes/origin/-b'], fallbackRefs: ['HEAD'] });
+});
+
+test('findPrTemplate: Azure DevOps also takes pull_request_template.txt; GitHub does not', async () => {
+  assert.equal(await findPrTemplate('/p', { forge: 'azure', baseRefs: ['main'], ...fakeGit({ main: { '.vsts/pull_request_template.txt': 'vsts txt' } }) }), 'vsts txt');
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { 'pull_request_template.txt': 'root txt' } }) }), null);
+});
+
+test('findPrTemplate: a base ref with no template hands on to the next; any base that resolves keeps the run\'s branch out', async () => {
+  const T = '.github/pull_request_template.md';
+  const f = fakeGit({ A: { 'README.md': 'x' }, B: { [T]: 'dev' }, 'worca/x': { [T]: 'run' }, HEAD: { 'README.md': 'x' }, other: { [T]: 'other' } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['A', 'B'], fallbackRefs: ['worca/x'], ...f }), 'dev');
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['A', 'gone'], fallbackRefs: ['worca/x'], ...f }), null);
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['gone', 'also-gone'], fallbackRefs: ['worca/x'], ...f }), 'run');
+  assert.equal(await findPrTemplate('/p', { baseRefs: [], fallbackRefs: ['HEAD', 'other'], ...f }), null, 'among the fallbacks the first that resolves decides');
+});
+
+test('findPrTemplate: only a regular file is a template; a NUL is not text; a UTF-8 mark and CRLF are dropped', async () => {
+  const link = fakeGit({ main: { '.github/pull_request_template.md': { link: '../docs/pull_request_template.md' }, 'docs/pull_request_template.md': 'docs text' } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...link }), 'docs text');
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { '.github/pull_request_template.md': '#\0#\0 \0T\0' } }) }), null);
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...fakeGit({ main: { '.github/pull_request_template.md': '\uFEFF## T\r\n- [ ] A\r\n' } }) }), '## T\n- [ ] A\n');
+});
+
+test('findPrTemplate: a template that cannot be read ends the lookup, with one warning', async () => {
+  const T = '.github/pull_request_template.md';
+  const f = fakeGit({ main: { [T]: 'main' }, dev: { [T]: 'dev' } }, { failRead: true });
+  const warned = [];
+  const warn = console.warn;
+  console.warn = (...a) => { warned.push(a.join(' ')); };
+  try {
+    assert.equal(await findPrTemplate('/p', { baseRefs: ['main', 'dev'], remote: 'upstream', ...f }), null);
+  } finally { console.warn = warn; }
+  assert.equal(f.readBlob.reads.length, 1);
+  assert.equal(f.readBlob.reads[0].remote, 'upstream');
+  assert.equal(f.readBlob.reads[0].projectDir, '/p');
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /main/); assert.match(warned[0], /\.github\/pull_request_template\.md/); assert.match(warned[0], /auth/);
 });
 
 test('capTemplate: short text is untouched, long text is cut at a line break', () => {
@@ -364,6 +450,95 @@ test('enforceTemplate: terms paraphrased and extended in one paragraph stay as t
 });
 
 test('findPrTemplate: a template that is blank after the cut is not a template', async () => {
-  const git = fakeGit({ main: { '.github/pull_request_template.md': `<!--\n${'guidance\n'.repeat(1200)}-->\n## What\n` } });
-  assert.equal(await findPrTemplate('/p', { refs: ['main'], git }), null);
+  const f = fakeGit({ main: { '.github/pull_request_template.md': `<!--\n${'guidance\n'.repeat(1200)}-->\n## What\n` } });
+  assert.equal(await findPrTemplate('/p', { baseRefs: ['main'], ...f }), null);
+});
+
+// Real git: a bare host whose default is `dev` (it also has `main`), a person's working copy that pushes to it,
+// and a clone with a run branch `worca/run`. The lookup runs on the default runners.
+const sh = (cwd, ...args) => {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull } });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+function hostAndClone({ blobless = false } = {}) {
+  const dir = tmpDir('pr-template-git-');
+  const host = join(dir, 'host.git');
+  sh(dir, 'init', '-q', '--bare', '--initial-branch=dev', 'host.git');
+  sh(host, 'config', 'uploadpack.allowfilter', 'true');
+  sh(host, 'config', 'uploadpack.allowanysha1inwant', 'true');
+  sh(dir, 'init', '-q', '--initial-branch=dev', 'work');
+  const work = join(dir, 'work');
+  sh(work, 'remote', 'add', 'origin', host);
+  writeFileSync(join(work, 'README.md'), 'x\n');
+  sh(work, 'add', '-A'); sh(work, 'commit', '-qm', 'init');
+  sh(work, 'push', '-q', 'origin', 'dev', 'dev:main');
+  sh(dir, 'clone', '-q', ...(blobless ? ['--filter=blob:none'] : []), pathToFileURL(host).href, 'clone');
+  const clone = join(dir, 'clone');
+  sh(clone, 'checkout', '-q', '-b', 'worca/run');
+  const commit = (repo, path, content, msg) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), content);
+    sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', msg);
+  };
+  const hostAdds = (path, content) => { commit(work, path, content, `host: ${path}`); sh(work, 'push', '-q', 'origin', 'dev'); };
+  const runAdds = (path, content) => commit(clone, path, content, `run: ${path}`);
+  // A clone always has origin/HEAD, and a fetch by git 2.48+ creates it again: remove it after the last fetch.
+  const dropOriginHead = () => {
+    sh(clone, 'remote', 'set-head', 'origin', '-d');
+    assert.notEqual(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/HEAD'], { cwd: clone }).status, 0, 'origin/HEAD is missing');
+  };
+  const lookup = (base) => withEnv({ WORCA_GIT: '1' },
+    () => findPrTemplate(clone, { remote: 'origin', ...templateRefs({ remote: 'origin', base, feature: 'worca/run' }) }));
+  return { dir, host, clone, hostAdds, runAdds, dropOriginHead, lookup };
+}
+const TPL_PATH = '.github/pull_request_template.md';
+
+test('findPrTemplate (real git): no origin/HEAD and a local dev behind: the fetched origin/dev is read', async () => {
+  const w = hostAndClone();
+  w.hostAdds(TPL_PATH, '## T\n');
+  sh(w.clone, 'fetch', '-q', 'origin');
+  w.dropOriginHead();
+  assert.equal(await w.lookup('dev'), '## T\n');
+});
+
+test('findPrTemplate (real git): after the host\'s default moved, the old default has none and the base has one', async () => {
+  const w = hostAndClone();
+  sh(w.clone, 'remote', 'set-head', 'origin', 'main');
+  w.hostAdds(TPL_PATH, '## On dev\n');
+  sh(w.clone, 'fetch', '-q', '--prune', '--no-tags', 'origin');
+  assert.equal(sh(w.clone, 'symbolic-ref', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main');
+  assert.equal(await w.lookup('dev'), '## On dev\n');
+  w.runAdds(TPL_PATH, '## The run\'s\n');
+  assert.equal(await w.lookup('nope'), null, 'origin/HEAD resolves: the run\'s own template is not used');
+});
+
+test('findPrTemplate (real git): a UTF-16 template is not a template', async () => {
+  const w = hostAndClone();
+  w.hostAdds(TPL_PATH, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('## T\n- [ ] A\n', 'utf16le')]));
+  sh(w.clone, 'fetch', '-q', 'origin');
+  assert.equal(await w.lookup('dev'), null);
+});
+
+test('findPrTemplate (real git): a remote-tracking base (origin/dev) is read by its short name, before the run\'s own', async () => {
+  const w = hostAndClone();
+  w.hostAdds(TPL_PATH, '## Host\n');
+  w.runAdds(TPL_PATH, '## Run\n');
+  sh(w.clone, 'fetch', '-q', 'origin');
+  w.dropOriginHead();
+  assert.equal(await w.lookup('origin/dev'), '## Host\n');
+});
+
+test('findPrTemplate (real git): in a blobless clone an unreachable host gives no template; reachable, the changed one', async () => {
+  const w = hostAndClone({ blobless: true });
+  w.hostAdds(TPL_PATH, '## New\n');
+  sh(w.clone, 'fetch', '-q', 'origin');
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    renameSync(w.host, `${w.host}.away`);
+    assert.equal(await w.lookup('dev'), null);
+  } finally { console.warn = warn; renameSync(`${w.host}.away`, w.host); }
+  assert.equal(await w.lookup('dev'), '## New\n');
 });

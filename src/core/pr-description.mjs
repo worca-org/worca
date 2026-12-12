@@ -20,7 +20,7 @@ import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE, bucketFiles } from './results.mjs';
-import { findPrTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, scanBlocks, closeOpenBlocks } from './pr-template.mjs';
+import { findPrTemplate, templateRefs, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, scanBlocks, closeOpenBlocks } from './pr-template.mjs';
 import { DESCRIPTION_MAX } from './pr/azure.mjs';
 import { branchTips, commitMessages, diffNameStatus, diffNumstat, diffPatch } from './git-info.mjs';
 
@@ -316,19 +316,18 @@ export async function generatePrDescription(key, id, {
   const results = againstTarget ? { summary: { ...(stored?.summary || {}), ...(diff.summary || {}) } } : stored;
   const reviews = readPipelineExtras(row.id).reviews || [];
 
-  // The repo's PR template, from git (project runs only; a workspace run keeps the default). Refs: the base remote's
-  // default branch (where GitHub and Azure DevOps read it), then the PR's base (the picked one, else the run's
-  // recorded source), then the run's feature branch, then HEAD.
+  // The repo's PR template, from git (project runs only; a workspace run keeps the default). Base refs, in order: the
+  // base remote's default branch (where GitHub and Azure DevOps read it), then the PR's base (the picked one, else the
+  // run's recorded source) on the base remote, on origin, then the local branch; each that has no template hands on
+  // to the next. Only when none resolves: the run's feature branch, then HEAD (templateRefs, findPrTemplate).
   const projectDir = scope.workspace ? null : scope.projectDir;
   let rowBranch = row.branch;
   if (typeof rowBranch === 'string') { try { rowBranch = JSON.parse(rowBranch); } catch { rowBranch = null; } }
   const base = baseBranch || (typeof rowBranch?.source === 'string' ? rowBranch.source : '');
   const feature = typeof rowBranch?.feature === 'string' ? rowBranch.feature : '';
   const remote = baseRemote || 'origin';
-  const refs = [...new Set([`${remote}/HEAD`, base, base && `${remote}/${base}`, base && `origin/${base}`, feature, 'HEAD']
-    .filter(Boolean))];
   const found = projectDir
-    ? await findTemplate(projectDir, { forge, refs }).catch(() => null)
+    ? await findTemplate(projectDir, { forge, remote, ...templateRefs({ remote, base, feature }) }).catch(() => null)
     : null;
   const template = found ? fillIssueRef(found, issueRef) : null;
 

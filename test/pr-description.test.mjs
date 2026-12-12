@@ -412,9 +412,11 @@ test('generatePrDescription: the base remote\'s default branch is read first; th
     const fake = async (o) => { seen.push(o); return { text: '## What and why\nRetries.\n\nCloses #42\n\n## Checklist\n- [x] Base branch is `dev`\n- [x] Reviewed\n' }; };
     const out = await generatePrDescription(key, id, {
       model: 'claude-sonnet-5', baseBranch: 'dev', baseRemote: 'upstream', issueRef: '#42', runClaudeImpl: fake,
-      findTemplate: async (d, o) => { calls.push(o.refs); return tpl; },
+      findTemplate: async (d, o) => { calls.push(o); return tpl; },
     });
-    assert.deepEqual(calls[0], ['upstream/HEAD', 'dev', 'upstream/dev', 'origin/dev', 'worca/x', 'HEAD']);
+    assert.deepEqual(calls[0].baseRefs, ['refs/remotes/upstream/HEAD', 'refs/remotes/upstream/dev', 'refs/remotes/origin/dev', 'dev']);
+    assert.deepEqual(calls[0].fallbackRefs, ['worca/x', 'HEAD']);
+    assert.equal(calls[0].remote, 'upstream');
     assert.match(seen[0].prompt, /<template>[\s\S]*\nCloses #42\n[\s\S]*<\/template>/, 'the template the model sees names the issue');
     assert.match(seen[0].systemPrompt, /Keep a filled issue reference/);
     assert.equal(out, '## What and why\nRetries.\n\nCloses #42\n\n## Checklist\n- [x] Base branch is `dev`\n- [ ] Tests pass');
@@ -430,14 +432,16 @@ test('generatePrDescription: a found template reaches the model and an empty Clo
     const findTemplate = async (d, o) => { calls.push(o); return '## What and why\n\nCloses #\n\n- [ ] Tests'; };
     const out = await generatePrDescription(key, id, { model: 'claude-sonnet-5', baseBranch: 'main', forge: 'azure', runClaudeImpl: fake, findTemplate });
     assert.equal(out, '## What and why\nRetries.\n\n- [ ] Tests');
-    assert.deepEqual(calls[0].refs, ['origin/HEAD', 'main', 'origin/main', 'worca/x', 'HEAD'], 'the default branch first, as the host reads it');
+    assert.deepEqual(calls[0].baseRefs, ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'main'], 'the default branch first, as the host reads it');
+    assert.deepEqual(calls[0].fallbackRefs, ['worca/x', 'HEAD']);
     assert.equal(calls[0].forge, 'azure');
     assert.match(seen[0].prompt, /<template>/);
     assert.match(seen[0].systemPrompt, /pull request template/);
 
     const noBase = [];
-    await generatePrDescription(key, id, { model: 'claude-sonnet-5', runClaudeImpl: fake, findTemplate: async (d, o) => { noBase.push(o.refs); return null; } });
-    assert.deepEqual(noBase[0], ['origin/HEAD', 'dev', 'origin/dev', 'worca/x', 'HEAD'], 'no baseBranch: the run source, then its feature branch, then HEAD');
+    await generatePrDescription(key, id, { model: 'claude-sonnet-5', runClaudeImpl: fake, findTemplate: async (d, o) => { noBase.push(o); return null; } });
+    assert.deepEqual(noBase[0].baseRefs, ['refs/remotes/origin/HEAD', 'refs/remotes/origin/dev', 'dev'], 'no baseBranch: the run source');
+    assert.deepEqual(noBase[0].fallbackRefs, ['worca/x', 'HEAD'], 'then its feature branch, then HEAD');
 
     const none = await generatePrDescription(key, id, { model: 'claude-sonnet-5', runClaudeImpl: fake, findTemplate: async () => null });
     assert.equal(none, '## What and why\nRetries.\n\nCloses #\n\n- [ ] Tests', 'no template: the reply is untouched');

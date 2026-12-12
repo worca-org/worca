@@ -4,11 +4,15 @@
 // A PULL_REQUEST_TEMPLATE/ directory of several templates is deliberately ignored: which one applies
 // is the author's choice on the host, so the default three-section draft is the honest fallback.
 import { gitOutput } from './git-info.mjs';
+import { readBlob as gitSyncReadBlob } from './git-sync.mjs';
 
 /** The longest template handed to the model; a longer one is cut at a line break. */
 export const PR_TEMPLATE_CAP = 8_000;
 
-const NAME = 'pull_request_template.md';
+const NAMES = {
+  github: ['pull_request_template.md'],
+  azure: ['pull_request_template.md', 'pull_request_template.txt'],
+};
 const DIRS = {
   github: ['.github', '', 'docs'],
   azure: ['.azuredevops', '.vsts', 'docs', ''],
@@ -19,6 +23,23 @@ export function templateDirs(forge = 'github') {
   if (forge === 'azure') return DIRS.azure;
   if (forge === 'bitbucket' || forge === 'bitbucket-server') return [];
   return DIRS.github;
+}
+
+/**
+ * The refs the template is read at (pure). Base refs, in order: the base remote's default branch (where GitHub and
+ * Azure DevOps read it), the base on that remote, on origin, then the local base. Fallback refs: the run's branch,
+ * then HEAD. A remote appears only inside a full ref name, which never starts with `-`; `base` and `feature` stay
+ * short names (a run's source can be `origin/dev`, which only git's own lookup finds). Entries built from an empty
+ * name, duplicates and anything starting with `-` are left out.
+ * @returns {{ baseRefs: string[], fallbackRefs: string[] }}
+ */
+export function templateRefs({ remote = 'origin', base = '', feature = '' } = {}) {
+  const r = remote || 'origin';
+  const clean = (list) => [...new Set(list.filter((ref) => ref && !ref.startsWith('-')))];
+  return {
+    baseRefs: clean([`refs/remotes/${r}/HEAD`, base && `refs/remotes/${r}/${base}`, base && `refs/remotes/origin/${base}`, base]),
+    fallbackRefs: clean([feature, 'HEAD']),
+  };
 }
 
 // git-info's guarded runner: no repository-local hook or config command runs (git-guard.mjs).
@@ -39,30 +60,69 @@ export function capTemplate(text) {
   return cut.slice(0, at).trimEnd();
 }
 
+/** One `ls-tree -z` entry, `<mode> <type> <oid>\t<path>`, or null. */
+function treeEntry(line) {
+  const m = /^(\d+) (\w+) ([0-9a-f]+)\t(.*)$/s.exec(line);
+  return m ? { mode: m[1], type: m[2], oid: m[3], path: m[4] } : null;
+}
+
+/** The template among one folder's entries for `name`: a regular file only (no link, folder or submodule). */
+function templateEntry(listing, dir, name) {
+  const prefix = dir ? `${dir.toLowerCase()}/` : '';
+  return listing.split('\0').map(treeEntry).find((e) => e && (e.mode === '100644' || e.mode === '100755') && e.type === 'blob'
+    && e.path.toLowerCase().startsWith(prefix) && e.path.slice(prefix.length).toLowerCase() === name) || null;
+}
+
 /**
- * The repo's PR template text for `forge`, or null. Reads at the first of `refs` that resolves (the base remote's
- * default branch, the PR's base, then the run's feature branch / HEAD): a resolving ref with no template is the
- * answer, so a template the run added on its own branch is never used while a base ref resolves. `git` is injectable for tests:
- * (args, cwd) -> stdout string, or null on failure.
+ * The repo's PR template text for `forge`, or null. Never throws. The base refs (templateRefs) are read in order: the
+ * first that holds a template gives it; one that resolves with none hands on to the next. When any base ref resolved
+ * and none held one there is no template, so a template the run added on its own branch is never used while a base
+ * ref resolves. Only when no base ref resolves are the fallback refs read, and there the first that resolves decides.
+ * Only a regular file is a template; one leading UTF-8 mark is dropped; a text with a NUL (not UTF-8: UTF-16, say)
+ * or that is blank, also after the cut, is not one. The blob is read by its id through git-sync's network runner with
+ * `remote`'s read credential (a blobless clone fetches it lazily); a read that fails ends the lookup with null.
+ * `git` and `readBlob` are injectable for tests: (args, cwd) -> stdout string, or null on failure; readBlob as git-sync's.
  * @returns {Promise<string|null>}
  */
-export async function findPrTemplate(projectDir, { forge = 'github', refs = ['HEAD'], git = defaultGit } = {}) {
+export async function findPrTemplate(projectDir, { forge = 'github', baseRefs = [], fallbackRefs = ['HEAD'], remote = 'origin',
+  git = defaultGit, readBlob = gitSyncReadBlob } = {}) {
   const dirs = templateDirs(forge);
+  const names = NAMES[forge] || NAMES.github;
   if (!projectDir || !dirs.length) return null;
-  for (const ref of refs.filter(Boolean)) {
-    let resolved = false;
+  const failed = Symbol('failed');
+  // → the template, null (none here), `failed` (a read failed: the lookup ends), or undefined (the ref does not resolve).
+  const atRef = async (ref) => {
     for (const dir of dirs) {
-      const listing = await git(['ls-tree', '--full-tree', '--name-only', ref, ...(dir ? [`${dir}/`] : [])], projectDir);
-      if (listing == null) break;   // this ref does not resolve: try the next one
-      resolved = true;
-      const path = listing.split('\n').map((l) => l.trim()).find((l) => (dir ? l.slice(dir.length + 1) : l).toLowerCase() === NAME
-        && (!dir || l.toLowerCase().startsWith(`${dir.toLowerCase()}/`)));
-      if (!path) continue;
-      const text = await git(['show', `${ref}:${path}`], projectDir);
-      const capped = text != null && text.trim() ? capTemplate(text.replace(/\r\n/g, '\n')) : '';
-      if (capped.trim()) return capped;
+      const listing = await git(['ls-tree', '--full-tree', '-z', ref, ...(dir ? [`${dir}/`] : [])], projectDir);
+      if (listing == null) return undefined;
+      for (const name of names) {
+        const entry = templateEntry(listing, dir, name);
+        if (!entry) continue;
+        const blob = await readBlob(projectDir, entry.oid, { remote });
+        if (!blob.ok) {
+          console.warn(`[worca] PR template ${entry.path} at ${ref} could not be read (${blob.kind}); the draft keeps the default sections`);
+          return failed;
+        }
+        const text = String(blob.text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+        if (text.includes('\0') || !text.trim()) continue;
+        const capped = capTemplate(text);
+        if (capped.trim()) return capped;
+      }
     }
-    if (resolved) return null;
+    return null;
+  };
+  let resolved = false;
+  for (const ref of baseRefs.filter(Boolean)) {
+    const found = await atRef(ref);
+    if (found === failed) return null;
+    if (found) return found;
+    if (found === null) resolved = true;
+  }
+  if (resolved) return null;
+  for (const ref of fallbackRefs.filter(Boolean)) {
+    const found = await atRef(ref);
+    if (found === undefined) continue;
+    return found === failed ? null : found;
   }
   return null;
 }
