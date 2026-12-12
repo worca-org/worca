@@ -141,6 +141,9 @@ test('CSS: the .dlg card is a clipping column, the body is the one scroller, sea
   assert.ok(!ALL.some((r) => /\.dlg/.test(r.sel) && /box-shadow/.test(r.body)), 'the divider is not a resting shadow');
   assert.ok(has('.viewer-modal .shipit-card.dlg', /--dlg-gap-head:0px;--dlg-gap-foot:14px;/), 'Create PR: the zones carry the spacing');
   assert.ok(has('.shipit-card.dlg > .dlg-head::after,.shipit-card.dlg > .dlg-foot::before', /display:none;/), 'its title and footer rules are the dividers');
+  assert.ok(has('.shipit-after', /padding-bottom:0;/), 'Create PR: one 14px gap above the footer rule, not two');
+  assert.ok(has('.shipit-desc-input', /overscroll-behavior:contain;/), 'scrolling the description never moves the form');
+  assert.ok(has('.shipit-desc-preview', /overscroll-behavior:contain;/), 'nor does scrolling its preview');
   // Add project's foot gap is 0 (the last .field brings 18px), so a trailing switch row needs its own 14px.
   assert.ok(has('#scan-model-modal .card.dlg,#project-add-modal .card.dlg', /--dlg-gap-foot:0px;/));
   assert.ok(has('#project-add-modal .dlg-body > .proj-add-git', /margin-bottom:14px;/), 'the Use git row keeps the 14px above the foot');
