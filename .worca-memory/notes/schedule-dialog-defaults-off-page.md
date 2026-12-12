@@ -2,7 +2,7 @@
 name: schedule-dialog-defaults-off-page
 description: Read before opening the New schedule dialog or schedule sheet from any page other than Schedules (Memory, New run, Chat): the stored ifMissed/graceMin/maxFailur
 paths: ui/public/app.js, ui/public/schedules-view.mjs, ui/public/scheduled-runs/schedule-dialog.mjs, ui/public/schedule-sheet.mjs
-updated: 2026-12-12T11:00:24.747Z
+updated: 2026-12-12T11:10:21.088Z
 author: Denislav Prinov
 ---
 
@@ -24,3 +24,8 @@ Schedule… had the same gap since it was built).
   fallback only, so a row on that path cannot pin it: pin the `initial: null` path (`#new/schedule`) too.
 - Pin with a fixture whose `/api/settings` answers NON-built-in values for all three keys (`skip`, 30, 5); the test
   harnesses' default settings body has no `schedule`, so every other row keeps the built-in values.
+- **The read is an await: re-check the shown view after it, and expect older app tests to go red** (cycle 3, major).
+  `if (currentShownView !== 'new') return;` in `openScheduleForNew` is right, but `test/ui-sync-row.test.mjs` boots
+  with NO hash (`currentView()` is then `chat`) and clicks the HIDDEN New run form's `#start-menu-schedule`: rows 16 and
+  17 time out in `waitFor`. That file is outside every schedule/memory scoped list. Boot such a file on `#new`; before
+  adding a view guard to a New run opener, `git grep -l "start-menu-schedule\|new-sched-change" -- test` and run them all.
