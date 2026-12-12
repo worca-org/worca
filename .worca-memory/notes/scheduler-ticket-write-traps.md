@@ -2,7 +2,7 @@
 name: scheduler-ticket-write-traps
 description: Facts about scheduler tickets that break new verbs and readers built on them (stale tick writes, run-now answers incl. skipped, run_at after Run now and resumes
 paths: src/core/scheduler.mjs, src/core/schedule-*.mjs, ui/routes/scheduled-runs/*.mjs
-updated: 2026-12-12T02:32:12.505Z
+updated: 2026-12-12T02:52:09.166Z
 author: Denislav Prinov
 ---
 
@@ -29,7 +29,10 @@ writes after a skip (review cycle 2 found exactly that in `startChainAnyway`). A
 moves `run_at` (D11 moves it for after-tickets only). A reader that treats `run_at <= now` as "already started" misses a
 run started early until its old slot passes, then dates it there. Use the run's `pipelines.started_at` for a fired
 ticket, EXCEPT a resume ticket (`resume_pipeline_id` set): its `pipeline_id` is the paused run's own id, whose
-`started_at` is the ORIGINAL start, days earlier (review cycle 2: Earlier misdated usage-limit resumes).
+`started_at` is the ORIGINAL start, days earlier (review cycle 2: Earlier misdated usage-limit resumes). Excluding resume
+tickets from the early arm is not the fix either (cycle 3): a resume fired EARLY by the page's own Resume now then has
+`at = run_at` in the future and vanishes until its slot. Date it by `t.updated_at` (markFired writes it) when
+`resume_pipeline_id` is set and `updated_at < run_at`.
 
 **A bulk verb over tickets must repeat every side effect of the one-ticket route.** `DELETE /api/schedules/:id` also
 calls `releaseAskCard(t)` (a Chat card that scheduled the ticket goes back to `proposed`); a verb that loops
@@ -46,3 +49,10 @@ from a server-given `ticketStatus`, never from that list.
   FIRST and let the sequence's state decide (`readRunSequence(id).state` `done`/`canceled` = finished). The `after.policy
   === 'hold'` test is only for a held ticket no sequence lists (an older try): a SKIPPED member's ticket keeps `hold`
   and stays `missed` in a `done` sequence, so a hold-first check refuses every row that extends a finished sequence.
+- **A button whose label names a member must send that member's id, and the verb must 409 on a mismatch** (cycle 3).
+  `startChainAnyway` re-picks N as "the first missed member" at press time and `skipMember` skips whatever is stopped
+  NOW: with only `{ chainId }` sent, a stale tab's "Start run 2 anyway" on a fork started run 3 (a paid run nobody
+  named). `expect` on cancel-waiting is the same rule for a count; every verb a label names needs it.
+- `GET /api/run-groups` sequence members carry NO member state: a member skipped by an earlier Skip has a `canceled`
+  ticket, which a ticket-status reader takes for `failed`/still to come. "Start run N anyway" on a sequence card named
+  such a member; the press skipped the stopped run and ended the sequence with nothing started.
