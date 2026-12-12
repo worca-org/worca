@@ -24,13 +24,19 @@ export function templateDirs(forge = 'github') {
 // git-info's guarded runner: no repository-local hook or config command runs (git-guard.mjs).
 const defaultGit = (args, cwd) => gitOutput(cwd, args);
 
-/** Cut `text` to PR_TEMPLATE_CAP at a line break (pure). */
+/** Cut `text` to PR_TEMPLATE_CAP at a line break (pure). A cut that lands inside a comment or a code fence moves
+ *  back to just before the block, so the template never ends inside one. */
 export function capTemplate(text) {
   const t = String(text ?? '');
   if (t.length <= PR_TEMPLATE_CAP) return t;
-  const cut = t.slice(0, PR_TEMPLATE_CAP);
-  const nl = cut.lastIndexOf('\n');
-  return (nl >= PR_TEMPLATE_CAP * 0.8 ? cut.slice(0, nl) : cut).trimEnd();
+  const head = t.slice(0, PR_TEMPLATE_CAP);
+  const nl = head.lastIndexOf('\n');
+  const cut = nl >= PR_TEMPLATE_CAP * 0.8 ? head.slice(0, nl) : head;
+  const lines = cut.split('\n');
+  const s = scan(lines);
+  if (!s.open) return cut.trimEnd();
+  const at = lines.slice(0, s.openLine).reduce((n, l) => n + l.length + 1, 0) + (s.open === 'comment' ? s.openCol : 0);
+  return cut.slice(0, at).trimEnd();
 }
 
 /**
@@ -78,7 +84,8 @@ const ISSUE_LEAD = /^([ \t]*(?:[-*][ \t]+)?)(close[sd]?|fix(?:e[sd])?|resolve[sd
 export function fillIssueRef(template, ref) {
   if (!ref) return template;
   const lines = String(template ?? '').split('\n');
-  const i = lines.findIndex((l) => EMPTY_ISSUE_LINE.test(l));
+  const { states } = scanBlocks(lines);
+  const i = lines.findIndex((l, k) => states[k] === 'text' && EMPTY_ISSUE_LINE.test(l));
   if (i < 0) return template;
   const [, lead, kw, colon] = ISSUE_LEAD.exec(lines[i]);
   lines[i] = `${lead}${kw}${colon || ''} ${ref}`;
@@ -88,29 +95,123 @@ export function fillIssueRef(template, ref) {
 // ── Enforcing the template's fixed parts on the model's draft ──────────────────
 // The prompt asks the model to keep the checklist and boilerplate; these pure helpers make sure of it.
 
-const HEADING = /^#{1,6}[ \t]+(.+?)[ \t#]*$/;
+const HEADING = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/;
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const CHECK_ITEM = /^([ \t]*[-*][ \t]+)\[([ xX])\][ \t]+(.*)$/;
 const WORD_MATCH = 0.6;   // share of a template text's words the draft must keep to count as the same text
 const FIXED_MIN_WORDS = 12;   // shorter text is a placeholder or a hint the model replaces, not boilerplate
 
-/** `text` as { pre: lines before the first heading, sections: [{ key, heading, body: lines }] }; a `#` line inside
- *  a code fence is not a heading. */
-function splitSections(text) {
-  const pre = [];
-  const sections = [];
+/** scanBlocks with where the block still open at the end began: its line, and the column of its `<!--`. */
+function scan(lines) {
+  const states = [];
   let fence = null;
-  for (const line of String(text ?? '').split('\n')) {
-    const f = FENCE.exec(line);
-    if (f) fence = fence ? (f[1][0] === fence[0] && f[1].length >= fence.length ? null : fence) : f[1];
-    const h = !fence && !f ? HEADING.exec(line) : null;
-    if (h) sections.push({ key: h[1].trim().toLowerCase(), heading: line, body: [] });
-    else (sections.length ? sections[sections.length - 1].body : pre).push(line);
-  }
+  let comment = false;
+  let openLine = -1;
+  let openCol = -1;
+  lines.forEach((line, i) => {
+    if (fence) {
+      states.push('code');
+      const c = FENCE_CLOSE.exec(line);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (!comment) {
+      const f = FENCE.exec(line);
+      if (f) { states.push('code'); fence = f[1]; openLine = i; return; }
+    }
+    states.push(comment ? 'comment' : 'text');
+    for (let pos = 0; ;) {
+      if (comment) {
+        const end = line.indexOf('-->', pos);
+        if (end < 0) break;
+        comment = false;
+        pos = end + 3;
+      } else {
+        const begin = line.indexOf('<!--', pos);
+        if (begin < 0) break;
+        comment = true;
+        openLine = i;
+        openCol = begin;
+        pos = begin + 4;
+      }
+    }
+  });
+  return { states, open: fence ? 'code' : comment ? 'comment' : null, fence, openLine, openCol };
+}
+
+/**
+ * Each line of `input` (text or lines) as 'text', 'code' (a fence line or inside a fence) or 'comment' (a line that
+ * begins inside an HTML comment); `open` is the block still open at the end ('code', 'comment' or null), `fence` its
+ * marker when it is a fence. The block that opened first wins: a fence marker inside a comment is comment, a `<!--`
+ * inside a fence is code (pure).
+ */
+export function scanBlocks(input) {
+  const { states, open, fence } = scan(Array.isArray(input) ? input : String(input ?? '').split('\n'));
+  return { states, open, fence };
+}
+
+/** `text` with an HTML comment or code fence still open at its end closed, so what follows it shows (pure). */
+export function closeOpenBlocks(text) {
+  const { open, fence } = scanBlocks(text);
+  if (open === 'comment') return `${text}\n-->`;
+  if (open === 'code') return `${text}\n${fence}`;
+  return text;
+}
+
+/** `line` without its comments: closed ones, and a `<!--` left open to the end of the line. */
+const stripComments = (line) => line.replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
+
+/** A heading's key: without comments, lowercased, each run of characters that are not letters or digits (any
+ *  script) one space; the trimmed lowercase text when that leaves nothing. */
+function headingKey(text) {
+  return stripComments(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || text.trim().toLowerCase();
+}
+
+/** `text` as { pre: { lines, states } before the first heading, sections: [{ key, path, heading, lines, states }] }.
+ *  Only a `text` line is a heading; `path` is the keys of the enclosing headings and its own. */
+function splitSections(text) {
+  const lines = String(text ?? '').split('\n');
+  const { states } = scanBlocks(lines);
+  const pre = { lines: [], states: [] };
+  const sections = [];
+  const stack = [];
+  lines.forEach((line, i) => {
+    const h = states[i] === 'text' ? HEADING.exec(line) : null;
+    if (h) {
+      const key = headingKey(h[2]);
+      while (stack.length && stack[stack.length - 1].level >= h[1].length) stack.pop();
+      stack.push({ level: h[1].length, key });
+      sections.push({ key, path: stack.map((x) => x.key), heading: line, lines: [], states: [] });
+      return;
+    }
+    const at = sections.length ? sections[sections.length - 1] : pre;
+    at.lines.push(line);
+    at.states.push(states[i]);
+  });
   return { pre, sections };
 }
 
-const joinSections = ({ pre, sections }) => [...pre, ...sections.flatMap((s) => [s.heading, ...s.body])].join('\n');
+const joinSections = ({ pre, sections }) => [...pre.lines, ...sections.flatMap((s) => [s.heading, ...s.lines])].join('\n');
+const samePath = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+
+/** The draft section each template section holds (or null), in three passes: a key the template has once takes the
+ *  first unclaimed draft section with it; a key it repeats matches by path, then by order among the rest. */
+function matchSections(tplSections, draftSections) {
+  const count = new Map();
+  for (const t of tplSections) count.set(t.key, (count.get(t.key) || 0) + 1);
+  const claimed = new Set();
+  const match = tplSections.map(() => null);
+  const take = (k, ok) => {
+    const d = draftSections.find((x) => !claimed.has(x) && x.key === tplSections[k].key && ok(x));
+    if (d) { claimed.add(d); match[k] = d; }
+  };
+  tplSections.forEach((t, k) => { if (count.get(t.key) === 1) take(k, () => true); });
+  tplSections.forEach((t, k) => { if (count.get(t.key) > 1) take(k, (d) => samePath(d.path, t.path)); });
+  tplSections.forEach((t, k) => { if (!match[k]) take(k, () => true); });
+  return match;
+}
+
 const normItem = (t) => t.toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim();
 const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{4,}/g) || []);
 /** The share of `tpl`'s words that `text` keeps (0 when `tpl` has none). */
@@ -131,9 +232,19 @@ function isFixed(body) {
     && !body.some((l) => CHECK_ITEM.test(l) || EMPTY_ISSUE_LINE.test(l) || /^[ \t]*[-*][ \t]*$/.test(l));
 }
 
-/** A template section's body as inserted when the draft dropped it: no guidance comments, no empty references. */
-function insertedBody(body) {
-  return dropEmptyIssueRefs(body.join('\n').replace(/<!--[\s\S]*?-->/g, '')).replace(/\n{3,}/g, '\n\n').split('\n');
+/** A template section as inserted when the draft dropped it: no comments (a line that held only one goes), no empty
+ *  references, code kept as it is. */
+function insertedSection(t) {
+  const body = [];
+  t.lines.forEach((l, i) => {
+    if (t.states[i] === 'comment') return;
+    if (t.states[i] === 'code') { body.push(l); return; }
+    const bare = stripComments(l);
+    if (bare === l) body.push(l);
+    else if (bare.trim()) body.push(bare.trimEnd());
+  });
+  return { key: t.key, path: t.path, heading: stripComments(t.heading).trimEnd(),
+    lines: dropEmptyIssueRefs(body.join('\n')).replace(/\n{3,}/g, '\n\n').split('\n') };
 }
 
 const normTail = (t) => normItem(t).replace(/[\s.,;:!?]+$/, '');
@@ -154,8 +265,8 @@ function noteAfter(fixed, text) {
  *  tick (and the note the draft added after the item's text) when the draft has it. A draft item matches by text
  *  (ignoring case, spacing, trailing punctuation), then by starting with the item's text, then by most words kept
  *  when exactly one unmatched item has that best score; invented items are dropped. */
-function enforceChecklist(body, items) {
-  const drafted = body.map((l, i) => ({ i, m: CHECK_ITEM.exec(l) })).filter((d) => d.m);
+function enforceChecklist(body, states, items) {
+  const drafted = body.map((l, i) => ({ i, m: states[i] === 'text' ? CHECK_ITEM.exec(l) : null })).filter((d) => d.m);
   const unused = new Set(drafted);
   const hits = items.map(() => null);
   const claim = (k, d, note = '') => { hits[k] = { d, note }; unused.delete(d); };
@@ -201,19 +312,20 @@ export function enforceTemplate(text, template) {
   if (!template) return text;
   const tpl = splitSections(template);
   const out = splitSections(text);
-  const byKey = new Map(out.sections.map((s) => [s.key, s]));
+  const match = matchSections(tpl.sections, out.sections);
   let at = 0;   // where the next missing section goes: after the last template section found so far
-  for (const t of tpl.sections) {
-    let s = byKey.get(t.key);
+  tpl.sections.forEach((t, k) => {
+    const s = match[k];
     if (!s) {
-      s = { key: t.key, heading: t.heading, body: insertedBody(t.body) };
-      out.sections.splice(at, 0, s);
-      byKey.set(t.key, s);
+      out.sections.splice(at, 0, insertedSection(t));
+      at++;
+      return;
     }
     at = out.sections.indexOf(s) + 1;
-    const items = t.body.map((l) => CHECK_ITEM.exec(l)).filter(Boolean).map((m) => ({ lead: m[1], text: m[3] }));
-    if (items.length) s.body = enforceChecklist(s.body, items);
-    else if (isFixed(t.body) && kept(t.body.join('\n'), s.body.join('\n')) >= WORD_MATCH) s.body = [...t.body];
-  }
+    const items = t.lines.filter((l, i) => t.states[i] === 'text').map((l) => CHECK_ITEM.exec(l)).filter(Boolean)
+      .map((m) => ({ lead: m[1], text: m[3] }));
+    if (items.length) s.lines = enforceChecklist(s.lines, s.states, items);
+    else if (isFixed(t.lines) && kept(t.lines.join('\n'), s.lines.join('\n')) >= WORD_MATCH) s.lines = [...t.lines];
+  });
   return joinSections(out);
 }

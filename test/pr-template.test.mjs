@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   findPrTemplate, templateDirs, capTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, PR_TEMPLATE_CAP,
+  scanBlocks, closeOpenBlocks,
 } from '../src/core/pr-template.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { withEnv } from './helpers/with-env.mjs';
@@ -195,4 +196,65 @@ test('issue-line pattern: same lines as before, and linear on a long whitespace 
   assert.equal(fillIssueRef(long, '#1'), long);
   assert.equal(dropEmptyIssueRefs(long), long);
   assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
+});
+
+// ── Reading the template and the draft: comments and code blocks are not structure ──
+
+test('scanBlocks: each line is text, code or comment; the block that opened first wins', () => {
+  assert.deepEqual(scanBlocks('a\n<!--\n```\nb\n-->\nc'), { states: ['text', 'text', 'comment', 'comment', 'comment', 'text'], open: null, fence: null });
+  assert.deepEqual(scanBlocks(['```', '<!--', '```', 'x']), { states: ['code', 'code', 'code', 'text'], open: null, fence: null });
+  assert.deepEqual(scanBlocks('a <!-- b --> c <!-- d\ne'), { states: ['text', 'comment'], open: 'comment', fence: null });
+  assert.deepEqual(scanBlocks('~~~~ md\nx\n~~~\n~~~~ \ny'), { states: ['code', 'code', 'code', 'code', 'text'], open: null, fence: null });
+  assert.deepEqual(scanBlocks('```js\nf()'), { states: ['code', 'code'], open: 'code', fence: '```' });
+});
+
+test('enforceTemplate: headings and items inside a template comment or code fence are not structure', () => {
+  assert.equal(enforceTemplate('## What\nAdds x.\n', '## What\n\n<!--\n## Optional: screenshots\n- [ ] example item\n-->\n'), '## What\nAdds x.\n');
+  assert.equal(enforceTemplate('## Checklist\n- [x] Tests\n', '## Checklist\n- [ ] Tests\n\nExample:\n```md\n- [ ] example item in a fence\n```\n'), '## Checklist\n- [x] Tests\n');
+  const quoted = '## Checklist\n- [x] Tests\n\n```md\n- [x] quoted\n```\n';
+  assert.equal(enforceTemplate(quoted, '## Checklist\n- [ ] Tests\n'), quoted, 'an item in a draft code fence is not an item');
+});
+
+test('enforceTemplate: headings match without comments, punctuation or emphasis; an inserted heading loses its comment', () => {
+  const tpl = '## Description <!-- describe the change -->\n\n## Checklist:\n- [ ] Tests\n\n## **Notes**\n';
+  const full = '## Description\nAdds x.\n\n## Checklist\n- [x] Tests\n\n## Notes\nNone.';
+  assert.equal(enforceTemplate(full, tpl), full);
+  assert.equal(enforceTemplate('## Checklist\n- [x] Tests', tpl), '## Description\n\n## Checklist\n- [x] Tests\n## **Notes**\n');
+});
+
+test('enforceTemplate: a heading the template repeats matches by its parent headings, then by order', () => {
+  const tpl = '## Frontend\n### Checklist\n- [ ] Screens verified in the browser\n\n## Backend\n### Checklist\n- [ ] Endpoints covered by integration cases\n';
+  assert.equal(enforceTemplate('## Frontend\n### Checklist\n- [x] Screens verified in the browser\n- [x] Invented\n\n## Backend\n### Checklist\n- [x] Endpoints covered by integration cases\n', tpl),
+    '## Frontend\n### Checklist\n- [x] Screens verified in the browser\n\n## Backend\n### Checklist\n- [x] Endpoints covered by integration cases\n');
+  assert.equal(enforceTemplate('## Backend\n### Checklist\n- [x] Endpoints covered by integration cases', tpl),
+    '## Frontend\n\n### Checklist\n- [ ] Screens verified in the browser\n\n## Backend\n### Checklist\n- [x] Endpoints covered by integration cases');
+  const flat = '## Frontend\n## Checklist\n- [x] Screens verified in the browser\n\n## Backend\n## Checklist\n- [x] Endpoints covered by integration cases\n';
+  assert.equal(enforceTemplate(flat, tpl), flat, 'a model that flattens the levels gets no section twice');
+});
+
+test('capTemplate: a cut never ends inside a comment or a code fence', () => {
+  const H = `## What\n${'Plain words about the change go here for the reader.\n'.repeat(140)}`;
+  assert.equal(capTemplate(`${H}\n<!--\n${'guidance\n'.repeat(400)}-->\n`), H.trimEnd());
+  assert.equal(capTemplate(`${H}\n\`\`\`\n${'code\n'.repeat(400)}\`\`\`\n`), H.trimEnd());
+  const S = `## What\n${'Plain words about the change go here for the reader.\n'.repeat(100)}`;
+  assert.equal(capTemplate(`${S}\nSee this <!-- ${'guidance '.repeat(600)} -->\n`), `${S}\nSee this`);
+});
+
+test('enforceTemplate: an inserted section drops a comment left open', () => {
+  assert.equal(enforceTemplate('## Other\nx', '## What\nKeep <!-- open\n## Hidden\n'), '## What\nKeep\n## Other\nx');
+});
+
+test('fillIssueRef: an issue line inside a comment is not the one filled', () => {
+  assert.equal(fillIssueRef('## Issue\n<!--\nLink it like this:\nCloses #\n-->\nCloses #\n', '#42'),
+    '## Issue\n<!--\nLink it like this:\nCloses #\n-->\nCloses #42\n');
+});
+
+test('closeOpenBlocks: an open comment or fence is closed at the end; closed blocks change nothing', () => {
+  assert.equal(closeOpenBlocks('## What\n<!-- hint\nAdds x.'), '## What\n<!-- hint\nAdds x.\n-->');
+  assert.equal(closeOpenBlocks('## What\n```js\nf()'), '## What\n```js\nf()\n```');
+  assert.equal(closeOpenBlocks('## What\n<!-- a -->\n```\nx\n```'), '## What\n<!-- a -->\n```\nx\n```');
+});
+
+test('enforceTemplate: a `<!--` in inline code with no `-->` hides the rest of the template', () => {
+  assert.equal(enforceTemplate('## A\nx', '## A\nUse `<!--` to hide\n## B\n'), '## A\nx');
 });
