@@ -62,6 +62,12 @@ async function defaultRun(cmd, args, { cwd, timeout = 0, env = null } = {}) {
   });
 }
 
+/** `git args` in `cwd` through the guarded runner: stdout, or null when git fails or does not finish in `timeout` ms. */
+export async function gitOutput(cwd, args, { timeout = 10_000 } = {}) {
+  const r = await _run('git', args, { cwd, timeout });
+  return r.ok ? r.stdout : null;
+}
+
 /** Bound for the diff helpers below (persisted-diff generation on every terminal path). */
 export const DIFF_TIMEOUT_MS = 120_000;
 

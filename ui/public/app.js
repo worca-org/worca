@@ -26809,8 +26809,8 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
     const payload = { projectDir: record.projectDir || null, projectKey: record.projectKey, id: record.id };
     if (!q('.shipit-base-wrap').hidden) payload.baseBranch = q('.shipit-base-branch').value;
     if (!q('.shipit-remotes').hidden) {
-      payload.baseRemote = q('.shipit-base-remote').value;   // with the branch: the target whose diff is described
-      const baseRemote = (modal._remotes || []).find((r) => r.name === payload.baseRemote);
+      const baseRemote = (modal._remotes || []).find((r) => r.name === q('.shipit-base-remote').value);
+      if (baseRemote) payload.baseRemote = baseRemote.name;   // with the branch: the target whose diff is described
       if (baseRemote && (baseRemote.forge === 'azure' || baseRemote.forge === 'bitbucket' || baseRemote.forge === 'bitbucket-server')) payload.forge = baseRemote.forge;
     }
     const target = shipTarget();
