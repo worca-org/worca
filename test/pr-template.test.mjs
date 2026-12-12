@@ -99,7 +99,7 @@ test('findPrTemplate: by default ls-tree runs on git-info\'s guarded runner and 
   });
   gitSync.setRunner(async (args, o) => {
     sync.push([...args, o.cwd]);
-    return args[0] === 'cat-file' ? { ok: true, stdout: '## T\n', stderr: '', code: 0, timedOut: false }
+    return args[0] === 'cat-file' ? { ok: true, stdout: args[1] === '-s' ? '5\n' : '## T\n', stderr: '', code: 0, timedOut: false }
       : { ok: false, stdout: '', stderr: 'error: No such remote', code: 2, timedOut: false };
   });
   try {
@@ -107,7 +107,7 @@ test('findPrTemplate: by default ls-tree runs on git-info\'s guarded runner and 
       assert.equal(await findPrTemplate('/p', { baseRefs: ['main'] }), '## T\n');
     });
     assert.deepEqual(info, [['git', 'ls-tree', '/p']]);
-    assert.deepEqual(sync.filter((c) => c[0] === 'cat-file'), [['cat-file', 'blob', oid, '/p']]);
+    assert.deepEqual(sync.filter((c) => c[0] === 'cat-file'), [['cat-file', '-s', oid, '/p'], ['cat-file', 'blob', oid, '/p']]);
   } finally { gitInfo.reset(); gitSync.reset(); }
 });
 

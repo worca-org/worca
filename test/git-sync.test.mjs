@@ -814,13 +814,13 @@ test('readBlob: an id that is not a full object id is refused with no git call',
   assert.deepEqual(calls, []);
 });
 
-test('readBlob: cat-file blob <oid> with the base remote\'s read credential, never a GitHub token', async () => {
+test('readBlob: cat-file -s then blob <oid> with the base remote\'s read credential, never a GitHub token', async () => {
   const oid = 'a'.repeat(40);
-  let call = null;
+  const calls = [];
   _testing.setRunner((args, opts) => {
     const az = answerAzureUrl(args);
     if (az) return az;
-    if (args[0] === 'cat-file') { call = { args, opts }; return ok('## T\n'); }
+    if (args[0] === 'cat-file') { calls.push({ args, opts }); return ok(args[1] === '-s' ? '5\n' : '## T\n'); }
     return Promise.resolve({ ok: false, stdout: '', stderr: 'unexpected', code: 1, timedOut: false });
   });
   let r;
@@ -828,10 +828,26 @@ test('readBlob: cat-file blob <oid> with the base remote\'s read credential, nev
     r = await withEnv({ ...NO_ADO, WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' }, () => readBlob('/p', oid));
   } finally { _testing.setRunner(null); }
   assert.deepEqual(r, { ok: true, text: '## T\n' });
-  assert.deepEqual(call.args, ['cat-file', 'blob', oid]);
-  assert.equal(call.opts.cwd, '/p');
-  assert.equal(call.opts.env.WORCA_ADO_GIT_TOKEN, 'pat');
-  assert.equal(call.opts.env.GH_TOKEN, undefined);
+  assert.deepEqual(calls.map((c) => c.args), [['cat-file', '-s', oid], ['cat-file', 'blob', oid]]);
+  for (const call of calls) {
+    assert.equal(call.opts.cwd, '/p');
+    assert.equal(call.opts.env.WORCA_ADO_GIT_TOKEN, 'pat');
+    assert.equal(call.opts.env.GH_TOKEN, undefined);
+  }
+  assert.equal(calls[0].opts.timeoutMs, calls[1].opts.timeoutMs);
+});
+
+test('readBlob: a blob over the size limit is too-large and never read', async () => {
+  const oid = 'd'.repeat(40);
+  const calls = [];
+  _testing.setRunner((args) => {
+    calls.push(args);
+    return args[0] === 'cat-file' ? ok(args[1] === '-s' ? '2000000\n' : 'x') : Promise.resolve({ ok: false, stdout: '', stderr: '', code: 1, timedOut: false });
+  });
+  let r;
+  try { r = await readBlob('/p', oid); } finally { _testing.setRunner(null); }
+  assert.equal(r.ok, false); assert.equal(r.kind, 'too-large'); assert.ok(r.error);
+  assert.deepEqual(calls.filter((a) => a[0] === 'cat-file'), [['cat-file', '-s', oid]]);
 });
 
 test('readBlob: a refused read is auth, a slow one timeout; cat-file is a network command', async () => {

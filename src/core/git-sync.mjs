@@ -672,16 +672,27 @@ async function readEnvFor(dir, remote) {
   return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? (await readCred(info)).env : null;
 }
 
+/** The largest blob readBlob reads, in bytes. */
+export const BLOB_READ_MAX_BYTES = 1_000_000;
+
 /**
  * One blob's text by its id, read with `remote`'s read credential: in a blobless clone (worca's own) a blob
- * the clone does not hold yet is fetched lazily from the promisor remote. Never throws.
+ * the clone does not hold yet is fetched lazily from the promisor remote. Its size is asked first (`cat-file -s`),
+ * and a blob over BLOB_READ_MAX_BYTES is answered `too-large` without being read. Never throws.
  * @returns {Promise<{ok:true, text:string}|{ok:false, kind:string, error:string}>}
  */
 export async function readBlob(dir, oid, { remote = 'origin', timeoutMs = INTERACTIVE_TIMEOUT_MS } = {}) {
   if (!SHA_RE.test(oid || '')) return { ok: false, kind: 'bad-request', error: 'not an object id' };
-  const r = await _run(['cat-file', 'blob', oid], { cwd: dir, timeoutMs, env: await readEnvFor(dir, remote) });
+  const opts = { cwd: dir, timeoutMs, env: await readEnvFor(dir, remote) };
+  const failure = (r) => ({ ok: false, kind: r.timedOut ? 'timeout' : classifyFetchError(r.stderr), error: scrubGitText(r.stderr, 300) });
+  const size = await _run(['cat-file', '-s', oid], opts);
+  if (!size.ok) return failure(size);
+  if (Number(size.stdout.trim()) > BLOB_READ_MAX_BYTES) {
+    return { ok: false, kind: 'too-large', error: `blob is over ${BLOB_READ_MAX_BYTES} bytes` };
+  }
+  const r = await _run(['cat-file', 'blob', oid], opts);
   if (r.ok) return { ok: true, text: r.stdout };
-  return { ok: false, kind: r.timedOut ? 'timeout' : classifyFetchError(r.stderr), error: scrubGitText(r.stderr, 300) };
+  return failure(r);
 }
 
 /** Where the base lives: the fetched <remote>/<base> when present, else the local <base> (Q&A base-ref). */
