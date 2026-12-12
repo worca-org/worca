@@ -150,11 +150,10 @@ test('a resolved problem in the feed reads as resolved, says what happened next,
   const { v, host } = view({ openRun: (x) => opened.push(x) });
   try {
     await v.load();
-    host.querySelector('.sx-earlier').click();
     const res = rowOf(host, 'n:1');
     assert.ok(res.querySelector('.sx-out-dot.is-muted'), 'neutral, not amber');
     assert.equal(res.querySelector('.sx-unread-dot'), null, 'never painted as unread');
-    // What happened next: the started notice of the same run, its own Earlier row.
+    // What happened next: the started notice of the same run, its own Done row.
     assert.match(rowOf(host, 'n:3').querySelector('.sx-meta').textContent, /started after all, when ‘Chat MCP’ finished\./);
     assert.equal(res.querySelector('.sx-eta').textContent, 'Open run');
     res.querySelector('.sx-row-btn').click();
@@ -178,12 +177,11 @@ test('a resolved miss with no run says only Resolved; one whose run is known but
     { id: 5, scope: 'schedule', kind: 'missed', severity: 'problem', ticketId: 't_a', scheduleId: null, pipelineId: null, projectDir: '/p', title: 'A', message: 'was due.', createdAt: at, unread: false, resolvedAt: at },
     { id: 4, scope: 'schedule', kind: 'failed', severity: 'problem', ticketId: 't_b', scheduleId: null, pipelineId: 'p_b', projectDir: '/p', title: 'B', message: 'could not start: x.', createdAt: at, unread: false, resolvedAt: at },
   ];
-  serve({ list: { tickets: [SOON] }, feed });   // a waiting run: the page is not the empty state, which has no Earlier
+  serve({ list: { tickets: [SOON] }, feed });   // a waiting run beside them
   const { v, host } = view({ openRun: () => {} });
   try {
     await v.load();
     assert.equal(host.querySelector('.sx-need'), null, 'resolved: nothing needs you');
-    host.querySelector('.sx-earlier').click();
     // Both read muted; the one with no run has no Open run, the one whose run is known opens it.
     for (const k of ['n:5', 'n:4']) assert.ok(rowOf(host, k).querySelector('.sx-out-dot.is-muted'), k);
     assert.ok(rowOf(host, 'n:5').querySelector('.sx-row-static'), 'no run: no Open run');
@@ -240,7 +238,7 @@ test('a run sequence member: If it fails says it waits for its sequence, and it 
     const chainRow = open(host, 't:t_chain');
     assert.ok(kvs(chainRow).includes('If it failsDo not start'));
     assert.deepEqual([...chainRow.querySelectorAll('.sx-acts button')].map((b) => b.textContent), ['Run now', 'Change', 'Add a run after this one', 'Cancel this run']);
-    assert.equal(rowOf(host, 't:t_mheld'), undefined, 'a missed member: no row with actions either (it lives in Needs you and Earlier)');
+    assert.equal(rowOf(host, 't:t_mheld'), undefined, 'a missed member: no row with actions either (it lives in Needs you and Done)');
   } finally { v.destroy(); document.body.replaceChildren(); }
 });
 
@@ -275,8 +273,7 @@ test('the feed words a sequence_stopped item Stopped in red, with Open when its 
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(location.hash, '#group/seq_0a1b2c3d');
     assert.deepEqual(opened, [], 'not the run page');
-    // In Earlier: Stopped in red while open, muted once resolved, and still one Open (never Open run).
-    host.querySelector('.sx-earlier').click();
+    // In Done: Stopped in red while open, muted once resolved, and still one Open (never Open run).
     assert.ok(rowOf(host, 'n:3').querySelector('.sx-out-dot.is-red'));
     assert.ok(rowOf(host, 'n:1').querySelector('.sx-out-dot.is-muted'));
     assert.equal(rowOf(host, 'n:1').querySelector('.sx-eta').textContent, 'Open');

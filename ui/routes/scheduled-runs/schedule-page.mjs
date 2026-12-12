@@ -54,8 +54,9 @@ async function chainAction(req, res, action, act, fields) {
 
 export function register(app) {
 
-// GET /api/schedules/history?limit=&from=&to= -> { starts } — past starts, newest first, with their outcome (Earlier,
-// the calendar's month). limit: a whole number from 1 (above 500 reads 500); from/to: ISO instants, both inclusive.
+// GET /api/schedules/history?limit=&offset=&from=&to= -> { starts } — past starts, newest first, with their outcome
+// (Done, the calendar's month). limit: a whole number from 1 (above 500 reads 500); offset: how many of the newest to
+// skip (Done's Load more past 500); from/to: ISO instants, both inclusive.
 app.get('/api/schedules/history', (req, res) => {
   const q = req.query || {};
   let limit;
@@ -63,12 +64,17 @@ app.get('/api/schedules/history', (req, res) => {
     if (typeof q.limit !== 'string' || !/^\d+$/.test(q.limit) || Number(q.limit) < 1) return badRequest(res, 'invalid limit');
     limit = Number(q.limit);
   }
+  let offset;
+  if (q.offset !== undefined) {
+    if (typeof q.offset !== 'string' || !/^\d+$/.test(q.offset) || !Number.isSafeInteger(Number(q.offset))) return badRequest(res, 'invalid offset');
+    offset = Number(q.offset);
+  }
   const fromMs = instantParam(q.from);
   if (fromMs === undefined) return badRequest(res, 'invalid from');
   const toMs = instantParam(q.to);
   if (toMs === undefined) return badRequest(res, 'invalid to');
   try {
-    res.json({ starts: listScheduleStarts({ ...(limit === undefined ? {} : { limit }), fromMs, toMs }) });
+    res.json({ starts: listScheduleStarts({ ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), fromMs, toMs }) });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

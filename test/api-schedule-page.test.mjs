@@ -70,6 +70,8 @@ test('GET /api/schedules/history answers starts and is not captured by /api/sche
   assert.equal(r.body.starts.some((s) => s.ticketId === waiting.id), false);
   // limit, from and to reach the read.
   assert.deepEqual((await get('/api/schedules/history?limit=1')).starts.map((s) => s.ticketId), [newer.id]);
+  assert.deepEqual((await get('/api/schedules/history?limit=1&offset=1')).starts.map((s) => s.ticketId), [older.id]);
+  assert.deepEqual((await get('/api/schedules/history?offset=0')).starts.map((s) => s.ticketId), [newer.id, older.id]);
   const fromTo = `from=${encodeURIComponent(iso(now - 3 * HOUR))}&to=${encodeURIComponent(iso(now - 2 * HOUR))}`;
   assert.deepEqual((await get(`/api/schedules/history?${fromTo}`)).starts.map((s) => s.ticketId), [older.id]);
   assert.deepEqual((await get(`/api/schedules/history?from=${encodeURIComponent(iso(now - 2 * HOUR))}`)).starts.map((s) => s.ticketId), [newer.id]);
@@ -79,7 +81,7 @@ test('GET /api/schedules/history answers starts and is not captured by /api/sche
   assert.equal(one.body.item.id, waiting.id);
 });
 
-test('history refuses a bad limit, from or to with 400', async () => {
+test('history refuses a bad limit, offset, from or to with 400', async () => {
   const bad = async (q, error) => {
     const r = await getRes(`/api/schedules/history?${q}`);
     assert.equal(r.status, 400, q);
@@ -90,6 +92,10 @@ test('history refuses a bad limit, from or to with 400', async () => {
   await bad('limit=ten', 'invalid limit');
   await bad('limit=1.5', 'invalid limit');
   await bad('limit=1&limit=2', 'invalid limit');
+  await bad('offset=-1', 'invalid offset');
+  await bad('offset=two', 'invalid offset');
+  await bad('offset=1.5', 'invalid offset');
+  await bad('offset=1&offset=2', 'invalid offset');
   const at = encodeURIComponent(new Date().toISOString());
   await bad(`from=${at}&from=${at}`, 'invalid from');
   await bad('from=yesterday', 'invalid from');

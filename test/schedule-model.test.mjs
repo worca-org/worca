@@ -182,16 +182,17 @@ test('board 1: the headline, the groups, the etas, and the two rows of runs', ()
   assert.deepEqual(node.rows.map((r) => [r.t2, r.title, r.eta]), [['2 of 5', 'Fix lint warnings', 'next'], ['3 of 5', 'Update CI image', 'waits'], ['4 of 5', 'Bump test runner', 'waits'], ['5 of 5', 'Rebuild lockfile', 'waits']]);
   assert.equal(node.rows[0].rule, 'After ‘Upgrade to Node 24’');
   assert.deepEqual(node.foot, { addEndHref: '#new/after/t:tk_n5', cancelLabel: 'Cancel the 5 that wait' });
-  // Earlier: past starts with their outcome, oldest first.
-  const tail = m.earlier.rows.filter((r) => r.at >= L(9, 0)).map((r) => [r.t1, r.t2, r.title, r.rule, r.dot, r.eta]);
-  assert.deepEqual(tail, [
-    ['02:00', 'Wed', 'Nightly dependency audit', 'Ended with an error', 'red', 'Open run'],
-    ['02:00', 'Yesterday', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
-    ['14:00', 'Yesterday', 'Fix checkout rounding bug', 'Finished in 31 min', 'green', 'Open run'],
-    ['02:00', 'Today', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
+  // Done: past starts with their outcome, newest first.
+  const newest = m.done.rows.filter((r) => r.at >= L(9, 0)).map((r) => [r.t1, r.t2, r.title, r.rule, r.dot, r.eta]);
+  assert.deepEqual(newest, [
     ['11:30', 'Today', 'Bump eslint config', 'Finished in 9 min', 'green', 'Open run'],
+    ['02:00', 'Today', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
+    ['14:00', 'Yesterday', 'Fix checkout rounding bug', 'Finished in 31 min', 'green', 'Open run'],
+    ['02:00', 'Yesterday', 'Nightly dependency audit', 'Finished in 14 min', 'green', 'Open run'],
+    ['02:00', 'Wed', 'Nightly dependency audit', 'Ended with an error', 'red', 'Open run'],
   ]);
-  const eslint = m.earlier.rows.at(-1);
+  assert.equal(m.done.more, false);
+  const eslint = m.done.rows[0];
   assert.deepEqual([eslint.key, eslint.kind, eslint.chevron, eslint.open, eslint.target], ['h:tk_eslint', 'past', false, null, { runId: 'tk_eslint', pipelineId: 'p_tk_eslint', projectDir: '/code/nimbus-web' }]);
   assert.equal(m.dayView, null);
 });
@@ -263,16 +264,16 @@ test('board 3: 2 things need you; the row card and the missed card; run 4 cannot
   assert.equal(billing.rows[0].chevron, false);
   // Its last run was missed: nothing can be added after it (the server refuses "was missed; nothing to wait for").
   assert.deepEqual(billing.foot, { addEndHref: null, cancelLabel: 'Cancel the 9 that wait' });
-  // The missed start is amber and unread in Earlier.
-  const missed = m.earlier.rows.find((r) => r.key === 'h:tk_migrate');
+  // The missed start is amber and unread in Done.
+  const missed = m.done.rows.find((r) => r.key === 'h:tk_migrate');
   assert.deepEqual([missed.rule, missed.dot, missed.unread, missed.eta, missed.target], ['Did not start', 'amber', true, '', null]);
-  assert.equal(m.earlier.unread, 11);
+  assert.equal(m.done.unread, 11);
   assert.equal(m.calendar.days.find((d) => d.key === '2026-12-11').bad, true);
   // A resolved missed start stays neutral: a muted dot, and no problem mark on its day.
   const w = world({ problem: true });
   w.starts.find((s) => s.ticketId === 'tk_migrate').resolved = true;
   const m2 = pageModel(w);
-  assert.equal(m2.earlier.rows.find((r) => r.key === 'h:tk_migrate').dot, 'muted');
+  assert.equal(m2.done.rows.find((r) => r.key === 'h:tk_migrate').dot, 'muted');
   assert.equal(m2.calendar.days.find((d) => d.key === '2026-12-11').bad, false);
 });
 
@@ -285,18 +286,20 @@ test('board 3 words with Worca running: a missed card names its fail reason', ()
   assert.deepEqual(pageModel(w).needs[1].buttons.map((b) => [b.act, b.label]), [['resume', 'Resume now'], ['cancel', 'Cancel it'], ['reschedule', 'Reschedule']]);
 });
 
-test('board 4: the empty model: Nothing is scheduled yet, no Earlier', () => {
+test('board 4: the empty model: Nothing is scheduled yet, no Done; past starts alone keep the page empty and are listed in Done', () => {
   const m = pageModel({ schedules: [], tickets: [], chains: [], stoppedChains: [], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
   assert.equal(m.headline, 'Nothing is scheduled yet');
   assert.equal(m.empty, true);
-  assert.deepEqual([m.needs, m.earlier.rows, m.timed, m.rows, m.nextAt], [[], [], [], [], null]);
+  assert.deepEqual([m.needs, m.done, m.timed, m.rows, m.nextAt], [[], { rows: [], unread: 0, more: false }, [], [], null]);
   assert.equal(m.calendar.days.length, 35);
   assert.ok(m.calendar.days.every((d) => !d.done && !d.bad && d.will === 0));
-  // Past starts alone do not make a page: it is still empty and draws no Earlier.
+  // Past starts alone do not make a page: it is still empty, and Done lists them (most schedules run once).
   const w = world();
   const m2 = pageModel({ ...w, schedules: [], tickets: [], chains: [], feed: [] });
   assert.equal(m2.empty, true);
-  assert.deepEqual(m2.earlier.rows, []);
+  assert.equal(m2.headline, 'Nothing is scheduled');
+  assert.deepEqual(m2.done.rows.map((r) => r.key), w.starts.map((s) => `h:${s.ticketId}`));
+  assert.equal(m2.done.rows[0].key, 'h:tk_eslint');
 });
 
 test('board 5: the calendar has 35 cells from Mon Nov 30; Dec 11 is today; Dec 9 has a problem mark; will marks', () => {
@@ -342,7 +345,7 @@ test('a picked day lists its past starts with outcomes and its future starts; 1 
     ['once', '18:00', '', 'Release notes draft', 'Once', 'in 1 h 40 min'],
     ['once', '23:00', '1 of 5', 'Upgrade to Node 24', 'Once', 'in 6 h 40 min'],
   ]);
-  assert.deepEqual([m.timed, m.rows, m.earlier.rows], [[], [], []]);
+  assert.deepEqual([m.timed, m.rows, m.done], [[], [], { rows: [], unread: 0, more: false }], 'a picked day lists that day only');
   w.day = '2026-12-13';
   const sun = pageModel(w);
   assert.deepEqual([sun.dayView.title, sun.dayView.sub], ['Sun, Dec 13', '1 start']);
@@ -353,7 +356,7 @@ test('a picked day lists its past starts with outcomes and its future starts; 1 
   assert.deepEqual([pageModel(w).dayView.sub, pageModel(w).dayView.rows], ['Nothing starts on this day', []]);
 });
 
-test('Earlier keeps the latest 20, oldest first; unread rows come from their carried notices; a note row for a notice no start carries', () => {
+test('Done keeps the newest doneLimit, newest first, and says when more wait; unread rows come from their carried notices; a note row for a notice no start carries', () => {
   const w = world();
   const starts = Array.from({ length: 25 }, (_, i) => start({ ticketId: `tk_e${i}`, title: `Run ${i}`, projectKey: 'nimbus-web', at: iso(L(11, 15, 0) - i * 30 * MIN), outcome: 'finished', durationMs: MIN }));
   const feed = [
@@ -361,29 +364,39 @@ test('Earlier keeps the latest 20, oldest first; unread rows come from their car
     notice({ id: 8, kind: 'pr_auto', ticketId: 'tk_gone', pipelineId: 'p_gone', projectDir: '/code/nimbus-web', title: 'Fix login', message: 'could not open the pull request', createdAt: iso(L(11, 15, 10)) }),
     notice({ id: 9, kind: 'skipped', severity: 'info', unread: false, ticketId: 'tk_none', title: 'Nightly', message: 'skipped', createdAt: iso(L(11, 15, 5)), resolvedAt: null }),
   ];
-  const m = pageModel({ ...w, starts, feed, problems: feed.filter((n) => n.severity === 'problem') });
-  assert.equal(m.earlier.rows.length, 20);
-  const at = m.earlier.rows.map((r) => r.at);
-  assert.deepEqual(at, [...at].sort((a, b) => a - b));
-  assert.equal(m.earlier.rows.at(-1).key, 'n:8');
-  assert.equal(m.earlier.rows.at(-2).key, 'n:9');
-  assert.equal(m.earlier.rows[0].key, 'h:tk_e17');   // e0..e17 (18 starts) + 2 notes are the latest 20
-  const e1 = m.earlier.rows.find((r) => r.key === 'h:tk_e1');
+  const m = pageModel({ ...w, starts, feed, problems: feed.filter((n) => n.severity === 'problem'), doneLimit: 20 });
+  assert.equal(m.done.rows.length, 20);
+  assert.equal(m.done.more, true);
+  const at = m.done.rows.map((r) => r.at);
+  assert.deepEqual(at, [...at].sort((a, b) => b - a));
+  assert.equal(m.done.rows[0].key, 'n:8');
+  assert.equal(m.done.rows[1].key, 'n:9');
+  assert.equal(m.done.rows.at(-1).key, 'h:tk_e17');   // e0..e17 (18 starts) + 2 notes are the newest 20
+  const e1 = m.done.rows.find((r) => r.key === 'h:tk_e1');
   assert.equal(e1.unread, true);
-  assert.equal(m.earlier.rows.find((r) => r.key === 'h:tk_e2').unread, false);
-  assert.ok(!m.earlier.rows.some((r) => r.key === 'n:7'));   // carried by its start
-  const note = m.earlier.rows.at(-1);
+  assert.equal(m.done.rows.find((r) => r.key === 'h:tk_e2').unread, false);
+  assert.ok(!m.done.rows.some((r) => r.key === 'n:7'));   // carried by its start
+  const note = m.done.rows[0];
   assert.deepEqual([note.kind, note.t1, note.t2, note.title, note.rule, note.dot, note.unread, note.eta, note.target], ['note', '15:10', 'Today', 'Fix login', 'could not open the pull request', 'amber', true, 'Open run', { runId: 'tk_gone', pipelineId: 'p_gone', projectDir: '/code/nimbus-web' }]);
-  const skip = m.earlier.rows.at(-2);
+  const skip = m.done.rows[1];
   assert.deepEqual([skip.dot, skip.unread, skip.eta, skip.target], ['muted', false, '', null]);
-  assert.equal(m.earlier.unread, 2);
+  assert.equal(m.done.unread, 2);
   assert.deepEqual(m.needs.map((c) => c.key), ['n:8', 'n:7']);   // Needs you: newest first
+  // A page is 40 unless the view asks for more: all 27 fit, and nothing more waits.
+  const all = pageModel({ ...w, starts, feed, problems: [] }).done;
+  assert.deepEqual([all.rows.length, all.more, all.rows.at(-1).key], [27, false, 'h:tk_e24']);
+  // 45 past starts: the newest 40, then all of them once the view asks for 80.
+  const many = Array.from({ length: 45 }, (_, i) => start({ ticketId: `tk_m${String(i).padStart(2, '0')}`, title: `Run ${i}`, projectKey: 'nimbus-web', at: iso(L(11, 15, 0) - i * 30 * MIN), outcome: 'finished', durationMs: MIN }));
+  const p1 = pageModel({ ...w, starts: many, feed: [], problems: [] }).done;
+  assert.deepEqual([p1.rows.length, p1.more, p1.rows[0].key, p1.rows.at(-1).key], [40, true, 'h:tk_m00', 'h:tk_m39']);
+  const p2 = pageModel({ ...w, starts: many, feed: [], problems: [], doneLimit: 80 }).done;
+  assert.deepEqual([p2.rows.length, p2.more, p2.rows.at(-1).key], [45, false, 'h:tk_m44']);
   // A resolved note is muted whatever its kind.
   feed[1].resolvedAt = iso(now);
-  assert.equal(pageModel({ ...w, starts, feed, problems: [] }).earlier.rows.at(-1).dot, 'muted');
+  assert.equal(pageModel({ ...w, starts, feed, problems: [] }).done.rows[0].dot, 'muted');
   // An older start than six days reads its date, not a weekday it shares with this week.
   const old = pageModel({ ...w, starts: [start({ ticketId: 'tk_old', title: 'Old', projectKey: 'x', at: iso(L(1, 9)), outcome: 'finished', durationMs: MIN })], feed: [], problems: [] });
-  assert.equal(old.earlier.rows[0].t2, 'Dec 1');
+  assert.equal(old.done.rows[0].t2, 'Dec 1');
 });
 
 const SEQ = () => ({
@@ -440,12 +453,12 @@ test('a sequence_stopped notice opens its group page, never its run (plan 04 C10
   const card = known.needs.find((c) => c.key === 'n:60');
   assert.deepEqual(card.buttons.map((b) => b.act), ['open', 'dismiss']);
   assert.equal(card.ref.href, '#runs/g:g_seq');
-  const row = known.earlier.rows.find((r) => r.key === 'n:60');
+  const row = known.done.rows.find((r) => r.key === 'n:60');
   assert.deepEqual([row.eta, row.target], ['Open', { href: '#runs/g:g_seq' }]);
-  // Its group is gone: Dismiss only, and a static Earlier row.
+  // Its group is gone: Dismiss only, and a static Done row.
   const gone = pageModel({ ...w, groups: [], problems: [n], feed: [n] });
   assert.deepEqual(gone.needs.find((c) => c.key === 'n:60').buttons.map((b) => b.act), ['dismiss']);
-  assert.deepEqual(['eta', 'target'].map((k) => gone.earlier.rows.find((r) => r.key === 'n:60')[k]), ['', null]);
+  assert.deepEqual(['eta', 'target'].map((k) => gone.done.rows.find((r) => r.key === 'n:60')[k]), ['', null]);
   // Another kind on the same run keeps Open run.
   const f = { ...n, id: 61, kind: 'failed', message: 'could not start: x.' };
   assert.deepEqual(pageModel({ ...w, groups: [SEQ()], problems: [f], feed: [f] }).needs.find((c) => c.key === 'n:61').buttons.map((b) => b.act), ['dismiss', 'open-run']);
@@ -605,9 +618,9 @@ test('model guards over the server\'s real shapes: series tickets, sequences, ca
   const m3 = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], groups: [stopped], problems: [n], feed: [n] });
   assert.deepEqual(m3.needs.find((c) => c.key === 'stop:seq:g_seq').noticeIds, ['70']);
   assert.equal(m3.needs.some((c) => c.key === 'n:70'), false);
-  // A notice on a start's ticket whose kind the start does not carry stays a row of its own in Earlier.
+  // A notice on a start's ticket whose kind the start does not carry stays a row of its own in Done.
   const own = notice({ id: 71, kind: 'paused', severity: 'info', ticketId: 'tk_eslint', title: 'Bump eslint config', message: 'paused', createdAt: iso(L(11, 11, 45)) });
-  const e = pageModel({ ...w, feed: [...w.feed, own] }).earlier.rows;
+  const e = pageModel({ ...w, feed: [...w.feed, own] }).done.rows;
   assert.ok(e.some((r) => r.key === 'n:71'), e.map((r) => r.key).join(','));
   assert.equal(e.some((r) => r.key === 'n:40'), false, 'a carried kind is not');
 });

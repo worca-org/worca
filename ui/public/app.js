@@ -1922,7 +1922,7 @@ function handleServerMessage(msg) {
     else if (state.historyArchived !== null) state.historyArchived = null;
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
-    // The Schedules page's Earlier follows a run that finishes (its outcome): one reload a second at most.
+    // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
     if (currentView() === 'schedules') {
       clearTimeout(schedulesPipelinesTimer);
       schedulesPipelinesTimer = setTimeout(() => { if (currentView() === 'schedules') void schedulesView.load(); }, 1000);
@@ -42248,7 +42248,7 @@ function showView(name, param = '') {
   else designView.leave();
   if (name === 'schedules') {
     // #schedules/t:<id> and /s:<id> open one row; the old tab links (once, repeating, activity) land on the page, and
-    // activity opens Earlier. Run groups too: the page draws run sequences from state.runGroups.
+    // activity goes to Done. Run groups too: the page draws run sequences from state.runGroups.
     const r = parseScheduleParam(param);
     if (r.legacy) window.history.replaceState(null, '', '#schedules');
     schedulesView.show(r);

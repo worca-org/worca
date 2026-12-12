@@ -30,11 +30,11 @@ if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BI
 const T0 = Date.now();
 const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
 
-// The page's own controls the boards draw (40px pills, the row toggles, the Earlier strip, the calendar cells): the
+// The page's own controls the boards draw (40px pills, Done's Load more among them, the row toggles, the calendar cells): the
 // button audit treats them like the other screen-specific controls BUTTON_SPEC.controls lists. Anything else on the
 // page is held to the one button component. The plan's own copy "Cancel the N that wait" (the chain foot) is a decided
 // label past the audit's three-word rule, like the exceptions auditButtons already names; nothing else is excused.
-const PAGE_CONTROLS = ['.sx-pill', '.sx-row-btn', '.sx-earlier', '.sx-cal-day'];
+const PAGE_CONTROLS = ['.sx-pill', '.sx-row-btn', '.sx-cal-day'];
 const DECIDED_LABEL = /^Cancel the \d+ that waits?$/;
 
 const made = [];   // every temp folder this run created (removed by exact path at the end; the shots stay)
@@ -198,6 +198,13 @@ const seed = {};
     setMissed(t.id, 'The run before it ended with an error.', r2At + 12 * MIN);
     notes.addNotification({ kind: 'missed', ticketId: t.id, projectDir: docs, title, message: `was waiting for ‘${before.title}’, which ended with an error.`, now: new Date(r2At + 12 * MIN) });
     before = t;
+  }
+  // 45 runs that finished more than six weeks ago (before the calendar's month): Done's second page.
+  seed.oldRuns = 45;
+  for (let i = 0; i < seed.oldRuns; i++) {
+    const at = NOW - 45 * DAY - i * 6 * HOUR;
+    const t = sched.createTicket({ title: `Weekly report ${seed.oldRuns - i}`, projectDir: docs, request: request(docs, 'Write the weekly report.'), runAtMs: at, now: at - HOUR });
+    fired(t, { dir: docs, title: `Weekly report ${seed.oldRuns - i}`, at, ms: 6 * MIN, status: 'done' });
   }
   seed.badDays = new Set([dayKey(slots[2]), dayKey(r2At)]);
   seed.todayStarts = [...slots, NOW - 2 * HOUR, NOW - 7 * HOUR, r1At, r2At].filter((at) => ahead(at, NOW) === 0).length;
@@ -453,10 +460,10 @@ for (const W of [1440, 390]) {
   const pickOk = dayOk && dv.label === todayTitle && dv.title === todayTitle && nStarts === dv.rows && dv.past === dv.dots
     && dv.past >= seed.todayStarts && dv.parts === 0;
   await click(q('.sx-back-days'));
-  const back = await ev(`({ label: ${q('#schedules-day .sx-day-label')}.textContent, head: !!${q('.sx-dayhead')}, earlier: !!${q('.sx-earlier')},
+  const back = await ev(`({ label: ${q('#schedules-day .sx-day-label')}.textContent, head: !!${q('.sx-dayhead')}, done: !!${q('#sx-done')},
     parts: [...document.querySelectorAll('#schedules-page .sx-part h2')].map((h) => h.textContent) })`);
   check(11, `${at}: picking today reads "${todayTitle}" and "N starts" with an outcome dot on each past row; Back to all days restores the parts`,
-    pickOk && back.label === 'Any day' && !back.head && back.earlier && JSON.stringify(back.parts) === JSON.stringify(['At a time', 'One after another']),
+    pickOk && back.label === 'Any day' && !back.head && back.done && JSON.stringify(back.parts) === JSON.stringify(['At a time', 'One after another', 'Done']),
     JSON.stringify({ dv, back, todayStarts: seed.todayStarts }));
   if (W === 390) {
     // 14. No sideways scroll at 390 and 290, with the calendar open and a row open with its Details.
@@ -501,23 +508,24 @@ await press('Escape', 'Escape', 27);
 await scheme(false);
 await width(1440);
 
-// 15. Old tab links land on the page; activity opens Earlier.
+// 15. Old tab links land on the page; activity goes to Done.
 {
+  const doneHead = q('#sx-done .sx-part h2');
   const once = await open('schedules/once', `location.hash === '#schedules' && !!${q('#schedules-page .sx-table')}`);
-  const onceState = await ev(`({ hash: location.hash, rows: document.querySelectorAll('#schedules-page .sx-row').length, earlier: ${q('.sx-earlier')}?.getAttribute('aria-expanded') })`);
-  const act = await open('schedules/activity', `location.hash === '#schedules' && !!${q('#schedules-page .sx-earlier')}`);
-  const actState = await ev(`({ hash: location.hash, earlier: ${q('.sx-earlier')}?.getAttribute('aria-expanded'), list: !!${q('#sx-earlier-list')} })`);
-  check(15, '#schedules/once and #schedules/activity land on #schedules; activity opens Earlier',
-    once && act && onceState.rows > 0 && onceState.earlier === 'false' && actState.earlier === 'true' && actState.list, JSON.stringify({ onceState, actState }));
+  const onceState = await ev(`({ hash: location.hash, rows: document.querySelectorAll('#schedules-page .sx-row').length, onDone: document.activeElement === ${doneHead} })`);
+  const act = await open('schedules/activity', `location.hash === '#schedules' && !!${doneHead}`);
+  const focused = act && await tryWait(`document.activeElement === ${doneHead}`, 5000);
+  const actState = await ev(`({ hash: location.hash, onDone: document.activeElement === ${doneHead}, top: Math.round(${doneHead}.getBoundingClientRect().top), vh: innerHeight })`);
+  check(15, '#schedules/once and #schedules/activity land on #schedules; activity scrolls to Done and focuses its head',
+    once && act && focused && onceState.rows > 0 && !onceState.onDone && actState.onDone && actState.top >= 0 && actState.top < actState.vh, JSON.stringify({ onceState, actState }));
 }
 
-// 13. Earlier: Show / Hide, oldest first, outcome dots, Mark all read.
+// 13. Done: the last part, listed with no press, newest first, 40 rows and Load more, outcome dots, Mark all read.
 {
   await open('schedules');
-  await click(q('.sx-earlier'));
   const green = await token('background-color', '--green'); const peach = await token('background-color', '--peach-ink');
-  const er = await ev(`(async () => { const strip = ${q('.sx-earlier')}; const list = ${q('#sx-earlier-list')}; if (!list) return null;
-    const [h, n] = await Promise.all([fetch('/api/schedules/history?limit=200').then((r) => r.json()), fetch('/api/notifications?scope=schedule').then((r) => r.json())]);
+  const readDone = `(async () => { const list = ${q('#sx-done')}; if (!list) return null;
+    const [h, n] = await Promise.all([fetch('/api/schedules/history?limit=500').then((r) => r.json()), fetch('/api/notifications?scope=schedule').then((r) => r.json())]);
     const at = new Map([...(h.starts || []).map((s) => ['h:' + s.ticketId, Date.parse(s.at)]), ...(n.notifications || []).map((x) => ['n:' + x.id, Date.parse(x.createdAt)])]);
     const rows = [...list.querySelectorAll('.sx-row[data-key]')];
     const times = rows.map((r) => at.get(r.dataset.key));
@@ -525,17 +533,28 @@ await width(1440);
     const byTitle = (t) => rows.find((r) => r.querySelector('.sx-title-text')?.textContent === t);
     const dot = (r) => { const d = r && r.querySelector('.sx-out-dot'); return d ? getComputedStyle(d).backgroundColor : null; };
     const nine = byRule('Finished in 9 min'); const miss = byTitle('Migrate settings page');
-    return { expanded: strip.getAttribute('aria-expanded'), cta: strip.querySelector('.sx-earlier-cta').textContent, head: list.querySelector('.sx-group h3')?.textContent,
-      n: rows.length, times, ordered: times.every((t, i) => Number.isFinite(t) && (i === 0 || t >= times[i - 1])),
+    const more = list.querySelector('[data-act="more"]');
+    return { head: list.querySelector('.sx-part h2')?.textContent, lastPart: ${q('#schedules-page .sx-table')}.lastElementChild === list,
+      n: rows.length, ordered: times.every((t, i) => Number.isFinite(t) && (i === 0 || t <= times[i - 1])),
+      more: more ? more.textContent : null, moreEnds: !!more && list.lastElementChild === more, moreH: more ? Math.round(more.getBoundingClientRect().height) : null,
       nineDot: dot(nine), missRule: miss && miss.querySelector('.sx-rule')?.textContent, missDot: dot(miss), mark: !!list.querySelector('.sx-mark-read'),
-      badge: ${q('#nav-schedules-unread')}?.hidden }; })()`);
-  await shot('earlier-1440');
-  const okList = !!er && er.expanded === 'true' && er.cta === 'Hide' && er.head === 'Earlier' && er.n >= 8 && er.ordered
+      badge: ${q('#nav-schedules-unread')}?.hidden }; })()`;
+  const er = await ev(readDone);
+  await ev(`${q('#sx-done')}?.scrollIntoView({ block: 'start' });0`);
+  await shot('done-1440');
+  await ev(`${q('#sx-done [data-act="more"]')}?.scrollIntoView({ block: 'end' });0`);
+  await shot('done-more-1440');
+  const okList = !!er && er.head === 'Done' && er.lastPart && er.n === 40 && er.ordered && er.more === 'Load more' && er.moreEnds && er.moreH === 40
     && er.nineDot === green && er.missRule === 'Did not start' && er.missDot === peach && er.mark && er.badge === false;
+  // Load more: the 45 old runs and the newer starts are fewer than 80, so the second page is the last.
+  if (er && er.more) await click(q('#sx-done [data-act="more"]'));
+  const grew = await tryWait(`document.querySelectorAll('#sx-done .sx-row').length > 40`, 5000);
+  const all = await ev(readDone);
+  const okMore = grew && !!all && all.n >= seed.oldRuns + 8 && all.n <= 80 && all.ordered && all.more === null;
   if (er && er.mark) await click(q('.sx-mark-read'));
   const gone = await tryWait(`${q('#nav-schedules-unread')}.hidden === true`, 5000);
-  check(13, 'Earlier opens to "Hide" and an Earlier head, rows oldest first, a green "Finished in 9 min", an amber (--peach-ink) "Did not start", and Mark all read hides the unread badge',
-    okList && gone, JSON.stringify({ er, green, peach, gone }));
+  check(13, 'Done is the last part, listed with no press: 40 rows newest first and a 40px "Load more" that adds the rest in order, a green "Finished in 9 min", an amber (--peach-ink) "Did not start", and Mark all read hides the unread badge',
+    okList && okMore && gone, JSON.stringify({ er, all, green, peach, gone }));
 }
 check(16, 'no page exceptions in Home A', errors.length === 0, errors.slice(0, 4).join(' | '));
 
@@ -555,9 +574,9 @@ for (const dark of [false, true]) {
 await scheme(false);
 await open('schedules', `!!${q('#schedules-page .sx-empty')}`);
 const em = await ev(`({ h1: ${q('#schedules-headline')}.textContent, h2: ${q('.sx-empty h2')}?.textContent,
-  ex: [...document.querySelectorAll('.sx-example')].map((x) => Math.round(x.getBoundingClientRect().height)), earlier: !!${q('.sx-earlier')} })`);
-check(17, 'Home B: "Nothing is scheduled yet", "Start from an example", three 64px examples, no Earlier strip',
-  em.h1 === 'Nothing is scheduled yet' && em.h2 === 'Start from an example' && em.ex.length === 3 && em.ex.every((x) => x === 64) && !em.earlier, JSON.stringify(em));
+  ex: [...document.querySelectorAll('.sx-example')].map((x) => Math.round(x.getBoundingClientRect().height)), done: !!${q('#sx-done')} })`);
+check(17, 'Home B: "Nothing is scheduled yet", "Start from an example", three 64px examples, no Done',
+  em.h1 === 'Nothing is scheduled yet' && em.h2 === 'Start from an example' && em.ex.length === 3 && em.ex.every((x) => x === 64) && !em.done, JSON.stringify(em));
 // 18. The "Every Monday" example opens New run with the New schedule dialog on Weekly, Monday, 07:30.
 {
   const ex = `[...document.querySelectorAll('.sx-example')].find((x) => x.querySelector('.sx-ex-sub')?.textContent === 'Every Monday')`;

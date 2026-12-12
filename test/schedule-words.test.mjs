@@ -181,8 +181,9 @@ test('cancelWaitingLabel: 9 and 1', () => {
   assert.equal(cancelWaitingLabel(1), 'Cancel the 1 that waits');
 });
 
-test('headline: each of the five sentences', () => {
+test('headline: each of the six sentences', () => {
   assert.equal(headline({ empty: true, needs: 0, next: null, now }), 'Nothing is scheduled yet');
+  assert.equal(headline({ empty: true, ran: true, needs: 0, next: null, now }), 'Nothing is scheduled');
   assert.equal(headline({ empty: false, needs: 1, next: L(11, 17), now }), '1 thing needs you');
   assert.equal(headline({ empty: false, needs: 3, next: L(11, 17), now }), '3 things need you');
   assert.equal(headline({ empty: false, needs: 0, next: L(11, 18), now }), 'Next run starts in 1 h 40 min');

@@ -399,14 +399,14 @@ test('plan 04 C10: the Schedules page\'s sequence_stopped row in Earlier opens i
   const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [SEQ] })
     : url.startsWith('/api/notifications') ? json({ notifications: feed, unread: 0 })
       : url.startsWith('/api/schedules') ? json({ schedules: [], tickets: [], counts: {}, defaults: {} }) : handler(url, o)));
-  // The old Activity tab's link lands on the page with Earlier open.
+  // The old Activity tab's link lands on the page, where Done lists the notices.
   ctx.go('schedules/activity');
   await ctx.settle(10);
   const doc = ctx.window.document;
   assert.equal(ctx.window.location.hash, '#schedules');
-  assert.equal(doc.querySelector('#schedules-page .sx-earlier').getAttribute('aria-expanded'), 'true', 'Earlier is open');
-  const item = (id) => doc.querySelector(`#sx-earlier-list .sx-row[data-key="n:${id}"]`);
-  assert.ok(item(3), 'Earlier painted the notices');
+  assert.equal(doc.querySelector('#sx-done .sx-part h2').textContent, 'Done');
+  const item = (id) => doc.querySelector(`#sx-done .sx-row[data-key="n:${id}"]`);
+  assert.ok(item(3), 'Done painted the notices');
   const opens = (id) => (item(id).querySelector('.sx-row-btn') ? item(id).querySelector('.sx-eta').textContent : '');
   assert.deepEqual([opens(3), opens(2), opens(1)], ['Open', 'Open', ''], 'found by its run, by its ticket; a gone group has no Open');
   item(2).querySelector('.sx-row-btn').click();

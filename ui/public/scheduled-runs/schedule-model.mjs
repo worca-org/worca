@@ -3,8 +3,11 @@
 // (schedules-view.mjs) draws exactly what `pageModel` returns; the words come from schedule-words.mjs.
 //
 //   pageModel({ schedules, tickets, chains, stoppedChains, groups, starts, feed, problems, defaults, now, tz, day,
-//               earlierLimit = 20, deps: { personShown, personLabel, projectLabel, groupHrefOf, workflowLabel, gitOn } })
-//     -> { headline, empty, needs, earlier: { rows, unread }, dayView, timed, rows, calendar, nextAt }
+//               doneLimit = 40, deps: { personShown, personLabel, projectLabel, groupHrefOf, workflowLabel, gitOn } })
+//     -> { headline, empty, ran, needs, done: { rows, unread, more }, dayView, timed, rows, calendar, nextAt }
+//
+// Done is what already ran, newest first, `doneLimit` rows at most; `more` says rows wait past them (the view's Load
+// more asks for the next 40). The view loads at least `doneLimit + 1` starts while the server has them.
 //
 // Inputs: GET /api/schedules (schedules with lastRun, tickets, chains, stoppedChains), the app's state.runGroups
 // (`groups`), GET /api/schedules/history (`starts`, newest first), the schedule notices (`feed`) and the unresolved
@@ -29,7 +32,7 @@ const OCCURRENCE_CAP = 20_000;
 // every paint between two loads reads the list once worked out (the view repaints on every press and frame).
 const occurrenceMemo = new WeakMap();
 const WAITING_STATUS = new Set(['scheduled', 'missed']);
-/** Notice kinds a past start already shows: such a notice is not a row of its own in Earlier. */
+/** Notice kinds a past start already shows: such a notice is not a row of its own in Done. */
 const CARRIED = new Set(['missed', 'failed', 'completed', 'run_error', 'run_paused', 'started', 'skipped', 'late', 'retrying', 'ended', 'canceled']);
 const FAMILY_TONE = { amber: 'amber', red: 'red', green: 'green', blue: 'ink', grey: 'muted', peach: 'amber' };
 const GROWTH_REASONS = new Set(['open-plans', 'no-plans', 'too-many', 'refused']);
@@ -46,7 +49,7 @@ function row(o) {
 export function pageModel(input) {
   const {
     schedules = [], tickets = [], chains = [], stoppedChains = [], groups = [], starts = [], feed = [], problems = [],
-    now, tz, day = null, earlierLimit = 20,
+    now, tz, day = null, doneLimit = 40,
   } = input;
   const deps = {
     personShown: () => '', personLabel: () => '', projectLabel: () => '', groupHrefOf: () => null,
@@ -470,7 +473,7 @@ export function pageModel(input) {
   // ── 10. empty, headline ──────────────────────────────────────────────────────────────────────────────────────
   const empty = !schedules.length && !tickets.length && !liveChains.length && !stopped.length && !sequences.length && !open.length;
 
-  // ── 7. Earlier ───────────────────────────────────────────────────────────────────────────────────────────────
+  // ── 7. Done ──────────────────────────────────────────────────────────────────────────────────────────────────
   const startTickets = new Set(starts.map((s) => s.ticketId).filter(Boolean));
   const carried = (n) => !!n.ticketId && startTickets.has(n.ticketId) && CARRIED.has(n.kind);
   const carriedBy = new Map();
@@ -511,12 +514,12 @@ export function pageModel(input) {
       target: toRun ? { runId: n.ticketId || null, pipelineId: n.pipelineId, projectDir: n.projectDir || null } : href ? { href } : null,
     });
   }
-  const earlierRows = (empty || day) ? [] : [...starts.map((s) => pastRow(s)), ...feed.filter((n) => !carried(n)).map(noteRow)]
+  // Listed with the empty state too: most schedules run once, and a page with nothing left to start still has a past.
+  const pastRows = day ? [] : [...starts.map((s) => pastRow(s)), ...feed.filter((n) => !carried(n)).map(noteRow)]
     .filter((r) => Number.isFinite(r.at))
-    .sort((a, b) => b.at - a.at || a.key.localeCompare(b.key))
-    .slice(0, Math.max(0, earlierLimit))
-    .reverse();
-  const earlier = { rows: earlierRows, unread: feed.filter(isUnread).length };
+    .sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+  const shownDone = Math.max(0, doneLimit);
+  const done = { rows: pastRows.slice(0, shownDone), unread: feed.filter(isUnread).length, more: pastRows.length > shownDone };
 
   // ── 9. calendar (and the future starts the day view shares) ─────────────────────────────────────────────────
   const np = zonedParts(now, tz);
@@ -576,9 +579,11 @@ export function pageModel(input) {
     chainRows = [];
   }
 
+  // `ran`: a schedule started before (the empty page's headline drops its "yet").
+  const hasRun = starts.length > 0;
   return {
-    headline: headline({ needs: needs.length, next: nextAt, empty, now }), empty, needs, earlier, dayView, timed, rows: chainRows,
-    calendar, nextAt,
+    headline: headline({ needs: needs.length, next: nextAt, empty, ran: hasRun, now }), empty, ran: hasRun, needs, done, dayView, timed,
+    rows: chainRows, calendar, nextAt,
   };
 }
 

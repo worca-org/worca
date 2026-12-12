@@ -2,8 +2,8 @@
 // app.js mounts createSchedulesView on #schedules-page, routes #schedules, the item links (#schedules/t:<id>,
 // #schedules/s:<id>) and the old tab links, lands a scheduled New run on its row, repaints after a run-groups load,
 // follows Mark all read in the sidebar badge, and hands an example card to New run (#new/schedule).
-// One boot per file (useSharedApp). The view keeps its own state across tests (Earlier open, the last data), so the
-// rows run in file order: Earlier is closed only until the old activity link opens it.
+// One boot per file (useSharedApp). The view keeps its own state across tests (the open row, the last data), so the
+// rows run in file order.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -62,7 +62,9 @@ beforeEach(() => { resetBox(); });
 
 const doc = () => app.document;
 const view = () => doc().querySelector('section.view[data-view="schedules"]');
-const strip = () => view().querySelector('.sx-earlier');
+const done = () => view().querySelector('#sx-done');
+const pastStart = (id, ago = 60 * MIN) => ({ ticketId: id, scheduleId: null, title: `Past ${id}`, projectDir: '/a/svc-iam', workspaceId: null, pipelineId: `p_${id}`, extraRun: false,
+  at: iso(Date.now() - ago), startedAt: iso(Date.now() - ago), outcome: 'finished', durationMs: 9 * MIN, late: null, resolved: true });
 const rowOf = (key) => [...doc().querySelectorAll('#schedules-page .sx-row[data-key]')].find((n) => n.dataset.key === key) || null;
 
 async function openSchedules(hash = 'schedules') {
@@ -105,31 +107,34 @@ async function scheduleFromNewRun(title) {
   await app.settle(20);
 }
 
-test('#schedules lands on the page with Earlier closed', async () => {
+test('#schedules lands on the page; Done lists what ran under the waiting runs, with no press', async () => {
+  box.starts = [pastStart('tk_p1'), pastStart('tk_p2', 90 * MIN)];
   await openSchedules();
   assert.equal(view().classList.contains('hidden'), false, 'the Schedules page shows');
   assert.equal(app.window.location.hash, '#schedules');
   assert.ok(doc().querySelector('#schedules-page > section.sx-table'), 'the view drew its timetable into #schedules-page');
-  assert.equal(strip().getAttribute('aria-expanded'), 'false', 'Earlier starts closed');
-  assert.equal(doc().getElementById('sx-earlier-list'), null);
+  assert.deepEqual([...doc().querySelectorAll('#schedules-page .sx-part h2')].map((x) => x.textContent), ['At a time', 'Done']);
+  assert.deepEqual([...done().querySelectorAll('.sx-row')].map((n) => n.dataset.key), ['h:tk_p1', 'h:tk_p2'], 'newest first');
+  assert.equal(done().querySelector('[data-act="more"]'), null, 'two rows: nothing more to load');
+  assert.equal(view().querySelector('.sx-earlier'), null, 'the Earlier strip is gone');
   assert.ok(rowOf('s:sch_a') && rowOf('t:tk_a'), 'the series and the one-off are rows');
   assert.equal(rowOf('t:tk_a').querySelector('.sx-project').textContent, 'svc-iam', 'projectLabel: the name alone, no kind');
   assert.match(doc().getElementById('schedules-headline').textContent, /^Next run starts in /);
   assert.equal(doc().getElementById('schedules-tabs'), null, 'the tab strip is gone');
 });
 
-test('old tab links redirect: once and repeating to #schedules, activity to #schedules with Earlier open', async () => {
+test('old tab links redirect: once and repeating to #schedules, activity to #schedules with the focus on Done', async () => {
+  box.starts = [pastStart('tk_p1')];
   for (const old of ['schedules/once', 'schedules/repeating']) {
     await openSchedules(old);
     assert.equal(app.window.location.hash, '#schedules', `${old} lands on the page`);
     assert.equal(view().classList.contains('hidden'), false);
     assert.ok(rowOf('s:sch_a'), `${old} never shows a blank view`);
-    assert.equal(strip().getAttribute('aria-expanded'), 'false', `${old} keeps Earlier closed`);
+    assert.notEqual(doc().activeElement, done().querySelector('.sx-part h2'), `${old} leaves the focus alone`);
   }
   await openSchedules('schedules/activity');
   assert.equal(app.window.location.hash, '#schedules');
-  assert.equal(strip().getAttribute('aria-expanded'), 'true', 'the old Activity tab opens Earlier');
-  assert.ok(doc().getElementById('sx-earlier-list'));
+  assert.equal(doc().activeElement, done().querySelector('.sx-part h2'), 'the old Activity tab goes to Done');
 });
 
 test('#schedules/s:<id> opens that series\' row', async () => {
@@ -172,9 +177,8 @@ test('the sidebar\'s unread badge drops after Mark all read', async () => {
   const badge = doc().getElementById('nav-schedules-unread');
   assert.equal(badge.hidden, false, 'one unread notice shows in the sidebar');
   assert.equal(badge.textContent, '1');
-  if (strip().getAttribute('aria-expanded') !== 'true') { strip().click(); await app.settle(2); }
-  const mark = doc().querySelector('#schedules-page .sx-mark-read');
-  assert.ok(mark, 'Earlier offers Mark all read');
+  const mark = done().querySelector('.sx-mark-read');
+  assert.ok(mark, 'Done offers Mark all read');
   mark.click();
   await app.settle(12);
   assert.deepEqual(box.posts, ['/api/notifications/read-all']);
@@ -182,7 +186,7 @@ test('the sidebar\'s unread badge drops after Mark all read', async () => {
   assert.equal(doc().querySelector('#schedules-page .sx-mark-read'), null);
 });
 
-test('a pipelines-changed frame reloads the open page once, a second later (Earlier follows a finished run)', async () => {
+test('a pipelines-changed frame reloads the open page once, a second later (Done follows a finished run)', async () => {
   await openSchedules();
   const loads = () => app.calls.filter((c) => c.url.split('?')[0] === '/api/schedules').length;
   const before = loads();

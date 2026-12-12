@@ -6,7 +6,7 @@
 //   #schedules                 the page
 //   #schedules/t:<ticketId>    one one-off, chain member or chain head, opened in place
 //   #schedules/s:<scheduleId>  one series, opened in place
-//   #schedules/activity | once | repeating   old tab links: they land on the page (activity also opens Earlier)
+//   #schedules/activity | once | repeating   old tab links: they land on the page (activity goes to Done)
 
 export const SCHEDULE_ROUTE = 'schedules';
 
@@ -22,13 +22,13 @@ export function scheduleHref({ ticketId = null, scheduleId = null } = {}) {
 /** The part after `#schedules/` as what the page should show. A word it does not know is an old link: the page. */
 export function parseScheduleParam(param) {
   const p = String(param ?? '');
-  if (!p) return { open: null, earlier: false, legacy: false };
-  if (p === 'activity') return { open: null, earlier: true, legacy: true };
+  if (!p) return { open: null, done: false, legacy: false };
+  if (p === 'activity') return { open: null, done: true, legacy: true };
   const m = /^([ts]):(.+)$/.exec(p);
   if (m) {
     let id = null;
     try { id = decodeURIComponent(m[2]); } catch { id = null; }
-    if (id && ID_RE.test(id)) return { open: { kind: m[1] === 't' ? 'ticket' : 'series', id }, earlier: false, legacy: false };
+    if (id && ID_RE.test(id)) return { open: { kind: m[1] === 't' ? 'ticket' : 'series', id }, done: false, legacy: false };
   }
-  return { open: null, earlier: false, legacy: true };
+  return { open: null, done: false, legacy: true };
 }

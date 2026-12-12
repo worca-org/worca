@@ -33,7 +33,10 @@ test('the page part carries the boards\' values in tokens', () => {
   has('.sx-need-acts > .btn:not(.btn-primary)', ['border-color:var(--amber-ring)']);
   has('.sx-example', ['min-height:64px', 'background:var(--field)']);
   has('.sx-example:hover', ['background:var(--hover)']);
-  has('.sx-earlier', ['min-height:40px', 'border:1px dashed var(--sess-line)']);
+  has('.sx-done-head', ['display:flex', 'align-items:center']);
+  has('.sx-done-head .sx-mark-read', ['margin-left:auto']);
+  has('.sx-more', ['align-self:center']);
+  assert.ok(!/\.sx-earlier/.test(part), 'the Earlier strip is gone');
   has('.sx-row', ['border-radius:var(--r-lg)', 'background:var(--panel)']);
   has('.sx-row-btn', ['min-height:68px']);
   has('.sx-row-static', ['min-height:68px']);
@@ -71,9 +74,9 @@ test('the header\'s buttons wrap: at 290 px Any day, New schedule and the how-to
   has('.view[data-view="schedules"] .topbar-actions', ['flex:0 1 auto', 'flex-wrap:wrap', 'min-width:0']);
 });
 
-test('a row of runs and the open Earlier list space their rows as the table does (8px), so the rail\'s top:-8px meets the row above', () => {
+test('a row of runs and Done space their rows as the table does (8px), so the rail\'s top:-8px meets the row above', () => {
   // Both wrappers sit inside .sx-table (gap:8px) but hold their own head, rows and foot: without a rule they stack flush.
-  has('.sx-chain,.sx-earlier-list', ['display:flex', 'flex-direction:column', 'gap:8px']);
+  has('.sx-chain,.sx-done', ['display:flex', 'flex-direction:column', 'gap:8px']);
   has('.sx-table', ['gap:8px']);
   has('.sx-row.is-rail::before', ['top:-8px']);
 });

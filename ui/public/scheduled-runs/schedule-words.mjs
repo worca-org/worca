@@ -265,9 +265,9 @@ export const cancelWaitingLabel = (n) => (n === 1 ? 'Cancel the 1 that waits' : 
 
 // ── headline and examples ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The page's h1. `next`: the soonest start (ms) that is not paused, or null. */
-export function headline({ needs = 0, next = null, empty = false, now }) {
-  if (empty) return 'Nothing is scheduled yet';
+/** The page's h1. `next`: the soonest start (ms) that is not paused, or null. `ran`: a schedule started before. */
+export function headline({ needs = 0, next = null, empty = false, ran = false, now }) {
+  if (empty) return ran ? 'Nothing is scheduled' : 'Nothing is scheduled yet';
   if (needs > 0) return needs === 1 ? '1 thing needs you' : `${needs} things need you`;
   if (next != null && Number.isFinite(next)) return `Next run starts ${inWords(next - now)}`;
   return 'Nothing has a start time';

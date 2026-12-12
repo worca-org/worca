@@ -1,36 +1,41 @@
 // ui/public/schedules-view.mjs
 // The Schedules page: one page drawn from pageModel (scheduled-runs/schedule-model.mjs). A live headline, the "Any
-// day" month calendar, Needs you, Earlier, At a time and One after another. Rows open in place; the hash names the
-// open row (#schedules/t:<ticketId>, #schedules/s:<scheduleId>, scheduled-runs/schedule-links.mjs). app.js owns
-// routing and the WebSocket; this module owns the hosts it is given.
+// day" month calendar, Needs you, At a time, One after another and Done (what already ran, newest first, 40 rows and
+// a Load more for the next 40). Rows open in place; the hash names the open row (#schedules/t:<ticketId>,
+// #schedules/s:<scheduleId>, scheduled-runs/schedule-links.mjs). app.js owns routing and the WebSocket; this module
+// owns the hosts it is given.
 //
 //   const view = createSchedulesView({ host, headlineEl, dayBtn, msgEl, deps });
 //   view.load()          fetch + paint (view entry, `schedules-changed`)
 //   view.loadFeed()      the notices only (`notification`, `notifications-changed`)
-//   view.show(route)     route = parseScheduleParam(param): open Earlier, open one row after the next load()
+//   view.show(route)     route = parseScheduleParam(param): go to Done, open one row after the next load()
 //   view.upcoming(ms)    tickets due within `ms` — the Running view's Scheduled group
 //   view.chains()        the server's live after-ticket chains (last load())
 //   view.tickets() / noteTicket(t) / forgetTicket(id)   every ticket; upsert one by id; drop one
 //   view.repaint()       redraw from the loaded data (state.runGroups changed)
 //   view.destroy()       stop the minute timer and the calendar's outside-click listener
 
-import { zonedParts } from '../../src/shared/schedule/recurrence.mjs';
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { splitMessage } from './feedback.mjs';
 import { actionError, httpError } from './action-errors.mjs';
 import { setRunButton } from './icons.mjs';
 import { pageModel } from './scheduled-runs/schedule-model.mjs';
-import { inWords, dayTitle, timeOf, headline, dayStart, weekdayOf, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
+import { inWords, dayTitle, timeOf, headline, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { paintCalendar, focusCalendar } from './scheduled-runs/schedule-calendar.mjs';
 
 export { plainFeedMessage } from './scheduled-runs/schedule-words.mjs';
 
-const DAY = 86_400_000;
 const TICK_MS = 30_000;
-const EARLIER_LIMIT = 20;
+/** Done shows this many rows, and Load more adds as many. */
+const DONE_PAGE = 40;
+/** The newest past starts every load reads: the calendar's month and Done's first pages. */
 const HISTORY_LIMIT = 200;
-const PARTS = { needs: 'Needs you', earlier: 'Earlier', timed: 'At a time', chains: 'One after another' };
+/** The most starts one GET /api/schedules/history answers (src/core/schedule-history.mjs): a longer list is read in pages. */
+const HISTORY_PAGE = 500;
+const MORE_KEY = 'more:done';
+const DONE_HEAD = '#sx-done .sx-part h2';
+const PARTS = { needs: 'Needs you', timed: 'At a time', chains: 'One after another', done: 'Done' };
 const ICON = {
   repeat: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l3 3-3 3"></path><path d="M4 11V9a3 3 0 0 1 3-3h13"></path><path d="M7 21l-3-3 3-3"></path><path d="M20 13v2a3 3 0 0 1-3 3H4"></path></svg>',
   chev: '<svg class="sx-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>',
@@ -84,10 +89,10 @@ function hrefOfKey(key) {
 export function createSchedulesView({ host, headlineEl = null, dayBtn = null, msgEl = null, deps }) {
   const tz = browserTimeZone();
   const data = {
-    schedules: [], tickets: [], chains: [], stoppedChains: [], starts: [], feed: [], problems: [], counts: {},
+    schedules: [], tickets: [], chains: [], stoppedChains: [], starts: [], startsEnd: true, feed: [], problems: [], counts: {},
     defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 }, loaded: false,
   };
-  const ui = { openKey: null, earlierOpen: false, day: null, calOpen: false, pendingOpen: null, details: new Set() };
+  const ui = { openKey: null, doneLimit: DONE_PAGE, toDone: false, day: null, calOpen: false, pendingOpen: null, details: new Set() };
   const notes = new Map();
   const busy = new Set();
   let last = null;   // the last pageModel
@@ -295,7 +300,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return pageModel({
       schedules: data.schedules, tickets: data.tickets, chains: data.chains, stoppedChains: data.stoppedChains, groups,
       starts: data.starts, feed: data.feed, problems: data.problems, defaults: data.defaults, now: Date.now(), tz,
-      day: ui.day, earlierLimit: EARLIER_LIMIT, deps: pass,
+      day: ui.day, doneLimit: ui.doneLimit, deps: pass,
     });
   }
 
@@ -472,14 +477,10 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return box;
   }
 
-  function earlierNodes(m) {
-    const open = ui.earlierOpen;
-    const strip = h('button', { type: 'button', class: 'sx-earlier', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': 'sx-earlier-list', 'data-act': 'earlier' },
-      h('span', { class: 'sx-earlier-label', text: PARTS.earlier }), h('span', { class: 'sx-earlier-cta', text: open ? 'Hide' : 'Show' }));
-    strip.addEventListener('click', () => { ui.earlierOpen = !ui.earlierOpen; paint(); });
-    if (!open) return [strip];
-    const head = h('div', { class: 'sx-group' }, h('h3', { text: PARTS.earlier }));
-    if (m.earlier.unread > 0) {
+  /** Done: what already ran, newest first, and Load more while rows wait past the ones shown. */
+  function doneNode(m) {
+    const head = h('div', { class: 'sx-part sx-done-head' }, h('h2', { tabindex: '-1', text: PARTS.done }));
+    if (m.done.unread > 0) {
       const mark = h('button', { type: 'button', class: 'btn btn-sm btn-quiet sx-mark-read', 'data-act': 'read-all', text: 'Mark all read' });
       mark.addEventListener('click', async () => {
         try { await api('POST', '/api/notifications/read-all', {}); } catch (err) { say(err.message, 'err'); }
@@ -487,9 +488,14 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       });
       head.append(mark);
     }
-    const list = h('div', { id: 'sx-earlier-list', class: 'sx-earlier-list' }, head,
-      m.earlier.rows.length ? m.earlier.rows.map(rowNode) : h('p', { class: 'empty-line', text: 'Nothing has run yet.' }));
-    return [strip, list];
+    const node = h('div', { id: 'sx-done', class: 'sx-done' }, head, m.done.rows.map(rowNode));
+    const reading = busy.has(MORE_KEY);
+    if (m.done.more || reading) {
+      const more = h('button', { type: 'button', class: 'btn btn-lg sx-pill sx-more', 'data-act': 'more', disabled: reading, 'aria-busy': reading ? 'true' : null, text: 'Load more' });
+      more.addEventListener('click', loadMore);
+      node.append(more);
+    }
+    return node;
   }
 
   function chainNode(g) {
@@ -530,9 +536,11 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return h('div', { class: 'sx-dayhead' }, h('h2', { tabindex: '-1', text: dv.title }), h('span', { class: 'sx-dayhead-sub', text: dv.sub }), back);
   }
 
-  /** Where the focus sits, as (row or card key, control act), so a rebuilt control can take it back. */
+  /** Where the focus sits, as (row or card key, control act), so a rebuilt control can take it back. Done's head too
+   *  (the old Activity link focuses it). */
   function focusSpot() {
     const a = document.activeElement;
+    if (a && host.contains(a) && a.matches && a.matches(DONE_HEAD)) return { head: true };
     if (!a || !host.contains(a) || !a.dataset || !(a.dataset.act || a.dataset.day)) return null;
     const owner = a.closest('[data-key]');
     return { key: owner ? owner.dataset.key : null, act: a.dataset.act, day: a.dataset.day || null };
@@ -540,6 +548,11 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   /** Focus the rebuilt control of `spot`; answers that control (null when the focus is elsewhere in the page or it is gone). */
   function restoreFocus(spot) {
     if (!spot || host.contains(document.activeElement)) return null;
+    if (spot.head) {
+      const head = host.querySelector(DONE_HEAD);
+      if (head) head.focus();
+      return head || null;
+    }
     if (spot.day) {
       const cell = [...host.querySelectorAll('.sx-cal-day')].find((n) => n.dataset.day === spot.day);
       if (cell && !cell.closest('[hidden]')) { for (const c of host.querySelectorAll('.sx-cal-day')) c.tabIndex = c === cell ? 0 : -1; cell.focus(); }
@@ -584,10 +597,8 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (m.needs.length) table.append(h('h2', { class: 'sx-needs', text: PARTS.needs }), ...m.needs.map(needNode));
     if (m.dayView) {
       table.append(dayHeadNode(m.dayView), ...m.dayView.rows.map(rowNode));
-    } else if (m.empty) {
-      table.append(emptyNode());
     } else {
-      table.append(...earlierNodes(m));
+      if (m.empty) table.append(emptyNode());
       if (m.timed.length) {
         table.append(h('div', { class: 'sx-part' }, h('h2', { text: PARTS.timed })));
         for (const g of m.timed) {
@@ -595,6 +606,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         }
       }
       if (m.rows.length) table.append(h('div', { class: 'sx-part' }, h('h2', { text: PARTS.chains })), ...m.rows.map(chainNode));
+      if (m.done.rows.length) table.append(doneNode(m));
     }
     host.replaceChildren(aside, table);
     // A press held its own control (rebuilt disabled, it cannot be focused): keep the spot until a paint enables it.
@@ -603,6 +615,17 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     const hit = restoreFocus(want);
     focusOwed = want && hit && hit.disabled ? want : null;
     ensureTimer();
+  }
+
+  /** show({ done }): after a load, the old Activity link lands on Done, once (nothing to go to while nothing ran). */
+  function goDone() {
+    // Hidden, another page owns the focus; show(route) sets (or drops) it on the next visit.
+    if (!ui.toDone || !last || !shown()) return;
+    ui.toDone = false;
+    const head = host.querySelector(DONE_HEAD);
+    if (!head) return;
+    if (typeof head.scrollIntoView === 'function') head.scrollIntoView({ block: 'start' });
+    head.focus();
   }
 
   // ── the day filter ────────────────────────────────────────────────────────────────────────────────────────────
@@ -642,7 +665,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   function tick() {
     if (!shown()) { clearInterval(timer); timer = null; return; }
     const now = Date.now();
-    if (last && headlineEl) headlineEl.textContent = headline({ needs: last.needs.length, next: last.nextAt, empty: last.empty, now });
+    if (last && headlineEl) headlineEl.textContent = headline({ needs: last.needs.length, next: last.nextAt, empty: last.empty, ran: last.ran, now });
     for (const node of host.querySelectorAll('.sx-eta[data-at]')) {
       const at = Number(node.dataset.at);
       if (Number.isFinite(at)) node.textContent = inWords(at - now);
@@ -657,11 +680,53 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   }
 
   // ── data ──────────────────────────────────────────────────────────────────────────────────────────────────────
-  /** The first instant of the calendar's grid (the Monday on or before the month's first day). */
-  function gridStartIso() {
-    const p = zonedParts(Date.now(), tz);
-    const firstNo = Math.floor(Date.UTC(p.y, p.m - 1, 1) / DAY);
-    return new Date(dayStart(firstNo - weekdayOf(firstNo), tz)).toISOString();
+  /** The newest `want` past starts, fewer when no more exist. One end time for every page, so a start that comes due
+   *  between two pages shifts nothing. */
+  async function readStarts(want) {
+    const to = encodeURIComponent(new Date().toISOString());
+    const out = [];
+    while (out.length < want) {
+      const limit = Math.min(HISTORY_PAGE, want - out.length);
+      const r = await api('GET', `/api/schedules/history?limit=${limit}&to=${to}${out.length ? `&offset=${out.length}` : ''}`);
+      const page = Array.isArray(r.starts) ? r.starts : [];
+      out.push(...page);
+      if (page.length < limit) break;
+    }
+    return out;
+  }
+  /** How many starts the page needs: the calendar's, or one more than Done shows (the one more says rows wait). */
+  const startsWanted = () => Math.max(HISTORY_LIMIT, ui.doneLimit + 1);
+  /** Read the past starts into `data`. Done may grow while a read is out (Load more): a read that asked for fewer than
+   *  the page needs by then, and got them all, reads again instead of cutting the list short. */
+  async function loadStarts() {
+    for (;;) {
+      const want = startsWanted();
+      const got = await readStarts(want);
+      if (got.length >= want && want < startsWanted()) continue;
+      data.starts = got;
+      data.startsEnd = got.length < want;
+      return;
+    }
+  }
+
+  /** Load more: 40 more rows in Done. Rows already read show at once; the rest are read first. A read that fails
+   *  leaves the list as it was. When the last row is in, the focus goes to the first row it added. */
+  async function loadMore(e) {
+    if (e.detail > 1 || busy.has(MORE_KEY)) return;
+    say('');
+    const had = last ? last.done.rows.length : 0;
+    ui.doneLimit += DONE_PAGE;
+    if (data.starts.length < startsWanted() && !data.startsEnd) {
+      busy.add(MORE_KEY);
+      paint();
+      try { await loadStarts(); } catch (err) { ui.doneLimit -= DONE_PAGE; say(err.message, 'err-inline'); }
+      busy.delete(MORE_KEY);
+    }
+    paint();
+    if (host.querySelector('#sx-done [data-act="more"]') || !focusAtRest()) return;
+    const row = host.querySelectorAll('#sx-done .sx-row')[had];
+    const btn = row && row.querySelector('.sx-row-btn');
+    if (btn) btn.focus();
   }
 
   async function loadFeed() {
@@ -681,12 +746,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   async function load() {
     try {
       const withHistory = shown();
-      const [list, past] = await Promise.all([
+      const [list] = await Promise.all([
         api('GET', '/api/schedules'),
-        withHistory
-          ? api('GET', `/api/schedules/history?limit=${HISTORY_LIMIT}&from=${encodeURIComponent(gridStartIso())}&to=${encodeURIComponent(new Date().toISOString())}`)
-            .catch((err) => { say(err.message, 'err-inline'); return null; })
-          : null,
+        withHistory ? loadStarts().catch((err) => { say(err.message, 'err-inline'); }) : null,
       ]);
       data.schedules = Array.isArray(list.schedules) ? list.schedules : [];
       data.tickets = Array.isArray(list.tickets) ? list.tickets : [];
@@ -694,12 +756,11 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       data.stoppedChains = Array.isArray(list.stoppedChains) ? list.stoppedChains : [];
       data.counts = { ...(list.counts || {}), unread: data.counts.unread || 0 };
       if (list.defaults) data.defaults = list.defaults;
-      if (past) data.starts = Array.isArray(past.starts) ? past.starts : [];
       data.loaded = true;
       deps.onCounts?.(data.counts);
     } catch (err) { say(err.message, 'err-inline'); }
     await loadFeed();
-    if (data.loaded) openPending();
+    if (data.loaded) { openPending(); goDone(); }
   }
 
   /** show()'s row: after a load, open it, scroll to it and focus its toggle; an unknown one resets the hash. */
@@ -734,10 +795,11 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
 
   return {
     load, loadFeed,
-    /** route = parseScheduleParam(param) (schedule-links.mjs): `earlier` opens Earlier; `open` opens that row after the
-     *  next load(). */
+    /** route = parseScheduleParam(param) (schedule-links.mjs): after the next load(), `done` goes to Done and `open`
+     *  opens that row. */
     show(route = {}) {
-      if (route && route.earlier) ui.earlierOpen = true;
+      ui.toDone = !!(route && route.done);
+      if (ui.toDone) ui.day = null;
       if (route && route.open) { ui.pendingOpen = route.open; ui.day = null; } else ui.pendingOpen = null;
       if (data.loaded) paint();
     },

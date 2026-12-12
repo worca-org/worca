@@ -71,6 +71,7 @@ function durationOf(r, outcome) {
  * Past starts, newest first (`at` DESC, then ticket id ASC).
  * @param {object} [o]
  * @param {number} [o.limit] clamped to 1..500 (default 200)
+ * @param {number} [o.offset] how many of the newest to skip (default 0): the next page of a longer list
  * @param {number|null} [o.fromMs] earliest `at`, inclusive
  * @param {number|null} [o.toMs] latest `at`, inclusive
  * @param {string|null} [o.scheduleId] one series only
@@ -80,9 +81,11 @@ function durationOf(r, outcome) {
  *   startedAt: string|null, outcome: string, durationMs: number|null, late: null|{ byPerson: boolean, by: string|null },
  *   resolved: boolean }>}
  */
-export function listScheduleStarts({ limit = LIMIT_DEFAULT, fromMs = null, toMs = null, scheduleId = null, now = Date.now() } = {}) {
+export function listScheduleStarts({ limit = LIMIT_DEFAULT, offset = 0, fromMs = null, toMs = null, scheduleId = null, now = Date.now() } = {}) {
   const n = Math.trunc(Number(limit));
   const lim = Number.isFinite(n) ? Math.min(LIMIT_MAX, Math.max(1, n)) : LIMIT_DEFAULT;
+  const o = Math.trunc(Number(offset));
+  const skip = Number.isSafeInteger(o) && o > 0 ? o : 0;
   const where = [];
   const args = [];
   if (typeof scheduleId === 'string' && scheduleId) { where.push('t.schedule_id = ?'); args.push(scheduleId); }
@@ -95,7 +98,7 @@ export function listScheduleStarts({ limit = LIMIT_DEFAULT, fromMs = null, toMs 
   if (to) { bounds.push('s.at <= ?'); boundArgs.push(to); }
   // The page first, then its tickets' notices in one grouped pass: problems (all resolved?) and the newest `started` note.
   const rows = getDb().prepare(`${cte.sql},
-    page AS (SELECT * FROM s WHERE ${bounds.join(' AND ')} ORDER BY s.at DESC, s.id ASC LIMIT ?)
+    page AS (SELECT * FROM s WHERE ${bounds.join(' AND ')} ORDER BY s.at DESC, s.id ASC LIMIT ? OFFSET ?)
     SELECT page.*, n.problems, n.open_problems, sn.message AS started_message
     FROM page
     LEFT JOIN (
@@ -106,7 +109,7 @@ export function listScheduleStarts({ limit = LIMIT_DEFAULT, fromMs = null, toMs 
       FROM notifications WHERE ticket_id IN (SELECT id FROM page) GROUP BY ticket_id
     ) n ON n.ticket_id = page.id
     LEFT JOIN notifications sn ON sn.id = n.started_id
-    ORDER BY page.at DESC, page.id ASC`).all(...cte.args, ...boundArgs, lim);
+    ORDER BY page.at DESC, page.id ASC`).all(...cte.args, ...boundArgs, lim, skip);
   return rows.map((r) => {
     const outcome = outcomeOf(r);
     const problems = Number(r.problems) || 0;

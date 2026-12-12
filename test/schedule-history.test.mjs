@@ -65,11 +65,18 @@ test('starts come newest first; an after-run start sorts by its run\'s start', (
   assert.equal(listScheduleStarts({ now: T0, limit: 2 }).length, 2);
   assert.equal(listScheduleStarts({ now: T0, limit: 0 }).length, 1);
   assert.equal(listScheduleStarts({ now: T0, limit: 9999 }).length, 5);
+  // offset skips the newest: the next page carries on where the one before ended.
+  const five = ids(listScheduleStarts({ now: T0 }));
+  assert.deepEqual(ids(listScheduleStarts({ now: T0, limit: 2, offset: 2 })), five.slice(2, 4));
+  assert.deepEqual(ids(listScheduleStarts({ now: T0, limit: 2, offset: 4 })), five.slice(4));
+  assert.deepEqual(ids(listScheduleStarts({ now: T0, offset: 9 })), []);
+  assert.deepEqual(ids(listScheduleStarts({ now: T0, limit: 2, offset: -1 })), five.slice(0, 2));
   // The cap is 500.
   const ins = getDb().prepare(`INSERT INTO scheduled_runs (id, project_dir, run_at, request, status, created_at, updated_at)
     VALUES (?, ?, ?, '{}', 'skipped', ?, ?)`);
   for (let i = 0; i < 500; i++) ins.run(`cap-${String(i).padStart(3, '0')}`, DIR, iso(T0 - 10 * HOUR), iso(T0 - 11 * HOUR), iso(T0 - 10 * HOUR));
   assert.equal(listScheduleStarts({ now: T0, limit: 9999 }).length, 500);
+  assert.equal(listScheduleStarts({ now: T0, limit: 9999, offset: 500 }).length, 5);
   assert.equal(listScheduleStarts({ now: T0 }).length, 200);
   // The row's shape.
   const sa = byId(listScheduleStarts({ now: T0 })).get(a.id);

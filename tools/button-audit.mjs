@@ -27,7 +27,7 @@ export const BUTTON_SPEC = Object.freeze({
     // The cards beside a chat (docs/design-system.md › Chat widgets): their buttons are 40px pills in the cards' own look.
     '.chat-widget-btns > .btn', '.chat-run-acts > .chat-run-act',
     // The Schedules page (docs/design-system.md › Schedules page): the boards' 40px pills and the rows a person opens.
-    '.sx-pill', 'button.sx-row-btn', 'button.sx-earlier', 'button.sx-cal-day',
+    '.sx-pill', 'button.sx-row-btn', 'button.sx-cal-day',
     // The New schedule dialog (› Schedules page › New schedule dialog): its 40px pills, day chips and text buttons.
     '.sx-ns-close', '.sx-ns-cancel', '.sx-ns-ok', 'button.sx-ns-day', 'button.sx-ns-more', 'button.sx-ns-change',
     'button.sx-ns-tz-change', 'button.sx-ns-retry'],

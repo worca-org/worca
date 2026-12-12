@@ -1,6 +1,6 @@
 // test/ui-schedules-page.test.mjs — the Schedules page (schedules page plan, 2026-12-12, Task 5): createSchedulesView in
 // jsdom with injected deps. The headline, rows opened in place with the hash following, each row and Needs you action,
-// Earlier, the "Any day" calendar, the empty state, show(route), the repaint keepers and the minute timer.
+// Done and its Load more, the "Any day" calendar, the empty state, show(route), the repaint keepers and the minute timer.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -30,7 +30,8 @@ const notice = (id, o = {}) => ({ id, scope: 'schedule', severity: 'problem', ki
 
 /**
  * A server the test steers: `state` is what the reads answer (mutable), `routes` answers other calls by `METHOD /path`
- * (a value, or a function of the body), `hold` makes one key wait for `release(key)`. Every call is logged in `calls`.
+ * (a value, or a function of the body and the url), `hold` makes one key wait for `release(key)`. Every call is logged
+ * in `calls`.
  */
 function server(state) {
   const calls = [];
@@ -45,7 +46,7 @@ function server(state) {
     const json = (status, b) => ({ ok: status < 400, status, json: async () => b });
     if (holds.has(key)) await holds.get(key).promise;
     if (Object.hasOwn(routes, key)) {
-      const r = typeof routes[key] === 'function' ? routes[key](body) : routes[key];
+      const r = typeof routes[key] === 'function' ? routes[key](body, u) : routes[key];
       return Array.isArray(r) ? json(...r) : json(200, r);
     }
     if (key === 'GET /api/schedules') return json(200, { schedules: state.schedules || [], tickets: state.tickets || [], chains: state.chains || [], stoppedChains: state.stoppedChains || [], counts: {} });
@@ -89,6 +90,15 @@ function mount(state, deps = {}, { section = false } = {}) {
   } });
   return { view, srv, toasts, confirms, calls, host, headlineEl, dayBtn, msgEl, root };
 }
+/** One past start, `ago` ms back, as GET /api/schedules/history answers it. */
+const past = (id, ago = 2 * 3600_000) => ({ ticketId: id, scheduleId: null, title: `Past ${id}`, projectDir: '/code/app', workspaceId: null, pipelineId: `p_${id}`, extraRun: false,
+  at: iso(Date.now() - ago), startedAt: iso(Date.now() - ago), outcome: 'finished', durationMs: 14 * MIN, late: null, resolved: true });
+/** A history route over `all` (newest first) that pages as the server does: limit (500 at most) and offset. */
+const historyOf = (all) => (_body, u) => {
+  const q = new URL(u, 'http://localhost').searchParams;
+  const offset = Number(q.get('offset') || 0);
+  return { starts: all.slice(offset, offset + Math.min(500, Number(q.get('limit') || 200))) };
+};
 const rowOf = (host, key) => [...host.querySelectorAll('.sx-row[data-key]')].find((r) => r.dataset.key === key);
 const cardOf = (host, key) => [...host.querySelectorAll('.sx-need[data-key]')].find((r) => r.dataset.key === key);
 const toggle = (host, key) => rowOf(host, key).querySelector('.sx-row-btn').click();
@@ -474,7 +484,7 @@ test('Needs you: a stopped sequence calls skip and cancel on its run sequence; a
   } finally { m.view.destroy(); }
 });
 
-test('Earlier: Show and Hide; Mark all read posts read-all and reloads; opening a past run marks its notices read', async () => {
+test('Done: what ran, the last part of the page; Mark all read posts read-all and reloads; opening a past run marks its notices read', async () => {
   const at = Date.now() - 2 * 3600_000;
   const starts = [{ ticketId: 't_p', scheduleId: null, title: 'Past one', projectDir: '/code/app', workspaceId: null, pipelineId: 'p_p', extraRun: false,
     at: iso(at), startedAt: iso(at), outcome: 'finished', durationMs: 14 * MIN, late: null, resolved: true }];
@@ -483,16 +493,13 @@ test('Earlier: Show and Hide; Mark all read posts read-all and reloads; opening 
   try {
     await m.view.load();
     const hist = m.srv.calls.find((c) => c.key === 'GET /api/schedules/history');
-    assert.match(hist.url, /^\/api\/schedules\/history\?limit=200&from=[^&]+&to=[^&]+$/);
-    const strip = m.host.querySelector('button.sx-earlier');
-    assert.deepEqual([strip.getAttribute('aria-expanded'), strip.getAttribute('aria-controls'), strip.querySelector('.sx-earlier-label').textContent, strip.querySelector('.sx-earlier-cta').textContent],
-      ['false', 'sx-earlier-list', 'Earlier', 'Show']);
-    assert.equal(document.getElementById('sx-earlier-list'), null);
-    strip.click();
-    const list = document.getElementById('sx-earlier-list');
-    assert.ok(list);
-    assert.equal(m.host.querySelector('.sx-earlier .sx-earlier-cta').textContent, 'Hide');
-    assert.equal(list.querySelector('.sx-group h3').textContent, 'Earlier');
+    assert.match(hist.url, /^\/api\/schedules\/history\?limit=200&to=[^&]+$/);
+    const list = document.getElementById('sx-done');
+    assert.ok(list, 'Done is listed without a press');
+    assert.equal(list.querySelector('.sx-part h2').textContent, 'Done');
+    assert.equal(m.host.querySelector('.sx-table').lastElementChild, list, 'Done is the last part, under the runs that wait');
+    assert.deepEqual([...m.host.querySelectorAll('.sx-part h2')].map((x) => x.textContent), ['At a time', 'Done']);
+    assert.equal(list.querySelector('[data-act="more"]'), null, 'one row: nothing more to load');
     const past = rowOf(m.host, 'h:t_p');
     assert.ok(past.classList.contains('is-past'));
     assert.ok(past.querySelector('.sx-unread-dot'));
@@ -510,8 +517,6 @@ test('Earlier: Show and Hide; Mark all read posts read-all and reloads; opening 
     await settle();
     assert.deepEqual(m.calls.openRun, [{ runId: 't_p', pipelineId: 'p_p', projectDir: '/code/app' }]);
     assert.ok(m.srv.keys().slice(from).includes('POST /api/notifications/9/read'));
-    m.host.querySelector('.sx-earlier').click();
-    assert.equal(document.getElementById('sx-earlier-list'), null, 'Hide closes it');
     m.view.destroy();
     // A hidden page reads no history (the Runs list and group page pay nothing new).
     const hidden = mount(state, {}, { section: true });
@@ -519,6 +524,93 @@ test('Earlier: Show and Hide; Mark all read posts read-all and reloads; opening 
     await hidden.view.load();
     assert.equal(hidden.srv.count('GET /api/schedules/history'), 0);
     hidden.view.destroy();
+  } finally { m.view.destroy(); }
+});
+
+test('Done shows 40 rows and Load more adds 40: loaded rows at once, the rest read from the server; a failed read keeps the list', async () => {
+  const all = Array.from({ length: 230 }, (_, i) => past(`t_h${String(i).padStart(3, '0')}`, (i + 1) * MIN));
+  const m = mount({ tickets: [ticket('t_a')] });
+  m.srv.routes['GET /api/schedules/history'] = historyOf(all);
+  const rows = () => [...m.host.querySelectorAll('#sx-done .sx-row')].map((r) => r.dataset.key);
+  const more = () => m.host.querySelector('#sx-done [data-act="more"]');
+  const reads = (from) => m.srv.calls.slice(from).filter((c) => c.key === 'GET /api/schedules/history').map((c) => c.url.replace(/&to=[^&]+/, ''));
+  try {
+    await m.view.load();
+    assert.deepEqual([rows().length, rows()[0], rows().at(-1)], [40, 'h:t_h000', 'h:t_h039']);
+    assert.deepEqual([more().textContent, more().disabled, more().classList.contains('sx-pill')], ['Load more', false, true]);
+    assert.equal(m.host.querySelector('#sx-done').lastElementChild, more(), 'Load more ends the list');
+    // The page read the newest 200: the next pages show with no request, and the focus stays on Load more.
+    const from = m.srv.calls.length;
+    more().focus();
+    press(more());
+    await settle();
+    assert.deepEqual([rows().length, rows().at(-1)], [80, 'h:t_h079']);
+    assert.equal(document.activeElement, more());
+    for (let i = 0; i < 2; i++) { press(more()); await settle(); }
+    assert.equal(rows().length, 160);
+    assert.deepEqual(reads(from), []);
+    // Rows 161 to 200 are loaded too; one more is read, to know that rows wait past them.
+    press(more());
+    await settle();
+    assert.equal(rows().length, 200);
+    assert.deepEqual(reads(from), ['/api/schedules/history?limit=201']);
+    assert.ok(more());
+    // The next 40 are not loaded. A read that fails says so and keeps the list and the button.
+    m.srv.routes['GET /api/schedules/history'] = [500, { error: 'history is down' }];
+    press(more());
+    await settle();
+    assert.deepEqual([rows().length, more().disabled, m.msgEl.textContent], [200, false, 'history is down']);
+    // The read is held: the button is busy and a second press is ignored.
+    m.srv.routes['GET /api/schedules/history'] = historyOf(all);
+    m.srv.hold('GET /api/schedules/history');
+    const before = m.srv.calls.length;
+    more().focus();
+    press(more());
+    await settle();
+    assert.deepEqual([more().disabled, more().getAttribute('aria-busy')], [true, 'true']);
+    press(more());
+    m.srv.release('GET /api/schedules/history');
+    await settle();
+    assert.deepEqual(reads(before), ['/api/schedules/history?limit=241']);
+    assert.deepEqual([rows().length, rows().at(-1)], [230, 'h:t_h229']);
+    assert.equal(more(), null, 'the last page: no Load more');
+    assert.equal(document.activeElement, rowOf(m.host, 'h:t_h200').querySelector('.sx-row-btn'), 'the focus goes to the first row it added');
+    assert.equal(m.msgEl.textContent, '');
+    // A reload (the server's schedules-changed) reads as many again and keeps what is shown.
+    const again = m.srv.calls.length;
+    await m.view.load();
+    assert.deepEqual(reads(again), ['/api/schedules/history?limit=241']);
+    assert.equal(rows().length, 230);
+  } finally { m.view.destroy(); }
+});
+
+test('Done past 500 rows: the history is read in pages of 500, the second with an offset and the same end', async () => {
+  const all = Array.from({ length: 560 }, (_, i) => past(`t_k${String(i).padStart(3, '0')}`, (i + 1) * MIN));
+  const m = mount({ tickets: [ticket('t_a')] });
+  m.srv.routes['GET /api/schedules/history'] = historyOf(all);
+  const more = () => m.host.querySelector('#sx-done [data-act="more"]');
+  try {
+    await m.view.load();
+    for (let i = 0; i < 12; i++) { press(more()); await settle(); }   // 40 + 12 x 40 = 520 rows asked for
+    assert.equal(m.host.querySelectorAll('#sx-done .sx-row').length, 520);
+    const urls = m.srv.calls.filter((c) => c.key === 'GET /api/schedules/history').map((c) => c.url).slice(-2);
+    const to = /&to=([^&]+)/.exec(urls[0])[1];
+    assert.deepEqual(urls, [`/api/schedules/history?limit=500&to=${to}`, `/api/schedules/history?limit=21&to=${to}&offset=500`]);
+    press(more());
+    await settle();
+    assert.equal(m.host.querySelectorAll('#sx-done .sx-row').length, 560);
+    assert.equal(more(), null);
+  } finally { m.view.destroy(); }
+});
+
+test('nothing waits and runs are done: the examples, then Done; the headline drops its "yet"', async () => {
+  const m = mount({ starts: [past('t_p')] });
+  try {
+    await m.view.load();
+    assert.equal(m.headlineEl.textContent, 'Nothing is scheduled');
+    assert.ok(m.host.querySelector('.sx-empty'));
+    assert.deepEqual([...m.host.querySelectorAll('.sx-table > *')].map((x) => x.className), ['sx-empty', 'sx-done']);
+    assert.ok(rowOf(m.host, 'h:t_p'));
   } finally { m.view.destroy(); }
 });
 
@@ -566,7 +658,7 @@ test('the calendar: open, arrow keys move the focus, Enter picks, Escape closes 
     assert.equal(head.querySelector('h2').textContent, title);
     assert.equal(head.querySelector('.sx-dayhead-sub').textContent, '1 start');
     assert.equal(document.activeElement, head.querySelector('h2'));
-    assert.equal(m.host.querySelector('.sx-earlier'), null, 'no Earlier strip in the day view');
+    assert.equal(m.host.querySelector('#sx-done'), null, 'no Done in the day view');
     // Picking the picked day again clears it.
     m.dayBtn.click();
     assert.equal(aside.querySelector('[aria-pressed="true"]').dataset.day, today);
@@ -597,7 +689,8 @@ test('the empty state: an example click calls openExample; a modified click keep
     assert.equal(ex[0].querySelector('.sx-ex-time').textContent, SCHEDULE_EXAMPLES[0].time);
     assert.equal(ex[0].querySelector('.sx-ex-title').textContent, SCHEDULE_EXAMPLES[0].title);
     assert.equal(ex[0].querySelector('.sx-ex-sub').textContent, SCHEDULE_EXAMPLES[0].sub);
-    assert.equal(m.host.querySelector('.sx-earlier'), null, 'no Earlier strip');
+    assert.equal(m.host.querySelector('#sx-done'), null, 'nothing ran: no Done');
+    assert.equal(m.headlineEl.textContent, 'Nothing is scheduled yet');
     const click = (a, o = {}) => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, ...o }); a.dispatchEvent(e); return e; };
     for (const o of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
       assert.equal(click(ex[1], o).defaultPrevented, false, JSON.stringify(o));
@@ -617,7 +710,7 @@ test('show({ open }) opens the named row after load; an unknown one replaces the
   const prev = location.hash;
   const m = mount({ schedules: [series('sch_1')], tickets: [ticket('t_a'), ticket('t_b', { runAt: iso(Date.now() + 3 * 3600_000) })] });
   try {
-    m.view.show({ open: { kind: 'ticket', id: 't_b' }, earlier: false });
+    m.view.show({ open: { kind: 'ticket', id: 't_b' }, done: false });
     assert.equal(m.host.querySelector('.sx-open'), null, 'nothing before the load');
     await m.view.load();
     const btn = rowOf(m.host, 't:t_b').querySelector('.sx-row-btn');
@@ -634,9 +727,17 @@ test('show({ open }) opens the named row after load; an unknown one replaces the
     await m.view.load();
     assert.equal(location.hash, '#schedules');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'the open row stays');
-    // `earlier` opens Earlier.
-    m.view.show({ open: null, earlier: true });
-    assert.equal(m.host.querySelector('.sx-earlier').getAttribute('aria-expanded'), 'true');
+    // `done` (the old Activity link) goes to Done after the load: its head is scrolled to and focused, once.
+    m.srv.routes['GET /api/schedules/history'] = { starts: [past('t_p')] };
+    scrolled.length = 0;
+    m.view.show({ open: null, done: true });
+    await m.view.load();
+    const head = m.host.querySelector('#sx-done .sx-part h2');
+    assert.equal(document.activeElement, head);
+    assert.deepEqual(scrolled.map(([el, o]) => [el, o]), [[head, { block: 'start' }]]);
+    await m.view.load();
+    assert.equal(scrolled.length, 1, 'a later load does not scroll again');
+    assert.equal(document.activeElement, m.host.querySelector('#sx-done .sx-part h2'), 'the rebuilt head keeps the focus');
   } finally {
     m.view.destroy();
     location.hash = prev;
@@ -675,13 +776,11 @@ test('repaint keeps the open row, the note and the focused control', async () =>
     assert.notEqual(actOf(m.host, 's:sch_1', 'edit'), edit, 'rebuilt');
     assert.equal(document.activeElement, actOf(m.host, 's:sch_1', 'edit'), 'the focus follows to the new control');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-note').textContent, 'Extra run started.');
-    // A load (the server's schedules-changed) keeps them too, Earlier's state with them.
-    m.host.querySelector('.sx-earlier').click();
+    // A load (the server's schedules-changed) keeps them too.
     rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').focus();
     await m.view.load();
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true');
     assert.equal(document.activeElement, rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn'));
-    assert.equal(m.host.querySelector('.sx-earlier').getAttribute('aria-expanded'), 'true');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-note').textContent, 'Extra run started.');
   } finally { m.view.destroy(); }
 });
