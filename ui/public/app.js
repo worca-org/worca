@@ -16859,9 +16859,9 @@ async function fetchAfterOptions(target) {
  *  The form's own target is never changed. */
 function scheduleTargets() {
   const targets = (state.projects || []).filter((p) => p && p.path)
-    .map((p) => ({ value: `p:${p.path}`, label: p.name || p.path, kind: 'project', projectDir: p.path }));
+    .map((p) => ({ value: `p:${p.path}`, label: p.name || p.path, kind: 'project', projectDir: p.path, ...(projectKind(p) === 'folder' ? { folder: true } : {}) }));   // a Folder target has no branch to carry
   if (levelAtLeast('advanced')) {
-    for (const w of state.workspaces || []) if (w && w.id) targets.push({ value: `w:${w.id}`, label: w.name || w.id, kind: 'workspace', workspaceId: w.id });
+    for (const w of state.workspaces || []) if (w && w.id) targets.push({ value: `w:${w.id}`, label: w.name || w.id, kind: 'workspace', workspaceId: w.id, ...(Array.isArray(w.vcs) && w.vcs.length && w.vcs.every((v) => v === 'none') ? { folder: true } : {}) });
   }
   const has = (v) => targets.some((t) => t.value === v);
   let target = '';
@@ -36464,6 +36464,10 @@ const schedulesView = createSchedulesView({
     // A started run opens its live monitor (the ticket id IS the runId); a finished one opens
     // its saved page, or the Runs list when its project is unknown here.
     openRun: ({ runId, pipelineId, projectDir, projectKey }) => {
+      // The live run of the pipeline first (as the chat's openRun): a run started by hand, or a resumed copy, carries no
+      // ticket id, and a ticket id that names an older copy must not win over the live one.
+      const live = pipelineId ? latestPipelineRun(pipelineId, { currentBoot: true }) : null;
+      if (live && !RD_TERMINAL.includes(live.status)) { location.hash = `running/${live.runId}`; return; }
       // A resume ticket's runId is the TICKET id — no live run carries it, so fall
       // through to the resumed pipeline's History detail instead of a bogus card.
       if (runId && runs.has(runId)) { location.hash = `running/${runId}`; return; }
