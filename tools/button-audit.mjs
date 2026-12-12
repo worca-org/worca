@@ -28,6 +28,8 @@ export const BUTTON_SPEC = Object.freeze({
     '.chat-widget-btns > .btn', '.chat-run-acts > .chat-run-act',
     // The Schedules page (docs/design-system.md › Schedules page): the boards' 40px pills and the rows a person opens.
     '.sx-pill', 'button.sx-row-btn', 'button.sx-cal-day',
+    // A line head's Open run (One after another): the boards' ink link, not a pill.
+    'button.sx-line-open',
     // The New schedule dialog (› Schedules page › New schedule dialog): its 40px pills, day chips and text buttons.
     '.sx-ns-close', '.sx-ns-cancel', '.sx-ns-ok', 'button.sx-ns-day', 'button.sx-ns-more', 'button.sx-ns-change',
     'button.sx-ns-tz-change', 'button.sx-ns-retry'],

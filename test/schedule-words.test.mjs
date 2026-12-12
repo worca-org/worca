@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { zonedToUtc, normalizeRule } from '../src/shared/schedule/recurrence.mjs';
 import {
   inWords, durationWords, dayKey, dayTitle, timeOf, dayWord, chipWords, groupOf, onceSentence, closedRule, graceWords,
-  ruleLines, lastRunLine, outcomeWords, afterWord, memberRule, memberWhen, memberChip, chainRule, cancelWaitingLabel,
-  headline, SCHEDULE_EXAMPLES, KIND, plainFeedMessage,
+  ruleLines, lastRunLine, outcomeWords, afterWord, memberWhen, memberChip, cancelWaitingLabel,
+  lineSpot, afterName, runningWords, headWords, timeHeadWords, stopTitle, behindWords, headline, SCHEDULE_EXAMPLES, KIND, plainFeedMessage,
   MEMORY_DEFRAG_WORKFLOW_ID, defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
 } from '../ui/public/scheduled-runs/schedule-words.mjs';
 
@@ -146,21 +146,16 @@ test('afterWord keeps the interrupted rule', () => {
   assert.equal(afterWord(null), 'waiting');
 });
 
-test('memberRule, memberWhen, memberChip: every predecessor state, 1 run waits before it', () => {
+test('memberWhen, memberChip: every predecessor state, 1 run waits before it', () => {
   const p = (o) => ({ title: 'Move tax rules to config', state: 'waiting', ...o });
-  assert.equal(memberRule(p({ state: 'current', firing: true })), 'After ‘Move tax rules to config’, starting now');
-  assert.equal(memberRule(p({ state: 'current' })), 'After ‘Move tax rules to config’, running now');
-  assert.equal(memberRule(p({ state: 'failed', pipelineId: 'p3' })), 'After ‘Move tax rules to config’, which ended with an error');
-  assert.equal(memberRule(p({ state: 'current', interrupted: true })), 'After ‘Move tax rules to config’, interrupted, waits for a Resume');
-  assert.equal(memberRule(p({ state: 'failed', ticketStatus: 'missed' })), 'After ‘Move tax rules to config’, which did not start');
-  assert.equal(memberRule(p({ state: 'done' })), 'After ‘Move tax rules to config’, which finished');
-  assert.equal(memberRule(p()), 'After ‘Move tax rules to config’');
-
   assert.equal(memberWhen(3, p(), 'done'), 'When run 3, ‘Move tax rules to config’, finishes');
   assert.equal(memberWhen(3, p(), 'hold'), 'When run 3, ‘Move tax rules to config’, finishes');
   assert.equal(memberWhen(3, p(), 'any'), 'When run 3, ‘Move tax rules to config’, ends');
 
   assert.equal(memberChip(3, p({ state: 'failed', pipelineId: 'p3' }), 0, true), 'Run 3 ended with an error');
+  assert.equal(memberChip(3, p({ state: 'failed', pipelineId: 'p3', runStatus: 'stopped' }), 0, true), 'Run 3 was stopped');
+  assert.equal(memberChip(null, p({ state: 'failed', pipelineId: 'p3', runStatus: 'stopped' }), 0, true), '‘Move tax rules to config’ was stopped');
+  assert.equal(memberChip(3, p({ state: 'failed', runStatus: 'stopped' }), 0, true), 'Run 3 did not start');
   assert.equal(memberChip(3, p({ state: 'current', firing: true }), 0, true), 'Run 3 is starting now');
   assert.equal(memberChip(3, p({ state: 'current' }), 0, true), 'Run 3 is running now');
   assert.equal(memberChip(3, p(), 0, true), 'Run 3 has not started yet');
@@ -168,13 +163,66 @@ test('memberRule, memberWhen, memberChip: every predecessor state, 1 run waits b
   assert.equal(memberChip(6, p(), 2, false), '2 runs wait before it');
 });
 
-test('chainRule: starts today at 23:00, stopped at run 3, run 3 going, starts after ‘X’', () => {
-  const m = (state, o) => ({ state, ...o });
-  assert.equal(chainRule({ members: [m('waiting'), m('waiting')], headAt: L(11, 23) }, now, tz), 'starts today at 23:00');
-  assert.equal(chainRule({ members: [m('done'), m('done'), m('failed'), m('failed')], stoppedAt: 3 }, now, tz), 'stopped at run 3');
-  assert.equal(chainRule({ members: [m('done'), m('done'), m('current'), m('waiting')] }, now, tz), 'run 3 going');
-  assert.equal(chainRule({ members: [m('waiting', { waitsFor: { title: 'X' } }), m('waiting')] }, now, tz), 'starts after ‘X’');
-  assert.equal(chainRule({ members: [m('waiting'), m('waiting')] }, now, tz), '');
+test('lineSpot: Next, then the English ordinal of the place in line', () => {
+  const want = { 0: 'Next', 1: '2nd', 2: '3rd', 3: '4th', 9: '10th', 10: '11th', 11: '12th', 12: '13th', 13: '14th', 19: '20th',
+    20: '21st', 21: '22nd', 22: '23rd', 23: '24th', 100: '101st', 110: '111th', 111: '112th', 112: '113th', 120: '121st' };
+  for (const [i, w] of Object.entries(want)) assert.equal(lineSpot(Number(i)), w, i);
+});
+
+test('afterName: the run before it, by name', () => {
+  assert.equal(afterName({ title: 'Defragment: store', state: 'current' }), 'After ‘Defragment: store’');
+  assert.equal(afterName({ title: '' }), 'After ‘the run before it’');
+  assert.equal(afterName(null), 'After ‘the run before it’');
+});
+
+test('runningWords: running now and how long, from the run clock', () => {
+  assert.equal(runningWords(now - 12 * MIN, now), 'running now · 12 min');
+  assert.equal(runningWords(now - 64 * MIN, now), 'running now · 1 h 4 min');
+  assert.equal(runningWords(now - 20_000, now), 'running now · under 1 min');
+  assert.equal(runningWords(now + 5 * MIN, now), 'running now · under 1 min', 'a clock a little ahead never reads negative');
+  assert.equal(runningWords(null, now), 'running now');
+  assert.equal(runningWords(undefined, now), 'running now');
+  assert.equal(runningWords(NaN, now), 'running now');
+});
+
+test('headWords: the run a line waits for, one arm per state, in order', () => {
+  const p = (o) => ({ title: 'Defragment: store', state: 'current', pipelineId: 'p1', ...o });
+  const w = (mark, text, tone = 'muted', since = null) => ({ mark, text, tone, since });
+  assert.equal(headWords(null, now), null);
+  // Interrupted wins over every other state (a crashed run still marked running).
+  assert.deepEqual(headWords(p({ interrupted: true }), now), w('wait', 'interrupted, waits for a Resume', 'warn'));
+  assert.deepEqual(headWords(p({ runStatus: 'interrupted', runningSince: now - MIN }), now), w('wait', 'interrupted, waits for a Resume', 'warn'));
+  // Current: starting (firing, or no run yet), then paused, then running with its time.
+  assert.deepEqual(headWords(p({ firing: true, runningSince: now - MIN }), now), w('live', 'starting now'));
+  assert.deepEqual(headWords(p({ pipelineId: null }), now), w('live', 'starting now'));
+  assert.deepEqual(headWords(p({ runStatus: 'paused', runningSince: now - MIN }), now), w('wait', 'paused', 'warn'));
+  assert.deepEqual(headWords(p({ runStatus: 'pausing' }), now), w('wait', 'paused', 'warn'));
+  assert.deepEqual(headWords(p({ runStatus: 'running', runningSince: now - 12 * MIN }), now), w('live', 'running now · 12 min', 'muted', now - 12 * MIN));
+  assert.deepEqual(headWords(p({ runStatus: 'running' }), now), w('live', 'running now'), 'no clock: no time');
+  assert.deepEqual(headWords(p({ state: 'done' }), now), w('done', 'finished'));
+  assert.deepEqual(headWords(p({ state: 'failed', runStatus: 'error' }), now), w('bad', 'ended with an error', 'warn'));
+  assert.deepEqual(headWords(p({ state: 'failed', runStatus: 'stopped' }), now), w('bad', 'was stopped', 'warn'));
+  assert.deepEqual(headWords(p({ state: 'failed', pipelineId: null }), now), w('bad', 'did not start', 'warn'));
+  assert.deepEqual(headWords(p({ state: 'failed', ticketStatus: 'missed' }), now), w('bad', 'did not start', 'warn'));
+  assert.deepEqual(headWords(p({ state: 'waiting', pipelineId: null }), now), w('wait', 'has not started yet'));
+});
+
+test('timeHeadWords: a line whose first run has a start time', () => {
+  assert.deepEqual(timeHeadWords(L(11, 23), now, tz), { mark: 'time', text: 'today at 23:00', tone: 'muted', since: null });
+  assert.equal(timeHeadWords(L(12, 2), now, tz).text, 'tomorrow at 02:00');
+  assert.equal(timeHeadWords(L(14, 2), now, tz).text, 'on Mon, Dec 14 at 02:00');
+});
+
+test('stopTitle and behindWords: the stopped line\'s Needs you card', () => {
+  assert.equal(stopTitle('Defragment: store', 'failed'), '‘Defragment: store’ ended with an error');
+  assert.equal(stopTitle('Defragment: store', 'stopped'), '‘Defragment: store’ was stopped');
+  assert.equal(stopTitle('Defragment: store', 'not-started'), '‘Defragment: store’ could not start');
+  for (const r of ['open-plans', 'no-plans', 'too-many', 'refused']) assert.equal(stopTitle('Plan: memory', r), '‘Plan: memory’ stopped', r);
+  assert.equal(stopTitle('', 'failed'), '‘Scheduled run’ ended with an error');
+  assert.equal(behindWords(0), '');
+  assert.equal(behindWords(1), '1 run waits behind it');
+  assert.equal(behindWords(2), '2 runs wait behind it');
+  assert.equal(behindWords(12), '12 runs wait behind it');
 });
 
 test('cancelWaitingLabel: 9 and 1', () => {
@@ -190,6 +238,16 @@ test('headline: each of the six sentences', () => {
   assert.equal(headline({ empty: false, needs: 0, next: L(11, 18), now }), 'Next run starts in 1 h 40 min');
   assert.equal(headline({ empty: false, needs: 0, next: now - 1000, now }), 'Next run starts now');
   assert.equal(headline({ empty: false, needs: 0, next: null, now }), 'Nothing has a start time');
+  assert.equal(headline({ empty: false, needs: 0, next: null, waiting: 0, now }), 'Nothing has a start time');
+});
+
+test('headline: runs that wait their turn, after needs and a start time', () => {
+  assert.equal(headline({ empty: false, needs: 0, next: null, waiting: 1, now }), '1 run waits its turn');
+  assert.equal(headline({ empty: false, needs: 0, next: null, waiting: 2, now }), '2 runs wait their turn');
+  assert.equal(headline({ empty: false, needs: 0, next: null, waiting: 12, now }), '12 runs wait their turn');
+  assert.equal(headline({ empty: false, needs: 1, next: null, waiting: 2, now }), '1 thing needs you');
+  assert.equal(headline({ empty: false, needs: 0, next: L(11, 18), waiting: 2, now }), 'Next run starts in 1 h 40 min');
+  assert.equal(headline({ empty: true, ran: true, needs: 0, next: null, waiting: 2, now }), 'Nothing is scheduled');
 });
 
 test('SCHEDULE_EXAMPLES picks: the next 02:00, Monday 07:30 weekly, after a run', () => {

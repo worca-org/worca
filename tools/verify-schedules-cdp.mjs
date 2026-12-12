@@ -341,7 +341,7 @@ for (const W of [1440, 390]) {
   // 2. The headline.
   const h1 = await ev(`(() => { const h = ${q('#schedules-headline')}; const cs = getComputedStyle(h); return { size: cs.fontSize, weight: String(cs.fontWeight), text: h.textContent }; })()`);
   check(2, `${at}: the headline is 28px/600 and reads "2 things need you"`, h1.size === '28px' && h1.weight === '600'
-    && /^(Next run starts (in .+|now)|\d+ things? needs? you|Nothing has a start time)$/.test(h1.text) && h1.text === '2 things need you', JSON.stringify(h1));
+    && /^(Next run starts (in .+|now)|\d+ things? needs? you|\d+ runs? waits? (their|its) turn|Nothing has a start time)$/.test(h1.text) && h1.text === '2 things need you', JSON.stringify(h1));
   // 3. The two header pills.
   const pill = await token('border-top-left-radius', '--r-pill'); const ink = await token('background-color', '--ink');
   const hd = await ev(`[${q('#schedules-day')}, ${q('#schedules-new')}].map((e) => { const cs = getComputedStyle(e);
@@ -402,17 +402,26 @@ for (const W of [1440, 390]) {
   check(8, `${at}: opening a second row closes the first and the hash is ${want}`,
     two.first === 'false' && !two.firstOpen && two.second === 'true' && two.open === 1 && two.hash === want, JSON.stringify(two));
   await click(toggleOf('Translation sync'));
-  // 9. The stopped row of runs.
-  const ch = await ev(`(() => { const c = [...document.querySelectorAll('.sx-chain')].find((x) => x.querySelector('.sx-chain-rule')?.textContent === 'stopped at run 2');
-    if (!c) return null; const segs = [...c.querySelectorAll('.sx-bar > i')]; const row = c.querySelector('.sx-row.is-rail'); const dot = row && row.querySelector('.sx-rail-dot');
-    const rr = row ? row.getBoundingClientRect() : null; const dr = dot ? dot.getBoundingClientRect() : null;
-    return { color: getComputedStyle(c.querySelector('.sx-chain-rule')).color, segs: segs.map((s) => s.className), sizes: segs.map((s) => Math.round(s.getBoundingClientRect().width) + 'x' + Math.round(s.getBoundingClientRect().height)),
+  // 9. The stopped line of runs: its head names the run that ended with an error.
+  const redInk = await token('background-color', '--red-ink');
+  const stoppedLine = `[...document.querySelectorAll('.sx-chain')].find((x) => x.querySelector('.sx-line-state')?.textContent === 'ended with an error')`;
+  const ch = await ev(`(() => { const c = ${stoppedLine};
+    if (!c) return null; const head = c.querySelector('.sx-line-head'); const mark = head && head.querySelector('.sx-line-mark');
+    const row = c.querySelector('.sx-row.is-rail'); const dot = row && row.querySelector('.sx-rail-dot');
+    const rr = row ? row.getBoundingClientRect() : null; const dr = dot ? dot.getBoundingClientRect() : null; const mr = mark ? mark.getBoundingClientRect() : null;
+    return { title: head && head.querySelector('.sx-line-title')?.textContent, color: getComputedStyle(c.querySelector('.sx-line-state')).color,
+      mark: mark && mark.className, markSize: mr && [mr.width, mr.height], markBg: mark && getComputedStyle(mark).backgroundColor,
+      spots: [...c.querySelectorAll('.sx-row .sx-t1')].map((x) => x.textContent), eta: c.querySelector('.sx-row .sx-eta')?.textContent,
       rowLeft: rr && rr.left, dot: dr && [dr.width, dr.height], add: c.querySelector('.sx-add-end')?.textContent.trim(), cancel: c.querySelector('.sx-cancel-waiting')?.textContent.trim() }; })()`);
-  const rail = ch ? await beforeBox(`[...document.querySelectorAll('.sx-chain')].find((x) => x.querySelector('.sx-chain-rule')?.textContent === 'stopped at run 2').querySelector('.sx-row.is-rail')`) : null;
-  check(9, `${at}: the stopped row reads "stopped at run 2" in --amber-ink-strong, 4 14x5 segments (done, bad, wait, wait), the rail 11px left of the card, a 10x10 dot and its foot`,
-    !!ch && !!rail && ch.color === amberInk && JSON.stringify(ch.segs) === JSON.stringify(['is-done', 'is-bad', 'is-wait', 'is-wait'])
-    && ch.sizes.every((s) => s === '14x5') && Math.abs(rail.left - (ch.rowLeft - 11)) <= 1 && ch.dot && ch.dot[0] === 10 && ch.dot[1] === 10
-    && ch.add === 'Add a run at the end' && ch.cancel === 'Cancel the 2 that wait', JSON.stringify({ ch, rail, amberInk }));
+  const headRail = ch ? await beforeBox(`(${stoppedLine}).querySelector('.sx-line-head')`) : null;
+  const rail = ch ? await beforeBox(`(${stoppedLine}).querySelector('.sx-row.is-rail')`) : null;
+  check(9, `${at}: the stopped line's head reads "Split the invoice module" "ended with an error" in --amber-ink-strong on a 12x12 --red-ink dot, its rail runs into the first card's with no gap (Next, cannot start; 2nd in line), the card rail 11px left of the card, a 10x10 dot and its foot: "Cancel the 2 that wait" and no "Add a run at the end" (its last runs were missed: nothing can wait on them)`,
+    !!ch && !!rail && !!headRail && ch.title === 'Split the invoice module' && ch.color === amberInk
+    && /\bsx-bad-dot\b/.test(ch.mark || '') && ch.markSize && ch.markSize[0] === 12 && ch.markSize[1] === 12 && ch.markBg === redInk
+    && rail.top - headRail.bottom <= 0.5 && rail.top > headRail.top && Math.abs(headRail.left - rail.left) <= 0.5 && Math.abs(headRail.right - rail.right) <= 0.5
+    && JSON.stringify(ch.spots) === JSON.stringify(['Next', '2nd']) && ch.eta === 'cannot start'
+    && Math.abs(rail.left - (ch.rowLeft - 11)) <= 1 && ch.dot && ch.dot[0] === 10 && ch.dot[1] === 10
+    && ch.add === undefined && ch.cancel === 'Cancel the 2 that wait', JSON.stringify({ ch, headRail, rail, amberInk, redInk }));
   if (W === 1440) {
     await ev(`for (const e of [document.querySelector('main.main'), document.scrollingElement]) if (e) e.scrollTop = 0;0`);
     await shot('board1-1440');

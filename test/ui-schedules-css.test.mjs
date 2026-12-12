@@ -11,6 +11,7 @@ const PART = 'scheduled-runs/schedules-page.css';
 const part = readFileSync(`ui/public/${PART}`, 'utf8');
 const RULES = cssRules(part);
 const PHONE = '@media (max-width:760px)';
+const REDUCE = '@media (prefers-reduced-motion:reduce)';
 const body = (sel, media = '') => {
   const r = RULES.find((x) => x.sel === sel && x.media === media);
   assert.ok(r, `${sel} ${media}`);
@@ -59,7 +60,6 @@ test('the page part carries the boards\' values in tokens', () => {
   has('.sx-open', ['border-top:1px solid var(--line)']);
   has('.sx-sentence', ['font-size:var(--fs-page)']);
   has('.sx-chip', ['border-radius:var(--r-pill)']);
-  has('.sx-bar > i', ['border-radius:var(--r-xs)']);
   has('.sx-note', ['background:var(--green-bg)', 'color:var(--green-ink-strong)']);
   has('.sx-cal', ['position:absolute', 'width:340px', 'border:1px solid var(--line-2)', 'box-shadow:var(--shadow-pop)']);
   has('.sx-cal-wd', ['font-size:var(--fs-caption)']);
@@ -90,7 +90,40 @@ test('a row of runs and Done space their rows as the table does (8px), so the ra
 test('the phone width puts the calendar in the flow', () => {
   has('.sx-cal', ['position:static', 'order:0', 'width:100%', 'box-shadow:none'], PHONE);
   has('.sx-kv', ['grid-template-columns:minmax(0,1fr)'], PHONE);
-  assert.deepEqual([...new Set(RULES.map((r) => r.media).filter(Boolean))], [PHONE], 'the app\'s phone line, 760');
+  // Board 8: 26px from the page's edge to the cards', so the head marks (18px left of a card) stay on screen. The shell
+  // pads .main by --main-pad-x (32px, 16px under 640px): the page adds only the difference.
+  has('.view[data-view="schedules"]', ['padding-left:max(0px,calc(26px - var(--main-pad-x)))'], PHONE);
+  assert.deepEqual([...new Set(RULES.map((r) => r.media).filter(Boolean))].sort(), [PHONE, REDUCE].sort(), 'the app\'s phone line, 760, and reduced motion');
+});
+
+test('a line of runs: the head names the run the others wait for, its mark sits on the rail', () => {
+  // The old row-of-runs head (title, rule, segment bar) is gone (runs wait in line, 2026-12-12).
+  assert.deepEqual(RULES.filter((r) => /\.sx-(?:bar|chain-head|chain-rule)\b/.test(r.sel)).map((r) => r.sel), []);
+  has('.sx-line-head', ['position:relative', 'display:flex', 'flex-wrap:wrap', 'align-items:center', 'min-height:20px', 'padding:14px 4px 2px']);
+  // The head's rail runs from under its mark to the first card, whose own rail starts at top:-8px.
+  has('.sx-line-head.has-rail::before', ['content:""', 'position:absolute', 'left:-11px', 'top:24px', 'bottom:-8px', 'width:2px', 'background:var(--sess-line)', 'pointer-events:none']);
+  has('.sx-line-title', ['margin:0', 'font-size:var(--fs-body)', 'line-height:20px', 'font-weight:600', 'min-width:0', 'overflow-wrap:anywhere']);
+  has('.sx-line-state', ['font-size:var(--fs-body)', 'line-height:20px', 'color:var(--ink-2)']);
+  has('.sx-line-state.is-warn', ['color:var(--amber-ink-strong)']);
+  has('.sx-line-open', ['font-size:var(--fs-body)', 'font-weight:500', 'color:var(--ink)', 'text-decoration:underline', 'background:transparent', 'border:0', 'padding:0', 'min-height:24px']);
+  has('.sx-line-open:focus-visible', ['outline:2px solid var(--ink)']);
+  has('.sx-line-mark', ['position:absolute', 'pointer-events:none']);
+  // A card with no eta (every card but a firing or blocked one): its empty span takes no gap in .sx-end (review cycle 1).
+  has('.sx-eta:empty', ['display:none']);
+  has('.sx-live-dot', ['left:-18px', 'top:16px', 'width:16px', 'height:16px', 'border-radius:50%', 'background:var(--bg)', 'color:var(--ink)', 'animation:sx-live-halo 2s ease-out infinite']);
+  has('.sx-live-track', ['stroke:var(--sess-line)']);
+  has('.sx-time-mark', ['left:-18px', 'top:16px', 'width:16px', 'height:16px', 'background:var(--bg)', 'color:var(--ink)']);
+  has('.sx-bad-dot,.sx-done-dot,.sx-wait-dot', ['left:-16px', 'top:18px', 'box-sizing:border-box', 'width:12px', 'height:12px', 'border-radius:50%', 'box-shadow:0 0 0 2px var(--bg)']);
+  has('.sx-bad-dot', ['background:var(--red-ink)']);
+  has('.sx-done-dot', ['background:var(--green)']);
+  has('.sx-wait-dot', ['border:2px solid var(--group-line)', 'background:var(--panel)']);
+  // The halo is the page's one animation: its three frames, by name (cssRules skips @keyframes, so the box-shadow
+  // allow-list above never reads them), and none under reduced motion.
+  assert.deepEqual([...noComments(part).matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]), ['sx-live-halo']);
+  assert.ok(noComments(part).includes('@keyframes sx-live-halo{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ink) 30%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}'), 'the halo frames');
+  assert.deepEqual(RULES.filter((r) => /animation:(?!none)/.test(r.body)).map((r) => `${r.media} ${r.sel}`.trim()), ['.sx-live-dot'], 'one moving thing');
+  has('.sx-live-dot', ['animation:none'], REDUCE);
+  assert.deepEqual(RULES.filter((r) => r.media === REDUCE).map((r) => r.sel), ['.sx-live-dot']);
 });
 
 test('no colour literal and no [hidden] rule', () => {

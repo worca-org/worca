@@ -288,14 +288,20 @@ the caller's zone) and so is a time in the past.
 - **The schedule sheet** is left for a one-off run only: its *Change time*, *Change…* and *Reschedule*, and a paused
   run's *Resume at…*.
 - **Schedules** (sidebar) is one page, `#schedules`. Its headline says what comes next ("Next run starts in
-  1 h 40 min", "Nothing has a start time", "1 thing needs you") and the countdown moves every minute. **Any day**
-  opens a month calendar that marks the days with runs that will start, finished or had a problem; a picked day
-  lists that day's starts, past ones with their outcome, until **Back to all days**. **New schedule** opens the New
-  schedule dialog (`#new/schedule`). The page's parts:
-  - **Needs you**: every unresolved problem as a card with its buttons; acting on one resolves it.
+  1 h 40 min", "2 runs wait their turn", "Nothing has a start time", "1 thing needs you") and the countdown moves
+  every minute. **Any day** opens a month calendar that marks the days with runs that will start, finished or had a
+  problem; a picked day lists that day's starts, past ones with their outcome, until **Back to all days**. **New
+  schedule** opens the New schedule dialog (`#new/schedule`). The page's parts:
+  - **Needs you**: every unresolved problem as a card with its buttons; acting on one resolves it. A line of runs that
+    stopped shows here too ("‘Defragment: store’ ended with an error", "was stopped", "could not start", "2 runs wait
+    behind it"), with *Start the next anyway* (*Start it anyway* when the run that could not start is the stopped one)
+    and *Open run*.
   - **At a time**: the runs that wait for a clock time, grouped Today, Tomorrow, by weekday, and Paused.
-  - **One after another**: the runs that wait for the run before them, each chain with a segment bar and its
-    members on a rail; a plain after-run chain also offers *Add a run at the end* and *Cancel the N that wait*.
+  - **One after another**: the runs that wait their turn, one line per chain or sequence. The line's head names the
+    run the others wait for: running now with how long ("running now · 12 min") and *Open run*, a start time ("today
+    at 23:00"), or how it ended. Below it, on a rail, the waiting runs read *Next*, *2nd in line*, *3rd in line* and so
+    on. The foot offers *Cancel the N that wait*, and a plain after-run line also *Add a run at the end*. A line with
+    nothing waiting and nothing to add (a run sequence still planning its runs) is not drawn.
   - **Done**: what already ran, newest first, with its outcome and *Open run*; an unread one carries a dot, and
     **Mark all read** clears them. It lists 40 rows, and **Load more** adds the next 40. A picked day shows that
     day's starts instead.

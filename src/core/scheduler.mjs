@@ -468,7 +468,7 @@ export function setTicketPipeline(id, pipelineId, { now = Date.now() } = {}) {
 /** Pipeline statuses that mean "still going" for a predecessor (LIVE_PIPELINE + a parked run). */
 export const OPEN_PIPELINE = [...LIVE_PIPELINE, 'paused'];
 // `resumable` = the row still has a resume point (see resumableInterrupted).
-const PIPELINE_REF_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, workspace_meta, updated_at, archived_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
+const PIPELINE_REF_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, workspace_meta, updated_at, archived_at, resume_point IS NOT NULL AS resumable, elapsed_ms, elapsed_since FROM pipelines WHERE id = ?';
 const BAD_TICKET_REASON = { canceled: 'was canceled', missed: 'was missed', failed: 'could not start', skipped: 'was skipped' };
 export const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was stopped', interrupted: 'was interrupted' };
 /** An interrupted run that kept its resume point is parked, not ended: a Resume (by hand, at boot, or a resume
@@ -476,6 +476,15 @@ export const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was
  *  (sweepV1Runs, a restored archive, a crash before the first snapshot) it can never resume: it ended, and
  *  BAD_PIPELINE_REASON answers for it. Read off PIPELINE_REF_SQL / CHAIN_PIPELINE_SQL's `resumable` column. */
 const resumableInterrupted = (row) => row.status === 'interrupted' && !!row.resumable;
+
+/** When a working run's own clock started (epoch ms): `elapsed_since - elapsed_ms` (src/core/artifacts.mjs keeps the run
+ *  clock), so `now - runningSince` is its run time, right across a pause and resume (`started_at` keeps the first start).
+ *  Null while the row is not working (LIVE_PIPELINE) or has no clock. Pure: it never reads the clock. */
+export function runningSinceOf(row) {
+  if (!row || row.elapsed_since == null || !LIVE_PIPELINE.includes(row.status)) return null;
+  const since = Number(row.elapsed_since) - (Number(row.elapsed_ms) || 0);
+  return Number.isFinite(since) ? since : null;
+}
 
 function pipelineRefRow(id) {
   return getDb().prepare(PIPELINE_REF_SQL).get(String(id)) || null;
@@ -515,7 +524,8 @@ export const workBranchOf = (b) => (!b ? null
   : (b.branchKept === false || (b.sameAsSource === true && b.mergeBack && b.mergeBack.merged === true)) ? b.source : b.feature);
 
 function pipelineGate(row, { policy, isLive, now = Date.now() }) {
-  const base = { pipelineId: row.id, title: row.title, status: row.status };
+  const since = runningSinceOf(row);
+  const base = { pipelineId: row.id, title: row.title, status: row.status, ...(since != null ? { runningSince: since } : {}) };
   // Archive (DELETE /api/runs/:id -> pipeline-delete.mjs) never DELETEs the row: it stamps archived_at and
   // removes the branch, the worktree and the artifacts. For a chain that IS spec D9's removed predecessor:
   // a `done` row whose branch is gone must strand its dependents as missed (the pinned Archive note), not
@@ -723,7 +733,7 @@ export function stackedPrBaseOf(pipelineId, chain) {
 // ── run progress: chains (spec 2026-10-14 run-progress P8) ───────────────────
 
 const CHAIN_TICKET_SQL = 'SELECT id, title, status, after_kind, after_id, pipeline_id, resume_pipeline_id, source_from_previous, project_key, project_dir, workspace_id, created_at FROM scheduled_runs';
-const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, pr_base, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
+const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, pr_base, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable, elapsed_ms, elapsed_since FROM pipelines WHERE id = ?';
 const WAITING_TICKET = new Set(['scheduled', 'firing']);
 const PR_URL_RE = /^https:\/\/\S+$/i;   // the expander makes it a link: never a javascript:/data: href
 
@@ -751,7 +761,8 @@ function chainStillShipping(members, now) {
  * has no root and is never listed. Only a link that starts on the previous run's branch (source_from_previous) joins
  * a chain (#1096): a timing-only wait starts its own chain, and that root member says what it waits for. Read-only.
  * Member: { ticketId, pipelineId, title, state: done|current|waiting|failed, prUrl, prState, prBase?, archived, historyKey, projectKey,
- * workspaceId, projectDir, after }; the root also has waitsFor: { title } | null. A chain without a fork also has
+ * workspaceId, projectDir, after, runStatus?, runningSince? } (`runStatus`: its run row's status, only with a run; never
+ * `status`, which the Runs list reads as a /api/run-groups member's; `runningSince`: only while it works, runningSinceOf); the root also has waitsFor: { title } | null. A chain without a fork also has
  * `source`, the branch its first run started from.
  * `keepDone: 'all'` keeps every all-done chain (the ship route's lookup; its own checks say what is left to ship).
  * @param {{isLive?: (q:{id:string, pipelineId:string|null}) => boolean, keepDone?: boolean|'all', now?: number}} [opts]
@@ -806,6 +817,7 @@ export function runChains({ isLive = null, keepDone = false, stoppedOnly = false
   const member = (n) => {
     const t = n.ticket;
     const row = n.pipelineId ? db.prepare(CHAIN_PIPELINE_SQL).get(n.pipelineId) || null : null;
+    const since = row ? runningSinceOf(row) : null;
     let state;
     // A resume not fired yet: the paused row reads `paused` (open), but the member still waits — or its link
     // failed. A skipped one was resumed (or stopped) by hand: the run's own row tells its state.
@@ -834,6 +846,8 @@ export function runChains({ isLive = null, keepDone = false, stoppedOnly = false
       // The `#history/<key>/<id>` key, exactly as listAllPipelines builds it (artifacts.mjs ~2339).
       historyKey: !row ? null : row.target === 'workspace' && row.workspace_key ? `workspaces/${row.workspace_key}` : row.project_key || null,
       projectKey, workspaceId: (row && row.workspace_key) || (t && t.workspace_id) || null, projectDir: (t && t.project_dir) || null,
+      // The run's own status and, while it works, its run clock (the Schedules page's line head: paused, was stopped, N min).
+      ...(row ? { runStatus: row.status } : {}), ...(since != null ? { runningSince: since } : {}),
     };
   };
   const out = [];

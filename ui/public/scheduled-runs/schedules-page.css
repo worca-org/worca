@@ -53,15 +53,33 @@
 .sx-done-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;}
 .sx-done-head .sx-mark-read{margin-left:auto;}
 .sx-more{align-self:center;margin-top:8px;}
-.sx-chain-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:14px 4px 2px;}
-.sx-chain-head h3{margin:0;font-size:var(--fs-body);font-weight:600;}
-.sx-chain-rule{flex:1 1 200px;font-size:var(--fs-body);color:var(--ink-2);}
-.sx-chain-rule.is-warn{color:var(--amber-ink-strong);}
-.sx-bar{display:flex;gap:3px;}
-.sx-bar > i{width:14px;height:5px;border-radius:var(--r-xs);background:var(--sess-line);}
-.sx-bar > i.is-done{background:var(--green);}
-.sx-bar > i.is-bad{background:var(--red-ink);}
-.sx-bar > i.is-going{background:var(--ink);}
+
+/* A line of runs: its head names the run the others wait for (running, a start time, or how it ended). The mark sits on
+   the rail, which runs from under it to the first card's rail (top:-8px). */
+.sx-line-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:20px;padding:14px 4px 2px;}
+.sx-line-head.has-rail::before{content:"";position:absolute;left:-11px;top:24px;bottom:-8px;width:2px;background:var(--sess-line);pointer-events:none;}
+.sx-line-title{margin:0;font-size:var(--fs-body);line-height:20px;font-weight:600;min-width:0;overflow-wrap:anywhere;}
+.sx-line-state{font-size:var(--fs-body);line-height:20px;color:var(--ink-2);}
+.sx-line-state.is-warn{color:var(--amber-ink-strong);}
+/* A link-look button: 24px to press, pulled back into the head's 20px line. */
+.sx-line-open{min-height:24px;margin-block:-2px;padding:0;border:0;background:transparent;color:var(--ink);font:inherit;font-size:var(--fs-body);font-weight:500;text-decoration:underline;cursor:pointer;}
+.sx-line-open:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
+.sx-line-mark{position:absolute;pointer-events:none;}
+.sx-line-mark svg{display:block;}
+/* Running: a ring on the rail whose halo pulses while the run works (still under reduced motion, below). */
+.sx-live-dot{left:-18px;top:16px;width:16px;height:16px;border-radius:50%;background:var(--bg);color:var(--ink);animation:sx-live-halo 2s ease-out infinite;}
+.sx-live-track{stroke:var(--sess-line);}
+/* A start time: the clock, on a page-coloured square that hides the rail behind it. */
+.sx-time-mark{left:-18px;top:16px;width:16px;height:16px;background:var(--bg);color:var(--ink);}
+/* How it ended (red, green) or not started yet (hollow). */
+.sx-bad-dot,.sx-done-dot,.sx-wait-dot{left:-16px;top:18px;box-sizing:border-box;width:12px;height:12px;border-radius:50%;box-shadow:0 0 0 2px var(--bg);}
+.sx-bad-dot{background:var(--red-ink);}
+.sx-done-dot{background:var(--green);}
+.sx-wait-dot{border:2px solid var(--group-line);background:var(--panel);}
+@keyframes sx-live-halo{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ink) 30%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){
+  .sx-live-dot{animation:none;}
+}
 
 /* Chain foot */
 .sx-chain-foot{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:40px;padding:0 14px;border:1px dashed var(--sess-line);border-radius:var(--r-lg);}
@@ -100,6 +118,8 @@
 .sx-out-dot.is-ink{background:var(--ink);}
 .sx-end{flex:0 0 auto;margin-left:auto;display:flex;align-items:center;gap:10px;}
 .sx-eta{font-size:var(--fs-body);font-weight:500;color:var(--ink);}
+/* A row with no eta: the empty span takes no gap, so the chevron keeps the title's line at 390 px. */
+.sx-eta:empty{display:none;}
 .sx-eta.is-muted,.sx-eta.is-quiet{color:var(--ink-2);}
 .sx-eta.is-warn{color:var(--amber-ink-strong);}
 .sx-chev{width:16px;height:16px;color:var(--ink-2);transition:transform .15s;}
@@ -150,8 +170,10 @@
 .sx-legend-dot.is-done{background:var(--green);}
 .sx-legend-bar{width:10px;height:4px;border-radius:var(--r-xs);background:var(--red-ink);}
 
-/* Phone width: the app's phone line (shell/responsive-nav.css). The calendar joins the flow above the table. */
+/* Phone width: the app's phone line (shell/responsive-nav.css). The calendar joins the flow above the table, and the
+   page keeps 26px to the cards' left edge so the line marks stay on screen (the shell pads --main-pad-x). */
 @media (max-width:760px){
+  .view[data-view="schedules"]{padding-left:max(0px,calc(26px - var(--main-pad-x)));}
   .sx-cal{position:static;order:0;flex:1 1 100%;width:100%;box-shadow:none;}
   .sx-kv{grid-template-columns:minmax(0,1fr);gap:1px;}
 }

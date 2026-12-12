@@ -494,6 +494,41 @@ test('predecessorState follows a ticket into its pipeline and reads the outcome 
   assert.equal(predecessorState({ kind: 'ticket', id: fired.id }, { now: T0 + 10 * MIN }).state, 'gone', 'the ticket follows into the archived pipeline');
 });
 
+test('runningSinceOf: the run clock gives "running since" only while the run works', () => {
+  const { runningSinceOf } = SCHEDULER;
+  const at = T0 - 20 * MIN;
+  // 4 min already folded (a pause and resume), the clock running again since `at`: the run has worked since at - 4 min.
+  assert.equal(runningSinceOf({ status: 'running', elapsed_ms: 4 * MIN, elapsed_since: at }), at - 4 * MIN);
+  assert.equal(runningSinceOf({ status: 'starting', elapsed_ms: 0, elapsed_since: at }), at);
+  assert.equal(runningSinceOf({ status: 'running', elapsed_ms: null, elapsed_since: String(at) }), at, 'a column read as text still counts');
+  assert.equal(runningSinceOf({ status: 'paused', elapsed_ms: 4 * MIN, elapsed_since: at }), null, 'a parked run has no clock');
+  assert.equal(runningSinceOf({ status: 'done', elapsed_ms: 4 * MIN, elapsed_since: at }), null);
+  assert.equal(runningSinceOf({ status: 'running', elapsed_ms: 4 * MIN, elapsed_since: null }), null, 'an old row with no clock');
+  assert.equal(runningSinceOf({ status: 'running', elapsed_ms: 0, elapsed_since: 'soon' }), null);
+  assert.equal(runningSinceOf(null), null);
+});
+
+test('predecessorState carries the run clock of a working predecessor, by either kind, and decides the same', () => {
+  const since = T0 - 12 * MIN;
+  seedPipelineRow({ id: 'p0000071', title: 'Defragment: store', status: 'running', startedAt: new Date(T0 - HOUR).toISOString(), elapsedMs: 3 * MIN, elapsedSince: since });
+  const byRun = predecessorState({ kind: 'pipeline', id: 'p0000071' }, { now: T0 });
+  assert.equal(byRun.state, 'waiting');
+  assert.equal(byRun.runningSince, since - 3 * MIN);
+  const t = createTicket({ projectDir: DIR, title: 'Defragment: store', runAtMs: T0 - HOUR, request: REQ, now: T0 - HOUR });
+  markTicketFired(t.id, { pipelineId: 'p0000071', now: T0 - HOUR });
+  const byTicket = predecessorState({ kind: 'ticket', id: t.id }, { now: T0 });
+  assert.equal(byTicket.state, 'waiting');
+  assert.equal(byTicket.runningSince, since - 3 * MIN);
+  // Parked or ended: no key at all, and every gate decision reads as before.
+  for (const [status, state] of [['paused', 'waiting'], ['done', 'ok'], ['error', 'bad']]) {
+    getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, 'p0000071');
+    const p = predecessorState({ kind: 'pipeline', id: 'p0000071' }, { now: T0 });
+    assert.equal(p.state, state, status);
+    assert.equal('runningSince' in p, false, status);
+    assert.equal('runningSince' in predecessorState({ kind: 'ticket', id: t.id }, { now: T0 }), false, status);
+  }
+});
+
 test('an interrupted predecessor with a resume point keeps its dependents waiting under either policy, then fires them on its branch once it finishes', async () => {
   seedPipelineRow({ id: 'p0000091', title: 'Slice 1', status: 'interrupted', startedAt: new Date(T0).toISOString(), branch: { source: 'main', feature: 'worca-cc/slice-1' } });
   withPoint('p0000091');
@@ -1191,6 +1226,26 @@ test('runChains: lists each open chain in pre-order with member states, links on
       assert.equal(m.workspaceId, 'wk1');
     } },
   ]);
+});
+
+test('runChains: a member with a run carries its run status, and its run clock while it works (the Schedules line head)', () => {
+  clearTables();
+  seedPipelineRow({ id: 'p0000101', title: 'Statistics page', status: 'running', startedAt: new Date(T0 - HOUR).toISOString(),
+    branch: { source: 'dev', feature: 'nb1' }, elapsedMs: 2 * MIN, elapsedSince: T0 - 10 * MIN });
+  createTicket({ projectDir: DIR, title: 'next', request: REQ, sourceFromPrevious: true, after: { kind: 'pipeline', id: 'p0000101' }, now: T0 });
+  const members = () => runChains()[0].members;
+  let [run, waits] = members();
+  assert.deepEqual([run.state, run.runStatus, run.runningSince], ['current', 'running', T0 - 12 * MIN]);
+  // Never `status`: the Runs list reads that as a /api/run-groups member's (app.js memberRun) and drops the chain's prUrl.
+  assert.equal('status' in run, false);
+  assert.equal('runStatus' in waits, false, 'a waiting ticket has no run');
+  assert.equal('runningSince' in waits, false);
+  // Parked: still current, its own status says so, and its clock is stopped. Stopped: failed, and the words can say so.
+  for (const [status, state] of [['paused', 'current'], ['stopped', 'failed'], ['error', 'failed']]) {
+    getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, 'p0000101');
+    [run] = members();
+    assert.deepEqual([run.state, run.runStatus, 'runningSince' in run], [state, status, false], status);
+  }
 });
 
 // ── One ship flow (D8): runChains({ keepDone }) keeps an all-done chain listed while it still ships ──

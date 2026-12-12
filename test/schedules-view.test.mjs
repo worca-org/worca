@@ -221,6 +221,59 @@ test('#1706: the three Run now buttons (waiting row, series row, missed notice) 
   } finally { v.destroy(); }
 });
 
+test('a line of runs: the head names the run the others wait for (mark, title, state, Open run), then Next, 2nd … in line; no heading, rule or bar', async () => {
+  const since = Date.now() - 12 * 60_000;
+  const after = (id, title, extra = {}) => ({ kind: 'ticket', id, title, policy: 'done', status: 'scheduled', pipelineId: null, ...extra });
+  const t2 = ticketAt('t_two', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Two', after: after('t_one', 'One', { status: 'running', pipelineId: 'p_one', runningSince: since }) });
+  const t3 = ticketAt('t_three', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Three', after: after('t_two', 'Two') });
+  const member = (ticketId, title, state, pos, o = {}) => ({ ticketId, pipelineId: null, title, state, projectKey: 'app', historyKey: null, workspaceId: null, projectDir: '/p', after: pos, waitsFor: null, ...o });
+  const chains = [{ id: 'p:p_one', title: 'One', members: [member('t_one', 'One', 'current', null, { pipelineId: 'p_one', historyKey: 'app' }), member('t_two', 'Two', 'waiting', 1), member('t_three', 'Three', 'waiting', 2)] }];
+  serve({ list: { tickets: [SOON, t2, t3], chains } });
+  const { v, host } = view();
+  try {
+    await v.load();
+    const line = host.querySelector('.sx-chain[data-chain="p:p_one"]');
+    assert.equal(line.dataset.key, 'p:p_one');
+    assert.equal(host.querySelector('.sx-bar, .sx-chain-rule, .sx-chain-head'), null, 'no Row of N heading, rule or segment bar');
+    const head = line.querySelector(':scope > .sx-line-head');
+    assert.ok(head.classList.contains('has-rail'), 'cards follow: the head draws the rail into them');
+    const mark = head.querySelector('.sx-line-mark');
+    assert.deepEqual([[...mark.classList].join(' '), mark.getAttribute('aria-hidden')], ['sx-line-mark sx-live-dot', 'true']);
+    assert.ok(mark.querySelector('svg circle.sx-live-track'), 'the ring: a grey track');
+    assert.equal(mark.querySelector('svg circle[stroke-dasharray]').getAttribute('stroke-dasharray'), '14 37.7');
+    assert.deepEqual([head.querySelector('h3.sx-line-title').textContent, head.querySelector('.sx-line-state').textContent], ['One', 'running now · 12 min']);
+    const state = head.querySelector('.sx-line-state');
+    assert.deepEqual([state.dataset.since, state.classList.contains('is-warn')], [String(since), false]);
+    const open = head.querySelector('button.sx-line-open');
+    assert.deepEqual([open.type, open.dataset.act, open.getAttribute('aria-label'), open.textContent], ['button', 'open-run', 'Open run ‘One’', 'Open run']);
+    assert.ok(head.querySelector('.sx-gap'));
+    // The cards: their place in line, and the run before each (no state words, no eta).
+    const rows = [...line.querySelectorAll('.sx-row')];
+    assert.deepEqual(rows.map((r) => [r.querySelector('.sx-t1').textContent, r.querySelector('.sx-t2').textContent, r.querySelector('.sx-rule').textContent]),
+      [['Next', 'in line', 'After ‘One’'], ['2nd', 'in line', 'After ‘Two’']]);
+    assert.equal(rows[0].classList.contains('is-first'), false, 'the first card\'s rail joins the head\'s');
+    assert.ok(line.querySelector('.sx-chain-foot .sx-cancel-waiting'));
+    // A line whose first run has a start time: the clock, and no Open run.
+    const timed = ticketAt('t_at', 3600_000, { title: 'At' });
+    const t4 = ticketAt('t_four', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Four', after: after('t_at', 'At') });
+    const clock = [{ id: 't:t_at', title: 'At', members: [member('t_at', 'At', 'waiting', null), member('t_four', 'Four', 'waiting', 1)] }];
+    serve({ list: { tickets: [timed, t4], chains: clock } });
+    await v.load();
+    const th = host.querySelector('.sx-chain[data-chain="t:t_at"] .sx-line-head');
+    assert.ok(th.querySelector('.sx-line-mark.sx-time-mark svg path[d="M12 7v5l3 2"]'));
+    assert.deepEqual([th.querySelector('.sx-line-open'), th.querySelector('.sx-line-state').hasAttribute('data-since')], [null, false]);
+    // A head in a warn tone (a paused run the others wait for): its state is amber, with no minutes.
+    const t5 = ticketAt('t_five', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Five', after: after('t_held', 'Held', { status: 'paused', pipelineId: 'p_held' }) });
+    const paused = [{ id: 'p:p_held', title: 'Held', members: [member('t_held', 'Held', 'current', null, { pipelineId: 'p_held', runStatus: 'paused' }), member('t_five', 'Five', 'waiting', 1)] }];
+    serve({ list: { tickets: [SOON, t5], chains: paused } });
+    await v.load();
+    const ph = host.querySelector('.sx-chain[data-chain="p:p_held"] .sx-line-head');
+    const ps = ph.querySelector('.sx-line-state');
+    assert.deepEqual([ph.querySelector('.sx-line-mark').classList.contains('sx-wait-dot'), ps.textContent, ps.classList.contains('is-warn'), ps.hasAttribute('data-since')],
+      [true, 'paused', true, false]);
+  } finally { v.destroy(); document.body.replaceChildren(); }
+});
+
 test('a run sequence member: If it fails says it waits for its sequence, and it has no Run now, Change… or Cancel (Δ6)', async () => {
   const held = ticketAt('t_held', 0, { runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'ticket', id: 't_soon', title: 'Roles', policy: 'hold', status: 'scheduled' } });
   const plain = ticketAt('t_chain', 0, { runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'ticket', id: 't_soon', title: 'Roles', policy: 'done', status: 'scheduled' } });
@@ -281,6 +334,6 @@ test('the feed words a sequence_stopped item Stopped in red, with Open when its 
     assert.deepEqual(buttons('n:4'), ['Dismiss', 'Open run']);
     cardOf(host, 'n:4').querySelector('[data-act="open-run"]').click();
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(opened, [{ runId: 't_known', pipelineId: 'p_known', projectDir: '/p' }]);
+    assert.deepEqual(opened, [{ runId: 't_known', pipelineId: 'p_known', projectDir: '/p', projectKey: null }]);
   } finally { v.destroy(); location.hash = prev; document.body.replaceChildren(); }
 });

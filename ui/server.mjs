@@ -4392,7 +4392,7 @@ function findScheduleItem(id) {
 function withAfter(t) {
   if (!t || !t.after) return t;
   const p = predecessorState(t.after, { policy: t.after.policy, isLive: liveProbe });
-  return { ...t, after: { ...t.after, title: p.title || null, status: p.status || null, pipelineId: p.pipelineId || null } };
+  return { ...t, after: { ...t.after, title: p.title || null, status: p.status || null, pipelineId: p.pipelineId || null, ...(p.runningSince != null ? { runningSince: p.runningSince } : {}) } };
 }
 
 // A FINISHED pipeline predecessor whose feature branch no longer resolves (archive deletes

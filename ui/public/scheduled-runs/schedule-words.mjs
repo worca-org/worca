@@ -216,20 +216,61 @@ export function plainFeedMessage(message) {
   return { text: s, detail: '' };
 }
 
-// A member of a row of runs reads the member before it: `prev` is `{ title, state ('done'|'current'|'waiting'|
-// 'failed'), firing?, interrupted?, pipelineId?, ticketStatus? }` (a runChains member, enriched by the model).
+// A member of a line of runs reads the member before it: `prev` is `{ title, state ('done'|'current'|'waiting'|
+// 'failed'), firing?, interrupted?, pipelineId?, ticketStatus?, runStatus?, runningSince? }` (a runChains member, enriched
+// by the model).
 const prevName = (prev) => `‘${(prev && prev.title) || 'the run before it'}’`;
 const prevFailedRun = (prev) => prev.state === 'failed' && !!prev.pipelineId && prev.ticketStatus !== 'missed';
 
-/** 'After ‘Move tax rules to config’, running now'. */
-export function memberRule(prev) {
-  let suffix = '';
-  if (prev && prev.interrupted) suffix = ', interrupted, waits for a Resume';
-  else if (prev && prev.state === 'current') suffix = prev.firing ? ', starting now' : ', running now';
-  else if (prev && prev.state === 'failed') suffix = prevFailedRun(prev) ? ', which ended with an error' : ', which did not start';
-  else if (prev && prev.state === 'done') suffix = ', which finished';
-  return `After ${prevName(prev)}${suffix}`;
+/** A waiting card's meta line: 'After ‘Defragment: store’' (how that run stands is the line's head). */
+export const afterName = (prev) => `After ${prevName(prev)}`;
+
+/** A waiting card's place in line: 'Next' (i = 0), then '2nd', '3rd', '4th' … '11th', '12th', '13th', '21st'. */
+export function lineSpot(i) {
+  if (i === 0) return 'Next';
+  const n = i + 1;
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
 }
+
+/** 'running now · 12 min' from the run clock's start (runningSince, epoch ms); 'running now' with no clock. */
+export const runningWords = (since, now) => (Number.isFinite(since) ? `running now · ${durationWords(Math.max(0, now - since))}` : 'running now');
+
+const headOf = (mark, text, tone = 'muted', since = null) => ({ mark, text, tone, since });
+/** The line's head: the run the others wait for and how it stands. `prev` is a member as memberWhen reads it, plus
+ *  `runStatus` (its run row's status) and `runningSince`. `mark`: 'live' | 'wait' | 'done' | 'bad'; `since`: the
+ *  running clock's start, which the view's minute tick rewrites. Null without a run before. */
+export function headWords(prev, now) {
+  if (!prev) return null;
+  if (prev.interrupted || prev.runStatus === 'interrupted') return headOf('wait', 'interrupted, waits for a Resume', 'warn');
+  if (prev.state === 'current') {
+    if (prev.firing || !prev.pipelineId) return headOf('live', 'starting now');
+    if (prev.runStatus === 'paused' || prev.runStatus === 'pausing') return headOf('wait', 'paused', 'warn');
+    const since = Number.isFinite(prev.runningSince) ? prev.runningSince : null;
+    return headOf('live', runningWords(since, now), 'muted', since);
+  }
+  if (prev.state === 'done') return headOf('done', 'finished');
+  if (prev.state === 'failed') {
+    if (!prevFailedRun(prev)) return headOf('bad', 'did not start', 'warn');
+    return headOf('bad', prev.runStatus === 'stopped' ? 'was stopped' : 'ended with an error', 'warn');
+  }
+  return headOf('wait', 'has not started yet');
+}
+
+/** The head of a line whose first run has a start time: 'today at 23:00', 'on Mon, Dec 14 at 02:00'. */
+export const timeHeadWords = (at, now, tz) => headOf('time', `${dayWord(at, now, tz)} at ${timeOf(at, tz)}`);
+
+/** A stopped line's Needs you title. `reason`: 'failed' | 'stopped' | 'not-started' | a growth reason. */
+export function stopTitle(title, reason) {
+  const t = `‘${title || 'Scheduled run'}’`;
+  if (reason === 'failed') return `${t} ended with an error`;
+  if (reason === 'stopped') return `${t} was stopped`;
+  if (reason === 'not-started') return `${t} could not start`;
+  return `${t} stopped`;
+}
+
+/** '2 runs wait behind it' ('' for none). */
+export const behindWords = (n) => (n === 1 ? '1 run waits behind it' : n > 1 ? `${n} runs wait behind it` : '');
 
 /** An opened member's "When": 'When run 3, ‘Move tax rules to config’, finishes'. */
 export function memberWhen(prevPos, prev, policy) {
@@ -241,7 +282,10 @@ export function memberWhen(prevPos, prev, policy) {
 export function memberChip(prevPos, prev, before, isNext) {
   if (isNext) {
     const who = prevPos ? `Run ${prevPos}` : prevName(prev);
-    if (prev && prev.state === 'failed') return prevFailedRun(prev) ? `${who} ended with an error` : `${who} did not start`;
+    if (prev && prev.state === 'failed') {
+      if (!prevFailedRun(prev)) return `${who} did not start`;
+      return prev.runStatus === 'stopped' ? `${who} was stopped` : `${who} ended with an error`;
+    }
     if (prev && prev.state === 'current') return prev.firing ? `${who} is starting now` : `${who} is running now`;
     if (prev && prev.state === 'done') return `${who} finished`;
     return `${who} has not started yet`;
@@ -249,27 +293,18 @@ export function memberChip(prevPos, prev, before, isNext) {
   return before === 1 ? '1 run waits before it' : `${before} runs wait before it`;
 }
 
-/** A row of runs' head rule. `chain`: `{ members, headAt?: ms of a timed first run not started, stoppedAt?: k }`. */
-export function chainRule(chain, now, tz) {
-  const members = (chain && chain.members) || [];
-  if (chain && chain.headAt != null && Number.isFinite(chain.headAt)) return `starts ${dayWord(chain.headAt, now, tz)} at ${timeOf(chain.headAt, tz)}`;
-  if (chain && chain.stoppedAt) return `stopped at run ${chain.stoppedAt}`;
-  const cur = members.findIndex((m) => m.state === 'current');
-  if (cur >= 0) return `run ${cur + 1} going`;
-  if (members[0] && members[0].waitsFor && members[0].waitsFor.title) return `starts after ‘${members[0].waitsFor.title}’`;
-  return '';
-}
-
 /** 'Cancel the 9 that wait'. */
 export const cancelWaitingLabel = (n) => (n === 1 ? 'Cancel the 1 that waits' : `Cancel the ${n} that wait`);
 
 // ── headline and examples ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The page's h1. `next`: the soonest start (ms) that is not paused, or null. `ran`: a schedule started before. */
-export function headline({ needs = 0, next = null, empty = false, ran = false, now }) {
+/** The page's h1. `next`: the soonest start (ms) that is not paused, or null. `ran`: a schedule started before.
+ *  `waiting`: the runs that wait in a line (One after another). */
+export function headline({ needs = 0, next = null, empty = false, ran = false, waiting = 0, now }) {
   if (empty) return ran ? 'Nothing is scheduled' : 'Nothing is scheduled yet';
   if (needs > 0) return needs === 1 ? '1 thing needs you' : `${needs} things need you`;
   if (next != null && Number.isFinite(next)) return `Next run starts ${inWords(next - now)}`;
+  if (waiting > 0) return waiting === 1 ? '1 run waits its turn' : `${waiting} runs wait their turn`;
   return 'Nothing has a start time';
 }
 

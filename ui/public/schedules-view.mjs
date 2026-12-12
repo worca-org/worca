@@ -20,7 +20,7 @@ import { splitMessage } from './feedback.mjs';
 import { actionError, httpError } from './action-errors.mjs';
 import { setRunButton } from './icons.mjs';
 import { pageModel } from './scheduled-runs/schedule-model.mjs';
-import { inWords, dayTitle, timeOf, headline, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
+import { inWords, dayTitle, timeOf, headline, runningWords, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { paintCalendar, focusCalendar } from './scheduled-runs/schedule-calendar.mjs';
 
@@ -40,7 +40,12 @@ const ICON = {
   repeat: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l3 3-3 3"></path><path d="M4 11V9a3 3 0 0 1 3-3h13"></path><path d="M7 21l-3-3 3-3"></path><path d="M20 13v2a3 3 0 0 1-3 3H4"></path></svg>',
   chev: '<svg class="sx-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>',
   plus: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
+  // A line's head marks: the ring of a run that works (a grey track, an ink arc) and the clock of a start time.
+  live: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle class="sx-live-track" cx="8" cy="8" r="6" stroke-width="2.5"></circle><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 37.7" transform="rotate(-90 8 8)"></circle></svg>',
+  clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>',
 };
+/** A line head's mark: its class and its drawing (none for the dots). */
+const MARKS = { live: ['sx-live-dot', ICON.live], time: ['sx-time-mark', ICON.clock], bad: ['sx-bad-dot', null], done: ['sx-done-dot', null], wait: ['sx-wait-dot', null] };
 
 /** A constant SVG string from ICON as a node, parsed as XML. */
 function svgIcon(markup) {
@@ -262,7 +267,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         if (deps.changeTicket) await deps.changeTicket(t || ref.item);
         return true;
       case 'open-run':
-        return done(() => { if (deps.openRun) deps.openRun({ runId: ref.ticketId, pipelineId: ref.pipelineId, projectDir: ref.projectDir }); });
+        return done(() => { if (deps.openRun) deps.openRun({ runId: ref.ticketId, pipelineId: ref.pipelineId, projectDir: ref.projectDir, projectKey: ref.projectKey || null }); });
       case 'open':
         return done(() => { if (ref.href) location.hash = ref.href; });
       case 'start-anyway':
@@ -271,11 +276,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
           const out = await api('POST', '/api/schedules/chains/start-anyway', { chainId: ref.chainId });
           if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
         }, '', 'start the run');
-      case 'cancel-waiting': {
-        const n = ref.waiting || countIn(b.label);
-        if (!(await confirmCancelWaiting(n))) return false;
-        return done(() => cancelWaitingCall(ref, n), '', 'cancel the runs that wait');
-      }
       case 'dismiss':
         return done(() => {}, '', 'dismiss it', true);
       default:
@@ -502,11 +502,24 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return node;
   }
 
+  /** A line's head: the run the others wait for, its mark on the rail, how it stands, and Open run once it ran. */
+  function lineHeadNode(head) {
+    const [cls, svg] = MARKS[head.mark] || MARKS.wait;
+    const node = h('div', { class: `sx-line-head${head.rail ? ' has-rail' : ''}` },
+      h('span', { class: `sx-line-mark ${cls}`, 'aria-hidden': 'true', icon: svg }),
+      h('h3', { class: 'sx-line-title', text: head.title }),
+      h('span', { class: `sx-line-state${head.tone === 'warn' ? ' is-warn' : ''}`, 'data-since': head.since != null ? String(head.since) : null, text: head.text }),
+      h('span', { class: 'sx-gap' }));
+    if (head.open) {
+      const b = h('button', { type: 'button', class: 'sx-line-open', 'data-act': 'open-run', 'aria-label': `Open run ‘${head.title}’`, text: 'Open run' });
+      b.addEventListener('click', () => { if (deps.openRun) deps.openRun(head.open); });
+      node.append(b);
+    }
+    return node;
+  }
+
   function chainNode(g) {
-    const bar = h('span', { class: 'sx-bar', 'aria-hidden': 'true' }, (g.segs || []).map((s) => h('i', { class: `is-${s}` })));
-    const node = h('div', { class: 'sx-chain', 'data-chain': g.key, 'data-key': g.key },
-      h('div', { class: 'sx-chain-head' }, h('h3', { text: g.title }), h('span', { class: `sx-chain-rule${g.ruleTone === 'warn' ? ' is-warn' : ''}`, text: g.rule || '' }), bar),
-      g.rows.map(rowNode));
+    const node = h('div', { class: 'sx-chain', 'data-chain': g.key, 'data-key': g.key }, g.head ? lineHeadNode(g.head) : null, g.rows.map(rowNode));
     const foot = g.foot;
     if (foot && (foot.addEndHref || foot.cancelLabel)) {
       const f = h('div', { class: 'sx-chain-foot' });
@@ -669,10 +682,15 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   function tick() {
     if (!shown()) { clearInterval(timer); timer = null; return; }
     const now = Date.now();
-    if (last && headlineEl) headlineEl.textContent = headline({ needs: last.needs.length, next: last.nextAt, empty: last.empty, ran: last.ran, now });
+    if (last && headlineEl) headlineEl.textContent = headline({ needs: last.needs.length, next: last.nextAt, empty: last.empty, ran: last.ran, waiting: last.waiting, now });
     for (const node of host.querySelectorAll('.sx-eta[data-at]')) {
       const at = Number(node.dataset.at);
       if (Number.isFinite(at)) node.textContent = inWords(at - now);
+    }
+    // A line's head that runs: its running time grows with the clock.
+    for (const node of host.querySelectorAll('.sx-line-state[data-since]')) {
+      const since = Number(node.dataset.since);
+      if (Number.isFinite(since)) node.textContent = runningWords(since, now);
     }
   }
   // Started on a paint (never at import: app.js is also imported under Node by the jsdom tests, where a live interval

@@ -36362,12 +36362,14 @@ const schedulesView = createSchedulesView({
     personIni: (name, title) => personIni(name, title),
     // A started run opens its live monitor (the ticket id IS the runId); a finished one opens
     // its saved page, or the Runs list when its project is unknown here.
-    openRun: ({ runId, pipelineId, projectDir }) => {
+    openRun: ({ runId, pipelineId, projectDir, projectKey }) => {
       // A resume ticket's runId is the TICKET id — no live run carries it, so fall
       // through to the resumed pipeline's History detail instead of a bogus card.
       if (runId && runs.has(runId)) { location.hash = `running/${runId}`; return; }
       const proj = (state.projects || []).find((x) => x && x.path === projectDir);
-      if (proj && pipelineId) location.hash = `history/${histDetailParam({ id: pipelineId, projectKey: proj.key })}`;
+      // No folder known here: a run sequence names only its project's key, a workspace chain member its history key.
+      const key = proj ? proj.key : projectKey || null;
+      if (key && pipelineId) location.hash = `history/${histDetailParam({ id: pipelineId, projectKey: key })}`;
       else goRunsList();
     },
     // Plan 04 C10: a stopped run sequence's feed item opens its group page: the group one of whose members has the notice's

@@ -111,7 +111,7 @@ their ⌄, ⋯ and checkbox are `tabindex="-1"`.
 
 ### Motion
 Motion shows a change of state and never decorates: short fades, no slide, bounce, count-up, spinner or skeleton, and
-nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions), and the run page's status line (`.rl-`: its bubble glides any distance, drops and rises with an overshoot, its running bubble pulses and its lit task cell breathes; all of it is off under reduced motion). The cells beside a chat breathe too: a `work` cell (`.chat-cell[data-state="work"]`, the checks of a run's card in the widget column, the conversation's strip) fades to half and back while that check runs, and stands still under reduced motion.
+nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions), and the run page's status line (`.rl-`: its bubble glides any distance, drops and rises with an overshoot, its running bubble pulses and its lit task cell breathes; all of it is off under reduced motion). The cells beside a chat breathe too: a `work` cell (`.chat-cell[data-state="work"]`, the checks of a run's card in the widget column, the conversation's strip) fades to half and back while that check runs, and stands still under reduced motion. The Schedules page's running mark (`.sx-live-dot`, › Schedules page) sends out a halo while the run it marks works, and stands still under reduced motion.
 
 ## Components
 ### Button (checked)
@@ -965,6 +965,17 @@ The page adds no `[hidden]` rule (the global one hides its parts) and no colour 
 | card shadow `0 1px 2px` | none (no resting shadows) |
 | calendar shadow | `var(--shadow-pop)` plus `1px solid var(--line-2)`, wide only |
 | picked calendar day, solid ink | `--field` fill, `1px solid var(--ink)`, ink text (a selected filter) |
+
+**The line of runs** (One after another; boards "runs wait in line", 2026-12-12). Each line is a head (`.sx-line-head`)
+over its waiting cards. The head's mark sits on the rail 18px left of the cards: `.sx-live-dot` (an `--ink` arc on a
+`--sess-line` track, on a `--bg` disc) for a running run, `.sx-time-mark` (the clock in `--ink`) for a start time, and
+12px dots for how the run ended: `.sx-bad-dot` (`--red-ink`), `.sx-done-dot` (`--green`), `.sx-wait-dot` (hollow,
+`--group-line` edge). The head's own rail (`.has-rail::before`, `--sess-line`) runs from under the mark to the first
+card's rail, so the line reads as one. The state text is `--ink-2`, or `--amber-ink-strong` for every warn state (ended with an error, was stopped, did not
+start, paused, interrupted); *Open
+run* is an underlined text button (`button.sx-line-open`, listed in `BUTTON_SPEC.controls`). The live mark's halo
+(`sx-live-halo`, 2s) is the page's one animation and is off under reduced motion. Under 760px the page keeps 26px to the
+cards' left edge, so the marks stay on screen.
 
 **The New schedule dialog** (`#schedule-dialog`; `ui/public/scheduled-runs/schedule-dialog.mjs`,
 `ui/public/scheduled-runs/schedule-dialog.css`) is drawn from boards 6-8 of the same mockup. Its rules are `.sx-ns-` classes

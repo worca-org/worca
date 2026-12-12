@@ -36,10 +36,14 @@ test('a live row after Cancel the N that wait: no rows and no Add link for the c
   const g = pageModel({ ...w, chains: [chain] }).rows.find((x) => x.key === 'p:p_y1');
   assert.deepEqual(g.rows.map((r) => r.title), []);
   assert.deepEqual(g.foot, { addEndHref: '#new/after/p_y1', cancelLabel: null });
+  // Every run started and the last one runs: the line is its head and its foot (the head draws no rail, D5).
+  assert.deepEqual(g.head, { title: 'Y 1', mark: 'live', text: 'running now', tone: 'muted', since: null, rail: false,
+    open: { runId: null, pipelineId: 'p_y1', projectDir: '/code/nimbus-web', projectKey: 'nimbus-web' } });
   // A run that still waits after a canceled one is listed, and the canceled one is not.
   const mixed = { ...chain, members: [chain.members[0], mem(2), mem(3, { state: 'waiting', ticketStatus: 'scheduled', after: 1 })] };
   const g2 = pageModel({ ...w, chains: [mixed] }).rows.find((x) => x.key === 'p:p_y1');
-  assert.deepEqual(g2.rows.map((r) => [r.title, r.eta]), [['Y 3', 'next']]);
+  assert.deepEqual(g2.rows.map((r) => [r.t1, r.t2, r.title, r.eta]), [['Next', 'in line', 'Y 3', '']]);
+  assert.deepEqual([g2.head.title, g2.head.rail, g2.rows[0].rail], ['Y 1', true, { first: false, last: true, next: true }]);
   assert.deepEqual(g2.foot, { addEndHref: '#new/after/t:tk_y3', cancelLabel: 'Cancel the 1 that waits' });
   // GET /api/schedules' ticket list is capped: a member whose ticket is not in it is still counted from the chain.
   const waits = { ...chain, members: [chain.members[0], mem(2, { state: 'waiting', ticketStatus: 'scheduled' }), mem(3, { state: 'waiting', ticketStatus: 'scheduled' })] };
@@ -57,13 +61,18 @@ test('a row that extends a finished run sequence: its members are never counted 
   const seq = { id: 'g_done', kind: 'sequence', title: 'Done', projectKey: 'nimbus-web', state: 'done', stop: null,
     members: [{ position: 1, ticketId: 'tk_q1', pipelineId: 'p_q1' }, { position: 2, ticketId: 'tk_q2', pipelineId: null }] };
   const w = world();
-  const card = pageModel({ ...w, groups: [seq], stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_q1');
-  assert.deepEqual(card.buttons.map((b) => b.label), ['Start run 4 anyway', 'Cancel the 1 that waits']);
+  const m = pageModel({ ...w, groups: [seq], stoppedChains: [chain] });
+  const card = m.needs.find((c) => c.key === 'stop:t:tk_q1');
+  assert.deepEqual(card.buttons.map((b) => b.label), ['Start the next anyway']);
   assert.equal(card.ref.startTicketId, 'tk_q4');
   assert.equal(card.ref.waiting, 1);
-  // Without the sequence in view the same row counts its member too.
-  const plain = pageModel({ ...w, stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_q1');
-  assert.deepEqual(plain.buttons.map((b) => b.label), ['Start run 2 anyway', 'Cancel the 2 that wait']);
+  assert.equal(m.rows.find((g) => g.key === 't:tk_q1').foot.cancelLabel, 'Cancel the 1 that waits');
+  // Without the sequence in view the same row counts its member too, and the run that starts is the stopped one.
+  const pm = pageModel({ ...w, stoppedChains: [chain] });
+  const plain = pm.needs.find((c) => c.key === 'stop:t:tk_q1');
+  assert.deepEqual(plain.buttons.map((b) => b.label), ['Start it anyway']);
+  assert.deepEqual([plain.ref.startTicketId, plain.ref.waiting], ['tk_q2', 2]);
+  assert.equal(pm.rows.find((g) => g.key === 't:tk_q1').foot.cancelLabel, 'Cancel the 2 that wait');
 });
 
 const start = (o) => ({ scheduleId: null, projectDir: `/code/${o.projectKey}`, workspaceId: null, extraRun: false, startedAt: o.at, durationMs: null, late: null, resolved: true, pipelineId: `p_${o.ticketId}`, ...o });
@@ -106,7 +115,8 @@ function world({ problem = false, i18nPaused = false } = {}) {
   for (let k = 4; k <= 12; k++) {
     tickets.push(ticket({ id: bId(k), title: BILLING[k - 1], projectKey: 'nimbus-crm', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
       status: problem ? 'missed' : 'scheduled', failReason: problem ? 'The run before it ended with an error.' : null,
-      after: { kind: 'ticket', id: bId(k - 1), policy: 'done', title: BILLING[k - 2], status: k === 4 ? (problem ? 'error' : 'running') : (problem ? 'missed' : 'scheduled'), pipelineId: null } }));
+      after: { kind: 'ticket', id: bId(k - 1), policy: 'done', title: BILLING[k - 2], status: k === 4 ? (problem ? 'error' : 'running') : (problem ? 'missed' : 'scheduled'), pipelineId: null,
+        ...(k === 4 && !problem ? { runningSince: now - 12 * MIN } : {}) } }));
   }
   const nodeMembers = NODE.map((title, i) => ({ ticketId: `tk_n${i + 1}`, pipelineId: null, title, state: 'waiting', prUrl: null, prState: null, archived: false, canPr: false, stacks: i > 0, endedAt: null, historyKey: null,
     projectKey: 'nimbus-web', workspaceId: null, projectDir: '/code/nimbus-web', after: i === 0 ? null : i, waitsFor: null }));
@@ -155,7 +165,7 @@ test('board 1: the headline, the groups, the etas, and the two rows of runs', ()
   assert.deepEqual(words(m.timed[0].rows), [
     ['17:00', '', 'Translation sync', 'Every Friday', 'lumen-docs', 'in 40 min'],
     ['18:00', '', 'Release notes draft', 'Once', 'lumen-docs', 'in 1 h 40 min'],
-    ['23:00', '1 of 5', 'Upgrade to Node 24', 'Once', 'nimbus-web', 'in 6 h 40 min'],
+    ['23:00', '', 'Upgrade to Node 24', 'Once', 'nimbus-web', 'in 6 h 40 min'],   // a line's timed head: no "1 of 5" (D7)
   ]);
   assert.deepEqual(words(m.timed[1].rows), [
     ['02:00', '', 'Nightly dependency audit', 'Every day', 'nimbus-crm', 'in 9 h 40 min'],
@@ -167,21 +177,26 @@ test('board 1: the headline, the groups, the etas, and the two rows of runs', ()
   assert.deepEqual([notes.key, notes.kind, notes.series, notes.etaAt], ['t:tk_notes', 'once', false, L(11, 18)]);
   assert.equal(head.key, 't:tk_n1');
 
-  assert.deepEqual(m.rows.map((g) => [g.kind, g.title, g.rule, g.ruleTone]), [
-    ['chain', 'Row of 12 · nimbus-crm', 'run 3 going', 'muted'],
-    ['chain', 'Row of 5 · nimbus-web', 'starts today at 23:00', 'muted'],
+  // One after another: a line per row of runs, its head the run the others wait for (no heading, rule or bar).
+  assert.deepEqual(m.rows.map((g) => [g.key, g.kind, Object.keys(g).sort().join()]), [
+    ['p:p_b1', 'chain', 'foot,head,key,kind,ref,rows'],
+    ['t:tk_n1', 'chain', 'foot,head,key,kind,ref,rows'],
   ]);
   const [billing, node] = m.rows;
-  assert.deepEqual(billing.segs, ['done', 'done', 'going', ...Array(9).fill('wait')]);
-  assert.deepEqual(billing.rows.map((r) => [r.t1, r.t2, r.eta, r.etaTone]), BILLING.slice(3).map((_, i) => ['After', `${i + 4} of 12`, i === 0 ? 'next' : 'waits', i === 0 ? 'ink' : 'quiet']));
-  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’, running now');
+  assert.deepEqual(billing.head, { title: 'Move tax rules to config', mark: 'live', text: 'running now · 12 min', tone: 'muted', since: now - 12 * MIN,
+    rail: true, open: { runId: 'tk_b3', pipelineId: 'p_b3', projectDir: '/code/nimbus-crm', projectKey: 'nimbus-crm' } });
+  assert.deepEqual(billing.rows.map((r) => [r.t1, r.t2, r.eta, r.etaTone]), BILLING.slice(3).map((_, i) => [i === 0 ? 'Next' : `${i + 1}${i === 1 ? 'nd' : i === 2 ? 'rd' : 'th'}`, 'in line', '', 'ink']));
+  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’');
   assert.equal(billing.rows[1].rule, 'After ‘Add tests for billing’');
-  assert.deepEqual(billing.rows.map((r) => r.rail), billing.rows.map((_, i) => ({ first: i === 0, last: i === 8, next: i === 0 })));
+  // A row under a head is never the first of the rail: its rail joins the head's.
+  assert.deepEqual(billing.rows.map((r) => r.rail), billing.rows.map((_, i) => ({ first: false, last: i === 8, next: i === 0 })));
   assert.deepEqual(billing.foot, { addEndHref: '#new/after/t:tk_b12', cancelLabel: 'Cancel the 9 that wait' });
-  assert.deepEqual(node.segs, Array(5).fill('wait'));
-  assert.deepEqual(node.rows.map((r) => [r.t2, r.title, r.eta]), [['2 of 5', 'Fix lint warnings', 'next'], ['3 of 5', 'Update CI image', 'waits'], ['4 of 5', 'Bump test runner', 'waits'], ['5 of 5', 'Rebuild lockfile', 'waits']]);
+  // A line whose first run has a start time: the clock head, and no Open run (nothing ran yet).
+  assert.deepEqual(node.head, { title: 'Upgrade to Node 24', mark: 'time', text: 'today at 23:00', tone: 'muted', since: null, rail: true, open: null });
+  assert.deepEqual(node.rows.map((r) => [r.t1, r.t2, r.title, r.eta]), [['Next', 'in line', 'Fix lint warnings', ''], ['2nd', 'in line', 'Update CI image', ''], ['3rd', 'in line', 'Bump test runner', ''], ['4th', 'in line', 'Rebuild lockfile', '']]);
   assert.equal(node.rows[0].rule, 'After ‘Upgrade to Node 24’');
   assert.deepEqual(node.foot, { addEndHref: '#new/after/t:tk_n5', cancelLabel: 'Cancel the 5 that wait' });
+  assert.equal(m.waiting, 13);
   // Done: past starts with their outcome, newest first.
   const newest = m.done.rows.filter((r) => r.at >= L(9, 0)).map((r) => [r.t1, r.t2, r.title, r.rule, r.dot, r.eta]);
   assert.deepEqual(newest, [
@@ -243,22 +258,25 @@ test('board 3: 2 things need you; the row card and the missed card; run 4 cannot
   const m = pageModel(world({ problem: true }));
   assert.equal(m.headline, '2 things need you');
   assert.deepEqual(m.needs.map((c) => [c.title, c.why, c.buttons.map((b) => [b.act, b.label, b.primary])]), [
-    ['A row of 12 runs stopped at run 3', 'Run 3 ended with an error. 9 runs wait behind it.', [['start-anyway', 'Start run 4 anyway', true], ['cancel-waiting', 'Cancel the 9 that wait', false]]],
+    // "Cancel the 9 that wait" is the line's foot: the card does not repeat it (D9).
+    ['‘Move tax rules to config’ ended with an error', '9 runs wait behind it', [['start-anyway', 'Start the next anyway', true], ['open-run', 'Open run', false]]],
     ['‘Migrate settings page’ did not start', 'Due today at 09:00. Worca was closed until 16:05.', [['run', 'Run now', true], ['cancel', 'Cancel it', false], ['reschedule', 'Reschedule', false]]],
   ]);
   // Needs you folds the stopped chain's notices (its run error and its nine missed members) into one card.
   assert.deepEqual(m.needs[0].noticeIds, ['1', ...[4, 5, 6, 7, 8, 9, 10, 11, 12].map((k) => String(10 + k))]);
-  assert.deepEqual(m.needs[0].ref, { kind: 'chain', chainId: 'p:p_b1', startTicketId: 'tk_b4', waiting: 9 });
+  assert.deepEqual(m.needs[0].ref, { kind: 'chain', chainId: 'p:p_b1', startTicketId: 'tk_b4', waiting: 9, ticketId: 'tk_b3', pipelineId: 'p_b3',
+    projectDir: '/code/nimbus-crm', projectKey: 'nimbus-crm' });
   assert.deepEqual(m.needs[1].noticeIds, ['30']);
   assert.equal(m.needs[1].ref.ticketId, 'tk_migrate');
   // The missed one-off is no longer an open row.
   assert.ok(!m.timed.flatMap((g) => g.rows).some((r) => r.key === 't:tk_migrate'));
-  const billing = m.rows.find((g) => g.title === 'Row of 12 · nimbus-crm');
-  assert.deepEqual([billing.rule, billing.ruleTone], ['stopped at run 3', 'warn']);
-  assert.deepEqual(billing.segs, ['done', 'done', 'bad', ...Array(9).fill('wait')]);
-  assert.deepEqual([billing.rows[0].t2, billing.rows[0].eta, billing.rows[0].etaTone], ['4 of 12', 'cannot start', 'warn']);
-  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’, which ended with an error');
-  assert.equal(billing.rows[1].eta, 'waits');
+  const billing = m.rows.find((g) => g.key === 'p:p_b1');
+  // The stopped line's head: the run that ended badly, a red mark, amber words, and its Open run.
+  assert.deepEqual(billing.head, { title: 'Move tax rules to config', mark: 'bad', text: 'ended with an error', tone: 'warn', since: null, rail: true,
+    open: { runId: 'tk_b3', pipelineId: 'p_b3', projectDir: '/code/nimbus-crm', projectKey: 'nimbus-crm' } });
+  assert.deepEqual([billing.rows[0].t1, billing.rows[0].eta, billing.rows[0].etaTone], ['Next', 'cannot start', 'warn']);
+  assert.equal(billing.rows[0].rule, 'After ‘Move tax rules to config’');
+  assert.deepEqual([billing.rows[1].eta, billing.rows[1].etaTone], ['', 'ink']);
   // Missed members are never open rows.
   assert.equal(billing.rows[0].open, null);
   assert.equal(billing.rows[0].chevron, false);
@@ -343,7 +361,7 @@ test('a picked day lists its past starts with outcomes and its future starts; 1 
     ['past', '02:00', '', 'Nightly dependency audit', 'Finished in 14 min', 'Open run'],
     ['past', '11:30', '', 'Bump eslint config', 'Finished in 9 min', 'Open run'],
     ['once', '18:00', '', 'Release notes draft', 'Once', 'in 1 h 40 min'],
-    ['once', '23:00', '1 of 5', 'Upgrade to Node 24', 'Once', 'in 6 h 40 min'],
+    ['once', '23:00', '', 'Upgrade to Node 24', 'Once', 'in 6 h 40 min'],
   ]);
   assert.deepEqual([m.timed, m.rows, m.done], [[], [], { rows: [], unread: 0, more: false }], 'a picked day lists that day only');
   w.day = '2026-12-13';
@@ -415,34 +433,142 @@ const seqChain = () => ({ id: 'p:p_s1', title: 'S one', members: ['S one', 'S tw
 
 test('a sequence member is never drawn as a plain row and opens with no actions', () => {
   const w = world();
-  const m = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], chains: [...w.chains, seqChain()], groups: [SEQ(), { id: 'g_done', kind: 'sequence', state: 'done', members: [] }, { id: 'g_user', kind: 'user', members: [] }] });
+  const live = SEQ();
+  live.members[1].runningSince = now - MIN;
+  const m = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], chains: [...w.chains, seqChain()], groups: [live, { id: 'g_done', kind: 'sequence', state: 'done', members: [] }, { id: 'g_user', kind: 'user', members: [] }] });
   const all = [...m.timed.flatMap((g) => g.rows), ...m.rows.flatMap((g) => g.rows)];
   assert.deepEqual(all.filter((r) => /tk_s/.test(r.key)).map((r) => r.key), ['t:tk_s3', 't:tk_s4']);
   assert.equal(m.rows.filter((g) => g.kind === 'chain').length, 2);
   const seq = m.rows.find((g) => g.kind === 'sequence');
-  assert.deepEqual([seq.key, seq.title, seq.rule, seq.segs], ['seq:g_seq', 'Row of 4 · nimbus-crm', 'run 2 going', ['done', 'going', 'wait', 'wait']]);
-  assert.deepEqual(seq.rows.map((r) => [r.t2, r.rule, r.eta]), [['3 of 4', 'After ‘S two’, running now', 'next'], ['4 of 4', 'After ‘S three’', 'waits']]);
+  // Board 3: the head is the member the others wait for, its time from its run clock; Open run reaches it by the
+  // sequence's project key (a sequence names no folder).
+  assert.deepEqual([seq.key, seq.head], ['seq:g_seq', { title: 'S two', mark: 'live', text: 'running now · 1 min', tone: 'muted', since: now - MIN, rail: true,
+    open: { runId: 'tk_s2', pipelineId: 'p_s2', projectDir: null, projectKey: 'nimbus-crm' } }]);
+  assert.deepEqual(seq.rows.map((r) => [r.t1, r.t2, r.rule, r.eta, r.rail.first]), [['Next', 'in line', 'After ‘S two’', '', false], ['2nd', 'in line', 'After ‘S three’', '', false]]);
   assert.deepEqual(seq.rows[0].open.actions, []);
   assert.deepEqual(seq.rows[0].open.rules, ['Waits for its run sequence']);
   assert.equal(seq.rows[0].open.sentence, 'When run 2, ‘S two’, finishes');
+  // No "Add a run at the end" on a run sequence (D8): no route appends a member to one.
   assert.deepEqual(seq.foot, { addEndHref: null, cancelLabel: 'Cancel the 2 that wait' });
+  assert.equal(m.waiting, 15);
+  // Board 1's "After ‘Defragment: store’ · worca": a card names its project from its ticket's folder (a sequence group
+  // carries only its key, which reads as no name); a member with no ticket on the page falls back to the group.
+  const named = deps({ projectLabel: (i) => (i.projectDir ? `dir:${i.projectDir}` : `key:${i.projectKey}`) });
+  const mp = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], chains: [...w.chains, seqChain()], groups: [live], deps: named });
+  assert.deepEqual(mp.rows.find((g) => g.kind === 'sequence').rows.map((r) => r.project), ['dir:/code/nimbus-crm', 'dir:/code/nimbus-crm']);
+  const mk = pageModel({ ...w, tickets: w.tickets, chains: w.chains, groups: [live], deps: named });
+  assert.deepEqual(mk.rows.find((g) => g.kind === 'sequence').rows.map((r) => r.project), ['key:nimbus-crm', 'key:nimbus-crm']);
+  // Only the sequence's waiting runs: the headline counts them when nothing has a start time.
+  const only = pageModel({ ...w, schedules: [], tickets: seqTickets(), chains: [], groups: [live] });
+  assert.deepEqual([only.waiting, only.headline, only.empty], [2, '2 runs wait their turn', false]);
   // A stopped sequence with no notice still gets its Needs you card, with the run-sequence verbs.
   const stopped = { ...SEQ(), state: 'stopped', stop: { position: 2, title: 'S two', reason: 'failed', waiting: 2, alsoSkips: ['S three'] } };
   stopped.members[1].status = 'error';
   const m2 = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], groups: [stopped] });
   const card = m2.needs.find((c) => c.ref.kind === 'sequence');
-  assert.deepEqual([card.title, card.why, card.buttons.map((b) => b.label), card.noticeIds], [
-    'A row of 4 runs stopped at run 2', 'Run 2 ended with an error. 2 runs wait behind it.', ['Start run 4 anyway', 'Cancel the 2 that wait'], []]);
-  assert.deepEqual(card.ref, { kind: 'sequence', sequenceId: 'g_seq', href: '#runs/g:g_seq', waiting: 2 });
+  // Board 6: start the next anyway and open the run that ended; the cancel is the line's foot.
+  assert.deepEqual([card.title, card.why, card.buttons.map((b) => [b.act, b.label, b.primary]), card.noticeIds], [
+    '‘S two’ ended with an error', '2 runs wait behind it', [['start-anyway', 'Start the next anyway', true], ['open-run', 'Open run', false]], []]);
+  assert.deepEqual(card.ref, { kind: 'sequence', sequenceId: 'g_seq', href: '#runs/g:g_seq', waiting: 2, ticketId: 'tk_s2', pipelineId: 'p_s2', projectDir: null, projectKey: 'nimbus-crm' });
   const seq2 = m2.rows.find((g) => g.kind === 'sequence');
-  assert.deepEqual([seq2.rule, seq2.ruleTone, seq2.segs], ['stopped at run 2', 'warn', ['done', 'bad', 'wait', 'wait']]);
-  // A growth stop reads its notice's words, and folds the notices of its runs.
+  assert.deepEqual([seq2.head.mark, seq2.head.text, seq2.head.tone, seq2.head.open.pipelineId], ['bad', 'ended with an error', 'warn', 'p_s2']);
+  assert.deepEqual(seq2.rows.map((r) => [r.eta, r.etaTone]), [['cannot start', 'warn'], ['', 'ink']]);
+  assert.deepEqual(seq2.foot, { addEndHref: null, cancelLabel: 'Cancel the 2 that wait' });
+  // A stopped (not failed) run reads so on its head and its card.
+  const halted = { ...stopped, stop: { ...stopped.stop, reason: 'stopped' }, members: stopped.members.map((x, i) => (i === 1 ? { ...x, status: 'stopped' } : x)) };
+  const mh = pageModel({ ...w, tickets: [...w.tickets, ...seqTickets()], groups: [halted] });
+  assert.deepEqual([mh.needs.find((c) => c.ref.kind === 'sequence').title, mh.rows.find((g) => g.kind === 'sequence').head.text], ['‘S two’ was stopped', 'was stopped']);
+  // A growth stop reads its notice's words, and folds the notices of its runs; it opens on its group page, not its run.
   const grow = { ...stopped, stop: { position: 1, title: 'S one', reason: 'no-plans', waiting: 3, alsoSkips: [] } };
   const n = notice({ id: 50, kind: 'sequence_stopped', pipelineId: 'p_s1', title: 'Billing rework', message: 'The planning run left no plans.', createdAt: iso(L(11, 12)) });
   const m3 = pageModel({ ...w, groups: [grow], problems: [n], feed: [n] });
   const c3 = m3.needs.find((c) => c.ref.kind === 'sequence');
-  assert.deepEqual([c3.why, c3.noticeIds, c3.buttons.map((b) => b.label)], ['The planning run left no plans.', ['50'], ['Start run 2 anyway', 'Cancel the 3 that wait']]);
+  assert.deepEqual([c3.title, c3.why, c3.noticeIds, c3.buttons.map((b) => [b.act, b.label])],
+    ['‘S one’ stopped', 'The planning run left no plans.', ['50'], [['start-anyway', 'Start the next anyway'], ['open', 'Open']]]);
   assert.deepEqual(m3.rows.find((g) => g.kind === 'sequence').foot, { addEndHref: null, cancelLabel: 'Cancel the 3 that wait' });
+  // A planning run that left no plans, alone: Open (the group page) when one is known, else Dismiss.
+  const bare = { ...grow, members: [SEQ().members[0]], stop: { ...grow.stop, waiting: 0 } };
+  assert.deepEqual(pageModel({ ...w, groups: [bare], problems: [n], feed: [n] }).needs.find((c) => c.ref.kind === 'sequence').buttons.map((b) => [b.act, b.label, b.primary]), [['open', 'Open', false]]);
+  const noPage = pageModel({ ...w, groups: [bare], problems: [n], feed: [n], deps: deps({ groupHrefOf: () => null }) });
+  assert.deepEqual(noPage.needs.find((c) => c.ref.kind === 'sequence').buttons.map((b) => b.act), ['dismiss']);
+});
+
+test('board 2: a run sequence whose planning run is still working draws no line; the page is empty and Done shows the plan running', () => {
+  const plan = { id: 'g_plan', kind: 'sequence', title: 'Plan: Schedule memory defragment runs', projectKey: 'worca', planning: null, state: 'working', stop: null,
+    members: [{ position: 1, title: 'Plan: Schedule memory defragment runs', pipelineId: 'p_plan', ticketId: 'tk_plan', status: 'running', plans: true, runningSince: now - 3 * MIN, pr: null, ticket: null, after: null, adhoc: false }] };
+  const started = start({ ticketId: 'tk_plan', title: 'Plan: Schedule memory defragment runs', projectKey: 'worca', at: iso(now - 3 * MIN), outcome: 'running', durationMs: null, pipelineId: 'p_plan' });
+  const m = pageModel({ schedules: [], tickets: [], chains: [], stoppedChains: [], groups: [plan], starts: [started], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
+  assert.deepEqual([m.rows, m.waiting, m.empty, m.headline], [[], 0, true, 'Nothing is scheduled']);
+  assert.deepEqual(m.done.rows.map((r) => [r.title, r.rule]), [['Plan: Schedule memory defragment runs', 'Running now']]);
+});
+
+test('boards 4 and 7: one run waits its turn; twelve wait, every one drawn, Next to 12th', () => {
+  const line = (n) => {
+    const members = [{ position: 1, title: 'Line groundwork', pipelineId: 'p_g1', ticketId: 'tk_g1', status: 'running', runningSince: now - 48 * MIN, pr: null, ticket: null, after: null, adhoc: false },
+      ...Array.from({ length: n }, (_, i) => ({ position: i + 2, title: `Step ${i + 1}`, pipelineId: null, ticketId: `tk_g${i + 2}`, status: null, pr: null,
+        ticket: { id: `tk_g${i + 2}`, status: 'scheduled', runAt: null, after: true, held: false }, after: i + 1, adhoc: false }))];
+    return { id: 'g_line', kind: 'sequence', title: 'Line', projectKey: 'worca', planning: null, state: 'working', stop: null, members };
+  };
+  const base = { schedules: [], tickets: [], chains: [], stoppedChains: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() };
+  const one = pageModel({ ...base, groups: [line(1)] });
+  assert.deepEqual([one.headline, one.rows[0].rows.map((r) => [r.t1, r.rail]), one.rows[0].foot.cancelLabel],
+    ['1 run waits its turn', [['Next', { first: false, last: true, next: true }]], 'Cancel the 1 that waits']);
+  const twelve = pageModel({ ...base, groups: [line(12)] });
+  const g = twelve.rows[0];
+  assert.equal(twelve.headline, '12 runs wait their turn');
+  assert.deepEqual([g.head.text, g.rows.length, g.rows.map((r) => r.t1)],
+    ['running now · 48 min', 12, ['Next', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th']]);
+  assert.deepEqual([g.rows[11].rule, g.rows[11].rail, g.foot.cancelLabel], ['After ‘Step 11’', { first: false, last: true, next: false }, 'Cancel the 12 that wait']);
+});
+
+test('board 5: a line whose first run has a start time: the clock head, the At a time row without a count, Next run starts in 7 h', () => {
+  const at = now + 7 * 60 * MIN;   // 23:20 today
+  const mem = (k, o) => ({ ticketId: `tk_c${k}`, pipelineId: null, title: ['Nightly cleanup', 'Rebuild the search index', 'Warm the caches'][k - 1], state: 'waiting', projectKey: 'worca',
+    workspaceId: null, projectDir: '/code/worca', after: k > 1 ? k - 1 : null, waitsFor: null, historyKey: null, ...o });
+  const chain = { id: 't:tk_c1', title: 'Nightly cleanup', members: [mem(1), mem(2), mem(3)] };
+  const tickets = [ticket({ id: 'tk_c1', title: 'Nightly cleanup', projectKey: 'worca', runAt: iso(at) }),
+    ...[2, 3].map((k) => ticket({ id: `tk_c${k}`, title: mem(k).title, projectKey: 'worca', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+      after: { kind: 'ticket', id: `tk_c${k - 1}`, policy: 'done', title: mem(k - 1).title, status: 'scheduled', pipelineId: null } }))];
+  const m = pageModel({ schedules: [], tickets, chains: [chain], stoppedChains: [], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
+  assert.equal(m.headline, 'Next run starts in 7 h');
+  assert.deepEqual(m.timed[0].rows.map((r) => [r.key, r.t1, r.t2]), [['t:tk_c1', '23:20', '']]);
+  const g = m.rows[0];
+  assert.deepEqual(g.head, { title: 'Nightly cleanup', mark: 'time', text: 'today at 23:20', tone: 'muted', since: null, rail: true, open: null });
+  assert.deepEqual(g.rows.map((r) => [r.t1, r.title, r.rule]), [['Next', 'Rebuild the search index', 'After ‘Nightly cleanup’'], ['2nd', 'Warm the caches', 'After ‘Rebuild the search index’']]);
+  // A head ticket that fires between two loads reads "starting now", and its Open run follows the starting run.
+  tickets[0].status = 'firing';
+  const f = pageModel({ schedules: [], tickets, chains: [chain], stoppedChains: [], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
+  assert.deepEqual([f.rows[0].head.mark, f.rows[0].head.text, f.rows[0].head.open], ['live', 'starting now', { runId: 'tk_c1', pipelineId: null, projectDir: '/code/worca', projectKey: 'worca' }]);
+});
+
+test('line heads: interrupted, paused and starting runs; a line with no run before it has no head', () => {
+  const lone = (after) => ticket({ id: 'tk_w', title: 'Add tests', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, after: { kind: 'pipeline', id: 'p_x', policy: 'done', title: 'Fix', pipelineId: 'p_x', ...after } });
+  const head = (after) => pageModel({ ...world(), tickets: [lone(after)] }).rows.find((g) => g.key === 'wait:tk_w').head;
+  assert.deepEqual([head({ status: 'interrupted' }).mark, head({ status: 'interrupted' }).text, head({ status: 'interrupted' }).tone], ['wait', 'interrupted, waits for a Resume', 'warn']);
+  assert.deepEqual([head({ status: 'paused', runningSince: now - MIN }).text, head({ status: 'paused' }).tone, head({ status: 'paused' }).since], ['paused', 'warn', null]);
+  assert.deepEqual([head({ status: 'firing', pipelineId: null }).mark, head({ status: 'firing', pipelineId: null }).text], ['live', 'starting now']);
+  assert.deepEqual([head({ status: 'done' }).mark, head({ status: 'done' }).text], ['done', 'finished']);
+  // A missed run before it: it did not start, and there is no run to open.
+  assert.deepEqual([head({ status: 'missed', pipelineId: null }).text, head({ status: 'missed', pipelineId: null }).open], ['did not start', null]);
+  // A run before it that was stopped: the opened card's chip says what the head says.
+  const chip = (after) => pageModel({ ...world(), tickets: [lone(after)] }).rows.find((g) => g.key === 'wait:tk_w').rows[0].open.chips;
+  assert.deepEqual([head({ status: 'stopped' }).text, chip({ status: 'stopped' })], ['was stopped', ['‘Fix’ was stopped']]);
+  assert.deepEqual([head({ status: 'error' }).text, chip({ status: 'error' })], ['ended with an error', ['‘Fix’ ended with an error']]);
+  // A plain chain whose first waiting run waits for nothing and has no start time: no head; its rail starts at its dot.
+  const mem = (k) => ({ ticketId: `tk_o${k}`, pipelineId: null, title: `O ${k}`, state: 'waiting', ticketStatus: 'scheduled', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null });
+  const g = pageModel({ ...world(), tickets: [], chains: [{ id: 't:tk_o1', title: 'O 1', members: [mem(1), mem(2)] }] }).rows.find((x) => x.key === 't:tk_o1');
+  assert.deepEqual([g.head, g.rows.map((r) => [r.t1, r.rule, r.rail.first])], [null, [['Next', 'Once', true], ['2nd', 'After ‘O 1’', false]]]);
+});
+
+test('the empty state: a lone stopped line keeps the page out of it (its Needs you card)', () => {
+  const mem = (k, o) => ({ ticketId: `tk_z${k}`, pipelineId: null, title: `Z ${k}`, state: 'failed', ticketStatus: 'missed', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  // Run 1 ended with an error and run 2 was canceled after it: no waiting card, no foot, so no line; the card stays.
+  const chain = { id: 't:tk_z1', title: 'Z 1', members: [mem(1, { pipelineId: 'p_z1', ticketStatus: 'fired' }), mem(2, { ticketStatus: 'canceled' })] };
+  const m = pageModel({ schedules: [], tickets: [], chains: [], stoppedChains: [chain], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps() });
+  assert.deepEqual([m.rows, m.empty, m.needs.map((c) => [c.title, c.why, c.buttons.map((b) => [b.act, b.primary])])],
+    [[], false, [['‘Z 1’ ended with an error', '', [['open-run', true]]]]]);
 });
 
 test('a sequence_stopped notice opens its group page, never its run (plan 04 C10); no group, no Open', () => {
@@ -466,11 +592,19 @@ test('a sequence_stopped notice opens its group page, never its run (plan 04 C10
 
 test('a lone after-run ticket is a wait group with Cancel the 1 that waits', () => {
   const w = world();
-  const lone = ticket({ id: 'tk_w', title: 'Add tests', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, after: { kind: 'pipeline', id: 'p_x', policy: 'any', title: 'Fix flaky checkout test', status: 'running', pipelineId: 'p_x' } });
+  const lone = ticket({ id: 'tk_w', title: 'Add tests', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT,
+    after: { kind: 'pipeline', id: 'p_x', policy: 'any', title: 'Fix flaky checkout test', status: 'running', pipelineId: 'p_x', runningSince: now - 5 * MIN } });
   const m = pageModel({ ...w, tickets: [...w.tickets, lone] });
   const g = m.rows.find((x) => x.kind === 'wait');
-  assert.deepEqual([g.key, g.title, g.rule, g.segs, g.rows.length], ['wait:tk_w', 'Waits for ‘Fix flaky checkout test’ · nimbus-web', 'running', [], 1]);
-  assert.deepEqual([g.rows[0].key, g.rows[0].t1, g.rows[0].title, g.rows[0].eta], ['t:tk_w', 'After', 'Add tests', 'next']);
+  // The run it waits for heads the line, with its running time.
+  assert.deepEqual([g.key, g.head, g.rows.length], ['wait:tk_w', { title: 'Fix flaky checkout test', mark: 'live', text: 'running now · 5 min', tone: 'muted', since: now - 5 * MIN,
+    rail: true, open: { runId: null, pipelineId: 'p_x', projectDir: '/code/nimbus-web', projectKey: 'nimbus-web' } }, 1]);
+  assert.deepEqual([g.rows[0].key, g.rows[0].t1, g.rows[0].t2, g.rows[0].title, g.rows[0].rule, g.rows[0].eta, g.rows[0].rail],
+    ['t:tk_w', 'Next', 'in line', 'Add tests', 'After ‘Fix flaky checkout test’', '', { first: false, last: true, next: true }]);
+  // A run before it made by a ticket opens by that ticket (its runId).
+  const byTicket = { ...lone, id: 'tk_v', after: { kind: 'ticket', id: 'tk_y', policy: 'done', title: 'Y', status: 'running', pipelineId: 'p_y' } };
+  assert.deepEqual(pageModel({ ...w, tickets: [...w.tickets, byTicket] }).rows.find((x) => x.key === 'wait:tk_v').head.open,
+    { runId: 'tk_y', pipelineId: 'p_y', projectDir: '/code/nimbus-web', projectKey: 'nimbus-web' });
   assert.equal(g.rows[0].open.sentence, 'When ‘Fix flaky checkout test’ ends');
   assert.deepEqual(g.rows[0].open.rules, ['Starts even if the run before it fails']);
   assert.deepEqual(g.foot, { addEndHref: '#new/after/t:tk_w', cancelLabel: 'Cancel the 1 that waits' });
@@ -561,7 +695,8 @@ test('a row of runs that is all done is not drawn and does not keep the page out
   assert.equal(only.headline, 'Nothing is scheduled yet');
   // A row whose last run is still going stays: it can take a run at its end.
   const going = { ...done, id: 'p:p_g1', members: done.members.map((x, i) => (i === 2 ? { ...x, state: 'current' } : x)) };
-  assert.equal(pageModel({ ...w, chains: [going] }).rows.some((g) => g.key === 'p:p_g1'), true);
+  const g = pageModel({ ...w, chains: [going] }).rows.find((x) => x.key === 'p:p_g1');
+  assert.deepEqual([g.rows, g.head.title, g.head.text, g.head.rail, g.foot], [[], 'D 3', 'running now', false, { addEndHref: '#new/after/p_d3', cancelLabel: null }]);
 });
 
 test('Start run N anyway is offered only when the run before N ran', () => {
@@ -570,16 +705,21 @@ test('Start run N anyway is offered only when the run before N ran', () => {
     projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
   const chain = { id: 't:tk_x1', title: 'X 1', members: [mem(1, { ticketStatus: 'canceled' }), mem(2), mem(3)] };
   const w = world();
-  const card = pageModel({ ...w, stoppedChains: [chain] }).needs.find((c) => c.key === 'stop:t:tk_x1');
-  assert.deepEqual(card.buttons.map((b) => b.act), ['cancel-waiting']);
+  const m = pageModel({ ...w, stoppedChains: [chain] });
+  const card = m.needs.find((c) => c.key === 'stop:t:tk_x1');
+  // Nothing can start and no run ended: Dismiss; the line's foot still cancels the two that wait.
+  assert.deepEqual([card.title, card.why, card.buttons.map((b) => b.act)], ['‘X 1’ could not start', '2 runs wait behind it', ['dismiss']]);
   assert.equal(card.ref.startTicketId, null);
-  // Run 1 ran and ended badly: run 2 can start anyway.
+  const g = m.rows.find((x) => x.key === 't:tk_x1');
+  assert.deepEqual([g.head.mark, g.head.text, g.head.open, g.foot.cancelLabel], ['bad', 'did not start', null, 'Cancel the 2 that wait']);
+  // Run 1 ran and ended badly: the next run can start anyway, and the run that ended opens.
   const ran = { ...chain, members: [mem(1, { pipelineId: 'p_x1', ticketStatus: 'fired' }), mem(2), mem(3)] };
   const c2 = pageModel({ ...w, stoppedChains: [ran] }).needs.find((c) => c.key === 'stop:t:tk_x1');
-  assert.deepEqual(c2.buttons.map((b) => b.label), ['Start run 2 anyway', 'Cancel the 2 that wait']);
-  // A missed first run (it waited on nothing in the row) can always start.
+  assert.deepEqual([c2.title, c2.buttons.map((b) => [b.label, b.primary])], ['‘X 1’ ended with an error', [['Start the next anyway', true], ['Open run', false]]]);
+  // A missed first run (it waited on nothing in the row) can always start: it is the stopped run itself.
   const first = { ...chain, members: [mem(1), mem(2), mem(3)] };
-  assert.equal(pageModel({ ...w, stoppedChains: [first] }).needs.find((c) => c.key === 'stop:t:tk_x1').buttons[0].label, 'Start run 1 anyway');
+  const c3 = pageModel({ ...w, stoppedChains: [first] }).needs.find((c) => c.key === 'stop:t:tk_x1');
+  assert.deepEqual([c3.title, c3.buttons.map((b) => b.label), c3.ref.pipelineId], ['‘X 1’ could not start', ['Start it anyway'], null]);
 });
 
 test('details: the source branch (Git only) and a mock run', () => {
@@ -623,6 +763,172 @@ test('model guards over the server\'s real shapes: series tickets, sequences, ca
   const e = pageModel({ ...w, feed: [...w.feed, own] }).done.rows;
   assert.ok(e.some((r) => r.key === 'n:71'), e.map((r) => r.key).join(','));
   assert.equal(e.some((r) => r.key === 'n:40'), false, 'a carried kind is not');
+});
+
+// ── runs wait in line, review cycle 1 ────────────────────────────────────────────────────────────────────────────
+const bare = (o = {}) => ({ schedules: [], tickets: [], chains: [], stoppedChains: [], groups: [], starts: [], feed: [], problems: [], defaults: {}, now, tz, day: null, deps: deps(), ...o });
+const kTicket = (id, status, o = {}) => ({ id, status, runAt: null, after: true, held: false, ...o });
+const kMember = (position, o = {}) => ({ position, title: `K ${['one', 'two', 'three', 'four'][position - 1]}`, pipelineId: null, ticketId: `tk_k${position}`,
+  status: null, pr: null, ticket: null, after: null, adhoc: false, ...o });
+const kSeq = (members, o = {}) => ({ id: 'g_k', kind: 'sequence', title: 'K', projectKey: 'worca', planning: null, state: 'working', stop: null, members, ...o });
+
+test('a run sequence after a skip: a skipped member is no card, the run that works heads the line, and the counts agree', () => {
+  // "Start the next anyway" skipped K one (its run ended with an error) and K two (its ticket canceled); K three runs.
+  const members = [
+    kMember(1, { pipelineId: 'p_k1', status: 'error', skipped: true }),
+    kMember(2, { ticket: kTicket('tk_k2', 'canceled'), skipped: true }),
+    kMember(3, { pipelineId: 'p_k3', status: 'running', runningSince: now - 4 * MIN }),
+    kMember(4, { ticket: kTicket('tk_k4', 'scheduled'), after: 3 }),
+  ];
+  // An older server sends no `skipped`: a member whose ticket was canceled and that never ran is still no card.
+  for (const ms of [members, members.map(({ skipped, ...x }) => x)]) {
+    const m = pageModel(bare({ groups: [kSeq(ms)] }));
+    const line = m.rows[0];
+    assert.deepEqual([line.head.title, line.head.mark, line.head.text, line.head.open.pipelineId], ['K three', 'live', 'running now · 4 min', 'p_k3']);
+    assert.deepEqual(line.rows.map((r) => [r.key, r.t1, r.rule]), [['t:tk_k4', 'Next', 'After ‘K three’']]);
+    assert.deepEqual([m.waiting, m.headline, line.foot.cancelLabel], [1, '1 run waits its turn', 'Cancel the 1 that waits']);
+  }
+  // The tick before K three fires: it and K four are the cards; the skipped runs head nothing and name no card's run before.
+  const soon = pageModel(bare({ groups: [kSeq(members.map((x) => (x.position === 3 ? kMember(3, { ticket: kTicket('tk_k3', 'scheduled') }) : x)))] })).rows[0];
+  assert.deepEqual([soon.head, soon.rows.map((r) => [r.key, r.t1, r.rule])], [null, [['t:tk_k3', 'Next', 'Once'], ['t:tk_k4', '2nd', 'After ‘K three’']]]);
+  // A stop at a run that could not start (its ticket failed, no run): that run heads the line, the runs behind it wait.
+  const stuck = kSeq([
+    kMember(1, { pipelineId: 'p_k1', status: 'done' }),
+    kMember(2, { ticket: kTicket('tk_k2', 'failed'), after: 1 }),
+    kMember(3, { ticket: kTicket('tk_k3', 'scheduled', { held: true }), after: 2 }),
+    kMember(4, { ticket: kTicket('tk_k4', 'scheduled', { held: true }), after: 3 }),
+  ], { state: 'stopped', stop: { position: 2, title: 'K two', reason: 'not-started', waiting: 2, alsoSkips: [] } });
+  const ms = pageModel(bare({ groups: [stuck] }));
+  const sl = ms.rows[0];
+  assert.deepEqual([sl.head.title, sl.head.mark, sl.head.text, sl.head.open], ['K two', 'bad', 'did not start', null]);
+  assert.deepEqual(sl.rows.map((r) => [r.key, r.t1, r.rule, r.eta]), [['t:tk_k3', 'Next', 'After ‘K two’', 'cannot start'], ['t:tk_k4', '2nd', 'After ‘K three’', '']]);
+  assert.deepEqual([ms.needs[0].title, ms.needs[0].why, ms.waiting], ['‘K two’ could not start', '2 runs wait behind it', 2]);
+  // A member skipped by an earlier Skip is never the next run "Start the next anyway" offers.
+  const passed = kSeq([...stuck.members.slice(0, 2), kMember(3, { ticket: kTicket('tk_k3', 'canceled'), skipped: true }), kMember(4, { ticket: kTicket('tk_k4', 'canceled'), skipped: true })],
+    { state: 'stopped', stop: { position: 2, title: 'K two', reason: 'not-started', waiting: 0, alsoSkips: [] } });
+  assert.deepEqual(pageModel(bare({ groups: [passed] })).needs[0].buttons.map((b) => b.act), ['open']);
+  // An older server sends no `skipped`: their tickets were canceled before they made a run, which says the same.
+  const older = { ...passed, members: passed.members.map(({ skipped, ...x }) => x) };
+  assert.deepEqual(pageModel(bare({ groups: [older] })).needs[0].buttons.map((b) => b.act), ['open']);
+  assert.deepEqual(ms.needs[0].buttons.map((b) => b.act), ['start-anyway', 'open']);
+});
+
+test('a run sequence a month on: a member whose ticket was purged is no card, skipped or not', () => {
+  // purgeScheduler deletes canceled and failed tickets after 30 days: run-groups then sends `ticket: null`, and
+  // `skipped: true` on a skipped member. K two was skipped; K three runs; K four waits for it.
+  const members = [
+    kMember(1, { pipelineId: 'p_k1', status: 'done' }),
+    kMember(2, { skipped: true }),
+    kMember(3, { pipelineId: 'p_k3', status: 'running', runningSince: now - 4 * MIN }),
+    kMember(4, { ticket: kTicket('tk_k4', 'scheduled'), after: 3 }),
+  ];
+  const m = pageModel(bare({ groups: [kSeq(members)] }));
+  const line = m.rows[0];
+  assert.deepEqual([line.head.title, line.head.mark, line.head.text], ['K three', 'live', 'running now · 4 min']);
+  assert.deepEqual(line.rows.map((r) => [r.key, r.t1, r.rule]), [['t:tk_k4', 'Next', 'After ‘K three’']]);
+  assert.deepEqual([m.waiting, m.headline, line.foot.cancelLabel], [1, '1 run waits its turn', 'Cancel the 1 that waits']);
+  // Stopped at K three's error: K three heads the line, K four cannot start, and the counts agree.
+  const stopped = kSeq([...members.slice(0, 2), kMember(3, { pipelineId: 'p_k3', status: 'error' }),
+    kMember(4, { ticket: kTicket('tk_k4', 'scheduled', { held: true }), after: 3 })],
+  { state: 'stopped', stop: { position: 3, title: 'K three', reason: 'failed', waiting: 1, alsoSkips: [] } });
+  const s = pageModel(bare({ groups: [stopped] }));
+  assert.deepEqual([s.rows[0].head.title, s.rows[0].head.text], ['K three', 'ended with an error']);
+  assert.deepEqual(s.rows[0].rows.map((r) => [r.key, r.t1, r.eta]), [['t:tk_k4', 'Next', 'cannot start']]);
+  assert.deepEqual([s.waiting, s.rows[0].foot.cancelLabel, s.needs[0].why], [1, 'Cancel the 1 that waits', '1 run waits behind it']);
+  // A run that could not start and was never skipped, its failed ticket purged: it heads the line, it is no card.
+  const stuck = kSeq([
+    kMember(1, { pipelineId: 'p_k1', status: 'done' }),
+    kMember(2, {}),
+    kMember(3, { ticket: kTicket('tk_k3', 'scheduled', { held: true }), after: 2 }),
+    kMember(4, { ticket: kTicket('tk_k4', 'scheduled', { held: true }), after: 3 }),
+  ], { state: 'stopped', stop: { position: 2, title: 'K two', reason: 'not-started', waiting: 2, alsoSkips: [] } });
+  const k = pageModel(bare({ groups: [stuck] }));
+  assert.deepEqual([k.rows[0].head.title, k.rows[0].head.mark, k.rows[0].head.text], ['K two', 'bad', 'did not start']);
+  assert.deepEqual(k.rows[0].rows.map((r) => [r.key, r.t1, r.rule, r.eta]), [['t:tk_k3', 'Next', 'After ‘K two’', 'cannot start'], ['t:tk_k4', '2nd', 'After ‘K three’', '']]);
+  assert.deepEqual([k.waiting, k.rows[0].foot.cancelLabel], [2, 'Cancel the 2 that wait']);
+  assert.deepEqual(k.needs[0].buttons.map((b) => b.act), ['start-anyway', 'open']);
+});
+
+test('an opened sequence card whose run before it was stopped: its chip says so, as the line head does', () => {
+  const stopped = kSeq([
+    kMember(1, { pipelineId: 'p_k1', status: 'done' }),
+    kMember(2, { pipelineId: 'p_k2', status: 'stopped' }),
+    kMember(3, { ticket: kTicket('tk_k3', 'scheduled', { held: true }), after: 2 }),
+  ], { state: 'stopped', stop: { position: 2, title: 'K two', reason: 'stopped', waiting: 1, alsoSkips: [] } });
+  const m = pageModel(bare({ groups: [stopped] }));
+  assert.equal(m.rows[0].head.text, 'was stopped');
+  assert.deepEqual(m.rows[0].rows[0].open.chips, ['Run 2 was stopped']);
+  // One that ended with an error keeps its words.
+  stopped.members[1].status = 'error';
+  assert.deepEqual(pageModel(bare({ groups: [stopped] })).rows[0].rows[0].open.chips, ['Run 2 ended with an error']);
+});
+
+test('a stopped chain whose run was stopped: its Needs you card and its head both say so', () => {
+  const w = world({ problem: true });
+  w.stoppedChains[0].members[2].runStatus = 'stopped';
+  w.tickets.find((t) => t.id === 'tk_b4').after.status = 'stopped';
+  const m = pageModel(w);
+  assert.equal(m.needs[0].title, '‘Move tax rules to config’ was stopped');
+  assert.equal(m.rows.find((g) => g.key === 'p:p_b1').head.text, 'was stopped');
+  // The first waiting ticket cut from the capped ticket list: the head reads the run's own status from its member.
+  const cut = pageModel({ ...w, tickets: w.tickets.filter((t) => t.id !== 'tk_b4') });
+  assert.equal(cut.rows.find((g) => g.key === 'p:p_b1').head.text, 'was stopped');
+  // A run that ended with an error keeps its words.
+  w.stoppedChains[0].members[2].runStatus = 'error';
+  assert.equal(pageModel({ ...w, tickets: w.tickets.filter((t) => t.id !== 'tk_b4') }).needs[0].title, '‘Move tax rules to config’ ended with an error');
+});
+
+test('a chain whose runs have all started: its last run heads the line with its own status and run clock', () => {
+  const mem = (k, o) => ({ ticketId: k > 1 ? `tk_e${k}` : null, pipelineId: `p_e${k}`, title: `E ${k}`, state: 'done', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, historyKey: 'nimbus-web', ...o });
+  const head = (o) => {
+    const g = pageModel(bare({ chains: [{ id: 'p:p_e1', title: 'E 1', members: [mem(1), mem(2, { state: 'current', ...o })] }] })).rows[0];
+    assert.deepEqual([g.rows, g.foot.addEndHref], [[], '#new/after/p_e2']);
+    return g.head;
+  };
+  assert.deepEqual(head({ runStatus: 'running', runningSince: now - 7 * MIN }), { title: 'E 2', mark: 'live', text: 'running now · 7 min', tone: 'muted', since: now - 7 * MIN,
+    rail: false, open: { runId: 'tk_e2', pipelineId: 'p_e2', projectDir: '/code/nimbus-web', projectKey: 'nimbus-web' } });
+  // runChains reads a parked run as current: its own status says paused (no halo, no minutes).
+  assert.deepEqual(['mark', 'text', 'tone', 'since'].map((k) => head({ runStatus: 'paused' })[k]), ['wait', 'paused', 'warn', null]);
+  assert.deepEqual(['mark', 'text'].map((k) => head({ runStatus: 'interrupted' })[k]), ['wait', 'interrupted, waits for a Resume']);
+});
+
+test('a chain whose first run waits for a run outside it (#1096): that run heads the line, with its minutes and its Open run', () => {
+  const mem = (k) => ({ ticketId: `tk_r${k}`, pipelineId: null, title: `R ${k}`, state: 'waiting', ticketStatus: 'scheduled', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: k === 1 ? { title: 'Freeform chat' } : null });
+  const tickets = [
+    ticket({ id: 'tk_r1', title: 'R 1', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT,
+      after: { kind: 'ticket', id: 'tk_out', policy: 'done', title: 'Freeform chat', status: 'running', pipelineId: 'p_out', runningSince: now - 5 * MIN } }),
+    ticket({ id: 'tk_r2', title: 'R 2', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, sourceFromPrevious: true,
+      after: { kind: 'ticket', id: 'tk_r1', policy: 'done', title: 'R 1', status: 'scheduled', pipelineId: null } }),
+  ];
+  const g = pageModel(bare({ tickets, chains: [{ id: 't:tk_r1', title: 'R 1', members: [mem(1), mem(2)] }] })).rows[0];
+  assert.deepEqual(g.head, { title: 'Freeform chat', mark: 'live', text: 'running now · 5 min', tone: 'muted', since: now - 5 * MIN, rail: true,
+    open: { runId: 'tk_out', pipelineId: 'p_out', projectDir: '/code/nimbus-web', projectKey: 'nimbus-web' } });
+  assert.deepEqual(g.rows.map((r) => [r.t1, r.rule, r.rail.first]), [['Next', 'After ‘Freeform chat’', false], ['2nd', 'After ‘R 1’', false]]);
+});
+
+test('a waiting card whose ticket fires reads "starting now" and offers nothing', () => {
+  const mem = (k, o) => ({ ticketId: `tk_f${k}`, pipelineId: null, title: `F ${k}`, state: 'waiting', projectKey: 'nimbus-web', workspaceId: null,
+    projectDir: '/code/nimbus-web', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  const tickets = [ticket({ id: 'tk_f2', title: 'F 2', projectKey: 'nimbus-web', runAt: AFTER_RUN_AT, sourceFromPrevious: true, status: 'firing',
+    after: { kind: 'pipeline', id: 'p_f1', policy: 'done', title: 'F 1', status: 'done', pipelineId: 'p_f1' } })];
+  const g = pageModel(bare({ tickets, chains: [{ id: 'p:p_f1', title: 'F 1', members: [mem(1, { ticketId: null, pipelineId: 'p_f1', state: 'done' }), mem(2, { ticketStatus: 'firing' })] }] })).rows[0];
+  assert.deepEqual([g.head.text, g.rows.map((r) => [r.t1, r.eta, r.etaTone]), g.rows[0].open.actions], ['finished', [['Next', 'starting now', 'ink']], []]);
+});
+
+test('a run sequence whose first waiting run has a start time: the clock heads the line and that run is no card (deviation 3)', () => {
+  const at = now + 2 * 60 * MIN;   // 18:20 today
+  const tickets = [ticket({ id: 'tk_k1', title: 'K one', projectKey: 'worca', runAt: iso(at) })];
+  const members = [kMember(1, { ticket: kTicket('tk_k1', 'scheduled', { runAt: iso(at), after: false }) }), kMember(2, { ticket: kTicket('tk_k2', 'scheduled'), after: 1 })];
+  const m = pageModel(bare({ tickets, groups: [kSeq(members)] }));
+  const g = m.rows[0];
+  assert.deepEqual(g.head, { title: 'K one', mark: 'time', text: 'today at 18:20', tone: 'muted', since: null, rail: true, open: null });
+  assert.deepEqual(g.rows.map((r) => [r.key, r.t1, r.rule, r.rail.first]), [['t:tk_k2', 'Next', 'After ‘K one’', false]]);
+  // The foot cancels every ticket that waits, the timed one too (the request is unchanged).
+  assert.deepEqual(g.foot, { addEndHref: null, cancelLabel: 'Cancel the 2 that wait' });
+  // A sequence ticket is never an At a time row of its own.
+  assert.equal(m.timed.flatMap((x) => x.rows).some((r) => r.key === 't:tk_k1'), false);
 });
 
 // ── memory defragment rows ───────────────────────────────────────────────────────────────────────────────────────

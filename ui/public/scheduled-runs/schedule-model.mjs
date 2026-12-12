@@ -4,7 +4,10 @@
 //
 //   pageModel({ schedules, tickets, chains, stoppedChains, groups, starts, feed, problems, defaults, now, tz, day,
 //               doneLimit = 40, deps: { personShown, personLabel, projectLabel, groupHrefOf, workflowLabel, gitOn } })
-//     -> { headline, empty, ran, needs, done: { rows, unread, more }, dayView, timed, rows, calendar, nextAt }
+//     -> { headline, empty, ran, needs, done: { rows, unread, more }, dayView, timed, rows, waiting, calendar, nextAt }
+//
+// `rows` are the lines of runs (One after another): `{ key, kind, head, rows, foot, ref }`, where `head` is the run the
+// others wait for (`{ title, mark, text, tone, since, rail, open }` or null) and `waiting` counts their waiting cards.
 //
 // Done is what already ran, newest first, `doneLimit` rows at most; `more` says rows wait past them (the view's Load
 // more asks for the next 40). The view loads at least `doneLimit + 1` starts while the server has them.
@@ -18,8 +21,8 @@ import { prRowText } from '../pr-auto-view.mjs';
 import {
   toMs, dayNumber, weekdayOf, dayStart, weekdayShort, MONTHS, MONTHS_LONG, inWords, dayTitle, timeOf, dayWord,
   chipWords, groupOf, onceSentence, closedRule, graceWords, ruleLines, lastRunLine, outcomeWords, KIND, afterWord,
-  plainFeedMessage, memberRule, memberWhen, memberChip, chainRule, cancelWaitingLabel, headline, isResumeTicket,
-  defragRowWords, defragScopeDetail,
+  plainFeedMessage, memberWhen, memberChip, cancelWaitingLabel, headline, isResumeTicket, defragRowWords, defragScopeDetail,
+  lineSpot, afterName, headWords, timeHeadWords, stopTitle, behindWords,
 } from './schedule-words.mjs';
 
 // The server parks an after-ticket at this sentinel time (src/core/scheduler.mjs AFTER_RUN_AT, server-only). The page
@@ -204,7 +207,7 @@ export function pageModel(input) {
     const head = headChain.get(t.id);
     const firing = t.status === 'firing';
     return row({
-      key: `t:${t.id}`, kind: 'once', t1: timeOf(at, tz), t2: head ? `1 of ${head.members.length}` : '', title: t.title || 'Scheduled run',
+      key: `t:${t.id}`, kind: 'once', t1: timeOf(at, tz), t2: '', title: t.title || 'Scheduled run',
       rule: closedRule(t), project: project(t), eta: eta ? (firing ? 'starting now' : inWords(at - now)) : '', etaAt: eta ? at : null,
       item: t, open: onceBody(t, at, !!head), at,
     });
@@ -239,7 +242,7 @@ export function pageModel(input) {
   const nextAt = entries.length ? entries[0].at : null;
 
   // ── 3. "One after another" ───────────────────────────────────────────────────────────────────────────────────
-  // The run a member waits for, as memberRule/memberChip read it.
+  // The run a member waits for, as memberWhen/memberChip/headWords read it.
   const enrich = (m, own) => ({
     ...m, ticketStatus: statusOf(m), firing: statusOf(m) === 'firing',
     interrupted: m.state === 'current' && !!(own && own.after && own.after.status === 'interrupted'),
@@ -250,35 +253,77 @@ export function pageModel(input) {
     if (st === 'interrupted') return { ...base, state: 'current', interrupted: true };
     if (['running', 'starting', 'created', 'pausing', 'paused', 'fired', 'firing'].includes(st)) return { ...base, state: 'current', firing: st === 'firing' };
     if (st === 'done') return { ...base, state: 'done' };
-    if (['error', 'stopped'].includes(st)) return { ...base, state: 'failed' };
+    if (['error', 'stopped'].includes(st)) return { ...base, state: 'failed', runStatus: st };
     if (['missed', 'canceled', 'skipped', 'failed'].includes(st)) return { ...base, state: 'failed', pipelineId: null, ticketStatus: 'missed' };
     return { ...base, state: 'waiting' };
   }
+  // The run clock of what a waiting ticket waits for (GET /api/schedules resolves it into `after`).
+  const clockOf = (a) => (a ? { runStatus: a.status || null, runningSince: a.runningSince } : {});
   const memberStarted = (m) => m.state === 'done' || m.state === 'current' || m.state === 'skipped'
     || (m.state === 'failed' && !!m.pipelineId && statusOf(m) !== 'missed');
 
+  // A line's head: the run the others wait for, in headWords' words. Its Open run goes to that run: only once it made
+  // one, or while it starts (a fired ticket's id is its runId); never for a run that has not started.
+  function lineHead(prev, { runId = null, projectDir = null, projectKey = null } = {}) {
+    const words = headWords(prev, now);
+    if (!words) return null;
+    const pipelineId = prev.pipelineId || null;
+    const opens = !!pipelineId || (prev.state === 'current' && !!runId);
+    return { title: prev.title || 'Scheduled run', ...words,
+      open: opens ? { runId: runId || null, pipelineId, projectDir: projectDir || null, projectKey: projectKey || null } : null };
+  }
+  // A line whose first run has a start time: the clock, and no Open run (nothing ran yet).
+  const timeHead = (title, at) => ({ title: title || 'Scheduled run', ...timeHeadWords(at, now, tz), open: null });
+  // A waiting card of a line. `stopped`: its line stopped, so its first card cannot start.
+  function lineRow(idx, count, { key, title, rule, item, open, firing, stopped, hasHead, projectName }) {
+    const blocked = stopped && idx === 0;
+    return row({
+      key, kind: 'member', t1: lineSpot(idx), t2: 'in line', title, rule, project: projectName,
+      eta: blocked ? 'cannot start' : firing ? 'starting now' : '', etaTone: blocked ? 'warn' : 'ink', chevron: !!open, item, open,
+      rail: { first: idx === 0 && !hasHead, last: idx === count - 1, next: idx === 0 },
+    });
+  }
+  // A line is drawn only when it has waiting cards or a foot (a planning-only run sequence has neither).
+  const line = (g) => ({ ...g, head: g.head ? { ...g.head, rail: g.rows.length > 0 } : null });
+  const historyKeyOf = (m) => (m && (m.historyKey || m.projectKey)) || null;
+
   function chainGroup(c, isStopped) {
     const ms = c.members;
-    const n = ms.length;
-    const stopIdx = isStopped ? ms.findIndex((m) => m.state === 'failed') : -1;
     const headTicket = ms[0] && ms[0].ticketId && headChain.get(ms[0].ticketId) === c ? ticketById.get(ms[0].ticketId) : null;
-    const segs = ms.map((m, i) => (m.state === 'done' ? 'done' : m.state === 'current' ? 'going'
-      : m.state === 'failed' ? (isStopped && i > stopIdx && statusOf(m) === 'missed' ? 'wait' : 'bad') : 'wait'));
     const from = ms.findIndex((m) => !memberStarted(m));
     const listed = from < 0 ? [] : ms.map((m, i) => ({ m, i })).slice(from).filter(({ m, i }) => !(i === 0 && headTicket) && !gone(m));
-    const rows = listed.map(({ m, i }, idx) => {
+    // The head: the timed first run, else the run right before the first card, else the row's last run.
+    let head = null;
+    if (headTicket) {
+      const title = headTicket.title || ms[0].title;
+      head = headTicket.status === 'firing'
+        ? lineHead({ title, state: 'current', firing: true }, { runId: headTicket.id, projectDir: headTicket.projectDir, projectKey: historyKeyOf(ms[0]) || headTicket.projectKey })
+        : timeHead(title, toMs(headTicket.runAt));
+    } else if (listed.length) {
+      const t = listed[0].m.ticketId ? ticketById.get(listed[0].m.ticketId) : null;
+      const pos = listed[0].m.after || null;
+      if (pos) {
+        const pm = ms[pos - 1];
+        head = lineHead({ ...enrich(pm, t), ...clockOf(t && t.after) },
+          { runId: pm.ticketId, projectDir: pm.projectDir || (t && t.projectDir), projectKey: historyKeyOf(pm) });
+      } else if (t && t.after) {
+        head = lineHead({ ...prevFromAfter(t.after), ...clockOf(t.after) },
+          { runId: t.after.kind === 'ticket' ? t.after.id : null, projectDir: t.projectDir, projectKey: t.projectKey });
+      }
+    } else {
+      const lastOn = [...ms].reverse().find((m) => !gone(m));
+      if (lastOn) head = lineHead(enrich(lastOn, null), { runId: lastOn.ticketId, projectDir: lastOn.projectDir, projectKey: historyKeyOf(lastOn) });
+    }
+    const rows = listed.map(({ m }, idx) => {
       const t = m.ticketId ? ticketById.get(m.ticketId) : null;
       const prevPos = m.after || null;
       const prev = prevPos ? enrich(ms[prevPos - 1], t) : prevFromAfter(t && t.after);
-      const isNext = idx === 0;
       const openable = !!t && statusOf(m) !== 'missed';
-      return row({
-        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, kind: 'member', t1: 'After', t2: `${i + 1} of ${n}`,
-        title: m.title || (t && t.title) || 'Scheduled run', rule: prevPos || (t && t.after) ? memberRule(prev) : 'Once',
-        project: project(m), eta: isNext ? (isStopped ? 'cannot start' : (t && t.status === 'firing' ? 'starting now' : 'next')) : 'waits',
-        etaTone: isNext ? (isStopped ? 'warn' : 'ink') : 'quiet', chevron: openable, item: t || m,
-        open: openable ? memberBody(t, prevPos, prev, idx, isNext) : null,
-        rail: { first: idx === 0, last: idx === listed.length - 1, next: idx === 0 },
+      return lineRow(idx, listed.length, {
+        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, title: m.title || (t && t.title) || 'Scheduled run',
+        rule: prevPos || (t && t.after) ? afterName(prev) : 'Once', item: t || m,
+        open: openable ? memberBody(t, prevPos, prev, idx, idx === 0) : null,
+        firing: !!t && t.status === 'firing', stopped: isStopped, hasHead: !!head, projectName: project(m),
       });
     });
     // The row's end, past any member with nothing left to start; a run is added after it only when it can still be
@@ -288,14 +333,11 @@ export function pageModel(input) {
     const addEndHref = !waitable ? null : last.pipelineId ? `#new/after/${last.pipelineId}` : last.ticketId ? `#new/after/t:${last.ticketId}` : null;
     const waiting = ms.filter(waitsHere).length;
     const cancelLabel = waiting > 0 ? cancelWaitingLabel(waiting) : null;
-    return {
-      key: c.id, kind: 'chain', title: `Row of ${n} · ${project(ms[0])}`,
-      rule: chainRule({ members: ms, headAt: headTicket ? toMs(headTicket.runAt) : null, stoppedAt: isStopped && stopIdx >= 0 ? stopIdx + 1 : null }, now, tz),
-      ruleTone: isStopped ? 'warn' : 'muted', segs, rows, foot: addEndHref || cancelLabel ? { addEndHref, cancelLabel } : null, ref: { chainId: c.id },
-    };
+    return line({ key: c.id, kind: 'chain', head, rows, foot: addEndHref || cancelLabel ? { addEndHref, cancelLabel } : null, ref: { chainId: c.id } });
   }
 
-  // A sequence member's state, from its run row's status or its ticket's.
+  // A sequence member's state, from its run row's status or its ticket's. One with neither a run nor a ticket never waits:
+  // purgeScheduler deletes a canceled or failed ticket after 30 days, a skipped member's too (seqPassedOver reads `skipped`).
   function seqState(m) {
     if (m.pipelineId) {
       if (m.status === 'done') return 'done';
@@ -303,63 +345,68 @@ export function pageModel(input) {
       return 'current';
     }
     const st = (m.ticketId && ticketById.has(m.ticketId) ? ticketById.get(m.ticketId).status : null) || (m.ticket && m.ticket.status) || null;
-    if (!st || st === 'scheduled') return 'waiting';
+    if (st === 'scheduled') return 'waiting';
     if (st === 'firing' || st === 'fired') return 'current';
     if (st === 'skipped') return 'skipped';
     return 'failed';
   }
   const seqTicketOf = (m) => (m.ticketId && ticketById.get(m.ticketId)) || (m.ticket ? { ...m.ticket, title: m.title, after: { policy: 'hold' } } : null);
+  // A member "Start the next anyway" passed over: skipped (`skipped`; an older server sends none, so also a member whose
+  // ticket was canceled before it made a run). It neither waits nor heads a line, and it is never the next run to start.
+  const seqPassedOver = (m) => !!m.skipped || (!m.pipelineId && (seqTicketOf(m) || {}).status === 'canceled');
+  // A sequence member as the run before another: its run row's status and run clock ride along.
+  const seqPrev = (pm) => ({ ...pm, firing: pm.ticketStatus === 'firing', runStatus: pm.status || null, runningSince: pm.runningSince });
   function sequenceGroup(g) {
     const ms = (g.members || []).map((m) => ({ ...m, state: seqState(m), ticketStatus: (seqTicketOf(m) || {}).status || null }));
-    const n = ms.length;
     const isStopped = g.state === 'stopped' && !!g.stop;
-    const stopIdx = isStopped ? g.stop.position - 1 : -1;
-    const segs = ms.map((m, i) => (m.state === 'done' ? 'done' : m.state === 'current' ? 'going'
-      : m.state === 'failed' ? (isStopped && i > stopIdx && m.ticketStatus === 'missed' ? 'wait' : 'bad') : 'wait'));
-    const started = (m) => m.state === 'done' || m.state === 'current' || m.state === 'skipped' || (m.state === 'failed' && !!m.pipelineId);
-    const from = ms.findIndex((m) => !started(m));
-    const listed = from < 0 ? [] : ms.slice(from);
-    const rows = listed.map((m, idx) => {
+    // The cards: the members that still wait. The run before a member: the last one before it that was not passed over.
+    const listed = ms.filter((m) => m.state === 'waiting');
+    const before = (m) => ms.filter((x) => x.position < m.position && !seqPassedOver(x)).pop() || null;
+    const headOf = (pm) => lineHead(seqPrev(pm), { runId: pm.ticketId, projectDir: (seqTicketOf(pm) || {}).projectDir, projectKey: g.projectKey });
+    let head = null;
+    const headM = listed.length ? before(listed[0]) : null;
+    if (headM) head = headOf(headM);
+    else if (listed.length) {
+      const first = seqTicketOf(listed[0]);
+      const headAt = first && first.status === 'scheduled' && !first.after && first.runAt && first.runAt !== AFTER_RUN_AT ? toMs(first.runAt) : null;
+      if (Number.isFinite(headAt)) head = timeHead(listed[0].title, headAt);
+    }
+    // A timed first member heads the line itself; every other waiting member is a card.
+    const cards = head && head.mark === 'time' ? listed.slice(1) : listed;
+    const rows = cards.map((m, idx) => {
       const t = seqTicketOf(m);
-      const prevPos = m.position > 1 ? m.position - 1 : null;
-      const prevM = prevPos ? ms[prevPos - 1] : null;
-      const prev = prevM ? { ...prevM, firing: prevM.ticketStatus === 'firing' } : null;
-      const isNext = idx === 0;
+      const prevM = before(m);
+      const prevPos = prevM ? prevM.position : null;
+      const prev = prevM ? seqPrev(prevM) : null;
       const openable = !!t && m.ticketStatus !== 'missed';
-      return row({
-        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, kind: 'member', t1: 'After', t2: `${m.position} of ${n}`,
-        title: m.title || 'Scheduled run', rule: prev ? memberRule(prev) : 'Once', project: project(g),
-        eta: isNext ? (isStopped ? 'cannot start' : 'next') : 'waits', etaTone: isNext ? (isStopped ? 'warn' : 'ink') : 'quiet',
-        chevron: openable, item: t || m, open: openable ? memberBody(t, prevPos, prev, idx, isNext, { sequence: true }) : null,
-        rail: { first: idx === 0, last: idx === listed.length - 1, next: idx === 0 },
+      return lineRow(idx, cards.length, {
+        key: m.ticketId ? `t:${m.ticketId}` : `p:${m.pipelineId}`, title: m.title || 'Scheduled run', rule: prev ? afterName(prev) : 'Once',
+        item: t || m, open: openable ? memberBody(t, prevPos, prev, idx, idx === 0, { sequence: true }) : null,
+        // The card names its project from its ticket's folder; the group carries only its key.
+        firing: m.ticketStatus === 'firing', stopped: isStopped, hasHead: !!head, projectName: project(t && t.projectDir ? t : g),
       });
     });
-    const first = ms[0] && seqTicketOf(ms[0]);
-    const headAt = first && first.status === 'scheduled' && !first.after && first.runAt && first.runAt !== AFTER_RUN_AT ? toMs(first.runAt) : null;
     const waiting = isStopped ? g.stop.waiting || 0 : ms.filter((m) => m.ticketStatus === 'scheduled').length;
-    return {
-      key: `seq:${g.id}`, kind: 'sequence', title: `Row of ${n} · ${project(g)}`,
-      rule: chainRule({ members: ms, headAt: Number.isFinite(headAt) ? headAt : null, stoppedAt: isStopped ? g.stop.position : null }, now, tz),
-      ruleTone: isStopped ? 'warn' : 'muted', segs, rows, foot: waiting > 0 ? { addEndHref: null, cancelLabel: cancelWaitingLabel(waiting) } : null,
+    return line({
+      key: `seq:${g.id}`, kind: 'sequence', head, rows, foot: waiting > 0 ? { addEndHref: null, cancelLabel: cancelWaitingLabel(waiting) } : null,
       ref: { sequenceId: g.id },
-    };
+    });
   }
 
-  // A lone after-run ticket (no row of runs holds it) waits for a run outside the page.
+  // A lone after-run ticket (no row of runs holds it) waits for a run outside the page: that run heads its line.
   function waitGroup(t) {
     const prev = prevFromAfter(t.after);
-    const name = (t.after && t.after.title) || 'the run before it';
-    return {
-      key: `wait:${t.id}`, kind: 'wait', title: `Waits for ${quoted(name)} · ${project(t)}`, rule: afterWord(t.after, { waiting: true }),
-      ruleTone: 'muted', segs: [],
-      rows: [row({
-        key: `t:${t.id}`, kind: 'member', t1: 'After', title: t.title || 'Scheduled run', rule: memberRule(prev), project: project(t),
-        eta: t.status === 'firing' ? 'starting now' : 'next', item: t, open: memberBody(t, null, prev, 0, true),
-        rail: { first: true, last: true, next: true },
+    const head = lineHead({ ...prev, ...clockOf(t.after) },
+      { runId: t.after && t.after.kind === 'ticket' ? t.after.id : null, projectDir: t.projectDir, projectKey: t.projectKey });
+    return line({
+      key: `wait:${t.id}`, kind: 'wait', head,
+      rows: [lineRow(0, 1, {
+        key: `t:${t.id}`, title: t.title || 'Scheduled run', rule: afterName(prev), item: t, open: memberBody(t, null, prev, 0, true),
+        firing: t.status === 'firing', stopped: false, hasHead: !!head, projectName: project(t),
       })],
       // A run sequence's member (its group not loaded) is answered from its group page: the server refuses its cancel (Δ6).
       foot: t.after && t.after.policy === 'hold' ? null : { addEndHref: `#new/after/t:${t.id}`, cancelLabel: cancelWaitingLabel(1) }, ref: { ticketId: t.id },
-    };
+    });
   }
   const loneWaits = openTickets.filter((t) => t.after && (t.status === 'scheduled' || t.status === 'firing') && !chainTickets.has(t.id));
   let chainRows = [
@@ -367,13 +414,14 @@ export function pageModel(input) {
     ...stopped.map((c) => chainGroup(c, true)),
     ...sequences.map(sequenceGroup),
     ...loneWaits.map(waitGroup),
-  ];
+  ].filter((g) => g.rows.length > 0 || !!g.foot);
+  // The cards that wait their turn, counted before a picked day empties the section (the headline reads them).
+  const waiting = chainRows.reduce((n, g) => n + g.rows.length, 0);
 
   // ── 6. Needs you ─────────────────────────────────────────────────────────────────────────────────────────────
   const open = problems.filter((n) => !isResolved(n));
   const used = new Set();
   const needs = [];
-  const behind = (w) => (w === 1 ? ' 1 run waits behind it.' : w > 1 ? ` ${w} runs wait behind it.` : '');
   for (const c of stopped) {
     const ms = c.members;
     const ids = new Set(ms.map((m) => m.ticketId).filter(Boolean));
@@ -381,7 +429,6 @@ export function pageModel(input) {
     folded.forEach((n) => used.add(n.id));
     const stopIdx = Math.max(0, ms.findIndex((m) => m.state === 'failed'));
     const km = ms[stopIdx];
-    const k = stopIdx + 1;
     const ranBad = !!km.pipelineId && statusOf(km) !== 'missed';
     const w = ms.filter((m, i) => i > stopIdx && waitsHere(m)).length;
     const startIdx = ms.findIndex((m) => !seqOwned(m) && statusOf(m) === 'missed');
@@ -389,15 +436,16 @@ export function pageModel(input) {
     // Run N starts on the branch of the run before it: when that run never ran, run-now refuses N (409).
     const before = startIdx >= 0 && ms[startIdx].after ? ms[ms[startIdx].after - 1] : null;
     const canStart = startIdx >= 0 && (!before || !!before.pipelineId);
+    // "Cancel the N that wait" is the line's foot: the same request, so the card does not repeat it.
     const buttons = [
-      ...(canStart ? [{ act: 'start-anyway', label: `Start run ${startIdx + 1} anyway`, primary: true }] : []),
-      ...(waiting ? [{ act: 'cancel-waiting', label: cancelWaitingLabel(waiting), primary: false }] : []),
+      ...(canStart ? [{ act: 'start-anyway', label: startIdx === stopIdx ? 'Start it anyway' : 'Start the next anyway', primary: true }] : []),
+      ...(ranBad ? [{ act: 'open-run', label: 'Open run', primary: !canStart }] : []),
     ];
     needs.push({
-      key: `stop:${c.id}`, title: `A row of ${ms.length} runs stopped at run ${k}`,
-      why: `${ranBad ? `Run ${k} ended with an error.` : `Run ${k} could not start.`}${behind(w)}`,
+      key: `stop:${c.id}`, title: stopTitle(km.title, !ranBad ? 'not-started' : km.runStatus === 'stopped' ? 'stopped' : 'failed'), why: behindWords(w),
       buttons: buttons.length ? buttons : [{ act: 'dismiss', label: 'Dismiss', primary: false }], noticeIds: folded.map((n) => String(n.id)),
-      ref: { kind: 'chain', chainId: c.id, startTicketId: canStart ? ms[startIdx].ticketId : null, waiting },
+      ref: { kind: 'chain', chainId: c.id, startTicketId: canStart ? ms[startIdx].ticketId : null, waiting, ticketId: km.ticketId || null,
+        pipelineId: ranBad ? km.pipelineId : null, projectDir: km.projectDir || null, projectKey: historyKeyOf(km) },
     });
   }
   for (const g of sequences.filter((x) => x.state === 'stopped' && x.stop)) {
@@ -406,23 +454,25 @@ export function pageModel(input) {
     const folded = open.filter((n) => !used.has(n.id) && ((n.pipelineId && pids.has(n.pipelineId)) || (n.ticketId && tids.has(n.ticketId))));
     folded.forEach((n) => used.add(n.id));
     const { position: k, reason, waiting = 0, alsoSkips = [] } = g.stop;
+    const km = (g.members || []).find((m) => m.position === k) || {};
+    const growth = GROWTH_REASONS.has(reason);
     let why;
-    if (GROWTH_REASONS.has(reason)) {
+    if (growth) {
       const own = folded.find((n) => n.kind === 'sequence_stopped') || folded[0];
       why = own ? plainFeedMessage(own.message).text : `Run ${k} stopped.`;
-    } else {
-      why = `${reason === 'stopped' ? `Run ${k} was stopped.` : reason === 'not-started' ? `Run ${k} could not start.` : `Run ${k} ended with an error.`}${behind(waiting)}`;
-    }
+    } else why = behindWords(waiting);
     const skips = new Set(alsoSkips);
-    const nextM = (g.members || []).find((m) => m.position > k && !skips.has(m.title) && seqState(m) !== 'done');
-    const buttons = [
-      ...(nextM ? [{ act: 'start-anyway', label: `Start run ${nextM.position} anyway`, primary: true }] : []),
-      ...(waiting ? [{ act: 'cancel-waiting', label: cancelWaitingLabel(waiting), primary: false }] : []),
-    ];
+    const nextM = (g.members || []).find((m) => m.position > k && !skips.has(m.title) && !seqPassedOver(m) && seqState(m) !== 'done');
+    const href = deps.groupHrefOf(g) || null;
+    // A growth stop is answered on the group page (Build lives there), never from its planning run (Plan 04 C10).
+    const go = !growth && km.pipelineId ? [{ act: 'open-run', label: 'Open run', primary: !nextM }]
+      : href ? [{ act: 'open', label: 'Open', primary: false }] : [];
+    const buttons = [...(nextM ? [{ act: 'start-anyway', label: 'Start the next anyway', primary: true }] : []), ...go];
     needs.push({
-      key: `stop:seq:${g.id}`, title: `A row of ${(g.members || []).length} runs stopped at run ${k}`, why,
+      key: `stop:seq:${g.id}`, title: stopTitle(km.title || g.stop.title, reason), why,
       buttons: buttons.length ? buttons : [{ act: 'dismiss', label: 'Dismiss', primary: false }], noticeIds: folded.map((n) => String(n.id)),
-      ref: { kind: 'sequence', sequenceId: g.id, href: deps.groupHrefOf(g) || null, waiting },
+      ref: { kind: 'sequence', sequenceId: g.id, href, waiting, ticketId: km.ticketId || null, pipelineId: km.pipelineId || null,
+        projectDir: (seqTicketOf(km) || {}).projectDir || null, projectKey: g.projectKey || null },
     });
   }
   const scheduleById = new Map(schedules.map((s) => [s.id, s]));
@@ -475,7 +525,8 @@ export function pageModel(input) {
   }
 
   // ── 10. empty, headline ──────────────────────────────────────────────────────────────────────────────────────
-  const empty = !schedules.length && !tickets.length && !liveChains.length && !stopped.length && !sequences.length && !open.length;
+  // Each stopped line and each open notice is a Needs you card; a planning-only run sequence draws no line (D6).
+  const empty = !schedules.length && !tickets.length && !chainRows.length && !needs.length;
 
   // ── 7. Done ──────────────────────────────────────────────────────────────────────────────────────────────────
   const startTickets = new Set(starts.map((s) => s.ticketId).filter(Boolean));
@@ -586,8 +637,8 @@ export function pageModel(input) {
   // `ran`: a schedule started before (the empty page's headline drops its "yet").
   const hasRun = starts.length > 0;
   return {
-    headline: headline({ needs: needs.length, next: nextAt, empty, ran: hasRun, now }), empty, ran: hasRun, needs, done, dayView, timed,
-    rows: chainRows, calendar, nextAt,
+    headline: headline({ needs: needs.length, next: nextAt, empty, ran: hasRun, waiting, now }), empty, ran: hasRun, needs, done, dayView, timed,
+    rows: chainRows, waiting, calendar, nextAt,
   };
 }
 

@@ -164,6 +164,25 @@ async function stoppedChain(pid, { hold = false } = {}) {
 }
 const notice = (id) => getDb().prepare('SELECT resolved_at, read_at FROM notifications WHERE id = ?').get(id);
 
+test('GET /api/schedules: a waiting after-ticket carries its working predecessor\'s run clock (runningSince), and only while it works', async () => {
+  const now = Date.now();
+  const since = now - 12 * MIN;
+  seedPipelineRow({ id: 'pl-clock', status: 'running', title: 'Defragment: store', startedAt: iso(now - HOUR), updatedAt: iso(now), elapsedMs: 2 * MIN, elapsedSince: since });
+  const byRun = S.createTicket({ projectDir: DIR, title: 'Next', after: { kind: 'pipeline', id: 'pl-clock' }, sourceFromPrevious: true, request: REQ, now });
+  const head = firedAt(now - HOUR, { pid: 'pl-clock-t', status: 'running', title: 'Statistics page', elapsedMs: 0, elapsedSince: now - 64 * MIN });
+  const byTicket = S.createTicket({ projectDir: DIR, title: 'After it', after: { kind: 'ticket', id: head.id }, sourceFromPrevious: true, request: REQ, now });
+  const afterOf = async (id) => (await get('/api/schedules')).tickets.find((t) => t.id === id).after;
+  assert.equal((await afterOf(byRun.id)).runningSince, since - 2 * MIN);
+  assert.equal((await afterOf(byTicket.id)).runningSince, now - 64 * MIN);
+  for (const status of ['paused', 'done']) {
+    getDb().prepare('UPDATE pipelines SET status = ? WHERE id IN (?, ?)').run(status, 'pl-clock', 'pl-clock-t');
+    const a = await afterOf(byRun.id);
+    assert.equal('runningSince' in a, false, status);
+    assert.equal(a.status, status);
+    assert.equal('runningSince' in (await afterOf(byTicket.id)), false, status);
+  }
+});
+
 test('cancel-waiting cancels the scheduled and missed members only', async () => {
   const now = Date.now();
   seedPipelineRow({ id: 'pl-c1', title: 'One', status: 'done', startedAt: iso(now - HOUR), branch: { source: 'main', feature: 'worca/one' } });

@@ -415,7 +415,7 @@ test('Needs you: Run now, Cancel it, Reschedule; Dismiss resolves; every action 
   } finally { m.view.destroy(); }
 });
 
-test('Needs you: a stopped sequence calls skip and cancel on its run sequence; a stopped plain chain calls the chain routes; Cancel the N that wait asks first', async () => {
+test('Needs you: a stopped sequence calls skip on its run sequence, a stopped plain chain the chain route, Open run opens the run that ended; the line foot cancels (asks first)', async () => {
   const mem = (k, o) => ({ ticketId: `t_c${k}`, pipelineId: null, title: `C ${k}`, projectKey: 'app', workspaceId: null, projectDir: '/code/app', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
   const stoppedChains = [{ id: 'p:p_c1', title: 'C 1', members: [
     mem(1, { pipelineId: 'p_c1', state: 'done', ticketStatus: 'fired' }), mem(2, { pipelineId: 'p_c2', state: 'failed', ticketStatus: 'fired' }),
@@ -435,11 +435,15 @@ test('Needs you: a stopped sequence calls skip and cancel on its run sequence; a
     await m.view.load();
     const chainCard = () => cardOf(m.host, 'stop:p:p_c1');
     const seqCard = () => cardOf(m.host, 'stop:seq:g_seq');
-    assert.equal(chainCard().querySelector('.sx-need-title').textContent, 'A row of 4 runs stopped at run 2');
-    assert.deepEqual([...chainCard().querySelectorAll('button')].map((b) => b.textContent), ['Start run 3 anyway', 'Cancel the 2 that wait']);
-    assert.deepEqual([...seqCard().querySelectorAll('button')].map((b) => b.textContent), ['Start run 4 anyway', 'Cancel the 2 that wait']);
+    const footCancel = (host, key) => host.querySelector(`.sx-chain[data-chain="${key}"] .sx-chain-foot .sx-cancel-waiting`);
+    assert.deepEqual([chainCard().querySelector('.sx-need-title').textContent, chainCard().querySelector('.sx-need-why').textContent], ['‘C 2’ ended with an error', '2 runs wait behind it']);
+    assert.deepEqual([...chainCard().querySelectorAll('button')].map((b) => b.textContent), ['Start the next anyway', 'Open run']);
+    assert.deepEqual([...seqCard().querySelectorAll('button')].map((b) => b.textContent), ['Start the next anyway', 'Open run']);
+    // The card's cancel moved to the line's foot (the same request): no card holds one.
+    assert.equal(m.host.querySelector('.sx-need [data-act="cancel-waiting"]'), null);
+    assert.deepEqual([footCancel(m.host, 'p:p_c1').textContent, footCancel(m.host, 'seq:g_seq').textContent], ['Cancel the 2 that wait', 'Cancel the 2 that wait']);
     // Cancel the N that wait asks first; declined, nothing is sent.
-    chainCard().querySelector('[data-act="cancel-waiting"]').click();
+    footCancel(m.host, 'p:p_c1').click();
     await settle();
     assert.deepEqual(m.confirms.at(-1), { title: 'Cancel the runs that wait', message: 'Cancel the 2 runs that wait in this row? They will not start.', confirmLabel: 'Cancel 2 runs' });
     assert.equal(m.srv.count('POST /api/schedules/chains/cancel-waiting'), 0);
@@ -453,14 +457,22 @@ test('Needs you: a stopped sequence calls skip and cancel on its run sequence; a
     await settle();
     assert.deepEqual(post('POST /api/schedules/chains/start-anyway').map((c) => c.body), [{ chainId: 'p:p_c1' }]);
     assert.equal(ok.srv.count('POST /api/notifications/21/resolve'), 1, 'the folded notice is resolved');
-    cardOf(ok.host, 'stop:p:p_c1').querySelector('[data-act="cancel-waiting"]').click();
+    // Open run opens the run that ended, by its folder and its project key.
+    cardOf(ok.host, 'stop:p:p_c1').querySelector('[data-act="open-run"]').click();
+    await settle();
+    assert.deepEqual(ok.calls.openRun, [{ runId: 't_c2', pipelineId: 'p_c2', projectDir: '/code/app', projectKey: 'app' }]);
+    footCancel(ok.host, 'p:p_c1').click();
     await settle();
     assert.deepEqual(post('POST /api/schedules/chains/cancel-waiting').map((c) => c.body), [{ chainId: 'p:p_c1', expect: 2 }], 'the count the confirm named rides along');
     cardOf(ok.host, 'stop:seq:g_seq').querySelector('[data-act="start-anyway"]').click();
     await settle();
     assert.equal(ok.srv.count('POST /api/run-sequences/g_seq/skip'), 1);
     assert.equal(ok.srv.count('POST /api/notifications/22/resolve'), 1);
-    cardOf(ok.host, 'stop:seq:g_seq').querySelector('[data-act="cancel-waiting"]').click();
+    // A sequence names no folder: its run opens by the sequence's project key.
+    cardOf(ok.host, 'stop:seq:g_seq').querySelector('[data-act="open-run"]').click();
+    await settle();
+    assert.deepEqual(ok.calls.openRun.at(-1), { runId: 't_s2', pipelineId: 'p_s2', projectDir: null, projectKey: 'app' });
+    footCancel(ok.host, 'seq:g_seq').click();
     await settle();
     assert.equal(ok.srv.count('POST /api/run-sequences/g_seq/cancel'), 1);
     assert.equal(ok.confirms.length, 2, 'each Cancel the N that wait asked first');
@@ -832,6 +844,93 @@ function liveChain() {
   const tickets = [2, 3].map((k) => ticket(`t_l${k}`, { runAt: AFTER_RUN_AT, after: { kind: k === 2 ? 'pipeline' : 'ticket', id: k === 2 ? 'p_l1' : 't_l2', policy: 'done', title: `L ${k - 1}`, status: k === 2 ? 'running' : 'scheduled' } }));
   return { chains, tickets };
 }
+
+/** A working run sequence: S two runs (since `since`), S three and S four wait in line behind it. */
+const workingSeq = (since = null) => ({ id: 'g_work', kind: 'sequence', title: 'Rework', projectKey: 'app', state: 'working', stop: null, members: [
+  { position: 1, title: 'S one', pipelineId: 'p_s1', ticketId: 't_s1', status: 'done', ticket: null, after: null },
+  { position: 2, title: 'S two', pipelineId: 'p_s2', ticketId: 't_s2', status: 'running', ...(since != null ? { runningSince: since } : {}), ticket: null, after: 1 },
+  { position: 3, title: 'S three', pipelineId: null, ticketId: 't_s3', status: null, ticket: { id: 't_s3', status: 'scheduled', runAt: null, after: true }, after: 2 },
+  { position: 4, title: 'S four', pipelineId: null, ticketId: 't_s4', status: null, ticket: { id: 't_s4', status: 'scheduled', runAt: null, after: true }, after: 3 },
+] });
+const lineOf = (host, key) => host.querySelector(`.sx-chain[data-chain="${key}"]`);
+
+test('a line head\'s Open run opens the run the others wait for: a chain, a sequence and a lone wait; a start-time head has none', async () => {
+  const { chains, tickets } = liveChain();
+  const wait = ticket('t_w', { runAt: AFTER_RUN_AT, after: { kind: 'ticket', id: 't_y', policy: 'done', title: 'Y', status: 'running', pipelineId: 'p_y' } });
+  const at = ticket('t_at');
+  const next = ticket('t_nx', { runAt: AFTER_RUN_AT, after: { kind: 'ticket', id: 't_at', policy: 'done', title: 'Run t_at', status: 'scheduled' } });
+  const mem = (id, after) => ({ ticketId: id, pipelineId: null, title: `Run ${id}`, state: 'waiting', projectKey: 'app', workspaceId: null, projectDir: '/code/app', after, waitsFor: null });
+  const timed = { id: 't:t_at', title: 'Run t_at', members: [mem('t_at', null), mem('t_nx', 1)] };
+  const m = mount({ tickets: [...tickets, wait, at, next], chains: [...chains, timed] }, { runGroups: () => [workingSeq()] });
+  try {
+    await m.view.load();
+    const openOf = (key) => lineOf(m.host, key).querySelector(':scope > .sx-line-head .sx-line-open');
+    openOf('p:p_l1').click();
+    openOf('seq:g_work').click();
+    openOf('wait:t_w').click();
+    await settle();
+    assert.deepEqual(m.calls.openRun, [
+      { runId: null, pipelineId: 'p_l1', projectDir: '/code/app', projectKey: 'app' },
+      { runId: 't_s2', pipelineId: 'p_s2', projectDir: null, projectKey: 'app' },
+      { runId: 't_y', pipelineId: 'p_y', projectDir: '/code/app', projectKey: null },
+    ]);
+    assert.equal(m.srv.calls.filter((c) => c.key.startsWith('POST')).length, 0, 'navigation only: nothing is posted');
+    assert.equal(lineOf(m.host, 't:t_at').querySelector('.sx-line-head .sx-line-mark.sx-time-mark') != null, true);
+    assert.equal(openOf('t:t_at'), null, 'nothing ran yet: no Open run');
+  } finally { m.view.destroy(); }
+});
+
+test('the minute tick: a running head\'s time grows in place, and the headline still counts the runs that wait', async () => {
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  const timers = [];
+  globalThis.setInterval = (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; };
+  globalThis.clearInterval = () => {};
+  const realNow = Date.now;
+  const t0 = realNow();
+  const m = mount({}, { runGroups: () => [workingSeq(t0 - 12 * MIN)] });
+  try {
+    await m.view.load();
+    const state = lineOf(m.host, 'seq:g_work').querySelector('.sx-line-state');
+    assert.deepEqual([state.textContent, m.headlineEl.textContent], ['running now · 12 min', '2 runs wait their turn']);
+    Date.now = () => t0 + 10 * MIN;
+    timers[0].fn();
+    assert.equal(lineOf(m.host, 'seq:g_work').querySelector('.sx-line-state'), state, 'no rebuild');
+    assert.deepEqual([state.textContent, m.headlineEl.textContent], ['running now · 22 min', '2 runs wait their turn']);
+  } finally { m.view.destroy(); globalThis.setInterval = realSet; globalThis.clearInterval = realClear; Date.now = realNow; }
+});
+
+test('a focused head Open run keeps the focus across a load; a link to a line\'s started first run lands on its line', async () => {
+  const proto = window.HTMLElement.prototype;
+  const had = Object.getOwnPropertyDescriptor(proto, 'scrollIntoView');
+  proto.scrollIntoView = function () {};
+  const prev = location.hash;
+  const mem = (k, o) => ({ ticketId: `t_h${k}`, pipelineId: null, title: `H ${k}`, projectKey: 'app', workspaceId: null, projectDir: '/code/app', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
+  const chains = [{ id: 't:t_h1', title: 'H 1', members: [mem(1, { pipelineId: 'p_h1', state: 'current' }), mem(2, { state: 'waiting' })] }];
+  const tickets = [ticket('t_h2', { runAt: AFTER_RUN_AT, after: { kind: 'ticket', id: 't_h1', policy: 'done', title: 'H 1', status: 'running', pipelineId: 'p_h1' } })];
+  const m = mount({ tickets, chains });
+  try {
+    await m.view.load();
+    const first = lineOf(m.host, 't:t_h1').querySelector('.sx-line-open');
+    first.focus();
+    await m.view.load();
+    const again = lineOf(m.host, 't:t_h1').querySelector('.sx-line-open');
+    assert.notEqual(again, first, 'rebuilt');
+    assert.equal(document.activeElement, again, 'the focus follows to the new Open run of the same line');
+    // #schedules/t:t_h1: the run started (no row of its own), so the link lands on its line.
+    first.blur();
+    document.body.focus();
+    location.hash = '#schedules/t:t_h1';
+    m.view.show({ open: { kind: 'ticket', id: 't_h1' } });
+    await m.view.load();
+    assert.equal(location.hash, '#schedules/t:t_h1', 'the line answers the link');
+    assert.equal(document.activeElement.closest('.sx-chain[data-chain]'), lineOf(m.host, 't:t_h1'));
+  } finally {
+    m.view.destroy();
+    location.hash = prev;
+    if (had) Object.defineProperty(proto, 'scrollIntoView', had); else delete proto.scrollIntoView;
+  }
+});
 
 test('the chain foot: Cancel the N that wait asks first, names N to the server and holds its button while it runs', async () => {
   const no = mount(liveChain(), { confirmAnswer: false });

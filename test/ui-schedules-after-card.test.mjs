@@ -83,8 +83,11 @@ test('an after-ticket row names the run it waits for (no countdown) and offers A
       const key = `t:${AFTER_T.id}`;
       const closed = rowOf(host, key);
       assert.ok(closed, host.textContent);
-      assert.equal(closed.querySelector('.sx-t1').textContent, 'After');
-      assert.equal(closed.querySelector('.sx-meta .sx-rule').textContent, 'After ‘Refactor’, running now');
+      assert.deepEqual([closed.querySelector('.sx-t1').textContent, closed.querySelector('.sx-t2').textContent], ['Next', 'in line']);
+      assert.equal(closed.querySelector('.sx-meta .sx-rule').textContent, 'After ‘Refactor’');
+      // How the run before it stands is its line's head.
+      const head = closed.closest('.sx-chain').querySelector('.sx-line-head');
+      assert.deepEqual([head.querySelector('.sx-line-title').textContent, head.querySelector('.sx-line-state').textContent], ['Refactor', 'running now']);
       assert.equal(closed.querySelector('.sx-eta').hasAttribute('data-at'), false, 'no countdown for a predecessor');
       assert.doesNotMatch(host.textContent, /9999/);
       const row = open(host, key);
@@ -116,10 +119,12 @@ test('an after-ticket row names the run it waits for (no countdown) and offers A
 
 test('an after-ticket waiting on an interrupted run says it waits for a Resume; a missed one keeps the plain word', async () => {
   await checkRows([
-    { name: 'waiting: interrupted, waits for a Resume (meta and Details)', run: async () => {
+    { name: 'waiting: interrupted, waits for a Resume (line head and Details)', run: async () => {
       const { host } = await boot([PARKED_T]);
       const key = `t:${PARKED_T.id}`;
-      assert.equal(rowOf(host, key).querySelector('.sx-meta .sx-rule').textContent, 'After ‘Slice 1’, interrupted, waits for a Resume');
+      assert.equal(rowOf(host, key).querySelector('.sx-meta .sx-rule').textContent, 'After ‘Slice 1’');
+      const state = rowOf(host, key).closest('.sx-chain').querySelector('.sx-line-head .sx-line-state');
+      assert.deepEqual([state.textContent, state.classList.contains('is-warn')], ['interrupted, waits for a Resume', true]);
       assert.equal(detailsOf(open(host, key)).After, 'Slice 1 · interrupted, waits for a Resume');
     } },
     { name: 'missed (its predecessor could not resume): the plain word and the fail_reason', run: async () => {

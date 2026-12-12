@@ -256,6 +256,17 @@ test('the Schedules page\'s pills (Load more too), row toggles and calendar days
   assert.deepEqual([...new Set(run('<button id="p" class="btn">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
 });
 
+test('a line head\'s Open run is a page control, the boards\' ink link (schedules runs wait in line, 2026-12-12)', () => {
+  assert.ok(BUTTON_SPEC.controls.includes('button.sx-line-open'));
+  const html = '<div class="sx-line-head"><h3 class="sx-line-title">Defragment: store</h3><button class="sx-line-open" data-h="24">Open run</button></div>';
+  assert.deepEqual(run(html), []);
+  // Without the entry it is a button outside the one component.
+  const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+  const env = { rect: () => ({ width: 60, height: 24 }), style: () => OK };
+  const spec = { ...BUTTON_SPEC, controls: BUTTON_SPEC.controls.filter((c) => c !== 'button.sx-line-open') };
+  assert.deepEqual(auditButtons(doc.body, spec, env).map((v) => [v.sig, v.rule]), [['button.sx-line-open', 'not-the-component']]);
+});
+
 test('the New schedule dialog\'s pills, day chips and text buttons are controls (new schedule dialog, 2026-12-12)', () => {
   // docs/design-system.md › Schedules page › New schedule dialog: Close, Cancel and Schedule are 40px pills (999px
   // corner), the day chips and the More / Change text buttons are the boards' own look. Task 8's check 19 audits

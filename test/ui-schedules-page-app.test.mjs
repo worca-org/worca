@@ -11,7 +11,7 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }];
+const PROJECTS = [{ key: 'svc-iam', name: 'svc-iam', path: '/a/svc-iam', exists: true }];
 const summary = (o = {}) => ({ target: 'project', workflowId: 'wf_default', prompt: 'Do it.', source: null, sourceBranch: null, mock: false, ...o });
 const ticket = (id, o = {}) => ({ id, kind: 'once', scheduleId: null, title: `Run ${id}`, projectDir: '/a/svc-iam', workspaceId: null, runAt: iso(Date.now() + 100 * MIN),
   status: 'scheduled', ifMissed: 'run', graceMin: 360, after: null, resumePipelineId: null, summary: summary(), ...o });
@@ -229,6 +229,38 @@ test('a run-groups load repaints the page\'s sequences', async () => {
   await app.settle(10);
   assert.equal(app.calls.filter((c) => c.url.split('?')[0] === '/api/schedules').length, before, 'the page repaints from what it holds: no reload');
   assert.ok(seqNode(), 'the sequence is drawn once the groups land');
+});
+
+test('a line head\'s Open run in the real app: a sequence\'s run by its project key, a chain\'s by its folder', async () => {
+  const AFTER = '9999-12-31T00:00:00.000Z';
+  box.schedules = [];
+  // A sequence names no folder, only its project's key (no project of that key is registered here).
+  box.tickets = [3, 4].map((k) => ticket(`tk_q${k}`, { title: `Q ${k}`, runAt: AFTER, sourceFromPrevious: true,
+    after: { kind: 'ticket', id: `tk_q${k - 1}`, policy: 'hold', title: 'prev', status: 'running', pipelineId: null } }));
+  box.groups = [{ id: 'g_q', kind: 'sequence', title: 'Rework', projectKey: 'billing-svc', planning: null, state: 'working', stop: null, members: [
+    { position: 1, title: 'Q one', pipelineId: 'p_q1', ticketId: 'tk_q1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
+    { position: 2, title: 'Q two', pipelineId: 'p_q2', ticketId: 'tk_q2', status: 'running', pr: null, ticket: null, after: 1, adhoc: false },
+    { position: 3, title: 'Q 3', pipelineId: null, ticketId: 'tk_q3', status: null, pr: null, ticket: { id: 'tk_q3', status: 'scheduled', runAt: null, after: true, held: false }, after: 2, adhoc: false },
+    { position: 4, title: 'Q 4', pipelineId: null, ticketId: 'tk_q4', status: null, pr: null, ticket: { id: 'tk_q4', status: 'scheduled', runAt: null, after: true, held: false }, after: 3, adhoc: false },
+  ] }];
+  await openSchedules();
+  app.recv({ type: 'run-groups-changed' });
+  await app.settle(10);
+  const headOpen = (key) => [...doc().querySelectorAll('#schedules-page .sx-chain')].find((n) => n.dataset.chain === key)?.querySelector('.sx-line-head .sx-line-open') || null;
+  assert.ok(headOpen('seq:g_q'), 'the sequence line has its head');
+  headOpen('seq:g_q').click();
+  await app.settle(4);
+  assert.equal(app.window.location.hash, '#history/billing-svc/p_q2');
+  // A plain chain's head opens by the folder of its run's project (its own key names another project here).
+  box.groups = [];
+  box.tickets = [ticket('tk_k2', { title: 'K two', runAt: AFTER, after: { kind: 'ticket', id: 'tk_k1', policy: 'done', title: 'K one', status: 'running', pipelineId: 'p_k1' } })];
+  box.chains = [{ id: 't:tk_k1', title: 'K one', members: [
+    { ticketId: 'tk_k1', pipelineId: 'p_k1', title: 'K one', state: 'current', projectKey: 'elsewhere', historyKey: null, workspaceId: null, projectDir: '/a/svc-iam', after: null, waitsFor: null },
+    { ticketId: 'tk_k2', pipelineId: null, title: 'K two', state: 'waiting', projectKey: 'elsewhere', historyKey: null, workspaceId: null, projectDir: '/a/svc-iam', after: 1, waitsFor: null }] }];
+  await openSchedules();
+  headOpen('t:tk_k1').click();
+  await app.settle(4);
+  assert.equal(app.window.location.hash, '#history/svc-iam/p_k1');
 });
 
 test('a series\' Edit opens the dialog and a ticket\'s Change the sheet from app.js and PATCH its answer; a chained ticket keeps its After side', async () => {
