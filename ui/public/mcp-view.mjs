@@ -645,6 +645,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   function openDefinition(server) {
+    // An API server's definition holds its tools, which this form does not know: saving it here would drop them.
+    if (server?.type === 'api') {
+      const note = h(doc, 'p', 'form-msg', `${server.base} is an API server. Its tools are edited where it was connected; this form would drop them.`);
+      layer().open(`Edit definition · ${server.base}`, note, [['Close', 'btn btn-sm', () => layer().close()]], { kind: 'form', width: 'md' });
+      return;
+    }
     const edit = !!server;
     const form = edit ? formFromDefinition(server.base, server.def) : blankDefinitionForm();
     const body = createDefinitionForm(doc, api, form, { edit });

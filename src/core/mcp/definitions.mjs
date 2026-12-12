@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { SECRET_NAME_RE, QUERY_SECRET_RE, hasTokenShape, mcpSecretFindings } from '../mcp-secrets.mjs';
 import { looksLikeSecret } from '../policy/registry.mjs';
+import { validateApiTools, apiToolTexts, API_DEF_MAX_BYTES } from './api-definition.mjs';
 
 export const SERVER_NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
 // Ids (§4.2, §4.4, §12): set ids (user, General, Team `team-…`); server ids `manual:<name>`,
@@ -40,6 +41,9 @@ const REFUSED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 
 const RESERVED_ENV_RE = /^(MCPSECRET_|MCPCHILD_)/i;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const TYPES = new Set(['stdio', 'http', 'sse']);
+// `api` (plans/api-servers-plan.md): a REST API the API bridge serves as MCP tools. Manual servers only, until the
+// plugin manifest and team policy learn it under a plugin API of their own.
+const API_SOURCES = new Set(['manual']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isRef = (v) => isObj(v) && typeof v.field === 'string';
@@ -75,7 +79,8 @@ export function validateMcpDefinition(raw, { name, source }) {
   if (typeof name !== 'string' || !SERVER_NAME_RE.test(name)) err(`name "${typeof name === 'string' ? name : ''}": 1–20 lowercase letters, digits or -, starting with a letter`);
   else if (name === 'worca') err('name "worca" is reserved');
   if (!isObj(raw)) return { def: null, errors: [...errors, 'the definition must be an object'] };
-  if (!TYPES.has(raw.type)) return { def: null, errors: [...errors, 'type must be stdio, http or sse'] };
+  const api = raw.type === 'api' && API_SOURCES.has(source);
+  if (!TYPES.has(raw.type) && !api) return { def: null, errors: [...errors, `type must be stdio, http or sse${API_SOURCES.has(source) ? ' (or api)' : ''}`] };
   const def = { type: raw.type };
   const plugin = source === 'plugin';
 
@@ -176,12 +181,16 @@ export function validateMcpDefinition(raw, { name, source }) {
     }
   }
 
+  if (api) def.tools = validateApiTools(raw.tools, { headers: def.headers, err });
+  else if (raw.tools !== undefined) err('tools: only an api server lists tools');
+
   def.fields = fields;
   if (raw.description !== undefined && typeof raw.description !== 'string') err('description must be text');
   def.description = typeof raw.description === 'string' ? raw.description : '';
   if (def.description.length > 200) err('description: at most 200 characters');
   if (textProblem(def.description)) err(`description: ${textProblem(def.description)}`);
   for (const m of mcpLiteralFindings(def)) errors.push(m); // not push(...): 100k+ findings overflow the stack
+  if (api && !errors.length && canonicalJson(def).length > API_DEF_MAX_BYTES) errors.push(`the definition is over ${API_DEF_MAX_BYTES / 1024} KB; offer fewer tools or shorter descriptions`);
   return { def: errors.length ? null : def, errors };
 }
 
@@ -279,6 +288,7 @@ export function mcpLiteralFindings(def) {
   for (const p of Array.isArray(def.url) ? def.url : [def.url]) slotText('url', p);
   for (const f of def.fields ?? []) check(`field ${f.key} default`, f.default);
   check('description', def.description);
+  for (const [place, s] of apiToolTexts(def.tools)) check(place, s);
   return [...places].map((p) => `${p}: looks like a secret; make it a secret field`);
 }
 
