@@ -2,7 +2,7 @@
 name: schedule-editor-roundtrip-traps
 description: When editing or reviewing a schedule editor (New schedule dialog, schedule sheet): stored rules a no-op Save rewrites, and guards the sheet held with no test
 paths: ui/public/scheduled-runs/schedule-dialog.mjs, ui/public/scheduled-runs/schedule-dialog-words.mjs, ui/public/schedule-sheet.mjs
-updated: 2026-12-12T05:29:10.543Z
+updated: 2026-12-12T05:40:17.684Z
 author: Denislav Prinov
 ---
 
@@ -26,6 +26,15 @@ future occurrence". Before porting a sheet path, list every `problem =` / disabl
 give each a row. Fixed in fix cycle 1: `NO_FUTURE_RUN` in `refusal()` and the Check paint, pinned by two rows of the
 `ui-schedule-dialog` refusal table (edit and new). A raw `PATCH /api/schedules/:id` (`scheduleVerb('patch')`) still has
 no such refusal; the Chat edit and the CLI refuse on their own.
+
+**"Has a future run" for an EDITED series needs `firedCount: runsCount`** (review cycle 2; the fix cycle missed it).
+`nextOccurrence`/`previewOccurrences` (`recurrence.mjs:270`) apply `end.count` only against `firedCount`, which defaults
+to 0, but `materializeNext` passes `firedCount: s.runsCount` (`scheduler.mjs:972`). So a check written as
+`previewOccurrences(rule, now, 1)` passes "Ends after 10 runs" on a series that already ran 12 times; the PATCH then
+ends it for good while the pills promise 3 starts (the Ends count field seeds to 10). Seen in the dialog, the checkpoint
+sheet and the Chat edit (`schedule-spec.mjs:262`). Any client or Chat check of an edited series must take the series'
+`runsCount` (the page has it: `schedule-model.mjs` "Runs so far"); new schedules use 0. Kill row: `runsCount: 12`,
+Ends after 10 refuses, after 20 submits.
 
 Also unpinned at the checkpoint too (green there and now): the time-zone line's Change, `maxFailures` range guard,
 the sync `pick !== ''` arm. Unpinned in the dialog only: Cancel/Close while a submit is out (only Escape is pinned),
