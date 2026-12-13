@@ -22,6 +22,8 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();
+  // The chat's wake on a card run's end would start a real claude turn: off in this HOME.
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
 
   const projA = tmpDir('worca-cc-pauseapi-projA-');
   ({ id: doneId } = await seedPipeline(projA, { title: 'done run', status: 'done' }));
