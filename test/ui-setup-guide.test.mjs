@@ -1236,11 +1236,17 @@ test('Preferences: where agents run: three tiles, disabled with the reason; a pi
     assert.deepEqual(placeTiles(h).map((t) => [t.dataset.value, t.textContent, t.disabled, t.getAttribute('aria-pressed')]),
       [['local', 'Local', false, 'true'], ['docker', 'Docker', false, 'false'], ['e2b', 'E2B', true, 'false']]);
     assert.ok(placeTiles(h).every((t) => t.querySelector('.ic')), 'each tile has its mark');
-    assert.equal(h.$('.sg-body .sg-where-line').textContent, 'Local · Agents run on this machine as you. Not sandboxed.');
-    assert.match(h.$('.sg-body .sg-where-line').textContent, /Not sandboxed/);
-    assert.deepEqual(h.$$('.sg-body .sg-where-note').map((n) => [n.dataset.value, n.textContent]), [['e2b', 'The e2b package is not installed with Worca.']]);
-    assert.equal(placeTile(h, 'e2b').title, 'The e2b package is not installed with Worca.', 'the reason rides the disabled tile');
-    assert.equal(h.$('.sg-body .sg-where-none'), null, 'a sandbox is there');
+    // Each tile's words are its tip, not text on the card: what the place is, and on a disabled tile the reason above it.
+    assert.deepEqual(placeTiles(h).map((t) => t.dataset.tip), [
+      'Agents run on this machine as you. Not sandboxed.',
+      'Each run gets its own container on this machine. The first run builds the image.',
+      'The e2b package is not installed with Worca.\nEach run gets its own E2B sandbox. Commits, pushes and PRs stay here.',
+    ]);
+    assert.match(placeTile(h, 'local').dataset.tip, /Not sandboxed/);
+    assert.ok(placeTiles(h).every((t) => t.getAttribute('aria-description') === t.dataset.tip.replace('\n', ' ') && !t.title),
+      'a screen reader hears the tip; no second, native tooltip');
+    assert.deepEqual([...prefSection(h, 'place').children].map((n) => n.className), ['sg-pref-head', 'sg-places', 'hint sg-where-guide'],
+      'nothing under the tiles but the docs link');
     const link = h.$('.sg-body .sg-where-guide a');
     assert.equal(link.textContent, 'Which setup fits you?');
     assert.equal(link.getAttribute('href'), 'https://github.com/worca-org/worca/blob/dev/docs/choose-a-setup.md');
@@ -1250,23 +1256,24 @@ test('Preferences: where agents run: three tiles, disabled with the reason; a pi
     assert.equal(h.state().answers.work.execEnv, 'docker');
     assert.equal(h.doc.activeElement, placeTile(h, 'docker'), 'the focus stays on the tile that was pressed');
     assert.equal(placeTile(h, 'docker').getAttribute('aria-pressed'), 'true');
-    assert.equal(h.$('.sg-body .sg-where-line').textContent, 'Local sandbox (Docker) · Each run gets its own container on this machine. The first run builds the image.');
+    assert.equal(placeTile(h, 'docker').dataset.tip, 'Each run gets its own container on this machine. The first run builds the image.', 'a pick changes no tip');
     assert.match(diffRows(h.state().saved, h.state().answers).find((r) => r.step === 'prefs').line, /^Agents run in Local sandbox \(Docker\)/);
     assert.equal((await applyPrefs(h)).execEnv, 'docker');
   } finally { h.close(); }
   // Each reason: Docker installed but down, Docker missing, no E2B key; a ready E2B is pickable.
   h = await openPrefs({ detect: sandboxes(['warn', 'down'], 'no') });
   try {
-    assert.deepEqual(h.$$('.sg-body .sg-where-note').map((n) => [n.dataset.value, n.textContent]),
+    assert.deepEqual(placeTiles(h).slice(1).map((t) => [t.dataset.value, t.dataset.tip.split('\n')[0]]),
       [['docker', 'Docker is not running.'], ['e2b', 'No E2B key is set.']]);
     assert.deepEqual(placeTiles(h).map((t) => t.disabled), [false, true, true]);
   } finally { h.close(); }
   h = await openPrefs({ detect: sandboxes(['no', 'missing'], 'ok') });
   try {
-    assert.deepEqual(h.$$('.sg-body .sg-where-note').map((n) => [n.dataset.value, n.textContent]), [['docker', 'Docker is not installed.']]);
+    assert.equal(placeTile(h, 'docker').dataset.tip, 'Docker is not installed.\nEach run gets its own container on this machine. The first run builds the image.');
+    assert.equal(placeTile(h, 'e2b').dataset.tip, 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.', 'a ready sandbox: no reason in its tip');
     assert.equal(placeTile(h, 'e2b').disabled, false);
     await h.click(placeTile(h, 'e2b'));
-    assert.equal(h.$('.sg-body .sg-where-line').textContent, 'E2B sandbox · Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.');
+    assert.equal(placeTile(h, 'e2b').getAttribute('aria-pressed'), 'true');
     assert.equal(h.state().answers.work.execEnv, 'e2b');
   } finally { h.close(); }
 });
@@ -1276,10 +1283,13 @@ test('Preferences: no sandbox found offers Local only and says how to get one; u
   try {
     assert.deepEqual(placeTiles(h).map((t) => [t.dataset.value, t.disabled]), [['local', false], ['docker', true], ['e2b', true]]);
     assert.equal(placeTile(h, 'local').getAttribute('aria-pressed'), 'true');
-    assert.match(h.$('.sg-body .sg-where-line').textContent, /^Local · Agents run on this machine/);
-    assert.equal(h.$('.sg-body .sg-where-none').textContent, 'No sandbox found here. Start Docker, or set an E2B key, then open the setup again.');
-    assert.match(h.$('.sg-body .sg-where-none').textContent, /Start Docker.* set an E2B key/);
-    assert.deepEqual(h.$$('.sg-body .sg-where-note'), [], 'no check row: no reason to give');
+    assert.equal(placeTile(h, 'local').dataset.tip, 'Agents run on this machine as you. Not sandboxed.');
+    // No check row, so no reason to give: each disabled tile's tip says how to get its sandbox instead.
+    assert.deepEqual([placeTile(h, 'docker'), placeTile(h, 'e2b')].map((t) => t.dataset.tip.split('\n')), [
+      ['Start Docker, then open the setup again.', 'Each run gets its own container on this machine. The first run builds the image.'],
+      ['Set an E2B key, then open the setup again.', 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.'],
+    ]);
+    assert.equal(h.$('.sg-body .sg-where-none'), null, 'the card itself says nothing under the tiles');
     await h.click(placeTile(h, 'local'));
     assert.equal(buildApplyBody(h.state().saved, h.state().answers).work, undefined);
     assert.equal(buildApplyBody(savedOf(), initialAnswers({ saved: savedOf(), entry: 'rerun' })).work, undefined);
@@ -1292,7 +1302,7 @@ test('Preferences: a saved sandbox stays offered and Local clears it', async () 
     assert.equal(placeTile(h, 'e2b').getAttribute('aria-pressed'), 'true');
     assert.equal(placeTile(h, 'e2b').disabled, false, 'the saved choice stays enabled though its check failed');
     assert.equal(placeTile(h, 'docker').disabled, true);
-    assert.equal(h.$('.sg-body .sg-where-none'), null, 'the saved sandbox is a second choice');
+    assert.equal(placeTile(h, 'e2b').dataset.tip, 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.', 'offered: its tip gives no reason');
     await h.click(placeTile(h, 'local'));
     assert.equal(h.state().answers.work.execEnv, null);
     assert.equal(placeTile(h, 'e2b').disabled, false, 'still offered after Local was picked');
@@ -1318,7 +1328,7 @@ test('Preferences: in the hardened box: the posture instead of a choice', async 
     assert.equal(rows[1].querySelector('.badge').className, 'badge grey posture-badge');
     assert.match(card.closest('.sg-pref').textContent, /runs in the hardened box/);
     assert.ok(card.closest('.sg-pref').querySelector('.sg-where-guide a'));
-    assert.equal(h.$('.sg-body .sg-where-none'), null);
+    assert.equal(h.$('.sg-body [data-tip]'), null, 'no tiles, no tips');
   } finally { h.close(); }
   for (const [where, words] of [['container', 'in a container'], ['hosted', 'on a hosted server']]) {
     const x = await openPrefs({ routes: { '/api/security/posture': reply({ ...POSTURE_BOX, where }) } });
@@ -1334,7 +1344,8 @@ test('Preferences: limits and helpers: empty is null; Smart run names writes bot
     assert.deepEqual([perRun.value, total.value], ['5', '']);
     assert.deepEqual([perRun.placeholder, total.placeholder], ['No limit', 'No limit']);
     assert.deepEqual([perRun, total].map((i) => h.doc.querySelector(`label[for="${i.id}"]`).textContent), ['Per run ($)', 'Total ($)']);
-    assert.equal(prefSection(h, 'limits').querySelector('.sg-pref-hint').textContent, 'Empty means no limit. The total counts every run until it resets.');
+    assert.equal(prefSection(h, 'limits').querySelector('.sg-pref-hint'), null, 'no line under the limits: an empty field reads "No limit"');
+    assert.deepEqual([...prefSection(h, 'limits').querySelectorAll('input')].map((i) => i.placeholder), ['No limit', 'No limit']);
     perRun.focus();
     await h.type(perRun, '');
     assert.equal(h.state().answers.work.pipelineCostLimitUsd, null, 'empty is null');
@@ -1413,6 +1424,11 @@ test('Preferences CSS: the body gap is 12, level and place tiles reuse the tile,
   assert.match(css, /\.setup-card \.sg-level\{[^}]*flex:1 1 200px;/);
   assert.match(css, /\.setup-card \.sg-places\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\);/);
   assert.match(css, /\.setup-card \.sg-place:disabled\{/);
+  // The place tip: one box above the three tiles (the group is its containing block; under them it would run past the
+  // short card and the dialog body's bottom), on hover and on keyboard focus.
+  assert.match(css, /\.setup-card \.sg-places\{[^}]*position:relative;/);
+  assert.match(css, /\.setup-card \.sg-place\[data-tip\]::after\{content:attr\(data-tip\);[^}]*bottom:calc\(100% \+ 6px\);left:0;right:0;[^}]*white-space:pre-line;/);
+  assert.ok(css.includes('.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after{display:block;'));
   assert.match(css, /\.setup-card \.sg-posture-row\{/);
 });
 
@@ -1437,7 +1453,7 @@ test('first start skips Network when the direct route works … Review\'s Change
 test('small fixes: the E2B note of a timed-out row, Set up proxy over a tested proxy, Check again keeps its focus', async () => {
   let h = await openPrefs({ detect: { checks: [...DETECT.checks, row('e2b', 'warn', { timedOut: true })] } });
   try {
-    assert.deepEqual(h.$$('.sg-body .sg-where-note').map((n) => n.dataset.value), [], 'no reason the check never gave');
+    assert.equal(placeTile(h, 'e2b').dataset.tip.split('\n')[0], 'Set an E2B key, then open the setup again.', 'no reason the check never gave: how to get it instead');
   } finally { h.close(); }
   h = await open({ entry: 'rerun', proxy: PROXY_ON, detect: { checks: [row('claude', 'ok'), row('direct', 'no')] } });
   try {

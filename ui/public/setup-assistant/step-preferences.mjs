@@ -1,6 +1,6 @@
 // ui/public/setup-assistant/step-preferences.mjs — the setup guide's sixth step, Preferences (boards 11, 42, 43).
 // Four titled sections, each a bordered card: Interface (three level tiles), Where agents run (Local, Docker, E2B
-// tiles, or the posture card when Worca runs in a box), Spending limits and AI helpers. The Team line sits above them
+// tiles, each with its words in a tip, or the posture card when Worca runs in a box), Spending limits and AI helpers. The Team line sits above them
 // when the team filled a work key, with a Team chip on each section it filled. It writes the `work` answers through
 // ctx.edit only (the apply is the shell's). Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { icon } from '../icons.mjs';
@@ -12,7 +12,7 @@ import { el as make, button as makeButton, badge } from './ui.mjs';
 
 /**
  * Where agents run (docs/choose-a-setup.md): the default execution environment (the user setting execEnv). `label` is
- * the full name (the line under the tiles, the Review row), `tile` the tile's short name.
+ * the full name (the Review row), `tile` the tile's short name, `line` what the place is (the tile's tip).
  */
 export const EXEC_ENV_CHOICES = Object.freeze([
   Object.freeze({ name: 'local', label: 'Local', tile: 'Local', icon: 'desktop', line: 'Agents run on this machine as you. Not sandboxed.' }),
@@ -26,7 +26,8 @@ export const LEVEL_ADDS = Object.freeze({
   expert: 'Adds Team metrics, Team policy, Models',
 });
 const TEAM_LINE = 'Your team recommends some of these values.';
-const NO_SANDBOX = 'No sandbox found here. Start Docker, or set an E2B key, then open the setup again.';
+/** How to get a sandbox whose check gave no reason: the first line of its disabled tile's tip. */
+const HOW_TO_GET = Object.freeze({ docker: 'Start Docker, then open the setup again.', e2b: 'Set an E2B key, then open the setup again.' });
 /** Why a sandbox tile is disabled: Docker from its row's facts.state, E2B from its row's state (its facts carry no reason). */
 const DOCKER_NOTES = Object.freeze({ down: 'Docker is not running.', missing: 'Docker is not installed.' });
 const E2B_NOTES = Object.freeze({ warn: 'The e2b package is not installed with Worca.', no: 'No E2B key is set.' });
@@ -113,7 +114,8 @@ export function paintPreferences(ctx) {
     resets.append(b);
   }
   const resetRow = el('div', 'sg-pref-row'); resetRow.append(el('span', 'sg-pref-label', 'Total resets'), resets);
-  grid.append(section('limits', 'scale', 'Spending limits', pair, resetRow, hint('Empty means no limit. The total counts every run until it resets.')));
+  // No line under them: each empty field already reads "No limit".
+  grid.append(section('limits', 'scale', 'Spending limits', pair, resetRow));
 
   const naming = w.smartNaming || {};
   const sw = (label, checked, cls, onValue) => {
@@ -131,8 +133,10 @@ export function paintPreferences(ctx) {
 }
 
 /**
- * The three place tiles, the line for the pick, the notes for the tiles that are not available and the no-sandbox
- * line. A sandbox is available when its check is ok; the answer and the saved choice stay offered whatever the check.
+ * The three place tiles and nothing under them: each tile's words are its tip (data-tip, drawn by setup-wizard.css on
+ * hover and on keyboard focus; aria-description says the same to a screen reader). The tip is what the place is; on
+ * a tile that is not available, the reason (or how to get the sandbox) on a line above it. A sandbox is available
+ * when its check is ok; the answer and the saved choice stay offered whatever the check.
  */
 function placeParts({ ctx, el, btn, w }) {
   const { doc, S } = ctx;
@@ -141,22 +145,16 @@ function placeParts({ ctx, el, btn, w }) {
   const ready = { local: true, docker: checkRow(S.detect, 'docker')?.state === 'ok', e2b: checkRow(S.detect, 'e2b')?.state === 'ok' };
   const offered = (name) => ready[name] || name === current || name === savedEnv;
   const tiles = el('div', 'sg-places'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', 'Where agents run');
-  const notes = [];
   for (const c of EXEC_ENV_CHOICES) {
     const t = btn(null, 'sg-tile sg-place', () => { if (c.name !== current) ctx.edit((a) => { a.work.execEnv = c.name === 'local' ? null : c.name; }); });
     t.dataset.value = c.name; t.setAttribute('aria-pressed', String(c.name === current));
     t.append(icon(doc, c.icon, 18), el('span', 'sg-place-name', c.tile));
-    if (!offered(c.name)) {
-      t.disabled = true;
-      const why = unavailableNote(S.detect, c.name);
-      if (why) { t.title = why; const n = el('p', 'hint sg-where-note', why); n.dataset.value = c.name; notes.push(n); }
-    }
+    let tip = c.line;
+    if (!offered(c.name)) { t.disabled = true; tip = `${unavailableNote(S.detect, c.name) || HOW_TO_GET[c.name]}\n${c.line}`; }
+    t.dataset.tip = tip; t.setAttribute('aria-description', tip.replace('\n', ' '));
     tiles.append(t);
   }
-  const pick = EXEC_ENV_CHOICES.find((c) => c.name === current) || EXEC_ENV_CHOICES[0];
-  const parts = [tiles, el('p', 'hint sg-where-line', `${pick.label} · ${pick.line}`), ...notes];
-  if (EXEC_ENV_CHOICES.every((c) => c.name === 'local' || !offered(c.name))) parts.push(el('p', 'hint sg-where-none', NO_SANDBOX));
-  return parts;
+  return [tiles];
 }
 
 /** In a box: how it is set up (GET /api/security/posture), with the Security card's chips (same words, same colours). */

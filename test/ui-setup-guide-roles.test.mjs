@@ -275,9 +275,12 @@ test('Chat row: shows what Chat uses now, posts model + effort for Chat\'s engin
     assert.ok(row(), 'the Chat row renders for the saved Chat engine');
     assert.equal(row().querySelector('.sg-extra-name').textContent, 'Chat');
     assert.equal(row().querySelector('.sg-chat-line').textContent, 'Same as Everyday tasks · Haiku 5.5', 'nothing stored: it follows the role');
-    assert.equal(row().querySelector('.sg-chat-note').textContent, 'New chats on Claude Code start with this model.');
     const change = () => row().querySelector('button.sg-chat-change');
     assert.equal(change().textContent, 'Change');
+    // The card is its head only (the same height as Pictures beside it): the note is the Change button's title.
+    assert.equal(row().querySelector('.sg-chat-note'), null);
+    assert.deepEqual([...row().children].map((n) => n.className), ['sg-extra-head']);
+    assert.equal(change().title, 'New chats on Claude Code start with this model.');
     assert.equal(change().dataset.saField, 'models.askModels.claude');
     assert.equal(effort(row()), null, 'no model of its own: no effort');
     await h.click(change());

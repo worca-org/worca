@@ -218,7 +218,7 @@
 .setup-card .sg-role-tabs{align-self:flex-start;}
 .setup-card .sg-team-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;}
 .setup-card .sg-role-cards{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;min-width:0;}
-.setup-card .sg-role-card{display:flex;flex-direction:column;gap:12px;flex:1 1 230px;min-width:0;box-sizing:border-box;padding:16px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);}
+.setup-card .sg-role-card{display:flex;flex-direction:column;gap:12px;flex:1 1 260px;min-width:0;box-sizing:border-box;padding:16px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);}
 .setup-card .sg-role-head{display:flex;align-items:center;gap:10px;min-width:0;}
 .setup-card .sg-role-text{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;}
 .setup-card .sg-role-name{font-size:var(--fs-section);line-height:var(--lh-title);font-weight:600;overflow-wrap:anywhere;}
@@ -238,18 +238,21 @@
 .setup-card .sg-effort-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .setup-card .sg-effort-label{font-size:var(--fs-meta);font-weight:600;color:var(--ink-2);}
 .setup-card .sg-effort-seg{display:flex;flex-wrap:wrap;max-width:100%;}
-.setup-card .sg-effort-seg > button{flex:1 1 0;}
+/* A word never breaks inside its button ("X-high" stays on one line): each button is as wide as its word plus an even
+   share of the spare room, and a list too long for the card (Codex has seven) moves whole buttons to a second row.
+   Claude's four fit one row from a 260px card up, which is why the role cards wrap at 260px. */
+.setup-card .sg-effort-seg > button{flex:1 1 auto;padding:0 6px;white-space:nowrap;}
 .setup-card .sg-role-team{margin:0;padding-top:10px;border-top:1px solid var(--line);overflow-wrap:anywhere;}
 .setup-card .sg-role-team-name{font-weight:600;color:var(--ink);}
-/* Chat and Pictures: two wider cards that wrap; a head of name, line and button, then the open part. */
-.setup-card .sg-role-extras{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;min-width:0;}
+/* Chat and Pictures: two wider cards that wrap, the same height side by side; a head of name, line and button, then
+   the open part. */
+.setup-card .sg-role-extras{display:flex;flex-wrap:wrap;align-items:stretch;gap:12px;min-width:0;}
 .setup-card .sg-extra{display:flex;flex-direction:column;gap:10px;flex:1 1 300px;min-width:0;box-sizing:border-box;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);}
 .setup-card .sg-extra-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0;}
 .setup-card .sg-extra-text{display:flex;flex-direction:column;gap:2px;flex:1 1 160px;min-width:0;}
 .setup-card .sg-extra-title{display:flex;align-items:center;gap:6px;}
 .setup-card .sg-extra-name{font-weight:600;}
 .setup-card :is(.sg-chat-line,.sg-pic-line){font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere;}
-.setup-card .sg-chat-note{margin:0;}
 /* The Pictures form: the service seg, the fields that wrap, the buttons at the end, the Test answer. */
 .setup-card .sg-pic-form{display:flex;flex-direction:column;gap:10px;min-width:0;padding-top:10px;border-top:1px solid var(--line);}
 .setup-card .sg-pic-service{flex-wrap:wrap;align-self:flex-start;max-width:100%;}
@@ -267,7 +270,7 @@
 .setup-card .sg-pref-head{display:flex;align-items:center;gap:8px;min-width:0;}
 .setup-card .sg-pref-head > .ic{flex:none;color:var(--ink-2);}
 .setup-card .sg-pref-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:var(--lh-title);font-weight:600;overflow-wrap:anywhere;}
-.setup-card :is(.sg-pref-hint,.sg-where-line,.sg-where-note,.sg-where-none,.sg-where-guide,.sg-posture-line){margin:0;overflow-wrap:anywhere;}
+.setup-card :is(.sg-pref-hint,.sg-where-guide,.sg-posture-line){margin:0;overflow-wrap:anywhere;}
 .setup-card .sg-pref-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;min-width:0;}
 /* The level tiles: the tile (Harness's), its name over who it is for, then what the level shows or adds. */
 .setup-card .sg-levels{gap:10px;}
@@ -275,10 +278,17 @@
 .setup-card .sg-level-adds{font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere;}
 .setup-card .sg-level-adds-word{font-weight:600;color:var(--ink);}
 /* The place tiles: three equal columns, each the mark over its short name; an unavailable one is quiet and dashed. */
-.setup-card .sg-places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0;}
+.setup-card .sg-places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0;position:relative;}
 .setup-card .sg-place{align-items:center;gap:6px;padding:10px 4px;font-size:var(--fs-meta);font-weight:500;text-align:center;}
 .setup-card .sg-place-name{min-width:0;overflow-wrap:anywhere;}
 .setup-card .sg-place:disabled{border-style:dashed;color:var(--ink-2);cursor:not-allowed;}
+/* A place tile's tip (data-tip): what the place is and, on a tile that is off, why on a line above. One box as wide
+   as the three tiles, right above them: the card is short, so under them the box would run past the dialog body's
+   bottom, while above there is always the Interface section. It shows on hover (a disabled tile too: CSS hover needs
+   no event) and on keyboard focus; a hovered tile's tip wins over the focused one's. */
+.setup-card .sg-place[data-tip]::after{content:attr(data-tip);display:none;position:absolute;z-index:9;bottom:calc(100% + 6px);left:0;right:0;box-sizing:border-box;padding:8px 10px;border-radius:var(--r-sm);background:var(--ink);color:var(--on-ink);font:500 12px/1.4 var(--sans);text-align:left;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;}
+.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after{display:block;}
+.setup-card .sg-places:has(.sg-place:hover) .sg-place:not(:hover)::after{display:none;}
 /* Spending limits: the two fields side by side (wrapping), then Total resets with its seg at the end. */
 .setup-card .sg-pref-pair{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;min-width:0;}
 .setup-card .sg-pref-money{flex:1 1 90px;}
@@ -296,14 +306,15 @@
    marks, then Change. The role-test switch with its hint, the empty line in a dashed box, the unmapped team roles. */
 .setup-card .sg-review{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);}
 .setup-card .sg-review td{padding:10px 0;vertical-align:top;}
+/* The side paddings below are written on td.<class>: a bare class loses to the `td` rule above and the text sits on the border. */
 .setup-card .sg-review tr + tr td{border-top:1px solid var(--line);}
-.setup-card .sg-review-what{width:100%;padding-left:16px;min-width:0;}
+.setup-card .sg-review td.sg-review-what{width:100%;padding-left:16px;min-width:0;}
 .setup-card .sg-review-name{font-weight:600;}
 .setup-card .sg-review-value{font-weight:500;overflow-wrap:anywhere;}
 .setup-card .sg-review-line{font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere;}
-.setup-card .sg-review-marks{padding-left:12px;white-space:nowrap;}
+.setup-card .sg-review td.sg-review-marks{padding-left:12px;white-space:nowrap;}
 .setup-card .sg-review-marks .badge + .badge{margin-left:6px;}
-.setup-card .sg-review-act{padding-left:12px;padding-right:16px;}
+.setup-card .sg-review td.sg-review-act{padding-left:12px;padding-right:16px;}
 .setup-card .sg-review-test{display:flex;flex-direction:column;gap:2px;min-width:0;}
 .setup-card .sg-review-switch{min-height:28px;}
 .setup-card :is(.sg-review-test-hint,.sg-review-unmapped){margin:0;overflow-wrap:anywhere;}

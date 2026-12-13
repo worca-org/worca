@@ -235,6 +235,7 @@ function chatRow(view, h) {
   });
   change.dataset.saField = `models.askModels.${h}`;   // an apply 400 marks it (the shell's markField)
   change.setAttribute('aria-haspopup', 'menu'); change.setAttribute('aria-expanded', 'false');
+  change.title = `New chats on ${harnessName(h)} start with this model.`;
   head.append(text, change);
   row.append(head);
   // "Same as Everyday tasks" stores nothing, so an effort goes with a model of Chat's own only.
@@ -245,7 +246,6 @@ function chatRow(view, h) {
     }) });
     if (eff) row.append(eff);
   }
-  row.append(el('p', 'hint sg-chat-note', `New chats on ${harnessName(h)} start with this model.`));
   return row;
 }
 
