@@ -162,7 +162,7 @@ Where it runs is picked with the `run.execEnv` setting, first match wins:
   limits, each with a Revert.
 - **Per project:** the project page → Execution environment → Where runs execute.
 - **For you:** Settings → Runs → Execution environment → Default execution environment (Expert level), or the
-  setup assistant's How you work › Where agents run, which offers E2B once `E2B_API_KEY` is set.
+  setup assistant's Preferences › Where agents run, which offers E2B once `E2B_API_KEY` is set.
 
 A run preset carries no execution environment: `worca run --preset NAME` follows the project and user
 defaults. A saved E2B default applies to runs of one git project on Claude, Codex, Copilot or Cursor; workspace runs,

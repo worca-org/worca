@@ -1,0 +1,174 @@
+// ui/public/setup-assistant/step-preferences.mjs — the setup guide's sixth step, Preferences (boards 11, 42, 43).
+// Four titled sections, each a bordered card: Interface (three level tiles), Where agents run (Local, Docker, E2B
+// tiles, or the posture card when Worca runs in a box), Spending limits and AI helpers. The Team line sits above them
+// when the team filled a work key, with a Team chip on each section it filled. It writes the `work` answers through
+// ctx.edit only (the apply is the shell's). Pure DOM over the guide's context (guide.mjs GuideCtx).
+import { icon } from '../icons.mjs';
+import { makeSwitch } from '../switch.mjs';
+import { docsLink } from '../docs-links.mjs';
+import { postureBadge } from '../security-status-view.mjs';
+import { LEVEL_INFO, UI_LEVELS } from '../ui-level.mjs';
+import { el as make, button as makeButton, badge } from './ui.mjs';
+
+/**
+ * Where agents run (docs/choose-a-setup.md): the default execution environment (the user setting execEnv). `label` is
+ * the full name (the line under the tiles, the Review row), `tile` the tile's short name.
+ */
+export const EXEC_ENV_CHOICES = Object.freeze([
+  Object.freeze({ name: 'local', label: 'Local', tile: 'Local', icon: 'desktop', line: 'Agents run on this machine as you. Not sandboxed.' }),
+  Object.freeze({ name: 'docker', label: 'Local sandbox (Docker)', tile: 'Docker', icon: 'cube', line: 'Each run gets its own container on this machine. The first run builds the image.' }),
+  Object.freeze({ name: 'e2b', label: 'E2B sandbox', tile: 'E2B', icon: 'cloud', line: 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.' }),
+]);
+/** The short adds line of each level tile. LEVEL_INFO[l].adds keeps the longer sentence for the level menu (the tile's title). */
+export const LEVEL_ADDS = Object.freeze({
+  simple: 'Shows Chat, Runs, Workflows, Projects',
+  advanced: 'Adds Schedules, Statistics, Workspaces, Marketplace, Connectors',
+  expert: 'Adds Team metrics, Team policy, Models',
+});
+const TEAM_LINE = 'Your team recommends some of these values.';
+const NO_SANDBOX = 'No sandbox found here. Start Docker, or set an E2B key, then open the setup again.';
+/** Why a sandbox tile is disabled: Docker from its row's facts.state, E2B from its row's state (its facts carry no reason). */
+const DOCKER_NOTES = Object.freeze({ down: 'Docker is not running.', missing: 'Docker is not installed.' });
+const E2B_NOTES = Object.freeze({ warn: 'The e2b package is not installed with Worca.', no: 'No E2B key is set.' });
+/** The work keys behind each section: the section's Team chip shows when the team filled one of them. */
+const SECTION_KEYS = Object.freeze({
+  level: ['uiLevel'], place: ['execEnv'],
+  limits: ['pipelineCostLimitUsd', 'totalCostLimitUsd', 'costLimitResetPeriod'], helpers: ['autoGeneratePrDescription', 'smartNaming'],
+});
+
+const checkRow = (detect, id) => (detect?.checks || []).find((c) => c.id === id) || null;
+/** True when the posture says Worca does not run natively (a box or a hosted server): no choice, the posture instead. */
+const inABox = (posture) => !!posture && typeof posture.where === 'string' && posture.where !== 'native';
+/** The reason a sandbox is not available here; '' when its check gave none (no row, a row that timed out). */
+function unavailableNote(detect, name) {
+  const row = checkRow(detect, name);
+  if (name === 'docker') return DOCKER_NOTES[row?.facts?.state] || '';
+  if (name === 'e2b') return row?.facts && !row.timedOut ? E2B_NOTES[row.state] || '' : '';
+  return '';
+}
+
+/** Paint Preferences' body. Returns the step's nodes as one fragment, so each part sits in the body's own gap. */
+export function paintPreferences(ctx) {
+  const { doc, S } = ctx;
+  const el = (tag, cls, text) => make(doc, tag, cls, text);
+  const btn = (text, cls, on) => makeButton(doc, text, cls, on);
+  const w = S.answers.work;
+  const team = (S.answers.found?.team || []).filter((k) => k.startsWith('work.') && k !== 'work.runEngine');
+  const out = doc.createDocumentFragment();
+
+  if (team.length) {
+    const line = el('p', 'hint sg-team-line');
+    line.append(badge(doc, 'team', 'Team'), doc.createTextNode(` ${TEAM_LINE}`));
+    out.append(line);
+  }
+  // A section card: its mark, title and Team chip, then its parts.
+  const section = (id, mark, title, ...parts) => {
+    const s = el('section', 'sg-pref'); s.dataset.section = id;
+    const head = el('div', 'sg-pref-head');
+    head.append(icon(doc, mark, 16), el('h3', 'sg-pref-title', title));
+    if (SECTION_KEYS[id].some((k) => team.includes(`work.${k}`))) head.append(badge(doc, 'team', 'Team'));
+    s.append(head, ...parts);
+    return s;
+  };
+  const hint = (text) => el('p', 'hint sg-pref-hint', text);
+
+  // ── Interface: the level on screen is pressed while nothing is saved; a click on another tile writes it ──
+  const shown = w.uiLevel || doc.documentElement.dataset.level || 'simple';
+  const levels = el('div', 'sg-tiles sg-levels'); levels.setAttribute('role', 'group'); levels.setAttribute('aria-label', 'Interface');
+  for (const l of UI_LEVELS) {
+    const info = LEVEL_INFO[l];
+    const t = btn(null, 'sg-tile sg-level', () => { if (l !== shown) ctx.edit((a) => { a.work.uiLevel = l; }); });
+    t.dataset.value = l; t.setAttribute('aria-pressed', String(l === shown)); t.title = info.adds;
+    const text = el('span', 'sg-tile-text'); text.append(el('span', 'sg-tile-name', info.label), el('span', 'sg-tile-line', info.who));
+    const [word, ...rest] = LEVEL_ADDS[l].split(' ');
+    const adds = el('span', 'sg-level-adds'); adds.append(el('span', 'sg-level-adds-word', word), doc.createTextNode(' '), el('span', 'sg-level-adds-what', rest.join(' ')));
+    t.append(text, adds);
+    levels.append(t);
+  }
+  out.append(section('level', 'sliders', 'Interface: how much of Worca you see', levels));
+
+  // ── Where agents run, Spending limits and AI helpers: cards that wrap ──
+  const grid = el('div', 'sg-pref-grid');
+  const guide = el('p', 'hint sg-where-guide'); guide.append(docsLink(doc, 'choose-a-setup', 'Which setup fits you?'));
+  if (inABox(S.posture)) out.append(section('place', 'cube', 'Where agents run', ...postureParts(doc, el, S.posture), guide));
+  else grid.append(section('place', 'cube', 'Where agents run', ...placeParts({ ctx, el, btn, w }), guide));
+
+  const money = (k, id, label) => {
+    const f = el('div', 'field sg-field sg-pref-money');
+    const lab = el('label', null, label); lab.htmlFor = id;
+    const i = el('input', 'input'); i.type = 'number'; i.id = id; i.min = '0'; i.step = '0.01'; i.placeholder = 'No limit';
+    i.value = w[k] == null ? '' : String(w[k]); i.dataset.saField = `work.${k}`;
+    // Typing repaints only the foot: the field keeps its focus and caret.
+    i.addEventListener('input', () => ctx.edit((a) => { a.work[k] = i.value.trim() === '' ? null : Number(i.value); }, { repaint: false }));
+    f.append(lab, i);
+    return f;
+  };
+  const pair = el('div', 'sg-pref-pair');
+  pair.append(money('pipelineCostLimitUsd', 'sg-pref-per-run', 'Per run ($)'), money('totalCostLimitUsd', 'sg-pref-total', 'Total ($)'));
+  const period = w.costLimitResetPeriod || 'monthly';
+  const resets = el('div', 'seg'); resets.setAttribute('role', 'group'); resets.setAttribute('aria-label', 'Total resets');
+  for (const [v, t] of [['weekly', 'Weekly'], ['monthly', 'Monthly']]) {
+    const b = btn(t, null, () => { if (v !== period) ctx.edit((a) => { a.work.costLimitResetPeriod = v; }); });
+    b.dataset.value = v; b.setAttribute('aria-pressed', String(v === period));
+    resets.append(b);
+  }
+  const resetRow = el('div', 'sg-pref-row'); resetRow.append(el('span', 'sg-pref-label', 'Total resets'), resets);
+  grid.append(section('limits', 'scale', 'Spending limits', pair, resetRow, hint('Empty means no limit. The total counts every run until it resets.')));
+
+  const naming = w.smartNaming || {};
+  const sw = (label, checked, cls, onValue) => {
+    const { row, input } = makeSwitch(doc, { label, checked, inputClass: cls, rowClass: 'sg-pref-switch' });
+    input.addEventListener('change', () => ctx.edit((a) => onValue(a.work, input.checked), { repaint: false }));
+    return row;
+  };
+  grid.append(section('helpers', 'brain', 'AI helpers',
+    sw('AI-written PR descriptions', w.autoGeneratePrDescription !== false, 'sg-pr-desc', (x, on) => { x.autoGeneratePrDescription = on; }),
+    sw('Smart run names', naming.suggestTitle !== false && naming.suggestBranch !== false, 'sg-smart-naming',
+      (x, on) => { x.smartNaming = { ...(x.smartNaming || {}), suggestTitle: on, suggestBranch: on }; }),
+    hint('Short calls on the Quick jobs model.')));
+  out.append(grid);
+  return out;
+}
+
+/**
+ * The three place tiles, the line for the pick, the notes for the tiles that are not available and the no-sandbox
+ * line. A sandbox is available when its check is ok; the answer and the saved choice stay offered whatever the check.
+ */
+function placeParts({ ctx, el, btn, w }) {
+  const { doc, S } = ctx;
+  const current = w.execEnv || 'local';
+  const savedEnv = S.saved?.settings?.execEnv || 'local';
+  const ready = { local: true, docker: checkRow(S.detect, 'docker')?.state === 'ok', e2b: checkRow(S.detect, 'e2b')?.state === 'ok' };
+  const offered = (name) => ready[name] || name === current || name === savedEnv;
+  const tiles = el('div', 'sg-places'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', 'Where agents run');
+  const notes = [];
+  for (const c of EXEC_ENV_CHOICES) {
+    const t = btn(null, 'sg-tile sg-place', () => { if (c.name !== current) ctx.edit((a) => { a.work.execEnv = c.name === 'local' ? null : c.name; }); });
+    t.dataset.value = c.name; t.setAttribute('aria-pressed', String(c.name === current));
+    t.append(icon(doc, c.icon, 18), el('span', 'sg-place-name', c.tile));
+    if (!offered(c.name)) {
+      t.disabled = true;
+      const why = unavailableNote(S.detect, c.name);
+      if (why) { t.title = why; const n = el('p', 'hint sg-where-note', why); n.dataset.value = c.name; notes.push(n); }
+    }
+    tiles.append(t);
+  }
+  const pick = EXEC_ENV_CHOICES.find((c) => c.name === current) || EXEC_ENV_CHOICES[0];
+  const parts = [tiles, el('p', 'hint sg-where-line', `${pick.label} · ${pick.line}`), ...notes];
+  if (EXEC_ENV_CHOICES.every((c) => c.name === 'local' || !offered(c.name))) parts.push(el('p', 'hint sg-where-none', NO_SANDBOX));
+  return parts;
+}
+
+/** In a box: how it is set up (GET /api/security/posture), with the Security card's chips (same words, same colours). */
+function postureParts(doc, el, posture) {
+  const where = posture.where === 'hosted' ? 'on a hosted server' : posture.where === 'hardened' ? 'in the hardened box' : 'in a container';
+  const list = el('div', 'sg-posture');
+  for (const r of posture.rows || []) {
+    const row = el('div', 'sg-posture-row'); row.dataset.posture = r.id;
+    if (r.title) row.title = r.title;
+    row.append(el('span', 'sg-posture-label', r.label), postureBadge(doc, { value: r.value || r.status, tone: r.tone }));
+    if (r.detail) row.append(el('span', 'sg-posture-detail', r.detail));
+    list.append(row);
+  }
+  return [el('p', 'hint sg-posture-line', `Worca runs ${where}, so its agents already run inside it.`), list];
+}

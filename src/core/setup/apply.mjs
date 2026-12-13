@@ -99,7 +99,7 @@ function providerFieldError(name, err) {
 function assertSignInStays(before, after) {
   const from = copilotBlockHost(before);
   if (!before?.githubToken || from === copilotBlockHost(after)) return;
-  throw new SetupFieldError('access.copilot', `GitHub Copilot is signed in on ${from || 'your GHE.com tenant'}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Model access.`, 'COPILOT_HOST_MOVE');
+  throw new SetupFieldError('access.copilot', `GitHub Copilot is signed in on ${from || 'your GHE.com tenant'}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Models.`, 'COPILOT_HOST_MOVE');
 }
 function importIds(name, v) {
   if (!Array.isArray(v) || !v.length || v.length > MAX_IMPORT_IDS || !v.every((x) => typeof x === 'string' && x.trim() && x.length <= 200)) {

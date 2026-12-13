@@ -383,7 +383,7 @@ unchanged ([Model roles](#model-roles)).
 ## Model roles
 
 Every model slot that has no value of its own falls back to one of three
-roles. Set them once in the setup assistant (its Models step), or with the role
+roles. Set them once in the setup assistant (its Roles step), or with the role
 tiles of Models › Jobs. Everything else then follows
 them: you only set a model elsewhere to override a role.
 
@@ -426,7 +426,7 @@ Goose or OpenCode run takes its steps' models from that engine's roles. Helper
 jobs still run on Claude or Codex only, so the other engines' roles cover
 steps and Chat. On OpenCode, which refuses a step that names no model, roles
 are the simple way to give every step one. The setup assistant shows roles for
-Claude, the engines it found ready and your run engine; the harness tiles of
+the harnesses you picked on its Harness step and any engine that already has roles; the harness tiles of
 Models › Jobs (Expert) show every engine. A team policy's `models.roles` and a
 shared team setup carry Claude's and Codex's roles only.
 
@@ -625,6 +625,8 @@ URL on this machine or a private network (`localhost`, `127.x`, `10.x`,
 LM Studio, a LAN vLLM, needs no key: leave it empty and the bridge sends no
 `Authorization` header. The OpenAI-compatible row's **Import models** opens Add
 model's list for the base URL typed in the row ([Import from a server you run](#import-from-a-server-you-run)).
+In the [setup assistant](setup-assistant.md#the-guide), the Models step's **Find models** lists the same server,
+and the OpenAI-compatible models you tick there are imported when you apply.
 
 **Max concurrent requests** is per provider. Requests over the cap wait; they
 never fail. Copilot's ships at 4 (keep it low), the others' at 8. OpenRouter

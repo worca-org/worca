@@ -221,7 +221,7 @@ test('access.copilot: Apply never moves a stored sign-in to another GitHub host 
     await assert.rejects(planSetupApply({ access: { copilot }, work: { pipelineCostLimitUsd: 7 } }, deps), (e) => {
       assert.ok(e instanceof SetupFieldError, String(e));
       assert.deepEqual([e.field, e.code, e.message], ['access.copilot', 'COPILOT_HOST_MOVE',
-        `GitHub Copilot is signed in on ${was}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Model access.`]);
+        `GitHub Copilot is signed in on ${was}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Models.`]);
       return true;
     });
     assert.deepEqual(writes, []);

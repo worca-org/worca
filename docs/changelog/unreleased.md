@@ -3,6 +3,26 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## A new setup guide
+
+**The setup guide is redesigned: seven steps, harness picking, model checklists, and Finish takes you to Chat.**
+
+The setup assistant is now a guide of seven steps: Welcome, Network, Harness, Models, Roles, Preferences and Review,
+then Applying and Ready. Welcome lists what Worca found on this machine (the GitHub CLI and Docker among them) and the
+few things that need a look, each with a command to copy and **Check again**. Harness is where you pick the coding
+tools that do the work and the one runs start on. Models connects providers per harness and picks models from a
+searchable checklist, so OpenAI-compatible models now import too. Roles sets Deep thinking, Everyday tasks, Quick
+jobs, the Chat model and Pictures. Ready shows each role's test call, with **Try again** and **Pick another** for a
+model that did not answer. On a first start **Finish** goes to Chat; a re-run, a fix-it link and a team review close in
+place, as before. The machine check (`GET /api/setup/detect`) gains a `gh` row, the Claude Code sign-in facts, each
+engine's `cause`, `timedOut` on a check that ran out of time, and the `platform`.
+
+Chips: Setup · Models
+
+Pull requests (add each number when it opens):
+
+- A new setup guide
+
 ## Schedule a memory defragment
 
 **A memory defragment can now run on a schedule, once or on repeat.**

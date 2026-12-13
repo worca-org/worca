@@ -437,9 +437,9 @@ missing (`data-needs-git`), at every level.
 
 | Element | Level |
 |---|---|
-| Setup assistant › Check this machine: the Docker and E2B sandbox rows | S |
-| Setup assistant › Model access › Secret vault (a native install with a usable key store and keys in their files): Keep in files or Move into the vault, and the docs link; with the vault on, one line | S |
-| Setup assistant › How you work › Where agents run: Local (not sandboxed), Local sandbox (Docker) when Docker answers, E2B sandbox when set up, and the Choose a setup link; in a container or the hardened box the posture rows instead | S |
+| Setup assistant › Welcome: the Docker and E2B key found items, and the Docker needs-a-look cards | S |
+| Setup assistant › Models › Keys are saved (a native install with a usable key store and keys in their files): In files or In the vault, and the docs link; with the vault on, one line | S |
+| Setup assistant › Preferences › Where agents run: Local, Docker and E2B tiles (one that is not available here is disabled, with the reason), and the Which setup fits you? link; in a container or the hardened box the posture rows instead | S |
 | Setup assistant › Network, managed view: the proxy login the operator manages, status only (a rejected login says the operator must replace the login file) | S |
 | Statistics page | A |
 | Statistics: the Requirements tile (spend, features, a link to the page; behind the `requirements` flag), the Requirements row in the Group by tables and in the Cost report (money already spent there stays listed while the flag is off) | A, with the page |
