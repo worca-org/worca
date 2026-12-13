@@ -10,6 +10,7 @@ import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
+import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, prevHome, doneId, pausedNoWtId, app, runs, _testing;
@@ -22,8 +23,6 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();
-  // The chat's wake on a card run's end would start a real claude turn: off in this HOME.
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
 
   const projA = tmpDir('worca-cc-pauseapi-projA-');
   ({ id: doneId } = await seedPipeline(projA, { title: 'done run', status: 'done' }));
@@ -211,13 +210,31 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
   // The row the card's Start writes (ui/routes/chat/thread-cards.mjs).
   linkRun(t.id, { runId: 'dead-lineage-uuid-card', cardId, pipelineId: id, status: 'paused', origin: 'card' });
 
-  const out = await _testing.resumeRun(id, { mock: true });
-  assert.equal(out.ok, true);
-  runs.get(out.runId).orch.emit('error', { message: 'boom' });
-  await new Promise((r) => setImmediate(r));
-  assert.ok(listMessages(t.id).some((m) => /Run failed: boom/.test(m.text)), 'the resumed run is followed: the thread hears the failure');
-  assert.equal(findCard(t.id, cardId).block.state, 'applied', 'the card stays applied when its resumed run fails');
-  await post('/api/stop', { runId: out.runId });
+  // A `card` link's failed run wakes the chat (ui/routes/chat/run-events.mjs): the seam takes the turn's start, so no chat
+  // turn (and no claude) starts. It reads the seam after a few awaits: the test waits for the wake before putting it back.
+  const wake = await import('../ui/routes/chat/run-events.mjs');
+  const prevStart = wake._testing.start;
+  const woke = [];
+  wake._testing.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
+  let runId = null;
+  try {
+    const out = await _testing.resumeRun(id, { mock: true });
+    runId = out.runId || null;
+    assert.equal(out.ok, true);
+    runs.get(out.runId).orch.emit('error', { message: 'boom' });
+    const failedWakes = () => woke.filter((w) => w.threadId === t.id && / failed$/.test(w.notice || ''));
+    for (let i = 0; i < 200 && !failedWakes().length; i++) await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(failedWakes().length, 1, 'the failure wakes the chat once');
+    assert.ok(listMessages(t.id).some((m) => /Run failed: boom/.test(m.text)), 'the resumed run is followed: the thread hears the failure');
+    assert.equal(findCard(t.id, cardId).block.state, 'applied', 'the card stays applied when its resumed run fails');
+  } finally {
+    // The resumed run is a real mock run: stopped and settled here, so it leaves no git process behind. Its follower goes
+    // first, so the stop wakes nothing.
+    for (const f of [...(_testing.askFollowers.get(t.id) || [])]) f.detach();
+    if (runId) await stopAndSettle(runs, (e) => e.id === runId);
+    wake._testing.start = prevStart;
+  }
   await rm(wtCard, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 

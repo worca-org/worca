@@ -2565,8 +2565,8 @@ function attachAskFollower(orch, { threadId, runId, cardId, quiet = false }) {
           try { stampSentRunId(row.commentIds, linkPatch.pipelineId); } catch { /* best effort */ }
         }
         if (linkPatch.pipelineId && row && row.cardId) { const w = widgetRunKnown(threadId, row.cardId, linkPatch.pipelineId); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
-        // A run's own card fails with its run. A request card that already landed (`applied`: a Changes card) stays as it is (#1949).
-        if (patch.cardFailed && cardId && askFindCard(threadId, cardId)?.block?.state !== 'applied') flipCard(threadId, cardId, { state: 'failed', error: patch.cardFailed });
+        // A linked card fails with its run, except a Changes card: a request card, not the run's own, it never fails with it (#1949).
+        if (patch.cardFailed && cardId && askFindCard(threadId, cardId)?.block?.card?.type !== 'changes') flipCard(threadId, cardId, { state: 'failed', error: patch.cardFailed });
         broadcast({
           type: 'ask-run-status', threadId, runId,
           pipelineId: (row && row.pipelineId) || patch.pipelineId || null,

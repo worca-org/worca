@@ -49,7 +49,7 @@ import { readWorkflow, writeGraphWorkflow } from '../../../src/core/workflows.mj
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../../src/core/workspaces.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { applyRunChanges, changesCardVerb } from '../../../src/core/run-changes.mjs';
-import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, runs, scheduleVerb, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
+import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, SETTLED_RUN, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, runs, scheduleVerb, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
 
 /** The cards route's handler, set by register(): the chat bridge applies a chat channel's card actions through it
@@ -581,7 +581,8 @@ async function askCardHandler(req, res) {
       try {
         const entry = liveRunEntry(r.result.runId);
         askLinkRun(id, { runId: r.result.runId, cardId, pipelineId: (entry && entry.pipelineId) || null, status: (entry && entry.status) || 'running', origin: 'card' });
-        if (entry && entry.orch) attachAskFollower(entry.orch, { threadId: id, runId: r.result.runId, cardId }); // the follower never fails an applied card, here or after a resume
+        // Only a run still going: a run that settled before this line never emits again, and its follower would never detach (askTrackRun).
+        if (entry && entry.orch && !SETTLED_RUN.has(String(entry.status || ''))) attachAskFollower(entry.orch, { threadId: id, runId: r.result.runId, cardId });
       } catch (err) { console.error(`[worca-ui] ask run link failed: ${err && err.message ? err.message : err}`); }
       if (c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
       const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
