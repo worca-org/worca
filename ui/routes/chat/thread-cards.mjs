@@ -581,8 +581,8 @@ async function askCardHandler(req, res) {
       try {
         const entry = liveRunEntry(r.result.runId);
         askLinkRun(id, { runId: r.result.runId, cardId, pipelineId: (entry && entry.pipelineId) || null, status: (entry && entry.status) || 'running', origin: 'card' });
-        if (entry && entry.orch) attachAskFollower(entry.orch, { threadId: id, runId: r.result.runId, cardId: null }); // a request card stays applied when its run fails
-      } catch { /* linked already */ }
+        if (entry && entry.orch) attachAskFollower(entry.orch, { threadId: id, runId: r.result.runId, cardId }); // the follower never fails an applied card, here or after a resume
+      } catch (err) { console.error(`[worca-ui] ask run link failed: ${err && err.message ? err.message : err}`); }
       if (c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
       const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
       return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });

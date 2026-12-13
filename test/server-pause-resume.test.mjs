@@ -188,6 +188,37 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
   await rm(wtD, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
+// #1949: a Changes card's run link carries the card's id, and a resume re-attaches the follower from that row. The
+// card is a request that already landed, not the run's card: the resumed run failing must not turn it into `failed`,
+// which the chat draws as a live Start button that the server then refuses.
+test('resumeRun: a resumed run that fails leaves its applied Changes card applied', async () => {
+  const { appendMessage, createThread, findCard, linkRun, listMessages } = await import('../src/core/ask/store.mjs');
+  const projCard = tmpDir('worca-cc-pauseapi-projCard-');
+  const wtCard = tmpDir('worca-cc-pauseapi-livewtCard-');
+  await addProject({ name: 'pauseapi-projCard', path: projCard });
+  const { id } = await seedPipeline(projCard, {
+    title: 'follow-up run', status: 'paused',
+    branch: { source: 'main', feature: 'f', worktreeDir: wtCard, reusedExisting: false },
+    resumePoint: graphResumePoint({ pipelineDir: projCard }),
+  });
+  const t = createThread();
+  const cardId = 'card_0000c4a1';
+  appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'applied',
+    card: { type: 'changes', text: 'smaller legend', landing: { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} },
+      run: { prompt: 'smaller legend', projectDir: projCard }, featureId: null, pipelineId: 'aaaa0001', result: { runId: 'dead-lineage-uuid-card', verb: 'start', where: null } } }] });
+  // The row the card's Start writes (ui/routes/chat/thread-cards.mjs).
+  linkRun(t.id, { runId: 'dead-lineage-uuid-card', cardId, pipelineId: id, status: 'paused', origin: 'card' });
+
+  const out = await _testing.resumeRun(id, { mock: true });
+  assert.equal(out.ok, true);
+  runs.get(out.runId).orch.emit('error', { message: 'boom' });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(listMessages(t.id).some((m) => /Run failed: boom/.test(m.text)), 'the resumed run is followed: the thread hears the failure');
+  assert.equal(findCard(t.id, cardId).block.state, 'applied', 'the card stays applied when its resumed run fails');
+  await post('/api/stop', { runId: out.runId });
+  await rm(wtCard, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
 // P8a: the v1 engine is retired. V24 NULLs the resume points it reaches, but a
 // point a divergent ladder left behind must still be refused HONESTLY (409
 // ENGINE_RETIRED), never replayed on an engine that no longer exists.
