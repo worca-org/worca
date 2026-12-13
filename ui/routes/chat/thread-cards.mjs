@@ -749,6 +749,7 @@ async function askCardHandler(req, res) {
               const what = rescan.mode === 'none' ? 'map pruned, not re-scanned'
                 : rescan.runId ? (rescan.mode === 'partial' ? 'partial re-scan (the overview and notes are rewritten)' : 're-scanning the workspace')
                 : rescan.needsModel ? 'no re-scan (the workspace has no scan model yet; pick one with Re-scan on its page)'
+                : rescan.engineRefused?.overridable === true ? `no re-scan (${String(rescan.skipped).replace(/(,? or |; )tick Allow unguarded to run it (without them|with them as a partial guard)/g, '')}); press Re-scan on the workspace page to allow it`
                 : `no re-scan (${rescan.skipped || 'it could not start'})`;
               result = { ...result, rescan: rescan.mode, ...(rescan.runId ? { rescanRunId: rescan.runId } : {}),
                 detail: `${result.detail} · ${what}${rescan.note ? `, ${rescan.note}` : ''}` };

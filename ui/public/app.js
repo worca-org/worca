@@ -10687,6 +10687,20 @@ async function postWsMembers(id, body) {
     } else {
       trackWsRescan(id, { skipped: 'choose a scan model to re-scan the workspace' }, cleared);
     }
+  } else if (data.rescan && data.rescan.engineRefused && data.rescan.engineRefused.overridable === true) {
+    // The engine's guardrail refusal of the automatic re-scan: the same consent the wizard offers. Ticked, the
+    // re-scan is posted again with it (the server keeps it on the stored pick); declined, the skip line reads as before.
+    const refused = data.rescan.engineRefused;
+    const engine = scanRefusalEngine({ error: data.rescan.skipped }, refused.engines && refused.engines[0]);
+    const ok = await engineRefusalRetry({ code: 'engine-refused', overridable: true, error: data.rescan.skipped, engines: refused.engines }, 409, engine, scanLabels(engine));
+    if (ok) {
+      const r = await fetch(`/api/workspaces/${encodeURIComponent(id)}/scan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autoRescan: true, allowUnguardedEngine: true }),
+      }).catch((err) => ({ ok: false, status: 0, json: async () => ({ error: err.message }) }));
+      const d2 = await safeJson(r);
+      if (r.ok && d2.runId) trackWsRescan(id, { runId: d2.runId }, cleared);
+      else trackWsRescan(id, { skipped: (d2 && d2.error) || `HTTP ${r.status}` }, cleared);
+    } else trackWsRescan(id, data.rescan, cleared);
   } else if (data.rescan && (data.rescan.runId || data.rescan.skipped || data.rescan.mode === 'none')) trackWsRescan(id, data.rescan, cleared);
   if (wsDetail && wsDetail.id === id) { setWdError(wsDetail.screen, ''); refreshWdOverview(); }
   tpCache.at = 0;
