@@ -171,7 +171,7 @@ export const SIZE_SPEC = Object.freeze({
   fieldCorner: '6px',
   seg: '.seg button',
   segHeight: 28,
-  chips: '.badge,.flag-chip,.issue-sev,.artifact-kind,.tp-kind,.sk-kind,.team-chip .kind,.hd-ov-file-kind,.ask-mcard-kind,.wf-log-live,.kind-chip',
+  chips: '.badge,.flag-chip,.issue-sev,.tp-kind,.sk-kind,.team-chip .kind,.hd-ov-file-kind,.ask-mcard-kind,.wf-log-live,.kind-chip',
   chipHeight: 18,
   debt: [],
 });
