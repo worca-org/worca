@@ -409,7 +409,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { probePython, pythonRuntimeState } from '../src/core/graph/python-probe.mjs';
 import {
-  listLocalBranches, currentBranch, isValidSourceRef, sweepRunRoots, sweepLegacyWorktreesAll, resolveDefaultBranch, worktreePathForBranch,
+  listLocalBranches, currentBranch, isValidSourceRef, sweepRunRoots, sweepLegacyWorktreesAll, resolveDefaultBranch, defaultBranchRef, worktreePathForBranch,
   sanitizeBranchName, suggestBranchName,
 } from '../src/core/worktree.mjs';
 import {
@@ -472,7 +472,7 @@ import {
 import { latestChecklist, checklistMarkdown, CHECKLIST_PR_MARKER } from '../src/shared/review/checklist.mjs';
 import { attachRoleReviews } from '../src/shared/review/role-review.mjs';
 import { PLAN_ASK_KIND } from '../src/shared/ask-kinds.mjs';
-import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/run-rounds.mjs';
+import { roundsOf, roundOrigin, nextRound, setRoundOutcome, continuedRoundOf, isConflictFixText } from '../src/core/run-rounds.mjs';
 import { defaultRunChangesDeps } from '../src/core/ask/run-changes-deps.mjs';
 import { runChangesCheck, runLandingFacts, runThreadFacts } from '../src/core/run-changes.mjs';
 import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, pickEngine } from '../src/core/workspace-scan-run.mjs';
@@ -3138,7 +3138,14 @@ const startRunHandler = async (req, res) => {
     const resolveOf = req._resolveOf && typeof req._resolveOf === 'object' && typeof req._resolveOf.runId === 'string' ? req._resolveOf : null;
     // Shaper s5 (D4): a round of an earlier run (Ask for changes → Start round n, or a Watch PR fix run). Set in-process
     // by startRunAs / invokeStartRun only, never from HTTP.
-    const roundOf = req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null;
+    // A hand- or Chat-started conflict fix on an earlier run's head branch is that run's next round (by: 'resolve').
+    const continues = !resolveOf && !sched && !noProject && !hasWorkspace && hasProjectDir && execProjectDir && typeof body.rerunOf !== 'string' && !internal?.ticket?.resumePipelineId
+      && !req._automation && !req._prWatchRunId && startedBy !== 'pr-watch' && !workflowTest && !scanTarget && !memoryScope;
+    const cfText = [body.title, body.prompt].filter((x) => typeof x === 'string').join('\n');
+    const roundOf = (req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null)
+      || (continues ? continuedRoundOf({ projectKey: projectKey(execProjectDir), head: (body.sameAsSource === true ? body.sourceBranch : body.featureBranch)?.trim?.(),
+        // a shared base branch says nothing about continuing a run: never match the project's default branch
+        baseBranch: isConflictFixText(cfText) ? (await defaultBranchRef(execProjectDir))?.branch : undefined, text: cfText }) : null);
     // A6 D15: a requirements start's ticket (Report back). Set in-process by invokeStartRun only, never from HTTP, like _roundOf.
     const reportTo = req._reportTo && typeof req._reportTo === 'object' && typeof req._reportTo.plugin === 'string'
       && typeof req._reportTo.taskId === 'string' ? req._reportTo : null;
