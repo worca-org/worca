@@ -9,6 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { runChangesCheck } from '../src/core/run-changes.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -546,4 +547,34 @@ test('pull-request card of a mixed workspace run counts only its Git members: a 
   const w = await host().apply({ kind: 'pull-request', runId: ws.id }, { actor: 'local' });
   assert.equal(w.ok, true, JSON.stringify(w));
   assert.deepEqual([w.block.card.branch, w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], ['worca/ws-mixed', 2, 20, 0]);
+});
+
+test('a started Changes card links its run to the chat, for both landing kinds (#1949)', async () => {
+  const round = { kind: 'round', title: 'Changes to Invites · on feat/x', start: 'Start round 2', target: { roundOf: 'aaaa0001', round: 2, sourceBranch: 'feat/x', pr: null } };
+  const followUp = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
+  for (const landing of [followUp, round]) {
+    const s = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend', title: 'Smaller legend', projectDir: project.path, mock: true }, featureId: null, pipelineId: 'aaaa0001' } });
+    const r = await cardPost(s, { verb: 'start' });
+    assert.equal(r.status, 200, `${landing.kind}: ${await r.clone().text()}`);
+    const { block } = await r.json();
+    assert.equal(block.state, 'applied');
+    const link = store.listRunLinks(s.threadId).find((l) => l.runId === block.card.result.runId);
+    assert.ok(link, `${landing.kind}: the new run is in the thread's links`);
+    assert.equal(link.cardId, s.cardId);
+    assert.equal(link.origin, 'card');
+    // Followed like a proposal card's run: the follower fills the pipeline id, which the Changes check needs.
+    assert.ok(mod.askFollowers.get(s.threadId)?.size, `${landing.kind}: a follower is attached`);
+    let pid = null;
+    for (let i = 0; i < 100 && !pid; i++) {
+      pid = store.listRunLinks(s.threadId).find((l) => l.runId === link.runId)?.pipelineId || null;
+      if (!pid) await new Promise((res) => setTimeout(res, 50));
+    }
+    assert.ok(pid, `${landing.kind}: the link gets the run's pipeline id`);
+    const check = runChangesCheck({ pipelineId: pid, request: 'x' }, store.listRunLinks(s.threadId), { findPipelineRowById: () => null });
+    assert.doesNotMatch(check.error || '', /does not follow/, `${landing.kind}: the chat follows the new run`);
+    // A request card is not a run card: the run failing never flips it to a live, refused Start card.
+    mod.liveRunEntry(link.runId).orch.emit('error', { message: 'boom' });
+    await new Promise((res) => setImmediate(res));
+    assert.equal(store.findCard(s.threadId, s.cardId).block.state, 'applied', `${landing.kind}: the card stays applied when the run fails`);
+  }
 });
