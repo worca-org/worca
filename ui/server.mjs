@@ -4858,13 +4858,17 @@ const chatNotifier = createNotifier({
  * here — `resolvePending` below must not run, or the question would be cleared in
  * every tab while the run is still waiting on it. Callers (`POST /api/answer` →
  * 422, and P4's CLI + chat) branch on `err.code === 'INVALID_ANSWER'`.
+ *
+ * Returns whether the answer was taken. The harness returns false for a stale id or an answer
+ * its validator refuses; then `resolvePending` does NOT run and the question stays in every tab.
  */
 /** `by` = who answered (identity.mjs actorOf / chatActor); the harness stores and audits it. */
 function answerRun(runId, id, payload, by = 'local') {
   const entry = runs.get(runId);
   if (!entry) throw new Error('unknown runId');
-  entry.orch.answer(id, payload, by || 'local');
+  if (!entry.orch.answer(id, payload, by || 'local')) return false;
   resolvePending(entry, { id, reason: 'answered', by: by || 'local', payload });
+  return true;
 }
 /** `by` = who asked (identity.mjs actorOf / chatActor); recorded on the entry and the run state.
  *  A PAUSED entry has no run loop to abort — orch.stop() would flip its status in memory only
