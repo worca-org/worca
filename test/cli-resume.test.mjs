@@ -301,13 +301,12 @@ test('resume an unregistered cwd project -> resolves past "not onboarded"', asyn
 // one plain line, exit 1. A trigger makes the claim's UPDATE change no row, deterministically.
 test('resume that loses the claim prints one line without a stack and exits 1', async () => {
   const projDir = await realpath(tmpDir('worca-cc-cliresume-lost-'));
-  const goneWt = tmpDir('worca-cc-cliresume-lostwt-');
-  await rm(goneWt, { recursive: true, force: true });
+  const wtDir = tmpDir('worca-cc-cliresume-lostwt-');   // present: the worktree check passes and the claim is reached
   let trigger = false;
   try {
     const { id } = await seedPipeline(projDir, {
       title: 'claim lost run', status: 'paused',
-      branch: { source: 'main', feature: 'f', worktreeDir: goneWt, reusedExisting: false },
+      branch: { source: 'main', feature: 'f', worktreeDir: wtDir, reusedExisting: false },
       resumePoint: graphResumePoint({ pipelineDir: projDir }),
     });
     getDb().exec(`CREATE TRIGGER t_claim_lost BEFORE UPDATE OF status ON pipelines WHEN OLD.id = '${id}' AND NEW.status = 'running' BEGIN SELECT RAISE(IGNORE); END`);
@@ -319,6 +318,7 @@ test('resume that loses the claim prints one line without a stack and exits 1', 
   } finally {
     if (trigger) getDb().exec('DROP TRIGGER IF EXISTS t_claim_lost');
     await rm(projDir, { recursive: true, force: true });
+    await rm(wtDir, { recursive: true, force: true });
   }
 });
 
