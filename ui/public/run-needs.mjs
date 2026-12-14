@@ -52,6 +52,8 @@ function action(id, kind, label, more = {}) {
 function need(id, icon, text, more = {}) {
   return { id, icon, text, more: '', title: '', oneLine: false, actions: [], details: null, custom: '', ...more };
 }
+/** A reviewer's reason as a sentence: its own closing full stops are not doubled. */
+const reviewerStop = (reason) => `Stopped by the reviewer: ${str(reason).replace(/[.\s]+$/, '')}.`;
 const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}.` : '');
 const openLogs = (x) => action('open-logs', 'chev', 'Open logs', { minLevel: str(x.logsLevel) });
 
@@ -183,7 +185,7 @@ export function runNeeds(input) {
   if (status === 'error') {
     out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));
   }
-  if (status === 'stopped') out.push(need('stopped', 'stop', `${end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`));
+  if (status === 'stopped') out.push(need('stopped', 'stop', `${str(end.reviewStop) ? reviewerStop(end.reviewStop) : end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`));
   if (open && watch && watch.status === 'needs-person' && status === 'done' && !x.round) out.push(watchStopped(x, watch));
   if (open && watch && WATCH_FIXING.has(watch.status)) out.push(fixing(pr, watch));
   if ((open && pr.problem === 'conflicts') || (!open && !(base && base.prOpen) && base && base.canResolve && adv)) {

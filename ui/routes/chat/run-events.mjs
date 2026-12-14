@@ -349,10 +349,12 @@ export function startRunEventListeners() {
  *  marks), else the stored state; stopperOf answers `person` when nobody is known (after a restart: no wake, D7). */
 function memberStopper(run) {
   const live = run ? liveRunEntry(run) : null;
+  if (live?.orch?.state?.reviewStop) return 'worca';
   const by = live?.orch?.state?.lastAction?.by ?? live?.lastAction?.by;
   if (by != null) return stopperOf(by);
   let stored = null;
   try { stored = run ? readPipelineStateById(run) : null; } catch { stored = null; }
+  if (stored?.reviewStop) return 'worca';
   return stopperOf(stored?.lastAction?.by);
 }
 

@@ -364,6 +364,8 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
   } else if (state === 'failed') {
     const first = str(r.error).split(/\r?\n/)[0].trim();
     wait = { kind: 'failed', title: first ? clip(first, ERROR_TITLE_MAX) : 'It stopped with an error', text: '', act: open() };
+  } else if (state === 'stopped' && isObj(r.reviewStop) && str(r.reviewStop.reason)) {
+    wait = { kind: 'failed', title: 'Stopped by the reviewer', text: clip(str(r.reviewStop.reason), QUESTION_TEXT_MAX), act: open() };
   } else if (status === 'done' && pr && pr.id === 'running') {
     const c = checksOf(r.pr);
     wait = { kind: 'clock', title: 'Waiting for checks', text: c ? `${c.passed} of ${c.total} passed` : '', act: null };

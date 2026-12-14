@@ -539,6 +539,13 @@ test('stopped', () => {
   assert.equal(c.wait, null);
 });
 
+test('stopped by the reviewer: a failed-kind wait row carries the reason; a plain stop has none', () => {
+  const c = card(RUN({ status: 'stopped', steps: [row('n_plan', 1, { status: 'stopped' })],
+    reviewStop: { reason: 'The base check failed, so nothing was changed.', nodeId: 'n_review' } }));
+  assert.deepEqual(c.wait, { kind: 'failed', title: 'Stopped by the reviewer',
+    text: 'The base check failed, so nothing was changed.', act: { id: 'open', label: 'Open' } });
+});
+
 test('a live run has no result', () => {
   assert.equal(card(PLAN_LIVE()).result, null);
 });

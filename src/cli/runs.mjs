@@ -244,6 +244,7 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
       pauseReason: row.pause_reason ?? null,
       pauseDetail: row.pause_detail ?? null,
       engine: st.runEngine || 'claude',
+      reviewStop: st.reviewStop ?? null,
       limitEngine: st.limitEngine ?? null,
       startedAt: row.started_at ?? null,
       updatedAt: row.updated_at ?? null,
@@ -269,6 +270,7 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   const where = row.pause_detail ? `: ${row.pause_detail}` : '';
   out(`  status   ${row.status}${row.pause_reason ? ` (${String(row.pause_reason).replace(/_/g, ' ')})${where}` : ''}`);
   if (statusLine) out(`  state    ${statusLine}`);
+  if (row.status === 'stopped' && st.reviewStop) out(`  reason   stopped by the reviewer: ${st.reviewStop.reason}`);
   // The cycle scalar is harness-local (run-harness _phase) — the UI never shows
   // it either; it surfaces loop traffic as "N loop deliveries" instead. JSON keeps it.
   out(`  phase    ${row.phase || '—'}`);

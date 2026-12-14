@@ -2145,6 +2145,8 @@ function toPipelineRow(o) {
           ...(Array.isArray(o.scopeNotices) && o.scopeNotices.length ? { scopeNotices: o.scopeNotices } : {}),
           wireDeliveries: o.wireDeliveries ?? {},
           tokens: o.tokens ?? {},
+          // The reviewer ended the run: why, and which node said so. Only on a run it stopped.
+          ...(o.reviewStop && typeof o.reviewStop.reason === 'string' ? { reviewStop: { reason: o.reviewStop.reason, nodeId: o.reviewStop.nodeId ?? null } } : {}),
           ...(typeof o.runEngine === 'string' && o.runEngine && o.runEngine !== 'claude' ? { runEngine: o.runEngine } : {}),
           // Every harness a run's steps used: only a run that used more than one (its state holds it then).
           ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
@@ -3214,6 +3216,7 @@ function rowToState(row) {
     state.scopeNotices = Array.isArray(outcome.scopeNotices) ? outcome.scopeNotices : [];
     state.wireDeliveries = outcome.wireDeliveries ?? {};
     state.tokens = outcome.tokens ?? {};
+    if (outcome.reviewStop && typeof outcome.reviewStop.reason === 'string') state.reviewStop = { ...outcome.reviewStop };
     if (outcome.sessionHosts && typeof outcome.sessionHosts === 'object') state.sessionHosts = outcome.sessionHosts;
     if (outcome.progressFacts && typeof outcome.progressFacts === 'object' && !Array.isArray(outcome.progressFacts)) state.progressFacts = outcome.progressFacts;
     if (Array.isArray(outcome.execEnvReview)) state.execEnvReview = outcome.execEnvReview;

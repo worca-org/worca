@@ -3097,6 +3097,8 @@ function onState(r, msg) {
   if (typeof msg.startedBy === 'string' && msg.startedBy) r.startedBy = msg.startedBy;
   // Who stopped / paused / resumed it (run-harness _recordAction), on every state snapshot.
   if (msg.lastAction === null || (msg.lastAction && typeof msg.lastAction.by === 'string')) r.lastAction = msg.lastAction;
+  // The reviewer ended the run: its reason (null once a state frame says there is none).
+  if (msg.reviewStop === null || (msg.reviewStop && typeof msg.reviewStop.reason === 'string')) r.reviewStop = msg.reviewStop;
   // Mirror the on-disk pipeline short id the orchestrator stamps onto state.id
   // after createPipeline. The server captures the same field (ui/server.mjs
   // wireRun); without this the run model only ever gets a pipelineId from the
@@ -33632,6 +33634,7 @@ function rdStateCopy(r, stepName) {
     const at = r.finishedAtMs
       ? ` Finished at ${startedLabel(new Date(r.finishedAtMs).toISOString())}.`
       : '';
+    if (r.status === 'stopped' && r.reviewStop && r.reviewStop.reason) return `Stopped by the reviewer: ${String(r.reviewStop.reason).replace(/[.\s]+$/, '')}.${at}`;
     const by = r.status === 'stopped' && r.lastAction && r.lastAction.kind === 'stop' ? personLabel(r.lastAction.by) : '';
     return `${runStatusMeta(r).word}${by ? ` by ${by}` : ''}.${at}`;
   }
@@ -39748,7 +39751,7 @@ function stepperNodeLabel(stepper, id) {
 const needStopBy = (a) => (a && a.kind === 'stop' ? personLabel(a.by) : '');
 /** C3 `end`: the failed step (its stepper label), who stopped the run, and when it finished as 24-hour HH:MM: the
  *  finish this tab saw, else the latest ledger row's end. */
-function needEnd(run, { by = '', finishedAtMs = null } = {}) {
+function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
   const rows = Array.isArray(run && run.steps) ? run.steps : [];
   const failed = ledgerRows(run || {}).filter((x) => x && x.status === 'error').pop();
   const step = failed && failed.nodeId ? stepperNodeLabel(run.stepper, failed.nodeId) : '';
@@ -39759,7 +39762,7 @@ function needEnd(run, { by = '', finishedAtMs = null } = {}) {
       if (Number.isFinite(t) && t > ms) ms = t;
     }
   }
-  return { step, by, at: ms ? startedLabel(new Date(ms).toISOString()).slice(0, 5) : '' };
+  return { step, by, reviewStop, at: ms ? startedLabel(new Date(ms).toISOString()).slice(0, 5) : '' };
 }
 /** C3 `pause` of a parked run: its reason, the parked line (never the question's "until the questions above are
  *  answered") and, on a cost pause, the cost words (no clock in them, so the need stays the same between frames, I2).
@@ -39828,7 +39831,7 @@ function rovNeedFacts(screen, f, extra = {}) {
     return { ...common, status,
       ask: r.pendingQuestion ? needAsk(r, r.pendingQuestion) : null,
       pause: NEED_PARKED.has(status) ? needPause(r, status, r.stepper) : null,
-      end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs }) : null,
+      end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '' }) : null,
       base: null,
       review: files.length ? { sandbox: execEnvTitle(r.execEnv), files } : null,
       // As the old banner: the retry's end as local HH:MM (runNeeds prints it as given).
@@ -39854,7 +39857,7 @@ function rovNeedFacts(screen, f, extra = {}) {
   return { ...common, status,
     ask: t && t.pendingQuestion ? needAsk(t, t.pendingQuestion) : null,
     pause,
-    end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs }) : null,
+    end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs, reviewStop: (st.reviewStop || {}).reason || '' }) : null,
     base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, fixing: !!f.baseLine.fixing, name: f.base || '' } : null,
     review: files.length ? { sandbox: execEnvTitle(st.execEnv), files } : null,
     network: null,

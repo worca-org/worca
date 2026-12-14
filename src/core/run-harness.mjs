@@ -876,7 +876,7 @@ function mcpStatusWarning(name, status, setName) {
  *  replaces, the identity the constructor owns, and read-side extras that are not run state. */
 const PAUSED_STATE_SKIP = new Set([
   'id', 'status', 'updatedAt', 'resumePoint', 'pauseReason', 'pauseDetail', 'lastAction', 'modelConfirm', 'limitModel', 'limitScope',
-  'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes',
+  'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
 ]);
 
 /** P1a's A/M/D mapping of a folder scan's files into git name-status rows (assembleResults input). */
@@ -2020,6 +2020,7 @@ export class RunHarness extends EventEmitter {
       const dispatched = await this._engineRun({ resume: null });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
+      if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
 
       // 9) Done.
@@ -2400,6 +2401,7 @@ export class RunHarness extends EventEmitter {
       const dispatched = await this._engineRun({ resume: rp, rehydrated });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
+      if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
 
       this._setStatus('done');
@@ -8402,7 +8404,9 @@ export class RunHarness extends EventEmitter {
     this.state.resumePoint = null;
     if (this.pipeline) {
       await this._persist().catch(() => {});
-      await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
+      const rs = this.state.reviewStop;
+      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${String(rs.reason).replace(/[.\s]+$/, '')}.`).catch(() => {});
+      else await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
       // The diff artifact must survive a non-done terminal path too: the work done
       // up to this point IS committed onto the kept feature branch by the teardown
       // in the caller's finally, so History has to be able to show it. Safe HERE and

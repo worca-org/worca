@@ -616,3 +616,19 @@ test('a held member fires once the run before is done, on the runDueTickets hold
   assert.deepEqual(out.blocked, [made.members[1].ticketId]);
   assert.equal(readRunSequence(made.id).state, 'stopped');
 });
+
+test('a member the reviewer stopped holds the next one and stops the sequence', async () => {
+  const made = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: 'g0000002', projectKey: KEY, title: 'Roles', status: 'stopped', startedAt: new Date(T0).toISOString() });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?')
+    .run(JSON.stringify({ endReached: false, reviewStop: { reason: 'the plan said stop', nodeId: 'n_review' } }), 'g0000002');
+  markTicketFired(made.members[0].ticketId, { pipelineId: 'g0000002', now: T0 });
+  let started = 0;
+  const out = await runDueTickets({ now: T0 + MIN, start: async () => { started += 1; return { ok: true }; } });
+  assert.deepEqual(out.blocked, [made.members[1].ticketId]);
+  assert.equal(started, 0);
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.state, 'stopped');
+  assert.equal(seq.stop.reason, 'stopped');
+  assert.equal(seq.stop.position, 1);
+});

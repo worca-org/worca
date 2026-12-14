@@ -134,6 +134,14 @@ test('case 7 failed: Implementation failed. Finished at 14:19. with Open logs', 
   assert.deepEqual(acts(n), [['open-logs', 'chev', 'Open logs', '', 'advanced', false, '']]);
 });
 
+test('case 8b stopped by the reviewer: the reason, one full stop, then the time', async () => {
+  const { runNeed } = await load();
+  const at = (reviewStop) => runNeed({ status: 'stopped', end: { step: '', by: '', at: '14:03', reviewStop } }).text;
+  assert.equal(at('the base check failed'), 'Stopped by the reviewer: the base check failed. Finished at 14:03.');
+  assert.equal(at('the base check failed.'), 'Stopped by the reviewer: the base check failed. Finished at 14:03.');
+  assert.equal(at(''), 'Stopped. Finished at 14:03.');
+});
+
 test('case 8 stopped: Stopped by ana. Finished at 14:19.', async () => {
   const { runNeed } = await load();
   const n = runNeed({ status: 'stopped', end: { step: 'Plan', by: 'ana', at: '14:19' } });
