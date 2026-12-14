@@ -6,8 +6,10 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { detectTools, buildInstruction, _resetToolProbeCache } from '../src/core/preflight.mjs';
+import { join, dirname } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { writeFileSync, chmodSync } from 'node:fs';
+import { detectTools, buildInstruction, runGraphifyUpdate, _resetToolProbeCache } from '../src/core/preflight.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -190,7 +192,7 @@ test('detectTools: CLI probes are memoized per PATH (fs checks stay live); _rese
 
 // ---- PATH lookup in-process (no `which`; Windows included) ----
 const WIN_ENV = { Path: 'C:\\Users\\u\\.local\\bin;C:\\Windows\\system32', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
-function probeDeps({ platform = 'win32', env = WIN_ENV, files = [], execFn } = {}) {
+function probeDeps({ platform = 'win32', env = WIN_ENV, files = [], execFn, readFile } = {}) {
   const calls = [];
   const existsCalls = [];
   return {
@@ -201,6 +203,7 @@ function probeDeps({ platform = 'win32', env = WIN_ENV, files = [], execFn } = {
       env,
       exists: (p) => { existsCalls.push(p); return files.includes(p); },
       exec: async (cmd, args) => { calls.push([cmd, ...args]); return execFn ? execFn(cmd, args) : null; },
+      ...(readFile && { readFile }),
     },
   };
 }
@@ -254,4 +257,99 @@ test('detectTools: the CLI probes are cached per PATH for 60 s', async () => {
   _resetToolProbeCache();
   await detectTools(dir, d.probe);
   assert.ok(d.existsCalls.length > second, 'reset probes again');
+});
+
+// ---- graphify / code-review-graph "found" means the build can spawn it ----
+const NPM_DIR = '/w/npm';
+const NODE_SHIM = (target) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n` +
+  `IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n` +
+  `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*\r\n`;
+const SHIM_PATH = join(NPM_DIR, 'graphify.cmd');
+const SHIM_SCRIPT = join(NPM_DIR, 'node_modules', 'graphify', 'cli.js');
+const npmShimDeps = () => probeDeps({
+  env: { Path: NPM_DIR, PATHEXT: '.COM;.EXE;.BAT;.CMD' },
+  files: [SHIM_PATH, SHIM_SCRIPT],
+  readFile: () => NODE_SHIM('node_modules\\graphify\\cli.js'),
+});
+const fakeSpawn = () => {
+  const calls = [];
+  const spawn = (file, args, opts) => {
+    calls.push({ file, args, opts });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  };
+  return { calls, spawn };
+};
+
+test('detectTools on win32: an npm graphify.cmd shim that runs a node script resolves to node plus the script', async () => {
+  const d = npmShimDeps();
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.tool, 'graphify');
+  assert.equal(r.kind, 'cli');
+});
+
+test('detectTools on win32: a graphify.cmd shim that names no node script or exe is not the graphify CLI', async () => {
+  const d = probeDeps({
+    env: { Path: NPM_DIR, PATHEXT: '.COM;.EXE;.BAT;.CMD' },
+    files: [SHIM_PATH, `${NPM_DIR}\\graphify.CMD`],
+    readFile: () => '@echo off\r\npython "%~dp0\\graphify.py" %*\r\n',
+  });
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.graphify, false);
+  assert.notEqual(r.kind, 'cli');
+});
+
+test('detectTools on win32: code-review-graph.cmd that cannot be resolved is not detected', async () => {
+  const d = probeDeps({
+    env: { Path: NPM_DIR, PATHEXT: '.COM;.EXE;.BAT;.CMD' },
+    files: [join(NPM_DIR, 'code-review-graph.cmd'), `${NPM_DIR}\\code-review-graph.CMD`],
+    readFile: () => '@echo off\r\npython "%~dp0\\crg.py" %*\r\n',
+  });
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.codeReviewGraph, false);
+});
+
+test('detectTools on POSIX: a graphify file without the executable bit is not detected; with it, it is', { skip: process.platform === 'win32' }, async () => {
+  const bin = await makeTmpDir();
+  const file = join(bin, 'graphify');
+  writeFileSync(file, '#!/bin/sh\n');
+  chmodSync(file, 0o644);
+  const probe = { platform: 'linux', env: { PATH: bin }, exec: async () => null };
+  const proj = await makeTmpDir();
+  const prevHome = process.env.HOME;
+  process.env.HOME = proj;
+  try {
+    assert.equal((await detectTools(proj, probe)).graphify, false);
+    chmodSync(file, 0o755);
+    _resetToolProbeCache();
+    assert.equal((await detectTools(proj, probe)).kind, 'cli');
+  } finally {
+    process.env.HOME = prevHome;
+  }
+});
+
+test('runGraphifyUpdate on win32 spawns node with the shim script, then update and the dir', async () => {
+  const d = npmShimDeps();
+  const dir = await makeTmpDir();
+  const s = fakeSpawn();
+  const r = await runGraphifyUpdate({ dir, cwd: dir, timeoutMs: 2000, probe: { ...d.probe, spawn: s.spawn } });
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].file, process.execPath);
+  assert.deepEqual(s.calls[0].args, [SHIM_SCRIPT, 'update', dir]);
+  assert.ok(!s.calls[0].opts.shell);
+  assert.equal(r.ok, true);
+});
+
+test('runGraphifyUpdate spawns nothing when graphify is not found', async () => {
+  const d = probeDeps({ env: { Path: '' } });
+  const dir = await makeTmpDir();
+  const s = fakeSpawn();
+  const r = await runGraphifyUpdate({ dir, cwd: dir, timeoutMs: 2000, probe: { ...d.probe, spawn: s.spawn } });
+  assert.equal(s.calls.length, 0);
+  assert.equal(r.ok, false);
+  assert.match(r.stderr, /not found/);
 });

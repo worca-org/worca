@@ -13,12 +13,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { constants as FS, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { constants as FS, existsSync, mkdirSync, writeFileSync, statSync, accessSync } from 'node:fs';
 import { gitAvailable } from './git-available.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { cmpVersions } from './preflight-node.mjs';
-import { isNativeExe, resolveCliBin, explainUnspawnableCli, _testing as resolverTesting } from './cli-resolve.mjs';
+import { isNativeExe, resolveCliBin, GENERIC_CLI, explainUnspawnableCli, _testing as resolverTesting } from './cli-resolve.mjs';
 import { findOnPath } from './actions/builtins.mjs';
 import { CLAUDE_CLI, NPM_CLAUDE_EXE_SEGMENTS } from './engines/cli-specs.mjs';
 
@@ -71,18 +71,53 @@ function execSafe(cmd, args, { timeout = 4000 } = {}) {
 /**
  * Probe deps (every field optional; tests inject them):
  * @typedef {{ env?: object, platform?: string, exists?: (path: string) => boolean,
- *   exec?: (cmd: string, args: string[]) => Promise<string|null> }} ProbeDeps
+ *   exec?: (cmd: string, args: string[]) => Promise<string|null>,
+ *   readFile?: (path: string) => string, isNativeExe?: (path: string) => boolean,
+ *   spawn?: typeof spawn }} ProbeDeps
  */
 
-/** True if `name` is an executable on PATH (PATHEXT on Windows), found without running another program. */
-async function whichOk(name, probe = {}) {
+/** A regular file with an execute bit (what `which` accepts on POSIX). */
+function isExecutableFile(p) {
   try {
-    const opts = { env: probe.env ?? process.env, platform: probe.platform ?? process.platform };
-    if (probe.exists) opts.exists = probe.exists;
-    return !!findOnPath(name, opts);
+    if (!statSync(p).isFile()) return false;
+    accessSync(p, FS.X_OK);
+    return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * What to spawn, without a shell, to run the graph CLI `name`: { file, prefixArgs } or null when it cannot be
+ * started. Detection (whichOk) and the graph build (runGraphifyUpdate) both use it, so "found" means spawnable.
+ * On Windows a shell-less spawn runs only .exe/.com: npm's .cmd shim is resolved to its node script or native exe.
+ */
+function graphCliCommand(name, probe = {}) {
+  try {
+    const env = probe.env ?? process.env;
+    const platform = probe.platform ?? process.platform;
+    if (platform === 'win32') {
+      const r = resolveCliBin(name, GENERIC_CLI, {
+        platform,
+        pathEnv: env.PATH ?? env.Path ?? '',
+        ...(probe.exists && { exists: probe.exists }),
+        ...(probe.readFile && { readFile: probe.readFile }),
+        ...(probe.isNativeExe && { isNativeExe: probe.isNativeExe }),
+      });
+      if (r.source !== 'as-is') return { file: r.bin, prefixArgs: r.prefixArgs };
+      const hit = findOnPath(name, { env, platform, ...(probe.exists && { exists: probe.exists }) });
+      return hit && /\.(exe|com)$/i.test(hit) ? { file: hit, prefixArgs: [] } : null;
+    }
+    const hit = findOnPath(name, { env, platform, exists: probe.exists ?? isExecutableFile });
+    return hit ? { file: hit, prefixArgs: [] } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True if `name` can be spawned from PATH (PATHEXT on Windows), found without running another program. */
+async function whichOk(name, probe = {}) {
+  return graphCliCommand(name, probe) !== null;
 }
 
 /** True if a filesystem path is accessible. */
@@ -275,7 +310,7 @@ export function worktreeGraphInstruction() {
  * tracks files under graphify-out/ gets no sentinel (it commits its graph on
  * purpose). A failed write is not fatal: the build runs as before.
  */
-export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal } = {}) {
+export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal, probe } = {}) {
   try {
     if (!existsSync(dir)) throw new Error('no dir');
     // A repo that commits its graph keeps doing so: hiding only the NEW files would commit half a graph.
@@ -285,10 +320,12 @@ export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal } = {})
       writeFileSync(join(dir, 'graphify-out', '.gitignore'), '*\n', 'utf8');
     }
   } catch { /* the build still runs; the output is just not hidden */ }
+  const cmd = graphCliCommand('graphify', probe ?? {});
+  if (!cmd) return Promise.resolve({ ok: false, code: -1, timedOut: false, stderr: 'graphify was not found on PATH' });
   return new Promise((resolveP) => {
     let child;
     try {
-      child = spawn('graphify', ['update', dir], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = (probe?.spawn ?? spawn)(cmd.file, [...cmd.prefixArgs, 'update', dir], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) {
       resolveP({ ok: false, code: -1, timedOut: false, stderr: err.message });
       return;
