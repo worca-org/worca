@@ -432,7 +432,7 @@ import { renderAgreementAsk, AGREEMENT_TITLE, AGREEMENT_CHIP } from './requireme
 import { renderReleaseRow } from './history/release-row.mjs';
 import { renderGateCard, gateTitle } from './ask/gate-card.mjs';
 import { renderRecoveryCard, recoveryTitle } from './ask/recovery-card.mjs';
-import { questionFocusTarget, plainFormDrawn, ownHead } from './ask/card-chrome.mjs';
+import { questionFocusTarget, plainFormDrawn, ownHead, errLine } from './ask/card-chrome.mjs';
 import { installInputMode } from './input-mode.mjs';
 import { noteAnswer, forgetAnswer } from './ask/answer-receipt.mjs';
 import { renderChecklistGroups } from './runs/review-checklists.mjs';
@@ -7103,7 +7103,8 @@ function submitAnswer(r, panel = null) {
 // Returns TRUE only when the POST came back 200 — the workflow panel's Revise
 // echo is recorded off that, so a failed send never claims a round the server
 // never saw. `onFail(reason)` hears why a non-422 failure did not land (a step
-// card says it, shaper-cards D13).
+// card says it, shaper-cards D13). With no `onFail`, the run's panels show the reason
+// themselves, as a "Not sent" line (showAnswerNotTaken).
 async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
   if (!r || !r.pendingQuestion) { if (onFail) onFail('this run is not waiting for an answer'); return false; }
   // Re-entrancy guard: an answer is already in flight for this run. Without
@@ -7118,6 +7119,7 @@ async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
   noteAnswer(runId, r.pendingQuestion, payload);
 
   setPanelBusy(r, true);
+  showAnswerNotTaken(r, '');
   r._answering = true;
 
   try {
@@ -7151,7 +7153,8 @@ async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
       r._answering = false;
       setPanelBusy(r, false);
       onLog(r, { source: 'ui', level: 'error', text: `answer failed: ${err.error || res.status}`, ts: Date.now() });
-      if (onFail) onFail((err && err.error) || `the server answered ${res.status}`);
+      const reason = (err && err.error) || `the server answered ${res.status}`;
+      if (onFail) onFail(reason); else showAnswerNotTaken(r, reason);
       return false;
     }
     // 200: keep pendingQuestion; wait for the next phase/state to confirm resume.
@@ -7161,7 +7164,7 @@ async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
     r._answering = false;
     setPanelBusy(r, false);
     onLog(r, { source: 'ui', level: 'error', text: `answer error: ${e.message}`, ts: Date.now() });
-    if (onFail) onFail('the server could not be reached');
+    if (onFail) onFail('the server could not be reached'); else showAnswerNotTaken(r, 'the server could not be reached');
     return false;
   }
 }
@@ -7189,6 +7192,20 @@ function qpanelsFor(r) {
   const chat = CHAT_QPANELS.get(r.runId);
   if (chat) out.push(...chat);
   return out;
+}
+
+// The "Not sent: <reason>" line (the step cards' errLine) on every panel of a run whose answer was refused and
+// whose caller says nothing itself. Clears the old line first; an empty reason only clears.
+function showAnswerNotTaken(r, reason) {
+  for (const panel of qpanelsFor(r)) {
+    panel.querySelectorAll('[data-answer-err]').forEach((el) => el.remove());
+    if (!reason) continue;
+    const line = errLine(document);
+    line.dataset.answerErr = '';
+    line.textContent = `Not sent: ${reason}`;
+    line.hidden = false;
+    panel.append(line);
+  }
 }
 
 // Disable/enable the panels' interactive controls and reflect a "Resuming…"
@@ -34847,7 +34864,7 @@ const chatRunControls = {
     const r = chatLiveRun(ref);
     if (!r || !r.pendingQuestion) return Promise.resolve(false);
     if (questionId && r.pendingQuestion.id && r.pendingQuestion.id !== questionId) return Promise.resolve(false);
-    return postAnswer(r, payload);
+    return stepPost(r, payload);
   },
   paintQuestion: chatPaintQuestion,
   releaseQuestion: chatReleaseQuestion,
