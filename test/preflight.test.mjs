@@ -166,32 +166,92 @@ test('detectTools: CLI on PATH wins over a skill file (priority order)', POSIX_S
   }
 });
 
-test('detectTools: CLI probes are memoized per PATH (fs checks stay live); _resetToolProbeCache forgets them', { skip: process.platform === 'win32' }, async () => {
+test('detectTools: CLI probes are memoized per PATH (fs checks stay live); _resetToolProbeCache forgets them', async () => {
   const dir = await makeTmpDir();
-  const binDir = await makeTmpDir();
-  const { writeFile, chmod, readFile } = await import('node:fs/promises');
-  // A `which` that logs every probe and finds nothing, so no `kind: 'cli'`.
-  const log = join(binDir, 'which.log');
-  await writeFile(join(binDir, 'which'), '#!/bin/sh\necho "$1" >> "' + log + '"\nexit 1\n', 'utf8');
-  await chmod(join(binDir, 'which'), 0o755);
-  const graphifyProbes = async () => (await readFile(log, 'utf8')).split('\n').filter((l) => l === 'graphify').length;
+  const d = probeDeps({ platform: 'linux', env: { PATH: '/nope' } });
+  const graphifyProbes = () => d.existsCalls.filter((p) => p === '/nope/graphify').length;
 
   const prevHome = process.env.HOME;
-  const prevPath = process.env.PATH;
   process.env.HOME = dir; // no skill file under this fake home
-  process.env.PATH = binDir;
   try {
-    const first = await detectTools(dir);
+    const first = await detectTools(dir, d.probe);
     assert.equal(first.tool, null);
     await mkdir(join(dir, 'graphify-out'));
-    const second = await detectTools(dir);
+    const second = await detectTools(dir, d.probe);
     assert.equal(second.kind, 'output-cached', 'the graphify-out check stays live');
-    assert.equal(await graphifyProbes(), 1, 'the second call answers from the memo');
+    assert.equal(graphifyProbes(), 1, 'the second call answers from the memo');
     _resetToolProbeCache();
-    await detectTools(dir);
-    assert.equal(await graphifyProbes(), 2, 'a reset probes again');
+    await detectTools(dir, d.probe);
+    assert.equal(graphifyProbes(), 2, 'a reset probes again');
   } finally {
     process.env.HOME = prevHome;
-    process.env.PATH = prevPath;
   }
+});
+
+// ---- PATH lookup in-process (no `which`; Windows included) ----
+const WIN_ENV = { Path: 'C:\\Users\\u\\.local\\bin;C:\\Windows\\system32', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+function probeDeps({ platform = 'win32', env = WIN_ENV, files = [], execFn } = {}) {
+  const calls = [];
+  const existsCalls = [];
+  return {
+    calls,
+    existsCalls,
+    probe: {
+      platform,
+      env,
+      exists: (p) => { existsCalls.push(p); return files.includes(p); },
+      exec: async (cmd, args) => { calls.push([cmd, ...args]); return execFn ? execFn(cmd, args) : null; },
+    },
+  };
+}
+
+test('detectTools on win32: graphify.exe in a Path folder (PATHEXT) is the graphify CLI', async () => {
+  const d = probeDeps({ files: ['C:\\Users\\u\\.local\\bin\\graphify.EXE'] });
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.tool, 'graphify');
+  assert.equal(r.kind, 'cli');
+  assert.equal(r.graphify, true);
+  assert.deepEqual(d.calls.filter(([c]) => c !== 'pipx' && !c.startsWith('pip')), []);
+  assert.equal(d.calls.some(([c]) => c === 'graphify'), false);
+});
+
+test('detectTools on win32: no graphify on Path and none from pip/pipx is not a CLI', async () => {
+  const d = probeDeps();
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.notEqual(r.kind, 'cli');
+  assert.equal(r.graphify, false);
+  assert.equal(d.calls.some(([c]) => c === 'which' || c === 'where'), false);
+});
+
+test('detectTools on win32: code-review-graph.exe on Path is detected', async () => {
+  const d = probeDeps({ files: ['C:\\Windows\\system32\\code-review-graph.EXE'] });
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.codeReviewGraph, true);
+  assert.equal(r.tool, 'code-review-graph');
+});
+
+test('detectTools: pip show graphifyy (the PyPI name) counts as the graphify CLI', async () => {
+  const d = probeDeps({
+    platform: 'linux',
+    env: { PATH: '/nope' },
+    execFn: (cmd, args) => (cmd === 'pip' && args.join(' ') === 'show graphifyy' ? 'Name: graphifyy\nVersion: 0.9.32' : null),
+  });
+  const r = await detectTools(await makeTmpDir(), d.probe);
+  assert.equal(r.kind, 'cli');
+});
+
+test('detectTools: the CLI probes are cached per PATH for 60 s', async () => {
+  const d = probeDeps();
+  const dir = await makeTmpDir();
+  await detectTools(dir, d.probe);
+  const first = d.existsCalls.length;
+  assert.ok(first > 0);
+  await detectTools(dir, d.probe);
+  assert.equal(d.existsCalls.length, first, 'same PATH: no new probes');
+  await detectTools(dir, { ...d.probe, env: { ...WIN_ENV, Path: 'C:\\other' } });
+  assert.ok(d.existsCalls.length > first, 'a new PATH probes again');
+  const second = d.existsCalls.length;
+  _resetToolProbeCache();
+  await detectTools(dir, d.probe);
+  assert.ok(d.existsCalls.length > second, 'reset probes again');
 });

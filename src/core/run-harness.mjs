@@ -5990,7 +5990,7 @@ export class RunHarness extends EventEmitter {
     }
     if (this.state.tools?.kind !== 'cli') {
       this.toolInstruction = '';
-      this._log('graph', 'info', 'graphify CLI not on PATH; skipping in-worktree graph build');
+      this._log('graph', 'info', 'graphify not found on PATH; skipping in-worktree graph build');
       return;
     }
     if (existsSync(join(this.workDir, GRAPH_DONE))) {
@@ -6054,7 +6054,7 @@ export class RunHarness extends EventEmitter {
       const workDir = this.workDirs.get(m.projectKey);
       if (!workDir || workDir === resolve(m.projectDir)) continue;
       if (toolsByDir.get(resolve(m.projectDir))?.kind !== 'cli') {
-        this._log('graph', 'info', `graphify CLI not on PATH for ${m.projectKey}; skipping graph build`);
+        this._log('graph', 'info', `graphify not found on PATH for ${m.projectKey}; skipping graph build`);
         continue;
       }
       if (existsSync(join(workDir, GRAPH_DONE))) {

@@ -19,6 +19,7 @@ import { guardedGitEnvSync } from './git-guard.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { cmpVersions } from './preflight-node.mjs';
 import { isNativeExe, resolveCliBin, explainUnspawnableCli, _testing as resolverTesting } from './cli-resolve.mjs';
+import { findOnPath } from './actions/builtins.mjs';
 import { CLAUDE_CLI, NPM_CLAUDE_EXE_SEGMENTS } from './engines/cli-specs.mjs';
 
 const _probeChildren = new Set();
@@ -67,10 +68,21 @@ function execSafe(cmd, args, { timeout = 4000 } = {}) {
   });
 }
 
-/** True if `which <name>` resolves to a path. */
-async function whichOk(name) {
-  const out = await execSafe('which', [name]);
-  return typeof out === 'string' && out.length > 0;
+/**
+ * Probe deps (every field optional; tests inject them):
+ * @typedef {{ env?: object, platform?: string, exists?: (path: string) => boolean,
+ *   exec?: (cmd: string, args: string[]) => Promise<string|null> }} ProbeDeps
+ */
+
+/** True if `name` is an executable on PATH (PATHEXT on Windows), found without running another program. */
+async function whichOk(name, probe = {}) {
+  try {
+    const opts = { env: probe.env ?? process.env, platform: probe.platform ?? process.platform };
+    if (probe.exists) opts.exists = probe.exists;
+    return !!findOnPath(name, opts);
+  } catch {
+    return false;
+  }
 }
 
 /** True if a filesystem path is accessible. */
@@ -84,15 +96,15 @@ async function pathExists(p) {
 }
 
 /** True if `pipx list` output mentions `needle` (case-insensitive). */
-async function pipxMentions(needle) {
-  const out = await execSafe('pipx', ['list']);
+async function pipxMentions(needle, probe = {}) {
+  const out = await (probe.exec ?? execSafe)('pipx', ['list']);
   return !!out && out.toLowerCase().includes(needle.toLowerCase());
 }
 
 /** True if `pip show <pkg>` (or pip3) reports an installed package. */
-async function pipShows(pkg) {
+async function pipShows(pkg, probe = {}) {
   for (const pip of ['pip', 'pip3']) {
-    const out = await execSafe(pip, ['show', pkg]);
+    const out = await (probe.exec ?? execSafe)(pip, ['show', pkg]);
     if (out && out.toLowerCase().includes('name:')) return true;
   }
   return false;
@@ -102,14 +114,15 @@ const PROBE_TTL_MS = 60_000;
 const _cliProbes = new Map();
 /** Test seam: forget the memoized CLI probes. */
 export function _resetToolProbeCache() { _cliProbes.clear(); }
-function cliProbes(now = Date.now()) {
-  const key = process.env.PATH || '';
+function cliProbes(now = Date.now(), probe = {}) {
+  const env = probe.env ?? process.env;
+  const key = env.PATH ?? env.Path ?? '';
   const hit = _cliProbes.get(key);
   if (hit && now - hit.at < PROBE_TTL_MS) return hit.value;
   const value = (async () => {
     const [graphify, crg] = await Promise.all([
-      (async () => (await whichOk('graphify')) || (await pipxMentions('graphify')) || (await pipShows('graphify')))(),
-      (async () => (await Promise.all([whichOk('code-review-graph'), pipxMentions('code-review-graph'), pipShows('code-review-graph')])).some(Boolean))(),
+      (async () => (await whichOk('graphify', probe)) || (await pipxMentions('graphify', probe)) || (await pipShows('graphify', probe)) || (await pipShows('graphifyy', probe)))(),
+      (async () => (await Promise.all([whichOk('code-review-graph', probe), pipxMentions('code-review-graph', probe), pipShows('code-review-graph', probe)])).some(Boolean))(),
     ]);
     return { graphify, crg };
   })().catch(() => ({ graphify: false, crg: false }));
@@ -123,7 +136,7 @@ function cliProbes(now = Date.now()) {
  *
  * The `kind` controls the instruction wording so the agent picks the right
  * dispatch mechanism (Bash CLI vs Skill tool vs read cached output). Priority:
- *   1. `which graphify`            → 'cli'   (executable on PATH)
+ *   1. graphify on PATH            → 'cli'   (executable on PATH)
  *   2. pipx / pip shows graphify   → 'cli'   (importable / on PATH soon)
  *   3. ~/.claude/skills/graphify/  → 'skill' (Claude Code skill, no binary)
  *   4. <projectDir>/graphify-out   → 'output-cached' (graph exists from prior run)
@@ -132,8 +145,8 @@ function cliProbes(now = Date.now()) {
  * an agent can drive it directly. An `output-cached` win is the weakest — it
  * means a graph exists but we don't know how it was built.
  */
-async function detectGraphify(projectDir) {
-  if ((await cliProbes()).graphify) return { found: true, kind: 'cli' };
+async function detectGraphify(projectDir, probe = {}) {
+  if ((await cliProbes(Date.now(), probe)).graphify) return { found: true, kind: 'cli' };
   if (await pathExists(join(homedir(), '.claude', 'skills', 'graphify', 'SKILL.md'))) {
     return { found: true, kind: 'skill' };
   }
@@ -145,13 +158,13 @@ async function detectGraphify(projectDir) {
 
 /**
  * Detect code-review-graph. ANY of:
- *  - `which code-review-graph`
+ *  - code-review-graph on PATH
  *  - pipx list / pip show code-review-graph mentions it
  *  - a cloned dir named code-review-graph reachable (cwd or home)
  */
-async function detectCodeReviewGraph(projectDir) {
+async function detectCodeReviewGraph(projectDir, probe = {}) {
   const checks = await Promise.all([
-    cliProbes().then((p) => p.crg),
+    cliProbes(Date.now(), probe).then((p) => p.crg),
     pathExists(join(projectDir, 'code-review-graph')),
     pathExists(join(homedir(), 'code-review-graph')),
   ]);
@@ -325,14 +338,14 @@ export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal } = {})
  *   instruction:string,
  * }>}
  */
-export async function detectTools(projectDir) {
+export async function detectTools(projectDir, probe = {}) {
   const dir = projectDir || process.cwd();
   let graphifyInfo = { found: false, kind: null };
   let codeReviewGraph = false;
   try {
     [graphifyInfo, codeReviewGraph] = await Promise.all([
-      detectGraphify(dir),
-      detectCodeReviewGraph(dir),
+      detectGraphify(dir, probe),
+      detectCodeReviewGraph(dir, probe),
     ]);
   } catch {
     // Absolute belt-and-suspenders: detection must never throw.
