@@ -272,7 +272,7 @@ import {
   renderExportWizard, collectExportWizard, applyConnectionModeIn, setModelEngine, paintEditorSave, setFormWhere,
 } from './models-view.mjs';
 import {
-  collectProviderRow, collectSpeechRow, formatSpeechBytes, renderImportSheet, renderEndpointSheet, renderOpencodeSheet, collectImportSheet,
+  collectProviderRow, collectSpeechRow, formatSpeechBytes, renderImportSheet, renderEndpointSheet, renderOpencodeSheet, renderGeminiSheet, collectImportSheet,
   collectOpenRouterRow, endpointRowMatches, ENDPOINT_PRESETS,
   setModelUpstream, applyImagesPreset, collectImagesRow, imagesRowProblem, showImagesTest, showImagesSaveError, collectSoundRow,
   connectionWhere, syncCopilotHostField,
@@ -311,7 +311,7 @@ import { isBrowsableKind } from '../../src/shared/artifact-kinds.mjs';
 // artifact-view-media.mjs re-exports artifact-view.mjs's whole surface and widens
 // dispatch to the byte kinds, so upstream's module stays byte-identical;
 // artifact-view-c4.mjs re-exports THAT and adds the `c4` kind (the <worca-c4> viewer).
-import { artifactsByNodeCycle, groupArtifactsByKind, BULK_KIND_THRESHOLD, viewerKindFor, renderArtifact, rawArtifactUrl,
+import { BULK_KIND_THRESHOLD, viewerKindFor, renderArtifact, rawArtifactUrl,
   renderMarkdown as renderArtifactMarkdown } from './artifact-view-c4.mjs';
 // The popup viewer every artifact opener uses (Chat P5).
 import { openArtifactViewer, downloadArtifact, closeOpenViewer } from './artifacts/viewer.mjs';
@@ -621,7 +621,7 @@ function readyEngineRows(onLoad) {
  *  (the chat, a run card, a workflow); a dialog closed without one stays in Models. */
 function addModelOn(engine, { onAdded = null } = {}) {
   const back = { hash: location.hash.replace(/^#/, '') || 'chat', onAdded };
-  mvState.openEditorOnLoad = engine === 'opencode' ? { step: 2, where: 'signin', engine, back } : { where: 'signin', engine, back };
+  mvState.openEditorOnLoad = engine === 'opencode' || engine === 'gemini' ? { step: 2, where: 'signin', engine, back } : { where: 'signin', engine, back };
   showView('models');
 }
 /** Back to the page a picker's Add model came from, its `onAdded` told the ids that landed (the chat picks one). */
@@ -4289,7 +4289,6 @@ if (typeof window !== 'undefined') {
     openNewPipeline,
     onArtifact,
     onArtifactGone,
-    artifactsByNodeCycle,
     viewerKindFor,
     renderArtifact,
     mountRunArtifacts,
@@ -4297,8 +4296,6 @@ if (typeof window !== 'undefined') {
     buildHdArtifacts,
     openRunArtifactPopup,
     downloadRunArtifact,
-    attachNodeArtifactAffordances,
-    buildNodeArtifactAffordance,
   });
 }
 
@@ -5095,6 +5092,8 @@ function setRunEngine(engine) {
   // pickers open, and what heals a soft pick it cannot run — repaint them for the new engine. The Sets picker too:
   // another engine names set skills as its .agents/skills mount would.
   if (prev !== state.engine) {
+    if (state.engine !== 'gemini') state.engineUserMcp = null;
+    renderEngineMcpHint();
     void renderWorkflowConfig(state.workflowId);
     if (currentView() === 'new') schedulePolicyLine();
   }
@@ -18366,7 +18365,7 @@ async function paintAskEngine(data, { force = false } = {}) {
   if (seq !== askEnginePaintSeq) return;
   if (!force && Object.keys(readAskEngineSection(root)).length) return;   // the user started editing while it loaded
   const catalog = Array.isArray(cat?.models) ? cat.models.map((m) => ({ ...m, engine: m.engine || 'claude' })) : [];
-  renderAskEngineSection(root, { catalog, askEngine: data.askEngine ?? undefined, askModels: data.askModels || {}, defaults: cat?.defaults || {}, onTest: testModelRow, status: document.getElementById('askEngineMsg') });
+  renderAskEngineSection(root, { catalog, askEngine: data.askEngine ?? undefined, askEngineUnavailable: data.askEngineUnavailable || null, askModels: data.askModels || {}, defaults: cat?.defaults || {}, onTest: testModelRow, status: document.getElementById('askEngineMsg') });
 }
 function askLimitsCard() { return document.getElementById('ask-settings-card'); }
 function postAskLimits(body, opts = {}) {
@@ -21872,7 +21871,7 @@ function openAddModelDialog({ step = 1, where = 'signin', provider = 'copilot', 
   mvState.prefill = null;
   // An engine's own list (OpenCode) opens straight at step 2 keeping its sign-in; the provider-based lists stand on
   // the provider card, whose select names them.
-  const w = step === 2 && engine !== 'opencode' ? 'provider' : where;
+  const w = step === 2 && engine !== 'opencode' && engine !== 'gemini' ? 'provider' : where;
   const dlg = beginModelDialog({ where: w, provider, engine: engine || 'claude' }, { baseUrl });
   dlg.entry = step === 2 ? 'list' : 'step1';   // the screen it opened at: Back there leaves (modelDialogBack)
   void loadAddEngines(dlg);
@@ -21964,7 +21963,7 @@ function addStep1Next(card) {
   dlg.add = pick;
   // An engine that lists its own models (OpenCode's sign-in) goes to that list like a provider does; a custom
   // endpoint and every other sign-in take the form.
-  if (pick.where === 'provider' || (pick.where === 'signin' && pick.engine === 'opencode')) showAddList();
+  if (pick.where === 'provider' || (pick.where === 'signin' && (pick.engine === 'opencode' || pick.engine === 'gemini'))) showAddList();
   else showAddForm({ where: pick.where, engine: pick.engine, from: 'step1' });
 }
 
@@ -22080,7 +22079,7 @@ function showAddList() {
   showModelScreen(card, { ...addScreenParts(card), focus: provider === 'openai' ? '.mimp-base' : '.mimp-filter' });
   if (plan.kind !== 'list') return;
   if (dlg.list.payload) mountAddSheet(card, dlg.list.payload);
-  else if (plan.source === 'copilot' || plan.auto || plan.source === 'opencode') void listAddModels();
+  else if (plan.source === 'copilot' || plan.auto || plan.source === 'opencode' || plan.source === 'gemini') void listAddModels();
 }
 
 /** Draw a listed payload into step 2: the sheet without its own title, note, buttons and message (the screen has them),
@@ -22089,7 +22088,8 @@ function mountAddSheet(card, { endpoint, source, data }) {
   const dlg = mvState.dlg;
   const sheet = endpoint ? renderEndpointSheet(data, { doc: document })
     : source === 'opencode' ? renderOpencodeSheet(data.models || [], { doc: document })
-      : renderImportSheet(data.models || [], { doc: document });
+      : source === 'gemini' ? renderGeminiSheet(data.models || [], { doc: document })
+        : renderImportSheet(data.models || [], { doc: document });
   sheet.querySelector(':scope > h3.mv-editor-title')?.remove();
   sheet.querySelector(':scope > small.hint:not(.mvi-warn)')?.remove();
   sheet.querySelector(':scope > .mv-editor-btns')?.remove();
@@ -22119,6 +22119,7 @@ async function listAddModels() {
   const source = plan.source;
   const endpoint = source === 'endpoint';
   const opencode = source === 'opencode';
+  const gemini = source === 'gemini';
   if (endpoint && !plan.baseUrl) {
     setAddListMsg(card, 'Give the endpoint a base URL, e.g. http://127.0.0.1:11434/v1', 'err');
     card.querySelector('.mimp-base')?.focus();
@@ -22131,10 +22132,10 @@ async function listAddModels() {
   if (listBtn) listBtn.disabled = true;
   const go = card.querySelector('.mimp-go');
   if (go) go.disabled = true;
-  setAddListMsg(card, endpoint ? 'Asking the endpoint what it serves…' : opencode ? 'Loading OpenCode models…' : 'Loading Copilot models…');
+  setAddListMsg(card, endpoint ? 'Asking the endpoint what it serves…' : opencode ? 'Loading OpenCode models…' : gemini ? 'Loading Antigravity (AGY) models…' : 'Loading Copilot models…');
   try {
     const url = endpoint ? `/api/providers/openai/models?baseUrl=${encodeURIComponent(plan.baseUrl)}`
-      : opencode ? '/api/providers/opencode/models' : '/api/providers/copilot/models';
+      : opencode ? '/api/providers/opencode/models' : gemini ? '/api/providers/gemini/models' : '/api/providers/copilot/models';
     // The endpoint's own key rides a header, never the URL (server logs, history).
     const res = await fetch(url, endpoint && apiKey ? { headers: { 'X-Worca-Endpoint-Key': apiKey } } : {});
     const data = await safeJson(res);
@@ -22187,7 +22188,7 @@ function addManualForm() {
   if (!dlg || !card) return;
   keepAddList(card);
   const plan = addStep2Plan(dlg.add.provider, mvState.providers, { baseUrl: dlg.list.baseUrl, engine: dlg.add.engine });
-  showAddForm(plan.source === 'opencode'
+  showAddForm(plan.source === 'opencode' || plan.source === 'gemini'
     ? { where: 'signin', engine: dlg.add.engine, from: 'list' }
     : { where: 'provider', provider: dlg.add.provider, from: 'list' });
 }
@@ -22258,6 +22259,7 @@ async function importAddModelsFlow() {
   const src = sheet.dataset.source || 'copilot';
   const endpoint = src === 'endpoint';
   const opencode = src === 'opencode';
+  const gemini = src === 'gemini';
   // The key the shown list was asked with (its payload), never what the key field holds now: a re-list that was
   // refused, or a key typed before Back, belongs to another address.
   const apiKey = endpoint ? dlg.list.payload?.apiKey || '' : '';
@@ -22268,7 +22270,9 @@ async function importAddModelsFlow() {
       ? await fetch('/api/providers/openai/import-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, baseUrl: sheet.dataset.baseurl || '', ...(apiKey ? { apiKey } : {}) }) })
       : opencode
         ? await fetch('/api/providers/opencode/import-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
-        : await fetch('/api/providers/copilot/import-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+        : gemini
+          ? await fetch('/api/providers/gemini/import-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) })
+          : await fetch('/api/providers/copilot/import-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
     const data = await safeJson(res);
     // The answer belongs to the open that asked: a screen opened meanwhile (the page's Add model, by keyboard) is left as
     // it is, and a refusal that screen cannot show is a toast.
@@ -22287,7 +22291,7 @@ async function importAddModelsFlow() {
     const why = endpoint && Array.isArray(data.skipped) ? data.skipped.filter((s) => s && s.why).map((s) => `${s.id}: ${s.why}`) : [];
     dlg.busy = false;
     const back = live ? closeModelEditorDialog() : null;
-    const summary = `Imported from ${endpoint ? (data.serverLabel || 'the endpoint') : opencode ? 'OpenCode' : 'Copilot'}: ${parts.join(', ') || 'nothing changed'}.${why.length ? ` ${why.join('; ')}` : ''}`;
+    const summary = `Imported from ${endpoint ? (data.serverLabel || 'the endpoint') : opencode ? 'OpenCode' : gemini ? 'Antigravity (AGY)' : 'Copilot'}: ${parts.join(', ') || 'nothing changed'}.${why.length ? ` ${why.join('; ')}` : ''}`;
     // Opened from a picker on another page (the chat): back there, where the picker now lists what was imported.
     if (back) {
       await refreshModelsEverywhere();
@@ -22301,7 +22305,7 @@ async function importAddModelsFlow() {
     if (fresh.length) mvState.justImported = fresh;
     // Unfold the harness the import landed on (OpenCode's own group for an OpenCode import, Claude Code's for the
     // provider-based lists) so what was added is in view.
-    mvState.cat.fold = { ...mvState.cat.fold, [opencode ? 'opencode' : 'claude']: false };
+    mvState.cat.fold = { ...mvState.cat.fold, [opencode ? 'opencode' : gemini ? 'gemini' : 'claude']: false };
     if (currentModelsTab() !== 'catalogue') showView('models');
     await refreshModelsEverywhere();
     setModelsMsg(summary, 'ok');
@@ -24153,27 +24157,76 @@ function schedulePolicyLine() {
   clearTimeout(policyLineTimer);
   policyLineTimer = setTimeout(() => { void paintPolicyLine(); void paintMcpRuns(); void paintMcpjsonHint(); }, 150);
 }
-// A run leaves out the repository's .mcp.json servers nobody approved, on every engine: say so before Start, with
-// the project's Sets tab, where Approve is (src/core/mcpjson-approval.mjs).
+// A run leaves out the repository's .mcp.json servers nobody approved, on every engine; Antigravity also refuses
+// unapproved `.agents/mcp_config.json` servers and automatically attaches `~/.gemini/config/mcp_config.json` servers.
+// Surface all of these before Start, linking to the project's Sets tab where Approve lives (src/core/mcpjson-approval.mjs).
 let mcpjsonHintSeq = 0;
+let mcpjsonHintState = { key: null, data: null };
+function renderEngineMcpHint() {
+  if (!el.engineMcpjsonHint) return;
+  const { key, data } = mcpjsonHintState;
+  const isAgy = state.engine === 'gemini';
+  const parts = [];
+  const pushPart = (...nodes) => {
+    if (parts.length) parts.push(' ');
+    parts.push(...nodes);
+  };
+  const approveLink = (count) => Object.assign(document.createElement('a'), {
+    href: `#projects/${encodeURIComponent(key)}/mcp`,
+    textContent: `Approve ${count === 1 ? 'it' : 'them'} on the project’s Sets tab`,
+  });
+  const agyServers = Array.isArray(data?.agyServers) ? data.agyServers : [];
+  const agyNameSet = new Set(agyServers.map((s) => s.name));
+  if (isAgy && data?.agyError) {
+    pushPart(`Antigravity runs are blocked: .agents/mcp_config.json could not be read (${data.agyError}).`);
+  } else if (isAgy && agyServers.length) {
+    const agyUnapproved = agyServers.filter((s) => s.status === 'unapproved' || s.status === 'changed').map((s) => s.name);
+    const agyDisabled = agyServers.filter((s) => s.status === 'disabled').map((s) => s.name);
+    if (agyUnapproved.length) {
+      pushPart(
+        `${agyUnapproved.length === 1 ? '1 server' : `${agyUnapproved.length} servers`} in .agents/mcp_config.json will block Antigravity from starting (${agyUnapproved.join(', ')}). `,
+        ...(key ? [approveLink(agyUnapproved.length), '.'] : []),
+      );
+    }
+    if (agyDisabled.length) {
+      pushPart(`Antigravity cannot skip disabled ${agyDisabled.length === 1 ? 'server' : 'servers'} in .agents/mcp_config.json (${agyDisabled.join(', ')}).`);
+    }
+  }
+  const mcpOnlyUnapproved = (data?.servers || [])
+    .filter((s) => s.status === 'unapproved' && s.source !== '.agents/mcp_config.json' && !(isAgy && agyNameSet.has(s.name)))
+    .map((s) => s.name);
+  if (mcpOnlyUnapproved.length) {
+    pushPart(
+      `${mcpOnlyUnapproved.length === 1 ? '1 server' : `${mcpOnlyUnapproved.length} servers`} from the repository’s .mcp.json won’t start (${mcpOnlyUnapproved.join(', ')}). `,
+      ...(key ? [approveLink(mcpOnlyUnapproved.length)] : []),
+    );
+  }
+  const userMcp = isAgy ? state.engineUserMcp : null;
+  if (userMcp && Array.isArray(userMcp.servers) && userMcp.servers.length) {
+    const n = userMcp.servers.length;
+    pushPart(`Antigravity will also attach your own MCP ${n === 1 ? 'server' : 'servers'} from ${userMcp.source || '~/.gemini/config/mcp_config.json'}: ${userMcp.servers.join(', ')}.`);
+  } else if (userMcp && userMcp.error) {
+    pushPart(`Could not read ${userMcp.source || '~/.gemini/config/mcp_config.json'} (${userMcp.error}); Antigravity may still attach servers defined there.`);
+  }
+  el.engineMcpjsonHint.hidden = !parts.length;
+  if (parts.length) el.engineMcpjsonHint.replaceChildren(...parts);
+  else el.engineMcpjsonHint.replaceChildren();
+}
 async function paintMcpjsonHint() {
   if (!el.engineMcpjsonHint) return;
   const seq = ++mcpjsonHintSeq;
   const scope = currentRunScopeId();
   const key = scope.startsWith('project:') ? scope.slice('project:'.length) : null;
-  let names = [];
+  let data = null;
   if (key) {
     try {
       const r = await fetch(`/api/mcp/projects/${encodeURIComponent(key)}/mcpjson`);
-      const d = r.ok ? await safeJson(r) : null;
-      names = (d?.servers || []).filter((s) => s.status === 'unapproved').map((s) => s.name);
+      data = r.ok ? await safeJson(r) : null;
     } catch {}
   }
   if (seq !== mcpjsonHintSeq) return;
-  el.engineMcpjsonHint.hidden = !names.length;
-  if (!names.length) return;
-  const link = Object.assign(document.createElement('a'), { href: `#projects/${encodeURIComponent(key)}/mcp`, textContent: `Approve ${names.length === 1 ? 'it' : 'them'} on the project’s Sets tab` });
-  el.engineMcpjsonHint.replaceChildren(`${names.length === 1 ? '1 server' : `${names.length} servers`} from the repository’s .mcp.json won’t start (${names.join(', ')}). `, link);
+  mcpjsonHintState = { key, data };
+  renderEngineMcpHint();
 }
 /** The models the run will pick: the Agents accordion's model triggers, else the legacy per-role config. */
 function selectedRunModels() {
@@ -24216,7 +24269,9 @@ async function paintMcpRuns() {
   }
   const rows = valid ? data.copies.length + data.skipped.length + (skills ? skills.mounted.length + skills.skipped.length : 0) : 0;
   state.mcpPreview = rows > 0 ? { ...data, skills, workspace: kind === 'workspace' } : null;
+  state.engineUserMcp = state.engine === 'gemini' && data && data.engineUserMcp ? data.engineUserMcp : null;
   renderMcpRuns();
+  renderEngineMcpHint();
 }
 function renderMcpRuns() {
   // §6.1: a memory-defrag run starts no registry servers, so the control hides for it.
@@ -33687,7 +33742,6 @@ function rdAgentsBody(sec, r) {
   const graphifyByGroup = stepGraphifyFromSteps(r.steps);
   const statusOf = stepStatusByKey(r.steps, r.stepper);
   const modelByNode = stepModelByNode(r.stepper, r.runEngine || 'claude', r.steps);
-  const cardsByNode = new Map();   // nodeId -> first group card, for the per-node artifact affordance
 
   for (const key of keys) {
     const list = Array.isArray(groups[key]) ? groups[key] : [];
@@ -33747,19 +33801,9 @@ function rdAgentsBody(sec, r) {
         skillPillsHtml(s && s.skills);
       card.appendChild(row);
     }
-    const nodeId = artifactNodeIdOf(key);
-    if (!cardsByNode.has(nodeId)) cardsByNode.set(nodeId, card);
     sec.appendChild(card);
   }
-  // Per-node "Artifacts (N)" affordance from the live, attributed r.artifacts —
-  // which only live WS events fill, so a browser reload mid-run (or a UI started
-  // after the run began) left every node card without one until the user happened
-  // to open the separate Artifacts tab. Seed here too; it no-ops once done.
-  attachNodeArtifactAffordances(cardsByNode, r.artifacts, r.pipelineId || r.id, sec);
   paintTelemetry(sec, r.pipelineId || r.id, { live: true });
-  hydrateRunArtifacts(r).then((added) => {
-    if (added) attachNodeArtifactAffordances(cardsByNode, r.artifacts, r.pipelineId || r.id, sec);
-  });
 }
 
 // ── Sessions tab (session groups, Task 58) ───────────────────────────────────
@@ -35738,8 +35782,8 @@ async function openRunArtifact(ctx, path, srcKind) {
 
 // ── Per-step artifact viewers (Phase 3 UI) ──────────────────────────────────
 // DOM glue for per-step artifacts. The pure primitives live in
-// ./artifact-view.mjs (artifactsByNodeCycle / viewerKindFor / renderArtifact);
-// this block lists a run's artifacts per node, opens one through the id-based
+// ./artifact-view.mjs (viewerKindFor / renderArtifact);
+// this block lists a run's artifacts in the Artifacts tab, opens one through the id-based
 // GET /api/runs/:id/artifact route, and renders it with the typed viewer. Content
 // is untrusted DATA — the markdown path reuses the vendored marked + DOMPurify.
 
@@ -35825,16 +35869,8 @@ function isDisplayableArtifact(a) {
   return !!a && !!(a.relPath || a.path) && isBrowsableKind(a.kind);
 }
 
-// Compact human byte size for an artifact row (0 renders as "0 B").
-function fmtArtifactBytes(n) {
-  const b = Number(n) || 0;
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 // ── The popup viewer (Chat P5) ───────────────────────────────────────────────
-// Every artifact opener — the Artifacts tabs, the Agents tab's per-node rows, `.log-artifact` lines, the graph's End
+// Every artifact opener — the Artifacts tabs, `.log-artifact` lines, the graph's End
 // result chip, the History header's result link and the Chat (chatDeps.openArtifact) — opens ONE popup
 // (./artifacts/viewer.mjs). #viewer-card keeps only the plain-text notices showViewer() writes.
 
@@ -35977,121 +36013,6 @@ chatDeps.revealFile = async ({ threadId, attId, name }) => {
   notify({ tone: 'err', title: `Could not show ${name || 'the file'}`, detail: (body && body.error) || 'The server did not answer.' });
 };
 
-// One clickable artifact row (kind chip · name · byte size) for the Agents tab's per-node list. It opens the popup with
-// its node's rows as the ←/→ list.
-function buildArtifactRow(a, pid, siblings = null) {
-  const row = document.createElement('button');
-  row.type = 'button';
-  row.className = 'artifact-row';
-  const name = artifactRelOf(a).split('/').filter(Boolean).pop() || a.kind || 'artifact';
-  row.innerHTML =
-    `<span class="artifact-kind mono">${escapeHtml(a.kind || '')}</span>`
-    + `<span class="artifact-name">${escapeHtml(name)}</span>`
-    + (a.bytes != null ? `<span class="artifact-bytes mono">${escapeHtml(fmtArtifactBytes(a.bytes))}</span>` : '');
-  row.addEventListener('click', () => { openRunArtifactPopup({ pipelineId: pid }, a, siblings); });
-  return row;
-}
-
-// Append one bucket's artifacts to `mount`, collapsing any kind bulky enough to
-// bury the rest (groupArtifactsByKind) behind a single summary toggle. The
-// collapsed rows are built on FIRST EXPAND, not up front: a three-deck run
-// indexes 84 screenshots, and eagerly building 84 buttons nobody opens is the
-// cost this whole affordance exists to avoid.
-function appendArtifactRows(mount, list, pid, expanded = null, keyPrefix = '') {
-  for (const g of groupArtifactsByKind(list)) {
-    if (!g.collapsed) {
-      for (const a of g.items) mount.appendChild(buildArtifactRow(a, pid, list));
-      continue;
-    }
-    // Which groups are open lives OUTSIDE the DOM: every state frame repaints
-    // this pane from scratch (the Agents tab rebuilds its per-node affordances),
-    // so DOM-held state would snap the group shut on the next frame — while the
-    // run is live, which is the only time 43 screenshots are arriving.
-    const stateKey = `${keyPrefix}\u0000${g.kind}`;
-    const open0 = !!expanded && expanded.has(stateKey);
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'artifact-bulk-toggle';
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.innerHTML =
-      `<span class="artifact-kind mono">${escapeHtml(g.kind)}</span>`
-      + `<span class="artifact-name">${g.items.length} files</span>`;
-    const body = document.createElement('div');
-    body.className = 'artifact-bulk-list';
-    const fill = () => { if (!body.childElementCount) for (const a of g.items) body.appendChild(buildArtifactRow(a, pid, list)); };
-    body.hidden = !open0;
-    if (open0) { fill(); toggle.setAttribute('aria-expanded', 'true'); }
-    toggle.addEventListener('click', () => {
-      const open = body.hidden;
-      if (open) fill();
-      body.hidden = !open;
-      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (expanded) { if (open) expanded.add(stateKey); else expanded.delete(stateKey); }
-    });
-    mount.append(toggle, body);
-  }
-}
-
-// A collapsed "Artifacts (N)" affordance for one node's artifacts, expanding to a
-// list of clickable rows. Returns null when the node produced none.
-function buildNodeArtifactAffordance(list, pid, expanded = null, keyPrefix = '') {
-  if (!Array.isArray(list) || !list.length) return null;
-  const wrap = document.createElement('div');
-  wrap.className = 'node-artifacts';
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'artifact-toggle';
-  toggle.setAttribute('aria-expanded', 'false');
-  toggle.textContent = `Artifacts (${list.length})`;
-  const body = document.createElement('div');
-  body.className = 'artifact-list';
-  appendArtifactRows(body, list, pid, expanded, keyPrefix);
-  const stateKey = `${keyPrefix}\u0000__node__`;
-  const open0 = !!expanded && expanded.has(stateKey);
-  body.hidden = !open0;
-  if (open0) toggle.setAttribute('aria-expanded', 'true');
-  toggle.addEventListener('click', () => {
-    const open = body.hidden;
-    body.hidden = !open;
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (expanded) { if (open) expanded.add(stateKey); else expanded.delete(stateKey); }
-  });
-  wrap.append(toggle, body);
-  return wrap;
-}
-
-/** The open-group set for a pane, hung on the PERSISTENT host element (the tab
- *  section outlives every repaint of its contents). */
-function expandedArtifactSet(host) {
-  if (!host) return null;
-  if (!host.__artifactExpanded) host.__artifactExpanded = new Set();
-  return host.__artifactExpanded;
-}
-
-// Append per-node "Artifacts (N)" affordances to already-built agent group cards.
-// `cardsByNode` is nodeId -> the first group card for that node; each node's
-// artifacts (flattened across its cycles) render once, on its first card. Legacy
-// artifacts with nodeId == null land in artifactsByNodeCycle's '__run__' bucket
-// and are surfaced by the run-level Artifacts tab, not here.
-function attachNodeArtifactAffordances(cardsByNode, artifacts, pid, host = null) {
-  if (!(cardsByNode instanceof Map) || !cardsByNode.size) return;
-  // Same display gate as the Artifacts tab (isDisplayableArtifact): transient
-  // markers (questions/live-log/pipeline) never become a clickable, 404-able row.
-  const groups = artifactsByNodeCycle((Array.isArray(artifacts) ? artifacts : []).filter(isDisplayableArtifact));
-  for (const [nodeId, card] of cardsByNode) {
-    // Idempotent: this runs once synchronously and again when hydration lands,
-    // and appending both times left two "Artifacts (N)" toggles on every node
-    // card until the next state frame happened to repaint the tab.
-    for (const old of card.querySelectorAll(':scope > .node-artifacts')) old.remove();
-    const byCyc = groups.get(nodeId);
-    if (!byCyc) continue;
-    const list = [];
-    for (const arr of byCyc.values()) for (const a of arr) list.push(a);
-    const aff = buildNodeArtifactAffordance(list, pid, expandedArtifactSet(host), `node:${nodeId}`);
-    if (aff) card.appendChild(aff);
-  }
-}
-
 // The Artifacts tab (Running + History): the folder browser (./artifacts/browser.mjs) — a folder per step in the
 // Agents tab's order (subsGroupsForRender), "Cycle N" subfolders for a step that ran more than once, a closed folder
 // for a burst of one kind, the unattributed "Run" folder last, and a header search. ONE browser per section, built on
@@ -36173,8 +36094,8 @@ function buildRdArtifacts(sec, ctx) {
 
 // `r.artifacts` is built ONLY from live WS `artifact` events, and the state
 // snapshot carries none — so reloading the browser mid-run left the Artifacts
-// tab reading "(no artifacts recorded)", the badge gone and every per-node
-// affordance vanished, while the server had the full attributed list all along.
+// tab reading "(no artifacts recorded)" and the badge gone, while the server had
+// the full attributed list all along.
 // Seed from the same route History uses, skipping anything a live event already
 // delivered (a rewritten file is re-indexed, so the same rel can arrive twice).
 // 5 pages x the route's 200-row cap = 1,000 rows. A ceiling, not a target: it
@@ -36196,10 +36117,9 @@ function hydrateRunArtifacts(r) {
   // also sets this, and `paint` runs on that same frame.
   const pid = r && r.pipelineId;
   if (!pid) return Promise.resolve(false);
-  // ONE shared promise, handed to every caller. Two panes seed from this (the
-  // Artifacts tab and the Agents tab's per-node affordances), and a plain
-  // "already started" guard made whichever asked second resolve false and skip
-  // its repaint — so it rendered the empty state it had built a moment earlier.
+  // ONE shared promise, handed to every caller. The Artifacts tab paints again
+  // while a walk is still out, and a plain "already started" guard would make
+  // that later paint resolve false and skip its repaint, leaving the empty state.
   // A failure clears the slot so the next repaint retries: marking the run
   // hydrated up front let one server hiccup disable seeding for the life of the
   // page, which is the failure this exists to prevent.
