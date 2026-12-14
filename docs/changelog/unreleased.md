@@ -3,6 +3,20 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Tool tabs in workspace chats
+
+**The assistant can now open Files, Browser and Terminal tabs in a chat pinned to a workspace.**
+
+`open_tab` takes a `projectKey`, a member project of the workspace. A Files or Terminal tab then opens in that member's
+folder, and `screenshot_tab` and `read_tab` work on its Browser tabs. A call with no member is refused with the list of
+members, and so is a project outside the workspace. The panel's own icons in a workspace chat stay as they were.
+
+Chips: Chat · Tools
+
+Pull requests (add each number when it opens):
+
+- Tool tabs in workspace chats
+
 ## Schedule a memory defragment
 
 **A memory defragment can now run on a schedule, once or on repeat.**

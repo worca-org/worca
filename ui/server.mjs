@@ -6504,19 +6504,29 @@ const askCommands = createAskCommands({
 });
 
 /** A chat's tool folder: its newest worktree of its pinned project that still exists, else that project's own folder.
- *  { gone } for a chat that is missing, archived or someone else's; { error, code } for a chat with no single project. */
-async function chatToolFolder(threadId, req, { trusted = false } = {}) {
+ *  { gone } for a chat that is missing, archived or someone else's; { error, code } for a chat with no single project.
+ *  `member` (a workspace chat only; project and No-project chats ignore it): the workspace member project the folder is
+ *  for, checked against the workspace here on every request. */
+async function chatToolFolder(threadId, req, { trusted = false, member = null } = {}) {
   const t = askGetThread(threadId);
   if (!t || t.archivedAt || (!trusted && !askThreadVisible(t, req))) return { gone: true };
   const scope = chatScopeOf(t.context);
+  const folderOf = async (key) => {
+    const p = (await listProjects()).find((x) => x.key === key);
+    if (!p) return { error: `No project ${key}.`, code: 'NO_PROJECT' };
+    const wt = askListWorktrees(threadId)
+      .filter((w) => w.projectKey === p.key && w.path && fs.existsSync(w.path))
+      .sort((a, z) => String(z.updatedAt).localeCompare(String(a.updatedAt)))[0] || null;
+    return wt ? { dir: wt.path, label: `${p.name} · ${wt.ref}`, projectKey: p.key, worktree: true }
+      : { dir: p.path, label: p.name, projectKey: p.key, worktree: false };
+  };
+  if (scope?.workspaceId && !scope.projectKey && typeof member === 'string' && member) {
+    if (!((await readWorkspace(scope.workspaceId))?.projectKeys || []).includes(member)) return { error: `${member} is not a project of this chat's workspace.`, code: 'NOT_MEMBER' };
+    const f = await folderOf(member);
+    return f.error ? f : { ...f, member };
+  }
   if (!scope || !scope.projectKey) return designToolFolder(threadId) || { error: 'This chat has no project. Pick one in the chat to use its tools.', code: 'NO_PROJECT' };
-  const p = (await listProjects()).find((x) => x.key === scope.projectKey);
-  if (!p) return { error: `No project ${scope.projectKey}.`, code: 'NO_PROJECT' };
-  const wt = askListWorktrees(threadId)
-    .filter((w) => w.projectKey === p.key && w.path && fs.existsSync(w.path))
-    .sort((a, z) => String(z.updatedAt).localeCompare(String(a.updatedAt)))[0] || null;
-  return wt ? { dir: wt.path, label: `${p.name} · ${wt.ref}`, projectKey: p.key, worktree: true }
-    : { dir: p.path, label: p.name, projectKey: p.key, worktree: false };
+  return folderOf(scope.projectKey);
 }
 
 // ── Chat links (issue 1064 §1–§2): the root a chat's file links resolve against ───────────────────────────────────────
@@ -6827,8 +6837,10 @@ const tabTools = createTabTools({
   thread: (threadId) => {
     const t = askGetThread(threadId);
     if (!t || t.archivedAt) return null;
-    return { owner: tabOwnerOf(t), projectKey: chatScopeOf(t.context)?.projectKey || null };
+    const scope = chatScopeOf(t.context);
+    return { owner: tabOwnerOf(t), projectKey: scope?.projectKey || null, workspaceId: scope?.workspaceId || null };
   },
+  workspaceMembers: async (id) => [...((await readWorkspace(id))?.projectKeys || [])],
   web: (threadId) => askWebAccessFor(threadId, askGetThread(threadId)?.context),
   previewRefusal: async (port, { model = false } = {}) => {
     if (!actionsEnabledHere(null)) return PREVIEW_ACTIONS_OFF_SHORT;
@@ -6855,7 +6867,10 @@ const tabTools = createTabTools({
   notify: (threadId, extra = {}) => broadcast({ type: 'ask-tool-tabs', threadId, ...extra }),   // ask-*: askFrameOwner keeps it to the chat's owner
   // open_tab files (issue 1064 §1): the chat's link root, checked by chat-links.mjs; its refusals reach the assistant.
   fileTarget: async (threadId, input) => {
-    const r = await chatLinkRoots(threadId, null, { trusted: true });
+    // a workspace chat's member (open_tab projectKey): that member's folder is the only root
+    const mf = input.member ? await chatToolFolder(threadId, null, { trusted: true, member: input.member }) : null;
+    const r = mf ? (mf.gone || mf.error ? mf : { roots: [{ kind: 'dir', dir: mf.dir, root: null, member: input.member, label: mf.label }] })
+      : await chatLinkRoots(threadId, null, { trusted: true });
     if (r.gone) throw new TabToolError('open_tab: this chat is gone', 'NOT_FOUND');
     if (r.error) throw new TabToolError(`open_tab: ${r.error}`, r.code || 'NO_ROOT');
     try { return await chatLinks.target(r.roots, input); }
