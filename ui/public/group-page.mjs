@@ -243,7 +243,7 @@ export function paintGroupPage(root, view, deps) {
   const labels = gc.action ? gc.action.labels : {};
   const stopWaiting = row.stop && row.stop.waiting === 0;
   const words = { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stopWaiting ? { endHere: labels['seq-skip'] } : {}) };
-  const head = groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop,
+  const head = groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, planning: planningStop,
     words: gc.action && !(row.stop && isGrowStop(row.stop)) ? words : null });
   const answer = deps.answerLabel ? deps.answerLabel() : '';
   paintGroupCard(root.querySelector('.gcard'), gc, {

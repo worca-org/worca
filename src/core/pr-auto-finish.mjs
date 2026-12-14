@@ -62,7 +62,7 @@ const DEFAULTS = {
 
 const urlsOf = (r) => (Array.isArray(r.prs) ? r.prs.filter((p) => p.url && !p.existed).map((p) => p.url) : [r.url]);
 const stepOf = (c) => (c && c.step ? ` at git ${c.step}` : '');
-const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
+export const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
 /** 07-3 C18.10 (Δ3): "PR when done" only — a record kept because the run's steps do not change the project failed no
  *  commit, so `gate` goes on to its "no commits ahead" arm. keptBranch stays as it is: a sequence's one PR still refuses
  *  such a member, whose branch holds none of its files. */
@@ -280,5 +280,7 @@ export function createPrAutoFinisher(deps = {}) {
     return settleMembers(done, outcome('failed', true, { reason }));
   }
 
-  return { afterSettled, onSequenceEnded };
+  /** True while onSequenceEnded(id) is still working: the sequence is about to open its own pull request. */
+  const isOpeningSequence = (id) => sequencesBusy.has(id);
+  return { afterSettled, onSequenceEnded, isOpeningSequence };
 }

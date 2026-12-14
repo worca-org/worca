@@ -127,3 +127,10 @@ test('API: Add to group answers 409 for a run sequence and writes nothing (Δ8)'
   assert.equal(g.kind, 'sequence');
   assert.deepEqual(g.members.map((m) => m.title), ['Roles', 'Invites']);
 });
+
+test('API: GET /api/run-groups carries a sequence\'s pr.opensItself and its members\' canPr', async () => {
+  const s = await sequenceOfTwo();
+  const g = (await get('/api/run-groups')).body.groups.find((x) => x.id === s.id);
+  assert.equal(typeof g.pr.opensItself, 'boolean');
+  assert.deepEqual(g.members.map((m) => m.canPr), [false, false]);
+});

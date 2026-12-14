@@ -337,6 +337,22 @@ test('sequence, one: each member records waiting; the ended event opens one PR f
   assert.ok(w.changed.includes('pipelines-changed'));
 });
 
+test('isOpeningSequence is true only while onSequenceEnded works', async () => {
+  const w = seqWorld();
+  let release;
+  const held = new Promise((r) => { release = r; });
+  w.deps.openSequencePr = async () => { await held; return { ok: true, url: 'https://github.com/o/r/pull/77', newDraft: true }; };
+  w.fin = createPrAutoFinisher(w.deps);
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  assert.equal(w.fin.isOpeningSequence(SEQ), false);
+  assert.equal(w.fin.isOpeningSequence('seq_unknown00000'), false);
+  const p = w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.fin.isOpeningSequence(SEQ), true, 'set before the first await');
+  release();
+  await p;
+  assert.equal(w.fin.isOpeningSequence(SEQ), false);
+});
+
 test('sequence, one: a member that did not end well records skipped, not final, and still reads the states', async () => {
   const w = seqWorld({ states: ['done', 'failed', 'waiting', 'waiting'] });
   await w.fin.afterSettled(member(2, { status: 'error' }));

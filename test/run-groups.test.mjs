@@ -248,3 +248,73 @@ test('a growing sequence\'s group carries grow, and plans: true on member 1; its
   // Build run 2 starts after build run 1 (C15: the build runs count from 1), not after "run 2".
   assert.deepEqual(g.members.map((m) => [m.position, m.plans === true, m.after]), [[1, true, null], [2, false, null], [3, false, 1]]);
 });
+
+// ── A settled sequence: does it still open its own pull request (opensItself), and which runs can get one (canPr) ───
+async function settledSequence({ mode = 'one', open = 'draft', branches = [{ feature: 'f1' }, { feature: 'f2' }, { feature: 'f3' }], skip = [], prAuto = [] } = {}) {
+  const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
+  const { markTicketFired } = await import('../src/core/scheduler.mjs');
+  seqN += 1;
+  const made = createRunSequence({ id: newSequenceId(), title: 'Settled', projectKey: 'rg-seq-proj-00000001', projectDir: SEQ_DIR,
+    sourceBranch: 'main', pr: { open, mode }, actor: 'ana', now: NOW,
+    members: branches.map((_, i) => ({ title: `Run ${i + 1}`, dependsOn: i ? [i] : [], request: { projectDir: SEQ_DIR, title: `Run ${i + 1}`, prompt: 'x' } })) });
+  const ids = branches.map((b, i) => {
+    const id = `settled-${seqN}-${i + 1}`;
+    if (skip.includes(i + 1)) {
+      getDb().prepare('UPDATE run_sequence_members SET skipped_at = ? WHERE sequence_id = ? AND position = ?').run(new Date(NOW).toISOString(), made.id, i + 1);
+      getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id = ?").run(made.members[i].ticketId);
+      return null;
+    }
+    seedPipelineRow({ id, title: `Run ${i + 1}`, status: 'done' });
+    getDb().prepare('UPDATE pipelines SET branch = ?, pr_auto = ? WHERE id = ?').run(b ? JSON.stringify({ source: 'main', ...b }) : null,
+      prAuto[i] === undefined ? null : JSON.stringify(prAuto[i]), id);
+    markTicketFired(made.members[i].ticketId, { pipelineId: id, now: NOW });
+    return id;
+  });
+  return { ...made, ids };
+}
+const endIt = (id, col = 'ended_at') => getDb().prepare(`UPDATE run_sequences SET ${col} = ? WHERE id = ?`).run(new Date(NOW).toISOString(), id);
+
+test('opensItself, mode one: none/url/canceled/not ended/ended and busy/ended and idle', async () => {
+  const none = await settledSequence({ open: 'none' });
+  assert.equal(seqGroup(none.id).pr.opensItself, false, 'open none');
+  const run = await settledSequence();
+  assert.equal(seqGroup(run.id).pr.opensItself, true, 'not ended yet');
+  endIt(run.id);
+  assert.equal(seqGroup(run.id, { prOpening: (id) => id === run.id }).pr.opensItself, true, 'ended, finisher busy');
+  assert.equal(seqGroup(run.id).pr.opensItself, false, 'ended, finisher idle');
+  const canceled = await settledSequence();
+  endIt(canceled.id, 'canceled_at');
+  assert.equal(seqGroup(canceled.id).pr.opensItself, false, 'canceled');
+  const url = await settledSequence();
+  (await import('../src/core/run-sequences.mjs')).setSequencePrUrl(url.id, 'https://github.com/o/r/pull/1');
+  assert.equal(seqGroup(url.id).pr.opensItself, false, 'url set');
+});
+
+test('opensItself, stacked: true until every done run has a final outcome; a null pr_auto is final', async () => {
+  const waiting = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { status: 'opened', final: true } }, { outcome: { status: 'waiting', final: false } }, null] });
+  assert.equal(seqGroup(waiting.id).pr.opensItself, true, 'a non-final outcome');
+  const finals = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { outcome: { final: true } }] });
+  assert.equal(seqGroup(finals.id).pr.opensItself, false, 'every outcome final');
+  const nulls = await settledSequence({ mode: 'stacked' });
+  assert.equal(seqGroup(nulls.id).pr.opensItself, false, 'null pr_auto');
+});
+
+test('canPr: done with a kept branch only; skipped, unkept and missing branches are not; the last canPr member is the PR head', async () => {
+  const s = await settledSequence({ branches: [{ feature: 'f1' }, { feature: 'f2' }, { feature: 'f3', branchKept: false }, { feature: 'f4' }], skip: [4] });
+  const g = seqGroup(s.id);
+  assert.deepEqual(g.members.map((m) => m.canPr), [true, true, false, false]);
+  const { sequencePrHead } = await import('../src/core/run-sequence-pr.mjs');
+  const { readRunSequence } = await import('../src/core/run-sequences.mjs');
+  const view = readRunSequence(s.id);
+  const head = sequencePrHead(view.members, (run) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(run).branch));
+  assert.equal(head.position, g.members.filter((m) => m.canPr).at(-1).position);
+  const noBranch = await settledSequence({ branches: [null, null] });
+  assert.equal(seqGroup(noBranch.id).members[0].canPr, false);
+});
+
+test('opensItself, stacked: a done run whose pr_auto is only a start decision (no outcome yet) still opens; open none does not', async () => {
+  const win = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { open: 'ready', scope: 'run' }] });
+  assert.equal(seqGroup(win.id).pr.opensItself, true, 'start decision, no outcome');
+  const none = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { open: 'none' }] });
+  assert.equal(seqGroup(none.id).pr.opensItself, false, 'open none');
+});

@@ -24,7 +24,7 @@ function mount(key, { cost = '$14.90' } = {}) {
     const gc = groupCard(s.row, { now: s.now, clock: groupClock, at, facts: s.facts });
     const labels = gc.action ? gc.action.labels : {};
     const stop = s.row.stop;
-    const head = groupHead({ state: s.row.model.state, prs: groupPrList(s.row), stop: stop || null, owned: s.row.groupKind === 'sequence',
+    const head = groupHead({ state: s.row.model.state, prs: groupPrList(s.row), stop: stop || null,
       words: gc.action ? { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stop && stop.waiting === 0 ? { endHere: labels['seq-skip'] } : {}) } : null });
     paintGroupCard(card, gc, { cost, onAction: (v) => calls.model.push(v), head,
       paintHead: (acts, slot, h) => {
@@ -113,13 +113,13 @@ test('the buttons call the existing handlers with the existing verbs', () => {
   assert.deepEqual(m.calls.head, ['open-pr']);
 });
 
-test('kinds: a chain failed draws no seq-* button; a ready sequence draws no Create PR; the Create PR button keeps the ship slot', () => {
+test('kinds: a chain failed draws no seq-* button; a ready sequence draws Create PR once; the Create PR button keeps the ship slot', () => {
   const chain = mount('failed-chain');
   assert.ok(!chain.card.querySelector('[data-head^="seq-"]'));
   assert.deepEqual(buttons(chain.card).filter(Boolean), ['Retry run 3']);
   assert.equal(chain.card.querySelector('.gcard-act-model .btn').disabled, true, 'a chain\'s retry stays drawn disabled');
   const seq = mount('ready-sequence');
-  assert.deepEqual(buttons(seq.card).filter(Boolean), []);
+  assert.deepEqual(buttons(seq.card).filter(Boolean), ['Create PR']);
   assert.equal(seq.card.querySelector('.gcard-act-title').textContent, 'No pull request yet');
 });
 

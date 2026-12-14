@@ -101,7 +101,7 @@ test('the stage word: task i of n, review round n', () => {
   assert.equal(groupHeadline(row({ step: 'Refine Plan', tasks: null, passes: 0 })).sub, 'Refine Plan');
 });
 
-test('kinds: seq-* verbs only on sequences; a ready sequence has no ship; a user group says own branches', () => {
+test('kinds: seq-* verbs only on sequences; a ready sequence ships; a user group says own branches', () => {
   assert.deepEqual(act(card('failed-chain')).verbs, ['retry']);
   assert.equal(act(card('failed-chain')).labels.retry, 'Retry run 3');
   for (const s of GROUP_CARD_STATES) {
@@ -109,7 +109,7 @@ test('kinds: seq-* verbs only on sequences; a ready sequence has no ship; a user
     const seq = c.action && c.action.verbs.some((v) => v.startsWith('seq-'));
     if (seq) assert.equal(s.row.groupKind, 'sequence', s.key);
   }
-  assert.deepEqual(act(card('ready-sequence')).verbs, []);
+  assert.deepEqual(act(card('ready-sequence')).verbs, ['ship']);
   assert.equal(act(card('ready-user')).help, "Each run's work is on its own branch.");
   assert.equal(act(card('paused-sequence')).verbs[0], 'resume');
 });
@@ -246,4 +246,29 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
+});
+
+// A ready sequence's "work is on the branch of run K" names the last run that kept a branch; skipped runs are not counted.
+const seqRow = (members, opens = null) => groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', ...(opens ? { opens } : {}),
+  members: members.map((o, i) => ({ position: i + 1, title: `Run ${i + 1}`, pipelineId: `p${i + 1}`, kind: 'hist', run: { status: 'done' }, ...o })) }, { now: NOW });
+
+test('a ready sequence names the last run that kept a branch, and counts the runs that are not skipped', () => {
+  const help = (row) => groupCard(row, { now: NOW }).action.help;
+  assert.equal(help(seqRow([{ canPr: true }, { canPr: true }, { canPr: false }])), 'The work of all three runs is on the branch of run 2.');
+  assert.equal(help(seqRow([{ canPr: true }, { skipped: true, canPr: false }, { canPr: true }])), 'The work of all two runs is on the branch of run 3.');
+  const none = seqRow([{ canPr: false }, { canPr: false }]);
+  assert.equal(groupCard(none, { now: NOW }).action, null, 'nothing kept: no ship button');
+  assert.equal(groupHeadline(none).headline, 'Nothing to ship');
+});
+
+test('a sequence that will still open its own PR reads Opening: no "Run 0 of N", no verbs', () => {
+  const row = seqRow([{ canPr: true }, { canPr: true }], { mode: 'one', opensItself: true });
+  assert.deepEqual(groupHeadline(row), { headline: 'Opening its pull request', sub: '2 runs done' });
+  assert.ok(!/Run 0/.test(JSON.stringify(groupCard(row, { now: NOW }))));
+});
+
+test('a settled sequence with a skipped run counts only the runs that ran', () => {
+  const row = seqRow([{ canPr: true }, { skipped: true, canPr: false }, { canPr: true }]);
+  assert.equal(groupHeadline(row).sub, '2 runs done');
+  assert.equal(runsLineOf(row).aria, 'All 2 runs are done.');
 });

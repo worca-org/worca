@@ -7,6 +7,21 @@ import { memberRunNumber } from '../shared/run-sequence-words.mjs';
 /** A summary is cut to this many characters, as the feature's one PR cuts each slice's. */
 const SUMMARY_MAX = 600;
 
+/** A run's branch is worth a pull request: a feature branch that is still kept. */
+export function keptForPr(branch) {
+  return !!(branch && branch.feature && branch.branchKept !== false);
+}
+
+/**
+ * The member whose branch holds the sequence's work: the last by position that is done, has a run, is not a planning run
+ * and kept its branch. `branchOf(run)` reads the run's branch.
+ * @returns {object | null}
+ */
+export function sequencePrHead(members, branchOf) {
+  const done = [...(members || [])].filter((m) => m.state === 'done' && m.run && !m.plans).sort((a, b) => a.position - b.position);
+  return [...done].reverse().find((m) => keptForPr(branchOf(m.run))) || null;
+}
+
 /**
  * "This pull request holds the {n} runs of “{title}”, each built on the one before." then a section per member: its
  * summary when it finished, "Skipped." when it was skipped.

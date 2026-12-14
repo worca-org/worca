@@ -1825,3 +1825,77 @@ test('POST /api/pr on a prompt-source run calls no reportResult', async () => {
   assert.equal(calls.length, 0);
   assert.ok(!auditOf(id).some((t) => /^Pull request (reported|could not)/.test(t)));
 });
+
+// ── A run sequence that opens no pull request itself ships through the same chain route ──────────────────────────────
+const seqShip = async (tag, { open = 'none', mode = 'one', branches, skip = [], states = null } = {}) => {
+  const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
+  const feats = branches || [`worca-cc/${tag}1`, `worca-cc/${tag}2`, `worca-cc/${tag}3`];
+  const made = createRunSequence({ id: newSequenceId(), title: `Seq ${tag}`, projectKey: betaKey, projectDir: betaRepo, sourceBranch: 'dev', pr: { open, mode },
+    actor: 'ana', members: feats.map((_, i) => ({ title: `${tag}${i + 1}`, dependsOn: i ? [i] : [], request: { projectDir: betaRepo, title: `${tag}${i + 1}`, prompt: 'x' } })) });
+  const ids = [];
+  for (const [i, feature] of feats.entries()) {
+    if (skip.includes(i + 1)) {
+      getDb().prepare('UPDATE run_sequence_members SET skipped_at = ? WHERE sequence_id = ? AND position = ?').run(new Date().toISOString(), made.id, i + 1);
+      getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id = ?").run(made.members[i].ticketId);
+      ids.push(null);
+      continue;
+    }
+    const source = i ? feats[i - 1] : 'dev';
+    const id = (await seedPipeline(betaRepo, { title: `${tag}${i + 1}`, status: states?.[i] || 'done', startedAt: '2026-06-02T00:00:00Z',
+      branch: feature ? { source, feature, branchKept: true } : { source, feature: null, branchKept: false } })).id;
+    markTicketFired(made.members[i].ticketId, { pipelineId: id });
+    ids.push(id);
+  }
+  return { id: made.id, ids };
+};
+const seqPrUrl = (id) => getDb().prepare('SELECT pr_url FROM run_sequences WHERE id = ?').get(id).pr_url;
+
+test('sequence ship, stacked: one PR per run that kept a branch; a skipped run gets none', async () => {
+  const s = await seqShip('ss', { skip: [2] });
+  const seen = [];
+  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/ss1\n`, create: nth });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal(prCreates(seen).length, 2);
+  assert.deepEqual([readPrState(s.ids[0])?.url, s.ids[1], readPrState(s.ids[2])?.url], [nth(1).trim(), null, nth(2).trim()]);
+  assert.equal(seqPrUrl(s.id), null, 'a manual ship never writes run_sequences.pr_url');
+});
+
+test('sequence ship, one: the last kept branch into the source branch; the other runs record the PR', async () => {
+  const s = await seqShip('so', { branches: ['worca-cc/so1', 'worca-cc/so2', null] });
+  const seen = [];
+  stubForkRepo(seen, { create: nth });
+  const r = await shipChain(s.id, { mode: 'one' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const creates = prCreates(seen);
+  assert.equal(creates.length, 1);
+  assert.deepEqual([argOf(creates[0], '--base'), argOf(creates[0], '--head')].map((x) => x.replace(/^.*:/, '')), ['dev', 'worca-cc/so2']);
+  assert.equal(readPrState(s.ids[0])?.url, nth(1).trim(), 'the other kept run shares the PR');
+  assert.equal(seqPrUrl(s.id), null);
+});
+
+test('sequence ship refusals write nothing: unsettled, still opening, nothing kept, every run has a PR', async () => {
+  const seen = [];
+  stubForkRepo(seen, { create: nth });
+  const none = (id) => assert.equal(prCreates(seen).length, 0, `no PR for ${id}`);
+  const unsettled = await seqShip('su', { states: ['done', 'running', 'done'] });
+  const a = await shipChain(unsettled.id, { mode: 'stacked' });
+  assert.equal(a.status, 409);
+  assert.match((await a.json()).error, /done or skipped/);
+  const opening = await seqShip('sp', { open: 'draft', mode: 'one' });
+  const b = await shipChain(opening.id, { mode: 'one' });
+  assert.equal(b.status, 409);
+  assert.match((await b.json()).error, /opens its own pull request/);
+  const empty = await seqShip('sn', { branches: [null, null] });
+  const c = await shipChain(empty.id, { mode: 'one' });
+  assert.equal(c.status, 409);
+  assert.match((await c.json()).error, /no run kept a branch/);
+  const had = await seqShip('sh');
+  for (const id of had.ids) persistPrState(id, { url: `https://github.com/up/repo/pull/9${id}`, number: 9, state: 'OPEN' });
+  const d = await shipChain(had.id, { mode: 'stacked' });
+  assert.equal(d.status, 409);
+  assert.match((await d.json()).error, /already has a PR/);
+  none('refusals');
+  const e = await shipChain('seq_000000000000', { mode: 'one' });
+  assert.equal(e.status, 404);
+});

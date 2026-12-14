@@ -444,7 +444,9 @@ import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION 
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
-import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
+import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher, keptBranch, NO_WORK } from '../src/core/pr-auto-finish.mjs';
+import { SEQUENCE_ID_RE, readRunSequence } from '../src/core/run-sequences.mjs';
+import { memberRunNumber } from '../src/shared/run-sequence-words.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
 import { isSyntacticRef, cardGuardrails, cardEngineRefusal } from '../src/core/ask/proposal.mjs';
 import { createRefResolver } from '../src/core/ask/refs.mjs';
@@ -5050,6 +5052,7 @@ function settleShipped(opened, watch, actor) {
 /** One ship flow (D6, D7): a Run-after chain ships as one PR per run (stacked) or one PR from its last run. → { status, body } */
 async function shipChainNow(chainId, mode, { actor = null, title = null, body = '', draft = false, watch = false } = {}) {
   if (!SHIP_MODES.includes(mode)) return { status: 400, body: { error: 'mode must be stacked or one' } };
+  if (SEQUENCE_ID_RE.test(chainId)) return shipSequenceNow(chainId, mode, { actor, title, body, draft, watch });
   const chain = runChains({ keepDone: 'all' }).find((c) => c.id === chainId);
   if (!chain) return { status: 404, body: { error: 'unknown chain' } };
   if (!chain.members.every((m) => m.state === 'done' && m.pipelineId)) return { status: 409, body: { error: 'every run in the chain must be done before it ships' } };
@@ -5102,6 +5105,56 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
   } finally { CHAIN_SHIPPING.delete(chainId); }
 }
    // user group ids with a ship in flight
+
+/**
+ * A run sequence that will not open its own pull request ships through the chain route: one PR per run that kept a branch
+ * (stacked, as the finisher's own stacked path) or one PR from the last kept branch into the source branch. Every refusal
+ * writes nothing. → { status, body }
+ */
+async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
+  const prOpening = (sid) => !!prAutoFinisher()?.isOpeningSequence?.(sid);
+  const group = listRunGroups({ live: liveAskOf, finishing: isFinishingRun, prOpening }).find((g) => g.id === id && g.kind === 'sequence');
+  const view = readRunSequence(id, { live: liveAskOf, isLive: isFinishingRun });
+  if (!group || !view) return { status: 404, body: { error: 'unknown chain' } };
+  if (view.members.some((m) => !['done', 'skipped', 'canceled'].includes(m.state))) {
+    return { status: 409, body: { error: 'every run in the sequence must be done or skipped before it ships' } };
+  }
+  if (group.pr.opensItself) return { status: 409, body: { error: 'this run sequence opens its own pull request' } };
+  const kept = group.members.filter((m) => m.canPr);
+  if (!kept.length) return { status: 409, body: { error: 'no run kept a branch to ship' } };
+  const todo = kept.filter((m) => !livePr(m.pipelineId));
+  if (!todo.length) return { status: 409, body: { error: 'every run in the chain already has a PR' } };
+  const numberOf = (pid) => { const vm = view.members.find((m) => m.run === pid); return vm ? memberRunNumber(view, vm) ?? vm.position : '?'; };
+  if (mode === 'one') {
+    if (todo.length !== kept.length) return { status: 409, body: { error: 'a run in this chain already has a PR: create one PR per run' } };
+    const dirty = kept.find((m) => keptBranch(readPipelineStateById(m.pipelineId)));
+    if (dirty) return { status: 409, body: { error: `run ${numberOf(dirty.pipelineId)} kept uncommitted work, so the last branch does not hold every run's work: create one PR per run` } };
+  }
+  if (!(await anyPrHost())) return { status: 409, body: { error: NO_PR_HOST } };
+  if (CHAIN_SHIPPING.has(id)) return { status: 409, body: { error: 'this chain is already shipping' } };
+  CHAIN_SHIPPING.add(id);
+  try {
+    const opened = [];
+    if (mode === 'stacked') {
+      for (const m of todo) {
+        const r = await openMemberPr(m.pipelineId, { actor });
+        if (!r.ok) {
+          settleShipped(opened, watch, actor);
+          return { status: r.status || 500, body: { error: `could not create run ${numberOf(m.pipelineId)}'s PR: ${r.error}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
+        }
+        opened.push({ url: r.pr.url, pipelineId: m.pipelineId, pushRemote: r.pushRemote || 'origin' });
+      }
+      settleShipped(opened, watch, actor);
+    } else {
+      // Watch PR is set here, not by the opener: the opener's own watch is the finisher's, this one is the person's choice.
+      const r = await openSequencePr(view, { actor, draft, title: title || '', description: body || '', watch });
+      if (!r.ok) return { status: r.error === NO_WORK ? 409 : 500, body: { error: r.error } };
+      opened.push({ url: r.url });
+      emitChanged('pipelines-changed', 'updated');
+    }
+    return { status: 200, body: { ok: true, mode, prs: opened.map((p) => p.url) } };
+  } finally { CHAIN_SHIPPING.delete(id); }
+}
 
 /** The draft release pass, at boot and on the hourly until-pr timer (it polls the forge itself). */
 function releasesPass() {

@@ -252,14 +252,24 @@ When the one pull request is not opened, every finished run says why, and the Ac
 After **Cancel the rest**, one pull request at the end is never opened, also when the run that was working finishes
 well later. With a pull request per run, that run still opens its own when it finishes well.
 
+When the sequence will not open a pull request itself, its page has **Create PR** once every run is done or skipped. That
+is the case for `open: "none"`, for one pull request at the end that was refused or never opened (for example after a
+restart), and for stacked runs whose pull requests were not opened. The dialog offers **One** (the
+branch of the last run that kept one, into the source branch) or **N stacked**, and it counts only the runs that kept a
+branch: a skipped run, or one with no branch, gets no pull request. While the sequence is still opening its own, the page
+reads "Opening its pull request" and has no **Create PR**.
+
+After **Cancel the rest** the group reads stopped, so Create PR is on the last run's page instead.
+
 A lost pull request: if Worca restarts between the moment the last run ends and the moment the one pull request is
-opened, that pull request is not opened later. Create it from the last run's page.
+opened, that pull request is not opened later. Create it from the sequence's **Create PR**. (Why: #1960, a finished
+sequence that opened no pull request showed no way to create one.)
 
 ## In Runs
 
 A sequence is one group row in [the Runs list](runs-list.md) (kind `sequence`), holding the runs that started and the
 ones still waiting. **Add to group** never offers a sequence, and a run of a sequence cannot leave it or join a group of
-your own.
+your own. The group's page has **Create PR** under the conditions in [The pull request](#the-pull-request).
 
 ## Its files
 
