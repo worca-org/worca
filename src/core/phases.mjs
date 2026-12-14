@@ -19,8 +19,9 @@ import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSub
 import { readClarify, readReview } from './protocol.mjs';
 import { writeClarify, readClarifyRow } from './artifacts.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
+import { readScopeHolds, readScopeOver } from './file-read-guard.mjs';
 import { LIMITS } from '../shared/workspace-map/limits.mjs';
 import { QUOTED_TEXT_NOTE, ROLE_QUOTE_LABELS } from '../shared/workspace-map/render.mjs';
 
@@ -968,6 +969,10 @@ function pluginsOffSources(ctx) {
   // Task 5 (security review M4): never empty: no --setting-sources flag at all would load every source, the user's too.
   return out.length ? out : ['project'];
 }
+/** Whether a settings-free run (ctx.noCheckoutSettings) still loads the person's own `user` source. True on branch U: the
+ *  proof report's `user-only` row (docs/pr-review-proof.md 8.2, `--setting-sources user`) reads "not loaded" in every cell,
+ *  so the user source leaks nothing the checkout commits. */
+export const CHECKOUT_FREE_KEEPS_USER = true;
 /** Task 5 (security review M11): whether the run itself (a normal run of it) loads the user settings. */
 const runLoadsUserSettings = (ctx) => ctx.claudeSettingSources === null
   || (Array.isArray(ctx.claudeSettingSources) && ctx.claudeSettingSources.includes('user'));
@@ -988,8 +993,13 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   const scratchEnv = scratch ? { TMPDIR: scratch, CLAUDE_CODE_TMPDIR: scratch, PWTEST_SOCKETS_DIR: playwrightSocketsDir() } : null;
   const addDirs = [ctx.memoryMount, scratch].filter((d) => typeof d === 'string' && d);
   const excluded = bridgedModelInfo(c.model)?.excludeTools;
-  const allowed = effectiveAllowedTools(allowedTools, ctx.node?.tools, ctxFanOut(ctx));
-  return {
+  // Guardrails `confineReads`: only the tools the read scope holds (file-read-guard.mjs readScopeHolds) are offered: the
+  // role's own Bash and Skill are left out, so are WebFetch, ToolSearch and the run's MCP grants. A tool the agent itself
+  // declares is refused before the run starts (run-harness.mjs _confineRefusal).
+  const confined = c.confineReads === true;
+  const granted = effectiveAllowedTools(allowedTools, ctx.node?.tools, ctxFanOut(ctx));
+  const allowed = confined ? granted.filter(readScopeHolds) : granted;
+  const opts = {
     cwd: ctx.projectDir,
     systemPrompt,
     prompt: promptHeaderFor(ctx) + prompt
@@ -1003,7 +1013,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     allowedTools: allowed,
     // Fixed context (#943): every call of an agent and its sub-agents carries the tool schemas it is offered. Only
     // the built-ins it is allowed, and on a detached run only the run's own MCP servers (strictMcpFor), are offered.
-    tools: builtinToolsFor(allowed),
+    tools: confined ? builtinToolsFor(allowed).filter(readScopeHolds) : builtinToolsFor(allowed),
     ...(strictMcpFor(ctx) ? { strictMcpConfig: true } : {}),
     // Claude Code's auto-memory is the user's own notes for the project the checkout belongs to (a run checkout is a
     // worktree of it); a pipeline agent works from the run's memory mount instead, so it is neither read nor written.
@@ -1017,7 +1027,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     // rather than here, which keeps effectiveAllowedTools' frontmatter semantics
     // intact (a grant is not a declared tool).
     mcpConfigPath: ctx.mcpConfigPath,
-    mcpServerGrants: ctx.mcpServerGrants,
+    mcpServerGrants: confined ? [] : ctx.mcpServerGrants,
     // Workflow tests (D35): a pretend try loads ONLY its mcp.json (the stand-ins): no claude.ai connector, no
     // ~/.claude.json server, no plugin server. Absent on every other spawn, so its argv stays byte-identical.
     ...(ctx.mcpStrict === true ? { strictMcpConfig: true } : {}),
@@ -1107,6 +1117,31 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
       if (typeof ctx.onEvent === 'function') ctx.onEvent({ ...e, role });
     },
   };
+  // Guardrails `confineReads`: the agent's file reads and searches stay inside the run's own folders (its checkout, the
+  // folders mounted above and the ones its inputs, outputs and verdict live in) plus the files attached to the run,
+  // each by its own path. Held by the file-read guard's hook in the same --settings payload. Claude only: runClaude
+  // refuses a guarded spawn on any other engine. Absent otherwise.
+  if (confined) {
+    const attached = (Array.isArray(ctx.extras) ? ctx.extras : []).map((e) => e?.path).filter((p) => typeof p === 'string' && isAbsolute(p));
+    opts.readGuard = readScopeOver([ctx.projectDir, ...addDirs, ...nodeWritableDirs(ctx), ...attached]);
+  }
+  if (ctx.noCheckoutSettings !== true) return opts;
+  // A run that keeps the checkout's own Claude Code setup (settings, hooks, .mcp.json, agents, commands, skills) out of
+  // its agents. After the pluginsOff spread's sources, so it wins over a Pretend try's.
+  const engine = ctx.node?.engine || 'claude';
+  if (engine !== 'claude') {
+    throw new Error(`This run keeps the checkout's settings out of its agents, which only works on Claude. Node "${ctx.node?.key}" runs on ${engine}: pick Claude for it.`);
+  }
+  const keep = CHECKOUT_FREE_KEEPS_USER && runLoadsUserSettings(ctx) ? ['user'] : [];
+  delete opts.settingSources;
+  if (keep.length) opts.settingSources = keep; else opts.noSettingSources = true;
+  opts.strictMcpConfig = true;
+  opts.disableSlashCommands = true;
+  opts.pluginDirs = undefined;
+  opts.allowedTools = opts.allowedTools.filter((t) => t !== 'Skill');
+  opts.tools = opts.tools.filter((t) => t !== 'Skill');
+  opts.noCheckoutSettings = true;
+  return opts;
 }
 
 export const _runOptsForTests = runOpts;
@@ -1178,7 +1213,8 @@ export function taskHeader(ctx, title) {
   // Codex and OpenCode list the .agents/skills mount natively; another non-Claude engine (Cursor) is only told where it is.
   const nodeEngine = ctx.node?.engine || 'claude';
   const personalOff = ctx.pluginsOff === true;   // 3b (D70): a Pretend try's spawn has no personal skills
-  const skillsHint = nodeEngine === 'codex' || nodeEngine === 'opencode'
+  const skillsHint = ctx.noCheckoutSettings === true ? ''   // the settings-free run offers no Skill tool
+    : nodeEngine === 'codex' || nodeEngine === 'opencode'
     ? `Project, root, set and your personal skills are mounted at .agents/skills for this run and are listed for ` +
       `you — read a skill's SKILL.md and use any that fit (e.g. design, framework-pattern, or knowledge-graph ` +
       `skills) rather than guessing conventions.\n\n`

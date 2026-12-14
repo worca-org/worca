@@ -8,7 +8,7 @@
 // comment on one, is a member of its organization, so every author is MEMBER (pr/azure.mjs's rule for PR comments).
 // A rule's repository is the remote slug `dev.azure.com/<org>/<project>/<repo>`. REST 7.1 over adoFetch: the Code PAT
 // (WORCA_ADO_TOKEN, or the read/write pair) for repositories, WORCA_ADO_BOARDS_TOKEN (else the Code PAT) for work items.
-import { adoFetch } from './pr/azure.mjs';
+import { adoFetch, threadReplyRequest } from './pr/azure.mjs';
 import { azurePrUrl } from '../shared/azure-remote.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
 import { createHash } from 'node:crypto';
@@ -106,6 +106,24 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
     if (!c) throw Object.assign(new Error(`not an Azure DevOps repository: ${repo}`), { kind: 'failed' });
     return c;
   };
+  /** The id of the account behind the Code write token (the reviewer Worca votes as). */
+  const codeIdentity = async (c) => {
+    const { json } = await code('write', `https://dev.azure.com/${enc(c.org)}/_apis/connectionData`, { version: '7.1-preview.1' });
+    const id = json?.authenticatedUser?.id;
+    if (!id) throw new Error('no authenticated user');
+    return id;
+  };
+  /** One thread's live text comments as ReviewComments (id "<thread>.<comment>"; Azure has no separate PR conversation). */
+  const threadComments = (number, t) => {
+    const live = (t.comments || []).filter((x) => x && !x.isDeleted && x.commentType === 'text');
+    const ctx = t.threadContext;
+    const path = ctx?.filePath ? String(ctx.filePath).replace(/^\/+/, '') : undefined;
+    const line = ctx?.rightFileStart?.line;
+    const first = (t.comments || [])[0]?.id;
+    return live.map((x) => ({ id: `${t.id}.${x.id}`, threadId: String(t.id), inReplyTo: x.id === 1 ? null : first,
+      ...(path ? { path } : {}), ...(line != null ? { line } : {}), body: x.content, user: { login: login(x.author) },
+      author_association: 'MEMBER', created_at: x.publishedDate, updated_at: x.lastUpdatedDate, number: Number(number) }));
+  };
   const getPullRaw = async (c, number) => (await code('read', `${repoApi(c)}/pullrequests/${Number(number)}`)).json;
 
   return {
@@ -156,6 +174,48 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, items };
       } catch (e) { return failure(e); }
     },
+    /** The PR thread comments changed since `since` on the given PRs (the inline review conversation). */
+    async reviewComments({ repo, since, numbers = [] }) {
+      try {
+        const c = coords(repo);
+        const items = [];
+        for (const n of [...new Set(numbers)].filter(Number.isSafeInteger)) {
+          const { json } = await code('read', `${repoApi(c)}/pullRequests/${n}/threads`);
+          for (const t of Array.isArray(json?.value) ? json.value : []) {
+            if (t?.isDeleted) continue;
+            for (const x of threadComments(n, t)) if (!since || x.updated_at > since) items.push(x);
+          }
+        }
+        return { ok: true, items };
+      } catch (e) { return failure(e); }
+    },
+    /** One thread with its live comments. */
+    async reviewThread({ repo, number, threadId }) {
+      try {
+        const c = coords(repo);
+        const { json: t } = await code('read', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}`);
+        const comments = threadComments(number, t);
+        return { ok: true, thread: { id: String(t.id), number: Number(number), path: comments[0]?.path, line: comments[0]?.line, comments } };
+      } catch (e) { return failure(e); }
+    },
+    /** A reply under the thread's first comment. */
+    async replyInThread({ repo, number, threadId, body }) {
+      try {
+        const c = coords(repo);
+        const { json } = await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}/comments`,
+          { method: 'POST', body: threadReplyRequest(body) });
+        return { ok: true, ...(json?.id != null ? { id: json.id } : {}) };
+      } catch (e) { return failure(e); }
+    },
+    /** fixed → status 2 (Fixed); withdrawn → status 4 (Closed). */
+    async setThreadState({ repo, number, threadId, state }) {
+      try {
+        const c = coords(repo);
+        await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/threads/${Number(threadId)}`,
+          { method: 'PATCH', body: { status: state === 'fixed' ? 2 : 4 } });
+        return { ok: true };
+      } catch (e) { return failure(e); }
+    },
     /** One work item's comments (a rule that re-runs on comments puts them in the task). */
     async issueComments({ repo, number }) {
       return this.listComments({ repo, since: null, numbers: [Number(number)] });
@@ -199,7 +259,7 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
     },
     /**
      * The review: one summary thread (created closed: information, like Watch PR's PR comments) and one active
-     * thread per inline finding, anchored on the right side of its file. Never a vote. The summary failing fails the
+     * thread per inline finding, anchored on the right side of its file. No vote, except Worca's own 'Waiting for author' (-5) when the review requests changes (prReview); never an approval. The summary failing fails the
      * review (retried); an inline thread that Azure refuses is left out rather than posting the review twice.
      */
     async review({ repo, number, review }) {
@@ -213,7 +273,12 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
               threadContext: { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } } } });
           } catch { /* that line is not in the PR: the summary already holds the finding's text */ }
         }
-        return { ok: true };
+        if (review.event !== 'REQUEST_CHANGES') return { ok: true };
+        try {
+          const id = await codeIdentity(c);
+          await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/reviewers/${encodeURIComponent(id)}`, { method: 'PUT', version: '7.1', body: { vote: -5 } });
+          return { ok: true, vote: { ok: true, value: -5 } };
+        } catch (e) { return { ok: true, vote: { ok: false, error: failure(e).error } }; }   // the threads are posted: never fail the review
       } catch (e) { return failure(e); }
     },
     /** The paths the PR changes, at its latest iteration (without the leading slash Azure gives them). */

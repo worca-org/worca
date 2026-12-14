@@ -51,6 +51,7 @@ import { inheritedTagsAtCreation } from '../core/scheduler.mjs';
 import { cmdRuns } from './runs.mjs';
 import { cmdLogs } from './logs.mjs';
 import { cmdSessions } from './sessions.mjs';
+import { cmdPr } from './pr.mjs';
 import { cmdControl } from './control.mjs';
 import { cmdModels } from './models.mjs';
 import { cmdContainer } from './container.mjs';
@@ -152,6 +153,7 @@ function parseArgs(argv) {
     onSourceBranch: false,
     memoryScope: undefined,
     noMemory: false,        // --no-memory (#943): the run loads no memory notes and writes none
+    noCheckoutSettings: false,   // --no-checkout-settings: agents load none of the checkout's Claude Code config (Labs: prReview)
     after: undefined,
     afterAny: false,
     sourceFromPrevious: false,
@@ -245,6 +247,7 @@ function parseArgs(argv) {
     if (arg === '--source-from-previous') { out.sourceFromPrevious = true; continue; }
     if (arg === '--on-source-branch') { out.onSourceBranch = true; continue; }
     if (arg === '--no-memory') { out.noMemory = true; continue; }
+    if (arg === '--no-checkout-settings') { out.noCheckoutSettings = true; continue; }
     if (arg === '--force') { out.force = true; continue; }
 
     let inlineValue;
@@ -339,6 +342,8 @@ Subcommands:
   logs <id> [-f]              Tail a run's live log (--tail N, --component, --level,
                               --json). -f follows; Ctrl-C detaches, the run continues. See: worca logs help
   sessions <id> [--json]      A run's sessions: host, turns, the cost split and its reconcile. See: worca sessions help
+  pr post --pr <url> --run <id>|--verdict <file>
+                              Post a review verdict on a pull request (Labs: prReview). See: worca pr help
   stop <id>                   Stop a live or paused run (any unique prefix). See: worca stop help
   pause <id>                  Gracefully pause a live run; resume with: worca resume <id>
   doctor                      Reconcile crashed runs, sweep leftover run roots, check node-pty's spawn-helper and the terminal shell.
@@ -400,7 +405,8 @@ Options:
                            e2b (one E2B sandbox per run; docs/e2b.md) | docker (one local container per run;
                            docs/local-sandbox.md). List them: worca exec-env list
   --allow-unguarded-engine Run on an engine that cannot fully enforce the guardrail set's permission rules
-  --guardrails <id>        Guardrail set the run uses: permissive | normal | secure (Strict) | a saved set's id
+  --guardrails <id>        Guardrail set the run uses: permissive | normal | secure (Strict) | confined (Strict plus the
+                           read scope: file tools read only the run's folders) | a saved set's id
                            (default: the install's default set, Normal on a new install)
   --permission-mode <m>    Claude permission mode: default | acceptEdits | plan |
                            bypassPermissions (default acceptEdits)
@@ -410,6 +416,7 @@ Options:
   --memory-scope <s>       Memory defragment workflow only: global | project: the scope the
                            run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
   --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
+  --no-checkout-settings   agents load none of the checkout's Claude Code settings, hooks, MCP servers, agents or commands (Labs: prReview)
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
   --branch <name>          Feature branch name (default: claude proposes one)
   --on-source-branch       Commit onto the source branch itself: the run works on a hidden branch and
@@ -3741,7 +3748,7 @@ async function resolveTeamNote(team, { key, project, name, a }) {
 
 // ── main ──────────────────────────────────────────────────────────────────────────
 
-const SUBCOMMANDS = new Set(['add', 'list', 'remove', 'resume', 'run', 'runs', 'logs', 'stop', 'pause', 'doctor', 'plugin', 'marketplace', 'config', 'flags', 'ui', 'workflow', 'metrics', 'script', 'policy', 'schedule', 'models', 'container', 'broker', 'egress', 'extension', 'proxy', 'secrets', 'memory', 'setup', 'sessions', 'readiness', 'e2b', 'exec-env']);
+const SUBCOMMANDS = new Set(['add', 'list', 'remove', 'resume', 'run', 'runs', 'logs', 'stop', 'pause', 'doctor', 'plugin', 'marketplace', 'config', 'flags', 'ui', 'workflow', 'metrics', 'script', 'policy', 'schedule', 'models', 'container', 'broker', 'egress', 'extension', 'proxy', 'secrets', 'memory', 'setup', 'sessions', 'pr', 'readiness', 'e2b', 'exec-env']);
 
 /** Levenshtein distance, two-row. Only ever called on short argv tokens. */
 function editDistance(a, b) {
@@ -3899,6 +3906,7 @@ async function main() {
     if (sub === 'runs') return cmdRuns(rest, { out, c, fail });
     if (sub === 'logs') return cmdLogs(rest, { out, c, fail });
     if (sub === 'sessions') return flushed(cmdSessions(rest, { out, c, fail }));   // --json can pass 64 KiB on a pipe
+    if (sub === 'pr') return flushed(cmdPr(rest, { out, c, fail }));
     if (sub === 'stop' || sub === 'pause') return cmdControl(sub, rest, { out, c, fail });
     if (sub === 'doctor') return cmdDoctor();
     if (sub === 'plugin') return cmdPlugin(rest);
@@ -4114,6 +4122,9 @@ async function main() {
       fail(err && err.message ? err.message : String(err));
     }
   }
+  if (flags.noCheckoutSettings && !(await import('../core/flags.mjs')).flagEnabled('prReview')) {
+    fail('--no-checkout-settings needs the PR review Labs flag (WORCA_FLAGS=prReview)');
+  }
   const runEngine = resolveRunEngine({ explicit: flags.engine || null, projectDir }).engine;
   // Where agent and script steps execute (docs/e2b.md); local adds nothing to the orchestrator options.
   const execResolved = resolveRunExecEnv({ explicit: flags.execEnv || null, projectDir, engine: runEngine, workMode: cliMode.workMode });
@@ -4132,6 +4143,7 @@ async function main() {
     template: row,
     memoryScope: flags.memoryScope || undefined,
     ...(flags.noMemory ? { noMemory: true } : {}),
+    ...(flags.noCheckoutSettings ? { noCheckoutSettings: true } : {}),
     ...(flags.guardrailsId ? { guardrailsId: flags.guardrailsId } : {}),
     branch: { source: flags.sourceBranch, feature: flags.featureBranch, ...(flags.onSourceBranch ? { sameAsSource: true } : {}) },
     claude: {

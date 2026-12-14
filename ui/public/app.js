@@ -19232,6 +19232,13 @@ function grvDirty(rootEl) {
   return JSON.stringify(collectGuardrailEditor(rootEl)) !== JSON.stringify(grvState.saved);
 }
 
+// A switch's settings key, flipped. The read scope (confineReads) is a key only when on, as the server stores it.
+function grvFlipSwitch(s, sw) {
+  if (sw.classList.contains('gr-confine')) { if (s.confineReads) delete s.confineReads; else s.confineReads = true; return; }
+  const fld = sw.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
+  s[fld] = !s[fld];
+}
+
 // collect -> mutate -> full re-render of the Step-2 editor.
 function grvMutate(rootEl, fn) {
   const cur = collectGuardrailEditor(rootEl);
@@ -23075,8 +23082,7 @@ if (el.pluginModalBody) {
     if (!root) return;
     const sw = t.closest('.switch');
     if (sw && !sw.classList.contains('disabled')) {
-      const fld = sw.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
-      return grvMutate(root, (s) => { s[fld] = !s[fld]; });
+      return grvMutate(root, (s) => grvFlipSwitch(s, sw));
     }
     const rm = t.closest('.gr-rm');
     if (rm) {
@@ -23120,8 +23126,7 @@ if (el.pluginModalBody) {
     if (!root) return;
     if (e.target.classList?.contains('switch') && !e.target.classList.contains('disabled')) {
       e.preventDefault();
-      const fld = e.target.classList.contains('gr-honor') ? 'honorProjectSettings' : 'envScrub';
-      return grvMutate(root, (s) => { s[fld] = !s[fld]; });
+      return grvMutate(root, (s) => grvFlipSwitch(s, e.target));
     }
     if (e.key === 'Enter' && e.target.matches?.('.gr-add input')) {
       e.preventDefault();
@@ -44195,6 +44200,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
   const lim = r.data.defaultLimits || {};
   sec.replaceChildren(renderAutomations(document, r.data, {
     workflowNames,
+    reviewWorkflow: flagOn('prReview'),
     onSwitch: async (key, on) => { const res = await mcpApi('PUT', '/api/automations/auto-handle', { ...target, key, on }); fail(res, 'Could not change Auto-handle'); await reload(); },
     onCheckNow: async () => { fail(await mcpApi('POST', '/api/automations/poll', {}), 'Could not check GitHub'); await reload(); },
     onToggleRule: async (rule, on) => { fail(await mcpApi('PATCH', `/api/automations/rules/${encodeURIComponent(rule.id)}`, { enabled: on }), 'Could not change the rule'); await reload(); },
@@ -44227,11 +44233,13 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'issue.opened:triage', text: 'An issue is opened → run a workflow, post one comment and set labels', group: 'Issues' },
           { value: 'pr.opened:review', text: 'A PR is created or ready → review it', group: 'Pull requests' },
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
-        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow)', value: 'wf_default',
+        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow' + (flagOn('prReview') ? '; for "review it", Default is the ready-made review workflow' : '') + ')', value: 'wf_default',
           options: [{ value: 'wf_default', text: 'Default' }, ...workflows.filter((w) => w.id !== 'wf_default').map((w) => ({ value: w.id, text: w.name }))] },
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
-        { id: 'comments', label: 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        { id: 'comments', label: flagOn('prReview') ? 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)' : 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        ...(flagOn('prReview') ? [{ id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
+          options: [{ value: 'none', text: 'None' }, { value: 'wf_default', text: 'Default' }, ...workflows.filter((w) => w.id !== 'wf_default').map((w) => ({ value: w.id, text: w.name }))] }] : []),
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
           hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },
@@ -44252,9 +44260,10 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         ...(v.comments === 'yes' && (action === 'run' || action === 'triage') ? { comments: true } : {}),
         ...(String(v.debounceMinutes || '').trim() ? { debounceMinutes: v.debounceMinutes } : {}),
         ...(action === 'triage' ? { labelMap, labelGroups } : {}),
-      } : {};
+      } : event === 'pr.opened' && action === 'review' && flagOn('prReview') && v.comments === 'yes'
+        ? { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) } : {};
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
-        ...(action === 'run' || (action === 'triage' && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
+        ...(action === 'run' || ((action === 'triage' || (action === 'review' && flagOn('prReview'))) && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
           untrustedLabels: v.untrustedLabels },

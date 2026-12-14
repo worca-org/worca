@@ -2,14 +2,15 @@
 
 Guardrails are **named policy sets**, selected **per pipeline run**. The
 **Guardrails** tab in Settings (Advanced level) lists the built-ins (**Permissive**,
-**Normal**, **Strict**) alongside your own sets with their details ("Create guardrails",
-Expert level, starts from any of them, or blank), with an editor for the five policy fields:
+**Normal**, **Strict**, **Confined**) alongside your own sets with their details ("Create guardrails",
+Expert level, starts from any of them, or blank), with an editor for the policy fields:
 
 1. honor project settings
 2. environment scrub
 3. environment allowlist
 4. protected paths
 5. deny rules
+6. read scope (`confineReads`, off unless you turn it on): see [The read scope](#the-read-scope)
 
 The New Pipeline form has a **Guardrails** picker next to the workflow picker
 (under **Advanced**):
@@ -26,7 +27,7 @@ runs behave exactly as they did; pick Normal or Strict in the picker to
 change a run. The default applies to the New Pipeline picker's preselection,
 to a CLI run without `--guardrails` and to `POST /api/run` without a `guardrailsId`.
 On the CLI, `--guardrails <id>` picks the set (`permissive`, `normal`, `secure`
-for Strict, or a saved set's id); an unknown id exits before the run starts.
+for Strict, `confined`, or a saved set's id); an unknown id exits before the run starts.
 A resumed run keeps the set it started with, so `worca resume` has no such flag.
 Only Claude holds all of Normal's rules: on a new install a run on any other
 engine is refused unless you start it with `--guardrails permissive` or accept
@@ -96,6 +97,105 @@ the network. [Choose a setup](choose-a-setup.md) compares the setups that do thi
   credential stores (`~/.ssh`, `~/.aws`, `~/.config/gh`,
   `~/.git-credentials`, `~/.claude/.credentials.json`, `~/.gnupg`, ...)
   protected from the Read/Edit tools.
+- **Confined** (wire id `confined`) is Strict plus the read scope
+  (`confineReads`): the agents' file tools read and search only the run's own
+  folders. It is meant for runs that read text someone else wrote, such as a
+  [pull request review](pr-review.md). Its environment scrub is Strict's: a
+  script step that needs a folder gets it as a param. Claude only.
+
+## The read scope
+
+`confineReads` is a switch of a guardrail set ("Confine file reading and search
+to the run's folders" in the editor; `settings.confineReads: true` in the API).
+It is off in every set but Confined, and a set that has it off is stored and
+served without the key.
+
+With it on, every Claude agent of the run gets a hook that runs before each
+`Read`, `Grep`, `Glob`, `LS` and `NotebookRead` call and refuses a path outside
+the places below. The same hook refuses every call of `Bash`, `BashOutput`,
+`Skill`, `WebFetch` and any MCP tool, because none of them reads by a path the
+hook can check. The allowed places:
+
+- the run's working folder (its checkout or worktree);
+- the folders Worca mounts for the run: the memory mount and the run's scratch
+  folder;
+- the folders the step's inputs, outputs and verdict live in, and the run's
+  pipeline folder;
+- each file attached to the run, by its own path.
+
+The hook resolves the real path first (symlinks followed), so a link inside the
+checkout that points outside is refused, and so is any path with a `..` step,
+`~` (unless it stays inside), `/proc`, `/etc` or another project. A search with
+no path is the working folder. A file pattern (`Glob`'s `pattern`, `Grep`'s
+`glob`) must be relative: Claude Code searches the folder an absolute pattern
+names. The hook fails closed: when it cannot start or cannot read the call,
+the call is refused. It is never built for the file system root, an empty path
+or a relative path.
+
+**The tools a confined agent gets.** A step is offered only the tools the scope
+holds: the five read tools, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`,
+`Task`, `Agent` and `TodoWrite`. The tools a role gets by default (`Bash`,
+`Skill`), `WebFetch`, `ToolSearch` and the run's MCP grants are left out of its
+spawn. Under Confined, `WebFetch` and `WebSearch` are also denied as whole
+tools by Strict's deny list, so no agent fetches a `file://` address or reaches
+the network through them, and with no MCP grant and no `ToolSearch` there is no
+deferred tool to find.
+
+**The start check.** A run with the scope on is refused before any agent
+starts, with a message that names the node, when:
+
+- an agent's own `tools:` line names a tool outside that list (`Bash`, `Skill`,
+  an `mcp__` tool, `WebFetch`, …): remove the tool or pick another set;
+- a step runs on an engine other than Claude Code. The consent to run an
+  engine without its guardrails does not lift this.
+
+**The run's helper calls.** Two of a run's own helper calls read files and
+are given text the run did not write: the Away mode decider (the task and the
+agents' questions) and the Auto classifier's look at the checkout (the task).
+With the scope on they get the same hook and the same tool narrowing: the
+decider over the run's checkout and the task and plan files it is told to
+read, the classifier over the run's checkouts. The run title, the overview,
+the PR description and the comment triage have no tools at all, and a session
+host carries its members' scope and has only the tools that start them.
+
+**What a script step sees.** A script's envelope has `ctx.confineReads: true`
+(`WORCA_CONFINE_READS=1` for a shell script) when the run's set has the switch
+on, and no such key otherwise. A script that prepares untrusted text for
+agents can refuse to go on without it, as the pull request review's gate does.
+
+Most built-in agents declare `Bash`, so the built-in workflows do not start
+under Confined. The set is for workflows whose agents only read and write
+files, such as the review's.
+
+**Resume.** A paused run remembers that it was confined. It resumes with the
+set's current definition, and the resume is refused when the set is gone or no
+longer has the switch on. Every other run keeps the existing fallback to
+Permissive when its set is gone.
+
+It is a hook and not a deny rule because Claude Code allows a path no rule
+names, and a deny list cannot say "everything else". It travels in Worca's own
+inline `--settings`, so it also holds in a run that loads none of the checkout's
+settings, and a user setting cannot switch it off. Measured against the real
+CLI: [pr-review-proof.md](pr-review-proof.md), point 8.3.
+
+What it does not do:
+
+- It does not hold writes. `Write` and `Edit` stay under the set's rules and
+  the permission mode, as before.
+- It decides a search by the folder the call names. Measured against the real
+  CLI ([pr-review-proof.md](pr-review-proof.md), point 8.3), a `Grep` or `Glob`
+  of the checkout did not walk into a linked folder; the review also holds a
+  pull request that adds a link out of its checkout
+  ([pr-review.md](pr-review.md#links-that-leave-the-checkout)).
+- It covers the run's agent steps. Helper calls a run makes on the side (the
+  Away mode reviewer of a question, the Auto classifier) keep their own fixed
+  tool lists and rules.
+- Claude Code saves a very large tool result to a file under its own folder in
+  the home directory and tells the agent to read it there. That read is
+  refused, so the agent has to ask for less (a narrower search).
+- It is a Claude Code hook, so it exists on no other engine: see the start
+  check above.
+- A set shipped by a [team policy](team-policy.md) cannot carry the key yet.
 
 ## Resolution and lifecycle
 
@@ -274,6 +374,10 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   included) are worca's own child processes, not `claude` spawns: no deny rule
   reaches them, and they start from the run's scrubbed environment when its
   set scrubs (the scan runs under Normal, which does not scrub).
+- **Runs without the checkout's settings (Labs).** With the `prReview` flag, a run can keep everything
+  the checkout commits for Claude Code (settings, hooks, `.mcp.json` servers, agents, commands, skills)
+  out of its Claude agents, so a pull request cannot change what its own reviewer loads. Worca's own
+  guardrails still apply. See [PR review](pr-review.md).
 - **Chat sandbox.** The in-app assistant (`Chat`) is a headless
   `claude` spawned by Worca itself, never inside a project folder: its cwd is
   `<worcaHome>/tmp/ask`, its built-in tools are reduced to `Task` (`--tools

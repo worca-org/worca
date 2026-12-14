@@ -44,7 +44,7 @@ import {
   listArtifacts, listRunArtifacts, lookupPipelineRow, findPipelineRowById, readPipelineStateById, resolveIndexedArtifact, resolveIndexedArtifactForRow,
   folderApplyRetainFor, bareWorkspaceKey,
   resolveIndexedArtifactFileForRow, openArtifactUnder, readPromptFile, runDirForRow, recordArtifact, appendAudit,
-  persistMemberPrState, readMemberPrStates, readPipelineExtras,
+  persistMemberPrState, readMemberPrStates, readPipelineExtras, readReviewVerdict,
   checkoutRecordsFor, retainedWorkFor, runEngineOfRow, folderFacts, readRunResultsForRow,
 } from '../src/core/artifacts.mjs';
 import { FolderApplyError, folderMemberTarget, readFolderChanges, planFolderApply, applyFolderChanges, discardFolderChanges, releaseFolderCopy } from '../src/core/folder-apply.mjs';
@@ -284,7 +284,7 @@ import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { secretFileRefusals } from '../src/core/secret-files.mjs';
 import { sealGithubAppKey, loadAppConfig, appBotLogin } from '../src/core/github-app.mjs';
 import { createOwnIdentityResolver } from '../src/core/automation-identity.mjs';
-import { createGithubIssuePictures, githubLabelOps, newestItems } from '../src/core/automation-github.mjs';
+import { createGithubIssuePictures, githubLabelOps, githubReviewOps, githubThreadOps, newestItems } from '../src/core/automation-github.mjs';
 import { modelSlot, missingCredentials, describeMissing, workflowNeedsModel } from '../src/core/broker-routing.mjs';
 import { syncPluginSlots } from '../src/core/plugin-broker-slots.mjs';
 import { planClone, cloneProject, CloneError } from '../src/core/clone-project.mjs';
@@ -434,7 +434,7 @@ import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../s
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
-  createAutomationEngine, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
+  createAutomationEngine, replyFromVerdict, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
   autoHandleState, setAutoHandle, AUTO_HANDLE, verifyGithubSignature, recordDelivery, normalizeFilter as normalizeAutomationFilter,
   normalizeLimits as normalizeAutomationLimits, forgeOfRepo, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage,
@@ -442,6 +442,7 @@ import {
 } from '../src/core/automations.mjs';
 import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
+import { runVerdicts } from '../src/core/pr-post.mjs';
 import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
@@ -2998,6 +2999,10 @@ const startRunHandler = async (req, res) => {
     if (body.noMemory != null && typeof body.noMemory !== 'boolean') return badRequest(res, 'noMemory must be true or false');
     const noMemory = body.noMemory === true;
     if (noMemory && memoryScope) return badRequest(res, 'noMemory cannot be set on a Memory defragment run');
+    // A run whose agents load nothing the checkout commits for Claude Code: only under the PR review Labs flag. A stored ticket replays this body, so the check runs again when it fires.
+    if (body.noCheckoutSettings != null && typeof body.noCheckoutSettings !== 'boolean') return badRequest(res, 'noCheckoutSettings must be true or false');
+    if (body.noCheckoutSettings === true && !flagEnabled('prReview')) return badRequest(res, 'noCheckoutSettings needs the PR review Labs flag (prReview)');
+    const noCheckoutSettings = body.noCheckoutSettings === true;
     const prBody = checkRunPrBody(body.pr);   // before any side effect: a refused pr creates no run and no ticket
     if (!prBody.ok) return badRequest(res, prBody.error);
     // Settings › Memory: a defragment run may name its model/effort PAIR at start — tier 1, above
@@ -3204,6 +3209,7 @@ const startRunHandler = async (req, res) => {
         humanInLoop: bodyHumanInLoop ?? true,
         ...(memoryScope ? { memoryScope } : {}),
         ...(noMemory ? { noMemory: true } : {}),
+        ...(noCheckoutSettings ? { noCheckoutSettings: true } : {}),
         ...(runOverlay ? { overlay: runOverlay } : {}),
         claude: { permissionMode: 'acceptEdits', ...(startPair ? { model: startPair.model, ...(startPair.effort ? { effort: startPair.effort } : {}) } : {}), mock, ...runEngine },
         ...(nightMode ? { nightMode: true } : {}),
@@ -3336,6 +3342,7 @@ const startRunHandler = async (req, res) => {
           description: ws.description,
           projects: wsBuilt,
         },
+        ...(noCheckoutSettings ? { noCheckoutSettings: true } : {}),
         prompt: effectivePrompt,
         ...(effectiveSource ? { source: effectiveSource } : {}),
         title,
@@ -3530,6 +3537,7 @@ const startRunHandler = async (req, res) => {
         humanInLoop,
         ...(memoryScope ? { memoryScope } : {}),
         ...(noMemory ? { noMemory: true } : {}),
+        ...(noCheckoutSettings ? { noCheckoutSettings: true } : {}),
         ...(runOverlay ? { overlay: runOverlay } : {}),
         claude: {
           permissionMode: stored.permissionMode || 'acceptEdits',
@@ -6299,13 +6307,7 @@ const automationHost = {
   // One issue's newest comments (the last page when there are several), for a rule that re-runs on comments.
   issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
-  // One review, event COMMENT: Worca never approves or requests changes.
-  review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
-    body: { ...(commitId ? { commit_id: commitId } : {}), event: 'COMMENT', body: review.body, comments: review.comments } }),
-  prFiles: async ({ repo, number }) => {
-    const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100` });
-    return r.ok ? { ok: true, files: (Array.isArray(r.json) ? r.json : []).map((f) => f.filename) } : r;
-  },
+  ...githubReviewOps(ghApi),
   fetchPrHead: async ({ projectDir, repo, number, headSha }) => {
     const remote = await automationRemote(projectDir, repo);
     const r = await fetchPullHead(projectDir, { remote, number });
@@ -6316,6 +6318,7 @@ const automationHost = {
   ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
   ...githubLabelOps(ghApi),
+  ...githubThreadOps(ghApi),
   // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -6403,7 +6406,8 @@ const automations = createAutomationEngine({
   },
   planText: automationPlanText,
   issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),   // GitHub only
-  reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
+  reviews: runVerdicts,
+  replyVerdict: (id) => replyFromVerdict(readReviewVerdict(id, ['impl', 'impl-review'])),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
   runUrl: () => null,

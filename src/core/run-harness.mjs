@@ -87,6 +87,7 @@ import { modelLabelOf, resolveStepModels, observeModelCost, resolveModelCost, mo
 import { getEngine, selectRunEngine, CAPABILITY_FALLBACKS, describeUnattachableMcp } from './engines/index.mjs';
 import { bridgeCallsFor, bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { readGuardrailSet, defaultGuardrailSetId } from './guardrail-store.mjs';
+import { readScopeHolds } from './file-read-guard.mjs';
 import { unionGuardrails, guardrailsToPermissionRules, mergePermissionRules, gateRules } from './guardrails.mjs';
 import { collectRequiredSkills, validateSkills, injectSkills, pluginSkillDirs, pluginAssetDirs } from './skills.mjs';
 import { isBrowsableKind, BULK_ARTIFACT_THRESHOLD } from '../shared/artifact-kinds.mjs';
@@ -187,6 +188,7 @@ import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
 import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
+import { CHECKOUT_FREE_KEEPS_USER } from './phases.mjs';
 import { resolveDeciderPair } from './night/decider-model.mjs';
 import { writeNightDecision, countNightDecisions, nightCounts, nightGateCycles, nightSpendSinceUsd } from './night/store.mjs';
 import { NIGHT_ACTOR, NIGHT_TOGGLES, nightNeverDecides } from './night/config.mjs';
@@ -1172,6 +1174,8 @@ export class RunHarness extends EventEmitter {
     this.memoryScope = this.opts.memoryScope || this.resumeOpts?.resumePoint?.memoryScope || null;
     // #943: a run started without memory (POST /api/run `noMemory`, `--no-memory`) mounts none, on every resume too.
     this.memoryOff = !this.memoryScope && !!(this.opts.noMemory || this.resumeOpts?.resumePoint?.noMemory);
+    // A run started without checkout settings resumes without them, even if the flag was turned off meanwhile (fail closed).
+    this.noCheckoutSettings = !!(this.opts.noCheckoutSettings || this.resumeOpts?.resumePoint?.noCheckoutSettings);
     // Requirements features attached at start ([{seq,id,title,version,ready,criteriaCount,agreed}]): the agreement gate
     // asks before the first node. A resumed run reads the list back from its point, with the agreements already given.
     this.attachedRequirements = attachedList(this.opts.attachedRequirements ?? this.resumeOpts?.resumePoint?.attachedRequirements);
@@ -3637,6 +3641,7 @@ export class RunHarness extends EventEmitter {
   _engineGate(nodes = this._checkNodes()) {
     const dflt = this.claude.engine || 'claude';
     const plan = this._harnessPlan(nodes);
+    this._confineRefusal(nodes, plan);
     if (dflt === 'claude') {
       // The run's own model (--model / the start body) naming another engine's model: refused, never dropped —
       // dropping it would run every node on the CLI default model, often the most expensive one.
@@ -3660,6 +3665,25 @@ export class RunHarness extends EventEmitter {
     }
     for (const l of lines) this._log('orchestrator', 'warn', l);
     return lines;
+  }
+
+  /** The read scope's start check (guardrails `confineReads`), on every harness: the scope is a Claude Code hook that
+   *  decides the file tools by their path, so a run is refused before any spawn when a step runs on another engine or
+   *  its agent declares a tool the hook cannot hold (file-read-guard.mjs readScopeHolds: Bash, Skill, an MCP tool, …).
+   *  No consent lifts it. The tools a role gets by default are narrowed at the spawn instead (phases.mjs runOpts). */
+  _confineRefusal(nodes, plan) {
+    if (this.guardrails?.confineReads !== true) return;
+    const scope = `guardrail set "${this.guardrailsId}" keeps file reads inside the run's folders`;
+    const label = (nc) => nc.key || nc.nodeId;
+    const other = plan.engines.find((e) => e !== 'claude');
+    if (other) {
+      const n = nodes.find((nc) => this._stepEngine(nc) === other);
+      throw engineRefusal(other, `${scope}, which only Claude Code can hold${n ? `; node "${label(n)}" runs on ${other}` : ''}. Run it on Claude Code, or with another guardrail set`, plan.steps[other]);
+    }
+    for (const nc of nodes) {
+      const tool = (Array.isArray(nc?.tools) ? nc.tools : []).find((t) => !readScopeHolds(t));
+      if (tool) throw engineRefusal('claude', `${scope}, and node "${label(nc)}" has the tool ${tool}, which can read around it. Remove the tool from the agent, or run with another guardrail set`, plan.steps.claude);
+    }
   }
 
   /** _engineGate for one non-Claude harness of the run: its refusals (judged on the steps on it) and its lines. */
@@ -3957,6 +3981,13 @@ export class RunHarness extends EventEmitter {
    * @returns {Promise<object[]>}
    */
   async _engineResumeGate(rp) {
+    // A run that was confined (its resume point says so) never continues unconfined: a set that is gone would fall back
+    // to Permissive in _resolveGuardrails, and an edited one may have lost the key. Every other run keeps that fallback.
+    if (rp?.confineReads === true) {
+      const set = await readGuardrailSet(rp.guardrailsId || 'permissive');
+      if (!set) throw new Error(`guardrail set "${rp.guardrailsId}" was not found, and this run kept its file reads inside the run's folders: the resume will not continue without it. Restore the set, or start a new run`);
+      if (set.settings?.confineReads !== true) throw new Error(`guardrail set "${rp.guardrailsId}" no longer keeps file reads inside the run's folders, and this run was started with that: switch it back on in the set, or start a new run`);
+    }
     // The frozen nodes first: the checks run for the harnesses they will run on (_harnessPlan reads _stepEngine).
     const nodes = await this._engineGateNodes(rp);
     this._gateNodes = nodes;
@@ -4441,6 +4472,7 @@ export class RunHarness extends EventEmitter {
    *  network setup (apiKeyHelper, a proxy, Bedrock…), which project-only would leave out. */
   _claudeSettingSources() {
     if (this._settingSources !== undefined) return this._settingSources;
+    if (this.noCheckoutSettings) this._log('orchestrator', 'info', 'Checkout settings: not loaded for this run (agents load none of the checkout\'s Claude Code settings, hooks, MCP servers, agents, commands or skills).');
     if (runUserClaudeSettings(this._settingsScope())) {
       this._settingSources = null;
       this._log('orchestrator', 'info', 'agents load your own Claude Code setup (~/.claude settings, hooks, plugins, skills): Settings › Runs load my Claude Code setup is on');
@@ -4468,6 +4500,15 @@ export class RunHarness extends EventEmitter {
       ...(claudeAuth ? { claudeAuth, probeAuth: async () => claudeAuth } : {}),
       runModel: withRunModel ? this._helperRunModel() : null,
     });
+  }
+
+  /** The settings-free mode for a run's own helper spawns in its checkout (run title, Auto classifier, Away decider):
+   *  what phases.mjs runOpts gives an agent node. {} when the run is not in the mode. */
+  _checkoutFreeSpawnOpts() {
+    if (!this.noCheckoutSettings) return {};
+    const src = this._claudeSettingSources();
+    const keepUser = CHECKOUT_FREE_KEEPS_USER && (src === null || (Array.isArray(src) && src.includes('user')));
+    return { ...(keepUser ? { settingSources: ['user'] } : { noSettingSources: true }), strictMcpConfig: true, disableSlashCommands: true };
   }
 
   /** The run's model as a helper job's fallback: only when the helper runs on the run's engine and that engine owns it
@@ -7949,13 +7990,20 @@ export class RunHarness extends EventEmitter {
     into.model = pair.model; into.effort = pair.effort;
     const tokensOf = (u) => (Number(u?.input_tokens) || 0) + (Number(u?.output_tokens) || 0);
     let res;
+    const cwd = this.runCwd || this.workDir || this.projectDir;
+    const planPaths = await this._nightPlanPaths();
     try {
       res = await runNightAnalysis({
-        questions, cwd: this.runCwd || this.workDir || this.projectDir,
-        task: this.pipeline?.promptText ?? this.opts.prompt ?? '', planPaths: await this._nightPlanPaths(),
+        questions, cwd,
+        task: this.pipeline?.promptText ?? this.opts.prompt ?? '', planPaths,
         memory: await readMemoryText(projectKey(this.projectDir)), criteria: config.criteria,
         context: q.kind === 'questions' ? `Asked by ${q.agent || 'an agent'} mid-step.` : '', model: pair.model, effort: pair.effort,
         ...this._helperSpawn(), mock: !!this.claude.mock, envScrub: this.guardrails?.envScrub, signal: this._nightSignal(),
+        // Guardrails `confineReads`: the decider reads files and its prompt carries the task and agent-written questions,
+        // so it gets the run's read scope: the checkout and the files it is told to read, each by its own path.
+        ...(this.guardrails?.confineReads === true ? { readDirs: [cwd, ...planPaths] } : {}),
+        // The decider never loaded the user source (analysis.mjs): in the mode it stays off, whatever the run keeps.
+        ...(this.noCheckoutSettings ? { ...this._checkoutFreeSpawnOpts(), settingSources: undefined, noSettingSources: true } : {}),
         run: this.opts.nightRunClaude,          // test seam; undefined → runClaude
         bridgeTag: id,                          // a bridged decider model: its upstream cost comes back under this tag
       });
@@ -10055,6 +10103,7 @@ export class RunHarness extends EventEmitter {
       mock: this.claude.mock,
       // The title runs on the helper engine (helperEngineFor): Claude, Codex, or Claude for a Cursor run.
       ...this._helperSpawn(),
+      ...this._checkoutFreeSpawnOpts(),
       pick,
       ...(this._helperEngine() !== 'claude' && pick.model ? { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) } : {}),
       run: this.opts.titleRunClaude,            // test seam (like nightRunClaude); undefined → runClaude
