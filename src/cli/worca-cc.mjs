@@ -1819,7 +1819,17 @@ async function cmdResume(argv) {
     resume: saved,
     ...(confirmModel ? { confirmModel } : {}),
   });
-  const code = await attachAndDrive(orch, { auto }, () => orch.resume());
+  let code;
+  try {
+    code = await attachAndDrive(orch, { auto }, () => orch.resume());
+  } catch (err) {
+    if (err?.code !== 'RESUME_CLAIM_LOST') throw err;
+    // Another resume or a stop took the row first: nothing ran, so refuse in one plain line.
+    process.stderr.write(err.rowStatus === 'running'
+      ? `worca resume: ${id} is already being resumed (it is running)\n`
+      : `worca resume: ${id} is no longer resumable (it is ${err.rowStatus})\n`);
+    return 1;
+  }
   await drainTeamPushes();
   return code;
 }

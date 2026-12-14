@@ -2166,7 +2166,7 @@ export class RunHarness extends EventEmitter {
     // so a rejected point or gate leaves the row alone, and before the rehydration awaits anything.
     if (!claimForResume(row.id)) {
       const now = findPipelineRowById(row.id)?.status ?? 'gone';
-      throw new Error(`resume(): pipeline is "${now}", not resumable`);
+      throw Object.assign(new Error(`resume(): pipeline is "${now}", not resumable`), { code: 'RESUME_CLAIM_LOST', rowStatus: now });
     }
     // D7: the point tells us whether run() ever finished its setup. Until the replay
     // below re-runs it, a pause here must re-stamp the flag (_completePaused reads it).

@@ -1919,6 +1919,11 @@ function handleServerMessage(msg) {
       const gone = new Set(msg.removedRunIds);
       dropParkedRuns((e) => gone.has(e.runId));
     }
+    // A resume that lost the claim never ran: the server withdrew its entry, so the card (still `starting`) goes too.
+    if (Array.isArray(msg.withdrawnRunIds) && msg.withdrawnRunIds.length) {
+      const lost = new Set(msg.withdrawnRunIds);
+      dropParkedRuns((e) => lost.has(e.runId), { anyStatus: true });
+    }
     // The Archived feed, once loaded, goes stale on the same change: reloadRunsHistory refetches it while the Runs
     // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
     // there, so neither may decide a remembered run is gone until it is (#1566).
@@ -2622,10 +2627,10 @@ function dropSupersededPaused(r) {
 // An archived or deleted run's parked (paused / interrupted) live copies leave this tab's runs Map, as the server's
 // leave its (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in
 // Running as a ghost card. `drop(e)` picks the entries; the caller repaints.
-function dropParkedRuns(drop) {
+function dropParkedRuns(drop, { anyStatus = false } = {}) {
   let n = 0;
   for (const [id, e] of runs) {
-    if ((e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
+    if ((!anyStatus && e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
     alerts.onResolved(alertRun(e));
     runs.delete(id);
     if (state.selectedRunId === id) state.selectedRunId = '';

@@ -5369,6 +5369,10 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
   const execRefusal = orch.execEnvStartRefusal();
   if (execRefusal) throw new ResumeError(409, { error: execRefusal, code: 'exec-env-refused' });
 
+  // A concurrent resume may have registered while the gates above awaited: refuse again, with
+  // nothing awaited between this check and runs.set below.
+  assertNotLive();
+
   // A scheduled resume for this run is moot the moment any resume is committed.
   cancelScheduledResumes(pipelineId, { by, reason: `the run was resumed${byActor(by || 'local')}` });
   if (modelOpts.model) appendAuditById(pipelineId, `Resumed with model ${modelOpts.model} for every remaining step${byActor(by || 'local')}.`, { actor: by });
@@ -5440,16 +5444,29 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
 
   // Fire-and-forget; all progress is surfaced through events (same idiom as /api/run). Kept on
   // the entry: a Stop of the run once it paused again waits for its pause to finish unwinding.
+  let claimLost = false;
   entry.launch = Promise.resolve()
     .then(() => orch.resume())
     .catch((err) => {
+      if (err?.code === 'RESUME_CLAIM_LOST') {
+        // Another resume or a stop took the row first: this entry never ran. Drop it quietly (by its
+        // own runId, never by pipelineId: the winner shares that), with no error frame.
+        claimLost = true;
+        if (runs.get(runId) === entry) runs.delete(runId);
+        syncKeepAwake();
+        return;
+      }
       const event = { runId, type: 'error', message: err && err.message ? err.message : String(err) };
       entry.status = 'error';
       entry.events.push(event);
       broadcast(event);
       syncKeepAwake();
     })
-    .finally(() => { entry.settled = true; broadcast({ type: 'pipelines-changed', action: 'updated', settledRunId: entry.id }); afterRunSettled(orch); });   // #620, as /api/run's
+    .finally(() => {
+      entry.settled = true;
+      if (claimLost) { broadcast({ type: 'pipelines-changed', action: 'updated', withdrawnRunIds: [runId] }); return; }
+      broadcast({ type: 'pipelines-changed', action: 'updated', settledRunId: entry.id }); afterRunSettled(orch);   // #620, as /api/run's
+    });
 
   return { ok: true, runId, pipelineId };
 }
