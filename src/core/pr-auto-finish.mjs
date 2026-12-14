@@ -62,12 +62,33 @@ const DEFAULTS = {
 
 const urlsOf = (r) => (Array.isArray(r.prs) ? r.prs.filter((p) => p.url && !p.existed).map((p) => p.url) : [r.url]);
 const stepOf = (c) => (c && c.step ? ` at git ${c.step}` : '');
-export const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
+const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
 /** 07-3 C18.10 (Δ3): "PR when done" only — a record kept because the run's steps do not change the project failed no
  *  commit, so `gate` goes on to its "no commits ahead" arm. keptBranch stays as it is: a sequence's one PR still refuses
  *  such a member, whose branch holds none of its files. */
 const commitFailedBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})]
   .find((b) => b && b.commitFailed && b.commitFailed.code !== RETAIN_REASONS.NOT_WRITTEN) : null);
+
+/** The gate's "commit failed" reason for a run (null when none). */
+export function commitFailedReason(st) {
+  const failed = commitFailedBranch(st);
+  return failed ? `the run kept uncommitted work (commit failed${stepOf(failed.commitFailed)})` : null;
+}
+
+/** The gate's "no commits" reason for a run (null when its branch holds work, or the run is a workspace run). */
+export async function noWorkReason(st, { branchExists: exists = branchExists, commitsAhead: ahead = commitsAhead } = {}) {
+  if (st.target === 'workspace') return null;
+  const feature = liveFeature(st.branch);   // 07-3 C14: a dropped name may be a newer run's branch
+  if (!feature || !(await exists(st.projectDir, feature)) || !((await ahead(st.projectDir, st.branch.source, feature)) > 0)) {
+    return `the run committed no work on ${feature || 'a branch'}`;
+  }
+  return null;
+}
+
+/** The first done, non-planning member whose run kept uncommitted work (a sequence's one PR refuses it), else null. */
+export function uncommittedMember(members, readState) {
+  return members.find((m) => m.state === 'done' && m.run && !m.plans && keptBranch(readState(m.run))) || null;
+}
 
 /**
  * @param {object} deps  the server's: openRunPrs(pipelineId, { draft, actor, onDraftFallback }), openMemberPr(pipelineId, {…}),
@@ -106,18 +127,14 @@ export function createPrAutoFinisher(deps = {}) {
   /** Steps 6-10 shared by a run and a stacked sequence member: null when the PR may be opened, else the outcome that stops it. */
   async function gate(st, final) {
     if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
-    const failed = commitFailedBranch(st);
-    if (failed) return record(st.id, outcome('skipped', final, { reason: `the run kept uncommitted work (commit failed${stepOf(failed.commitFailed)})` }));
+    const failedReason = commitFailedReason(st);
+    if (failedReason) return record(st.id, outcome('skipped', final, { reason: failedReason }));
     const had = d.readPrState(st.id);
     const memberPrs = Object.values(d.readMemberPrStates(st.id) || {});
     const live = [had, ...memberPrs].find((p) => p && p.url && p.state !== 'CLOSED');
     if (live) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${live.url})` }));
-    if (st.target !== 'workspace') {
-      const feature = liveFeature(st.branch);   // 07-3 C14: a dropped name may be a newer run's branch
-      if (!feature || !(await d.branchExists(st.projectDir, feature)) || !((await d.commitsAhead(st.projectDir, st.branch.source, feature)) > 0)) {
-        return record(st.id, outcome('skipped', final, { reason: `the run committed no work on ${feature || 'a branch'}` }));
-      }
-    }
+    const noWork = await noWorkReason(st, d);
+    if (noWork) return record(st.id, outcome('skipped', final, { reason: noWork }));
     const account = await d.accountCheck({ startedBy: st.startedBy, repoUrls: await d.pushRemoteUrls(repoDirsOf(st)) });
     if (!account.ok) {
       notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: account.reason });
@@ -249,7 +266,7 @@ export function createPrAutoFinisher(deps = {}) {
     if (v.state !== 'done' || !done.length) return null;
     const owner = d.sequenceOwner(v.id) || {};
     const logTo = done[done.length - 1].run;
-    const kept = done.find((m) => keptBranch(d.readState(m.run)));
+    const kept = uncommittedMember(done, d.readState);
     if (kept) {
       const why = `run ${memberRunNumber(v, kept) ?? kept.position} kept uncommitted work, so the last branch does not hold every run's work. Create each run's PR from its page.`;
       const text = `One pull request for “${v.title}” was not opened: ${why}`;
@@ -282,5 +299,6 @@ export function createPrAutoFinisher(deps = {}) {
 
   /** True while onSequenceEnded(id) is still working: the sequence is about to open its own pull request. */
   const isOpeningSequence = (id) => sequencesBusy.has(id);
-  return { afterSettled, onSequenceEnded, isOpeningSequence };
+  const isSettlingRun = (id) => runsBusy.has(id);
+  return { afterSettled, onSequenceEnded, isOpeningSequence, isSettlingRun };
 }

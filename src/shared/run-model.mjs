@@ -434,6 +434,7 @@ export function groupModel(group, opts = {}) {
       && !(g.kind === 'sequence' && g.members[i] && g.members[i].canPr === false));
     if (!rel.length && !live.some(open)) { state = 'stopped'; noShip = true; }
     else if (!rel.length) state = 'in-review';
+    else if (rel.every((m) => m.state === 'merged') && !live.some(open)) state = 'merged';   // nothing left to ship
     else state = live.some(open) && rel.every((m) => open(m) || m.state === 'merged') ? 'in-review' : 'ready';
   }
   // A sequence that settled but will still open its own PR is not ready to ship: it reads Working, with nothing to press.

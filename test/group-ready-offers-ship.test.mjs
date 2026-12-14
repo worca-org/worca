@@ -20,3 +20,29 @@ for (const kind of ['chain', 'user', 'sequence']) {
     assert.deepEqual(partly.after.map((b) => b.id), ['ship'], 'head, partly shipped');
   });
 }
+
+const prOf = (state) => ({ url: 'https://github.com/o/r/pull/1', number: 1, state });
+const FIXTURES = [
+  ['done', {}, true], ['open', { pr: prOf('OPEN') }, false], ['merged', { pr: prOf('MERGED') }, false], ['closed', { pr: prOf('CLOSED') }, true],
+  ['skipped', { skipped: true }, false, 'sequence'], ['no branch', { canPr: false }, false, 'sequence'],
+];
+
+for (const kind of ['chain', 'user', 'sequence']) {
+  test(`${kind}: ready ⇒ a shippable member and a ship; nothing shippable ⇒ not ready`, () => {
+    const fixtures = FIXTURES.filter((f) => !f[3] || f[3] === kind);
+    const combos = fixtures.flatMap((a) => [[a], ...fixtures.map((b) => [a, b])]);
+    for (const combo of combos) {
+      const members = combo.map(([, over], i) => ({ ...done(i + 1), ...over, run: { status: 'done', ...(over.pr ? { pr: over.pr } : {}) } }));
+      const shippable = combo.some(([, , can]) => can);
+      const row = groupRow({ id: 'g_1', groupKind: kind, title: 'T', members }, { now: NOW });
+      const label = combo.map((f) => f[0]).join(' + ');
+      const offers = row.model.actions.includes('ship');
+      if (row.model.state === 'ready') {
+        assert.ok(offers, `${label}: ready offers ship`);
+        assert.deepEqual(groupCard(row, { now: NOW }).action.verbs, ['ship'], `${label}: card`);
+        assert.ok(shippable, `${label}: ready needs a shippable member`);
+      }
+      if (!shippable) assert.ok(row.model.state !== 'ready' && !offers, `${label}: nothing to ship`);
+    }
+  });
+}

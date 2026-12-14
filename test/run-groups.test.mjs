@@ -290,15 +290,6 @@ test('opensItself, mode one: none/url/canceled/not ended/ended and busy/ended an
   assert.equal(seqGroup(url.id).pr.opensItself, false, 'url set');
 });
 
-test('opensItself, stacked: true until every done run has a final outcome; a null pr_auto is final', async () => {
-  const waiting = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { status: 'opened', final: true } }, { outcome: { status: 'waiting', final: false } }, null] });
-  assert.equal(seqGroup(waiting.id).pr.opensItself, true, 'a non-final outcome');
-  const finals = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { outcome: { final: true } }] });
-  assert.equal(seqGroup(finals.id).pr.opensItself, false, 'every outcome final');
-  const nulls = await settledSequence({ mode: 'stacked' });
-  assert.equal(seqGroup(nulls.id).pr.opensItself, false, 'null pr_auto');
-});
-
 test('canPr: done with a kept branch only; skipped, unkept and missing branches are not; the last canPr member is the PR head', async () => {
   const s = await settledSequence({ branches: [{ feature: 'f1' }, { feature: 'f2' }, { feature: 'f3', branchKept: false }, { feature: 'f4' }], skip: [4] });
   const g = seqGroup(s.id);
@@ -312,9 +303,22 @@ test('canPr: done with a kept branch only; skipped, unkept and missing branches 
   assert.equal(seqGroup(noBranch.id).members[0].canPr, false);
 });
 
-test('opensItself, stacked: a done run whose pr_auto is only a start decision (no outcome yet) still opens; open none does not', async () => {
-  const win = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { open: 'ready', scope: 'run' }] });
-  assert.equal(seqGroup(win.id).pr.opensItself, true, 'start decision, no outcome');
-  const none = await settledSequence({ mode: 'stacked', prAuto: [{ outcome: { final: true } }, { outcome: { final: true } }, { open: 'none' }] });
-  assert.equal(seqGroup(none.id).pr.opensItself, false, 'open none');
+test('opensItself, stacked: a done run the finisher is settling will still open', async () => {
+  const s = await settledSequence({ mode: 'stacked' });
+  assert.equal(seqGroup(s.id, { prSettling: (id) => id === s.ids[2] }).pr.opensItself, true);
+});
+
+test('opensItself, stacked: a done run with no outcome and no busy finisher will not open (a restart)', async () => {
+  const s = await settledSequence({ mode: 'stacked', prAuto: [{ open: 'none', scope: 'run' }, { open: 'ready', scope: 'run' }, { open: 'ready', scope: 'run' }] });
+  assert.equal(seqGroup(s.id).pr.opensItself, false);
+});
+
+test("opensItself, stacked: the sequence's pr.open none never opens, even while settling", async () => {
+  const s = await settledSequence({ mode: 'stacked', open: 'none' });
+  assert.equal(seqGroup(s.id, { prSettling: () => true }).pr.opensItself, false);
+});
+
+test('opensItself, stacked: a run still finishing (teardown) will still open', async () => {
+  const s = await settledSequence({ mode: 'stacked' });
+  assert.equal(seqGroup(s.id, { finishing: (id) => id === s.ids[2] }).pr.opensItself, true);
 });

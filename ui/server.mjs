@@ -444,7 +444,7 @@ import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION 
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
-import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher, keptBranch, NO_WORK } from '../src/core/pr-auto-finish.mjs';
+import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher, commitFailedReason, noWorkReason, uncommittedMember, NO_WORK } from '../src/core/pr-auto-finish.mjs';
 import { SEQUENCE_ID_RE, readRunSequence } from '../src/core/run-sequences.mjs';
 import { memberRunNumber } from '../src/shared/run-sequence-words.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
@@ -5106,14 +5106,21 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
 }
    // user group ids with a ship in flight
 
+/** The finisher's two probes a sequence group reads: its one PR is being opened, and a run's own settle is still working. */
+export function sequencePrProbes() {
+  return {
+    prOpening: (sid) => !!prAutoFinisher()?.isOpeningSequence?.(sid),
+    prSettling: (rid) => !!prAutoFinisher()?.isSettlingRun?.(rid),
+  };
+}
+
 /**
  * A run sequence that will not open its own pull request ships through the chain route: one PR per run that kept a branch
  * (stacked, as the finisher's own stacked path) or one PR from the last kept branch into the source branch. Every refusal
  * writes nothing. → { status, body }
  */
 async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
-  const prOpening = (sid) => !!prAutoFinisher()?.isOpeningSequence?.(sid);
-  const group = listRunGroups({ live: liveAskOf, finishing: isFinishingRun, prOpening }).find((g) => g.id === id && g.kind === 'sequence');
+  const group = listRunGroups({ live: liveAskOf, finishing: isFinishingRun, ...sequencePrProbes() }).find((g) => g.id === id && g.kind === 'sequence');
   const view = readRunSequence(id, { live: liveAskOf, isLive: isFinishingRun });
   if (!group || !view) return { status: 404, body: { error: 'unknown chain' } };
   if (view.members.some((m) => !['done', 'skipped', 'canceled'].includes(m.state))) {
@@ -5127,8 +5134,16 @@ async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
   const numberOf = (pid) => { const vm = view.members.find((m) => m.run === pid); return vm ? memberRunNumber(view, vm) ?? vm.position : '?'; };
   if (mode === 'one') {
     if (todo.length !== kept.length) return { status: 409, body: { error: 'a run in this chain already has a PR: create one PR per run' } };
-    const dirty = kept.find((m) => keptBranch(readPipelineStateById(m.pipelineId)));
-    if (dirty) return { status: 409, body: { error: `run ${numberOf(dirty.pipelineId)} kept uncommitted work, so the last branch does not hold every run's work: create one PR per run` } };
+    const dirty = uncommittedMember(view.members, readPipelineStateById);
+    if (dirty) return { status: 409, body: { error: `run ${numberOf(dirty.run)} kept uncommitted work, so the last branch does not hold every run's work: create one PR per run` } };
+  }
+  if (mode === 'stacked') {
+    // The finisher's own gate (commit failed, no commits), before any PR: a refusal never leaves a half-shipped stack.
+    for (const m of todo) {
+      const st = readPipelineStateById(m.pipelineId);
+      const reason = commitFailedReason(st) || await noWorkReason(st);
+      if (reason) return { status: 409, body: { error: `run ${numberOf(m.pipelineId)} cannot get a pull request: ${reason}. Create its PR from its own page.` } };
+    }
   }
   if (!(await anyPrHost())) return { status: 409, body: { error: NO_PR_HOST } };
   if (CHAIN_SHIPPING.has(id)) return { status: 409, body: { error: 'this chain is already shipping' } };

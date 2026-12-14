@@ -2,7 +2,7 @@
 // opens a PR, when it does not and why, the account preflight, and a run sequence's member and its one pull request.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPrAutoFinisher, accountCheck } from '../src/core/pr-auto-finish.mjs';
+import { createPrAutoFinisher, accountCheck, commitFailedReason, noWorkReason, uncommittedMember } from '../src/core/pr-auto-finish.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 import { sequencePrBody } from '../src/core/run-sequence-pr.mjs';
 
@@ -351,6 +351,43 @@ test('isOpeningSequence is true only while onSequenceEnded works', async () => {
   release();
   await p;
   assert.equal(w.fin.isOpeningSequence(SEQ), false);
+});
+
+test('isSettlingRun is true only while afterSettled works on that run', async () => {
+  const w = seqWorld({ mode: 'stacked' });
+  let release;
+  const held = new Promise((r) => { release = r; });
+  w.deps.openMemberPr = async () => { await held; return { ok: true, pr: { url: 'https://github.com/o/r/pull/5' } }; };
+  w.fin = createPrAutoFinisher(w.deps);
+  assert.equal(w.fin.isSettlingRun('m1'), false);
+  const p = w.fin.afterSettled(member(1));
+  assert.equal(w.fin.isSettlingRun('m1'), true, 'set before the first await');
+  assert.equal(w.fin.isSettlingRun('m2'), false);
+  release();
+  await p;
+  assert.equal(w.fin.isSettlingRun('m1'), false);
+});
+
+test('commitFailedReason and noWorkReason return the reasons gate records', async () => {
+  const failed = st({ branch: { feature: 'f', source: 'main', commitFailed: { code: 'commit_failed', step: 'commit' } } });
+  assert.equal(commitFailedReason(failed), 'the run kept uncommitted work (commit failed at git commit)');
+  assert.equal(commitFailedReason(st({ branch: { feature: 'f', source: 'main', commitFailed: { code: 'not_written' } } })), null);
+  assert.equal(commitFailedReason(null), null);
+  const deps = (n, exists = true) => ({ branchExists: async () => exists, commitsAhead: async () => n });
+  const ok = st({ branch: { feature: 'f', source: 'main' } });
+  assert.equal(await noWorkReason({ ...ok, target: 'workspace' }, deps(0)), null);
+  assert.equal(await noWorkReason(ok, deps(0)), 'the run committed no work on f');
+  assert.equal(await noWorkReason(ok, deps(1)), null);
+  assert.equal(await noWorkReason(ok, deps(1, false)), 'the run committed no work on f');
+});
+
+test('uncommittedMember reads every done member that is not a planning run', () => {
+  const bad = { branch: { commitFailed: { code: 'commit_failed' } } };
+  const read = (run) => (run === 'ok' ? { branch: {} } : bad);
+  const m = (run, over = {}) => ({ run, state: 'done', ...over });
+  assert.equal(uncommittedMember([m('ok'), m('x')], read).run, 'x');
+  assert.equal(uncommittedMember([m('x', { plans: true }), m('y', { state: 'skipped' }), m(null)], read), null);
+  assert.equal(uncommittedMember([m('ok')], read), null);
 });
 
 test('sequence, one: a member that did not end well records skipped, not final, and still reads the states', async () => {

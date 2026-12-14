@@ -672,3 +672,15 @@ test('group: a sequence run with no kept branch (canPr false) does not block In 
   const pending = groupModel({ kind: 'sequence', members: [{ ...OPEN, canPr: true }, { ...DONE, canPr: true }] }, OPTS);
   assert.equal(pending.state, 'ready', 'a run that can still get a PR keeps it ready');
 });
+
+test('group: a sequence whose kept runs are all merged, beside a run that kept no branch, reads Merged with no Create PR', () => {
+  const pr = (state) => R({ status: 'done', endReached: true, pr: { number: 1, url: 'https://github.com/o/r/pull/1', state, verdict: 'ready' } });
+  const merged = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...pr('MERGED'), canPr: true }, { ...DONE, canPr: false }] }, OPTS);
+  assert.equal(merged.state, 'merged');
+  assert.equal(merged.actions.includes('ship'), false);
+  const inRev = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...pr('OPEN'), canPr: true }, { ...pr('MERGED'), canPr: true }, { ...DONE, canPr: false }] }, OPTS);
+  assert.equal(inRev.state, 'in-review');
+  const ready = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...DONE, canPr: true }, { ...pr('MERGED'), canPr: true }] }, OPTS);
+  assert.equal(ready.state, 'ready');
+  assert.ok(ready.actions.includes('ship'));
+});

@@ -12,6 +12,7 @@ import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { app } from '../ui/server.mjs';
+import { setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { projectKey } from '../src/core/store.mjs';
@@ -95,7 +96,7 @@ const REMOTES_V = [
 // gh present; git remotes = origin (the fork) + upstream; every argv lands in `seen`.
 // `create` may be a function of the 1-based create count (its stdout, or an Error to fail that create); `delayMs` waits
 // that long before answering gh pr create.
-function stubForkRepo(seen, { create = 'https://github.com/up/repo/pull/7\n', view = 'MERGEABLE\n', remotesOk = true, refs = REFS, delayMs = 0 } = {}) {
+function stubForkRepo(seen, { create = 'https://github.com/up/repo/pull/7\n', view = 'MERGEABLE\n', remotesOk = true, refs = REFS, delayMs = 0, ahead = null } = {}) {
   let n = 0;
   gitInfo.setRunner((cmd, args) => {
     seen.push([cmd, ...args]);
@@ -106,6 +107,8 @@ function stubForkRepo(seen, { create = 'https://github.com/up/repo/pull/7\n', vi
         : Promise.resolve({ ok: false, stdout: '', stderr: 'fatal: not a git repository', code: 128 });
     }
     if (cmd === 'git' && args[0] === 'for-each-ref') return Promise.resolve({ ok: true, stdout: refs, stderr: '', code: 0 });
+    if (ahead !== null && cmd === 'git' && args[0] === 'rev-list' && args[1] === '--count') return Promise.resolve({ ok: true, stdout: `${ahead}\n`, stderr: '', code: 0 });
+    if (ahead !== null && cmd === 'git' && args[0] === 'rev-parse') return Promise.resolve({ ok: true, stdout: `${'a'.repeat(40)}\n`, stderr: '', code: 0 });
     if (cmd === 'git' && args[0] === 'push') return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') {
       const out = typeof create === 'function' ? create(++n) : create;
@@ -1853,12 +1856,63 @@ const seqPrUrl = (id) => getDb().prepare('SELECT pr_url FROM run_sequences WHERE
 test('sequence ship, stacked: one PR per run that kept a branch; a skipped run gets none', async () => {
   const s = await seqShip('ss', { skip: [2] });
   const seen = [];
-  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/ss1\n`, create: nth });
+  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/ss1\n`, create: nth, ahead: '1' });
   const r = await shipChain(s.id, { mode: 'stacked' });
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal(prCreates(seen).length, 2);
   assert.deepEqual([readPrState(s.ids[0])?.url, s.ids[1], readPrState(s.ids[2])?.url], [nth(1).trim(), null, nth(2).trim()]);
   assert.equal(seqPrUrl(s.id), null, 'a manual ship never writes run_sequences.pr_url');
+});
+
+test('sequence ship, stacked: a run whose commit failed refuses the ship before any PR', async () => {
+  const s = await seqShip('sf');
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'worca-cc/sf1', feature: 'worca-cc/sf2', branchKept: true,
+    commitFailed: { code: 'commit_failed', step: 'commit' } }), s.ids[1]);
+  const seen = [];
+  stubForkRepo(seen, { refs: REFS, create: nth, ahead: '1' });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /run 2 cannot get a pull request: the run kept uncommitted work/);
+  assert.equal(prCreates(seen).length, 0);
+});
+
+test('sequence ship, stacked: a run with no commits ahead refuses the ship', async () => {
+  const s = await seqShip('sa');
+  const seen = [];
+  stubForkRepo(seen, { refs: REFS, create: nth, ahead: '0' });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /run 1 cannot get a pull request: the run committed no work on worca-cc\/sa1/);
+  assert.equal(prCreates(seen).length, 0);
+});
+
+test('sequence ship, one: a run that kept no branch but kept uncommitted work refuses One', async () => {
+  const s = await seqShip('sd');
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'worca-cc/sd1', feature: 'worca-cc/sd2', branchKept: false,
+    commitFailed: { code: 'commit_failed', step: 'commit' } }), s.ids[1]);
+  const seen = [];
+  stubForkRepo(seen, { create: nth });
+  const r = await shipChain(s.id, { mode: 'one' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /run 2 kept uncommitted work/);
+  assert.equal(prCreates(seen).length, 0);
+});
+
+test('sequence ship, stacked: refused while the finisher settles a run, shipped once it is idle', async () => {
+  const s = await seqShip('sw', { open: 'draft', mode: 'stacked' });
+  const seen = [];
+  stubForkRepo(seen, { create: nth, ahead: '1' });
+  let settling = true;
+  setPrAutoFinisher({ isSettlingRun: (id) => settling && id === s.ids[2], isOpeningSequence: () => false });
+  try {
+    const a = await shipChain(s.id, { mode: 'stacked' });
+    assert.equal(a.status, 409);
+    assert.match((await a.json()).error, /opens its own pull request/);
+    assert.equal(prCreates(seen).length, 0);
+    settling = false;
+    const b = await shipChain(s.id, { mode: 'stacked' });
+    assert.equal(b.status, 200, await b.clone().text());
+  } finally { setPrAutoFinisher(null); }
 });
 
 test('sequence ship, one: the last kept branch into the source branch; the other runs record the PR', async () => {

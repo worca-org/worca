@@ -32,7 +32,7 @@ function pipelineRows(ids) {
   if (!ids.length) return new Map();
   // Deleted rows are read too: purgePipeline keeps the row and its status, so a deleted member still counts as the run
   // it was, not fall through runModel to 'stopped' and become the group's current member.
-  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch, pr_auto FROM pipelines
+  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch FROM pipelines
     WHERE id IN (${qs(ids)})`).all(...ids);
   return new Map(rows.map((r) => [r.id, r]));
 }
@@ -48,7 +48,7 @@ const parsed = (text) => { try { return text ? JSON.parse(text) : null; } catch 
 const SETTLED = new Set(['done', 'skipped', 'canceled']);
 
 /** Will the sequence still open its own pull request? (D4) `rows` are the members' pipelines rows. */
-function opensItself(view, members, rows, prOpening) {
+function opensItself(view, members, rows, { prOpening, prSettling, finishing }) {
   const { open, mode, url } = view.pr;
   if (open === 'none' || url) return false;
   if (mode === 'one') return !view.canceledAt && (!view.endedAt || !!prOpening(view.id));
@@ -58,13 +58,13 @@ function opensItself(view, members, rows, prOpening) {
     if (m.state !== 'done' || !m.run) return false;
     const p = rows.get(m.run);
     if (p && (p.pr_url || p.pr_number != null) && p.pr_state !== 'CLOSED') return false;
-    const pa = parsed(p && p.pr_auto);
-    // A start decision with no outcome yet is the finisher's window before it records one: it will still open.
-    return !!(pa && pa.open !== 'none' && !(pa.outcome && pa.outcome.final === true));
+    // Only while the finisher is working on the run (its settle or its teardown); after a restart nothing is, so the group
+    // falls back to Ready to ship with Create PR.
+    return !!(prSettling(m.run) || finishing(m.run));
   });
 }
 
-function sequenceGroup({ view, members }, prOpening = () => false) {
+function sequenceGroup({ view, members }, { prOpening = () => false, prSettling = () => false, finishing = () => false } = {}) {
   const rows = pipelineRows(members.map((m) => m.run).filter(Boolean));
   const stopped = view.state === 'stopped';
   const first = view.grow ? 2 : 1;
@@ -72,7 +72,7 @@ function sequenceGroup({ view, members }, prOpening = () => false) {
     grow: view.grow,
     // The group page's facts footer: where the sequence starts from, its pull request policy and when it was made.
     sourceBranch: view.sourceBranch || null, pr: { open: view.pr.open, mode: view.pr.mode, ...(view.pr.number != null ? { number: view.pr.number } : {}), url: view.pr.url || null,
-      opensItself: opensItself(view, members, rows, prOpening) },
+      opensItself: opensItself(view, members, rows, { prOpening, prSettling, finishing }) },
     createdAt: view.createdAt || null,
     members: members.map((m) => {
       const p = m.run ? rows.get(m.run) || null : null;
@@ -90,7 +90,7 @@ function sequenceGroup({ view, members }, prOpening = () => false) {
 /** Every group the Runs list folds rows into: { id, kind:'user'|'sequence', title, projectKey, planning, members:[{position,
  *  title, pipelineId, ticketId, status, pr, ticket, adhoc, after}], cost }. A group with no listable member is left out.
  *  `live` is the server's runs overlay (liveAskOf), `finishing` its finishing probe; the sequence half reads both. */
-export function listRunGroups({ live = () => null, finishing = () => false, prOpening = () => false } = {}) {
+export function listRunGroups({ live = () => null, finishing = () => false, prOpening = () => false, prSettling = () => false } = {}) {
   const db = getDb();
   const users = db.prepare('SELECT id, title, project_key, name_source FROM run_groups ORDER BY created_at').all();
   const gids = users.map((u) => u.id);
@@ -107,7 +107,7 @@ export function listRunGroups({ live = () => null, finishing = () => false, prOp
   const attempts = new Map();
   for (const sq of sequenceGroupFacts({ live, isLive: finishing })) {
     attempts.set(sq.view.id, sq.members.flatMap((m) => m.attempts));
-    out.push(sequenceGroup(sq, prOpening));
+    out.push(sequenceGroup(sq, { prOpening, prSettling, finishing }));
   }
   return out.filter((g) => g.members.length).map((g) => ({ ...g, cost: groupCost(g, attempts.get(g.id) || []) }));
 }
