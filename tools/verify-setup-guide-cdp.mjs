@@ -95,7 +95,7 @@ _testing.setSetupProbes({
   processEnv: () => ({}),
   direct: fast(true),
   engines: fast([engine('claude', 'Claude Code', true), engine('codex', 'OpenAI Codex', true), engine('cursor', 'Cursor', false, 'signin'),
-    ...[['copilot', 'GitHub Copilot'], ['gemini', 'Gemini CLI'], ['goose', 'Goose'], ['opencode', 'OpenCode'], ['qwen', 'Qwen Code']]
+    ...[['copilot', 'GitHub Copilot'], ['gemini', 'Antigravity'], ['goose', 'Goose'], ['opencode', 'OpenCode'], ['qwen', 'Qwen Code']]
       .map(([n, l]) => engine(n, l, false, 'missing'))]),
   ollama: fast(null),
   teamSetup: () => ({ found: false, path: path.join(home, '.worca-cc', 'team-setup.json') }),
@@ -245,12 +245,13 @@ async function audits(at, where) {
 }
 
 // ---- C2, C3: the nav and the title.
+let navButtons = 6;   // a direct first start needs no Network answer, so its nav leaves Network out; Run setup shows all 7
 async function navAndTitle(id, at, name) {
-  const n = await ev(`(() => { const s = [...document.querySelectorAll('#setup-modal nav.sg-nav button.sg-nav-step')];
+  const n = await ev(`(() => { const s = [...document.querySelectorAll('#setup-modal nav.sg-nav button.sg-nav-step')].filter((b) => b.getClientRects().length);
     return { n: s.length, tops: [...new Set(s.map((b) => Math.round(b.getBoundingClientRect().top)))], current: s.filter((b) => b.getAttribute('aria-current') === 'step').map((b) => b.dataset.step),
       title: ${q('#setup-modal h2#setup-title')}?.textContent ?? null }; })()`);
-  check('C2', `${id}, ${at}px: the nav holds 7 buttons on one row; "${id}" has aria-current="step"`,
-    n.n === 7 && n.tops.length === 1 && JSON.stringify(n.current) === JSON.stringify([id]), JSON.stringify(n));
+  check('C2', `${id}, ${at}px: the nav holds ${navButtons} buttons on one row; "${id}" has aria-current="step"`,
+    n.n === navButtons && n.tops.length === 1 && JSON.stringify(n.current) === JSON.stringify([id]), JSON.stringify(n));
   const want = (TITLES[id] || '').replace('{name}', name);
   check('C3', `${id}, ${at}px: h2#setup-title is "${want}"`, !!TITLES[id] && n.title === want, JSON.stringify({ got: n.title, want }));
 }
@@ -275,7 +276,7 @@ async function discardKeep(id, at) {
   check('C9', `${id}, ${at}px: Escape after an edit opens "Discard changes?"; Keep editing returns`, ask && back, JSON.stringify({ ask, back, step: await stepNow() }));
 }
 
-// ---- C10: Welcome's needs-a-look cards and Harness's missing chips stay inside the card at 390.
+// ---- C10: Welcome's needs-a-look rows, Harness's cards and its missing row stay inside the card at 390.
 async function insideCard(id, sel, what) {
   const r = await ev(`(() => { const c = ${q(CARD)}.getBoundingClientRect(); const s = [...document.querySelectorAll(${JSON.stringify(`#setup-modal ${sel}`)})].filter((e) => e.getClientRects().length);
     return { n: s.length, out: s.filter((e) => { const r = e.getBoundingClientRect(); return r.left < c.left - 0.5 || r.right > c.right + 0.5; }).map((e) => e.textContent.slice(0, 30)) }; })()`);
@@ -286,6 +287,8 @@ async function insideCard(id, sel, what) {
 const QUICK = `${q('#setup-modal')}.querySelector('button.sg-role-pick[data-value="claude.quick"]')`;
 const MENU = `[...document.querySelectorAll('.mdl-pick-pop[role="menu"]')].find((m) => m.getClientRects().length)`;
 async function rolePicker(at, { pick = false } = {}) {
+  // The role menus belong to the third choice.
+  if (!(await ev(`!!${QUICK}`))) { await click(q('#setup-modal input.sg-opt-radio[value="each"]')); await settle(); }
   await click(QUICK);
   const open = await tryWait(`!!(${MENU})`, 5000);
   const m = open ? await ev(`(() => { const r = (${MENU}).getBoundingClientRect(); return { r: [r.left, r.top, r.right, r.bottom].map(Math.round), vw: innerWidth, vh: innerHeight }; })()`) : null;
@@ -321,17 +324,16 @@ async function stepChecks(id, name) {
     await navAndTitle(id, at, name);
     await noOverflow(at, id);
     if (id === 'models') {
-      const c = await ev(`(() => { const m = ${q('#setup-modal .sg-cols > .sg-main')}; const p = ${q('#setup-modal .sg-cols > .sg-panel')}; if (!m || !p) return null;
-        const a = m.getBoundingClientRect(); const b = p.getBoundingClientRect(); return { main: [a.left, a.top, a.right, a.bottom].map(Math.round), panel: [b.left, b.top, b.right, b.bottom].map(Math.round) }; })()`);
-      check('C5', `models, ${at}px: the panel sits ${at === 1440 ? 'right of' : 'below'} the main column`,
-        !!c && (at === 1440 ? c.panel[0] >= c.main[2] && Math.abs(c.panel[1] - c.main[1]) <= 1 : c.panel[1] >= c.main[3]), JSON.stringify(c));
+      const c = await ev(`(() => { const l = ${q('#setup-modal .sg-provs')}; if (!l) return null; const r = l.getBoundingClientRect();
+        return { w: Math.round(r.width), heads: [...l.querySelectorAll('.sg-src')].map((h) => { const x = h.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.right)]; }), box: [Math.round(r.left), Math.round(r.right)] }; })()`);
+      check('C5', `models, ${at}px: each provider row fills the list`, !!c && c.heads.length > 0 && c.heads.every((h) => h[0] >= c.box[0] && h[1] <= c.box[1] && h[1] - h[0] >= c.w - 3), JSON.stringify(c));
     }
     await footButtons(at, id);
     await audits(at, id);
     await tabRing(id, at);
     await discardKeep(id, at);
-    if (at === 390 && id === 'welcome') await insideCard(id, '.sg-look-card', 'the needs-a-look cards');
-    if (at === 390 && id === 'harness') await insideCard(id, 'button.sg-missing', 'the missing chips');
+    if (at === 390 && id === 'welcome') await insideCard(id, '.sg-look-card', 'the needs-a-look rows');
+    if (at === 390 && id === 'harness') await insideCard(id, ':is(.sg-hc,.sg-missing)', 'the harness cards and the missing row');
     if (id === 'roles') await rolePicker(at);
     await ev(`${q('#setup-modal .sg-body')}.parentElement.scrollTop = 0;0`);
     await shot(`${id}-${at}`);
@@ -355,14 +357,11 @@ const picked = await rolePicker(390, { pick: true });
 await size(...W.wide);
 await navTo('welcome');
 
-// The walk: Welcome, Start (a direct network on a first start goes on to Harness), Network from the nav, then
-// Continue through to Review.
+// The walk: Welcome, Start (a direct network on a first start goes on to Harness, and the nav leaves Network out), then
+// Continue through to Review. Network is checked from Run setup below.
 await stepChecks('welcome', name);
 await primary();
 const afterStart = await onStep('harness') ? 'harness' : await stepNow();
-await navTo('network');
-await stepChecks('network', name);
-await primary();
 for (const id of ['harness', 'models', 'roles', 'prefs', 'review']) {
   if (!(await onStep(id))) { check('C12', `Continue reaches ${id}`, false, String(await stepNow())); break; }
   await stepChecks(id, name);
@@ -370,7 +369,7 @@ for (const id of ['harness', 'models', 'roles', 'prefs', 'review']) {
 }
 const reviewRoles = await ev(`[...document.querySelectorAll('#setup-modal table.sg-review tr[data-step="roles"]')].map((r) => r.textContent).join(' | ')`);
 check('C12', `the walk Start → … → Review reaches every step and keeps the Quick jobs pick "${picked}"`,
-  afterStart === 'harness' && JSON.stringify([...new Set(visited)].sort()) === JSON.stringify([...steps].sort()) && !!picked && reviewRoles.includes(picked),
+  afterStart === 'harness' && JSON.stringify([...new Set(visited)].sort()) === JSON.stringify(steps.filter((s) => s !== 'network').sort()) && !!picked && reviewRoles.includes(picked),
   JSON.stringify({ afterStart, visited, steps, picked, reviewRoles }));
 
 // ================================ Apply, Applying, Ready ================================
@@ -421,6 +420,13 @@ check('C12', `the walk Start → … → Review reaches every step and keeps the
   const opened = await onStep('welcome', 15000);
   const tag = await ev(`${q('#setup-modal .sg-entry-tag')}?.textContent ?? null`);
   check('C15', 'Settings › Run setup opens the guide with "Opened from Settings"', opened && tag === 'Opened from Settings', JSON.stringify({ opened, tag }));
+  // Network, with the proxy form open (an edit, so its Escape has a change to discard).
+  if (opened) {
+    navButtons = 7;
+    await navTo('network');
+    await click(`[...document.querySelectorAll('#setup-modal .sg-net-mode .seg button')].find((b) => /proxy/i.test(b.textContent))`);
+    await stepChecks('network', name);
+  }
   // One dark shot set (no check: a person compares it with the boards).
   if (opened) {
     await scheme(true);

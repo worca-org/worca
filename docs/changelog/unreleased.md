@@ -5,17 +5,24 @@ them into the next page and empties this file.
 
 ## A new setup guide
 
-**The setup guide is redesigned: seven steps, harness picking, model checklists, and Finish takes you to Chat.**
+**The setup guide is new. Each step asks one thing, and Finish takes you to Chat.**
 
-The setup assistant is now a guide of seven steps: Welcome, Network, Harness, Models, Roles, Preferences and Review,
-then Applying and Ready. Welcome lists what Worca found on this machine (the GitHub CLI and Docker among them) and the
-few things that need a look, each with a command to copy and **Check again**. Harness is where you pick the coding
-tools that do the work and the one runs start on. Models connects providers per harness and picks models from a
-searchable checklist, so OpenAI-compatible models now import too. Roles sets Deep thinking, Everyday tasks, Quick
-jobs, the Chat model and Pictures. Ready shows each role's test call, with **Try again** and **Pick another** for a
-model that did not answer. On a first start **Finish** goes to Chat; a re-run, a fix-it link and a team review close in
-place, as before. The machine check (`GET /api/setup/detect`) gains a `gh` row, the Claude Code sign-in facts, each
-engine's `cause`, `timedOut` on a check that ran out of time, and the `platform`.
+Setup is now a short guide: Welcome, Network, Harness, Models, Roles, Preferences and Review. Welcome shows what Worca
+found on this machine and what needs a look. Each item has a command to copy and **Check again**. Network shows only
+when it needs an answer.
+
+Harness is where you pick your coding tools. One card says where runs start. Tools that are not ready show how to fix
+them. Antigravity is there in place of Gemini CLI.
+
+Models lists your providers, one row each. Add GitHub Copilot, an OpenAI-compatible server or an Anthropic-compatible
+gateway. Then tick the models you want, or search for them. Nothing is added until you tick it.
+
+Roles has three choices. Keep Worca's picks. Use one model for everything. Or choose a model and an effort for each job.
+Worca tests your models when you apply. Ready shows which ones answered, with **Try again** and **Pick another**. You can
+set up Pictures there too.
+
+The machine check (`GET /api/setup/detect`) gains a `gh` row, the Claude Code sign-in facts, each engine's `cause`,
+`timedOut` on a check that ran out of time, and the `platform`.
 
 Chips: Setup · Models
 

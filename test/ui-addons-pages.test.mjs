@@ -279,7 +279,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       doc.querySelector('#models-list .mdl-fix[data-row="copilot"]').click();
       await settle();
       assert.ok(doc.getElementById('setup-modal'), 'the assistant is up');
-      assert.equal(doc.querySelector('#setup-modal h2#setup-title').textContent, 'Give Claude Code its models');
+      assert.equal(doc.querySelector('#setup-modal h2#setup-title').textContent, 'Add models from your providers');
       assert.equal(window.location.hash, '#models');
     } },
     { name: '#models loads the catalog and GET /api/settings into its own section, titled Models; Settings has no Models tab', run: async () => {

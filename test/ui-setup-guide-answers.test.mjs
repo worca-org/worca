@@ -350,7 +350,8 @@ test('#1450: empty Claude Code roles start on Worca\'s defaults, a saved role or
   const roles = diffRows(s, first).find((r) => r.step === 'roles');
   assert.deepEqual(roles.lines.slice(0, 3).map((l) => [l.role, l.model, !!l.defaulted]), [
     ['Deep thinking', 'claude-opus-5-5', true], ['Everyday tasks', 'claude-sonnet-5-5', true], ['Quick jobs', 'claude-haiku-5-5', true]]);
-  assert.match(roles.value, /^Deep thinking Worca’s default \(Opus 5\.5\)/);
+  assert.equal(roles.value, 'Worca’s picks');
+  assert.equal(roles.line, 'Chat same as Everyday tasks, Pictures off');
 
   const mine = saved({ settings: { ...SETTINGS, roleDefaults: ROLE_DEFAULTS, modelRoles: { claude: { deep: { model: 'claude-haiku-5-5', effort: 'high' }, everyday: { cliDecides: true } } } } });
   const rerun = initialAnswers({ saved: mine, entry: 'rerun' });
@@ -388,7 +389,7 @@ test('harnessCards: ready, not ready (signin, cli, broker) and missing; a signed
   assert.deepEqual(c.notReady.map((r) => [r.name, r.line, r.command]), [
     ['copilot', 'Not signed in. GitHub Copilot CLI runs only on its own sign-in.', 'copilot login'],
     ['cursor', 'Installed, but it did not start when Worca checked it.', 'cursor-agent login'],
-    ['gemini', 'Signed in on the key page, but the key is missing.', 'gemini'],
+    ['gemini', 'Signed in on the key page, but the key is missing.', 'agy login'],
   ]);
   assert.deepEqual(c.missing.map((r) => [r.name, r.install]), [['goose', 'brew install block-goose-cli'], ['opencode', 'npm install -g @opencode/cli'], ['qwen', 'npm i -g @qwen-code/qwen-code']]);
   const gone = harnessCards(engineDetect({ claude: 'missing', cursor: 'missing' }, { claude: { state: 'no', facts: { installed: false, auth: null } } }));
@@ -736,10 +737,10 @@ test('diffRows: the five values and lines', () => {
   assert.equal(by.harness.value, 'Claude Code');
   assert.equal(by.models.value, '4 models in Claude Code');
   assert.equal(by.models.line, 'Built in, GitHub Copilot (acme.ghe.com), OpenAI-compatible · keys move into the vault');
-  assert.equal(by.roles.value, 'Deep thinking Worca’s default (Opus 5.5) · Everyday tasks Let Claude Code decide · Quick jobs GPT-6 Sol (Copilot)');
-  assert.equal(by.roles.line, 'Chat same as Everyday tasks · Pictures on');
-  assert.equal(by.prefs.value, 'Simple interface · per run $5 · total none');
-  assert.equal(by.prefs.line, 'Agents run in Local · PR descriptions on · run names on');
+  assert.equal(by.roles.value, 'Chosen for each job');
+  assert.equal(by.roles.line, 'Deep thinking Opus 5.5, Everyday tasks Let Claude Code decide, Quick jobs GPT-6 Sol (Copilot) · Chat same as Everyday tasks, Pictures on');
+  assert.equal(by.prefs.value, 'Simple interface, $5 per run');
+  assert.equal(by.prefs.line, 'Agents run in Local, PR descriptions on, run names on');
 
   a.network = { ...a.network, mode: 'proxy', host: 'proxy.acme.example', port: '' };
   a.harness.picked = ['claude', 'codex']; a.work.runEngine = 'codex';
@@ -747,16 +748,16 @@ test('diffRows: the five values and lines', () => {
   Object.assign(a.work, { uiLevel: 'expert', totalCostLimitUsd: 50, costLimitResetPeriod: 'weekly', execEnv: 'docker', autoGeneratePrDescription: false,
     smartNaming: { suggestTitle: true, suggestBranch: false } });
   const again = Object.fromEntries(diffRows(saved({ settings: s.settings }), a, { detect }).map((r) => [r.step, r]));
-  assert.equal(again.network.value, 'Corporate proxy · proxy.acme.example:8080');
-  assert.equal(again.harness.value, 'Claude Code, OpenAI Codex · runs start on OpenAI Codex');
-  assert.equal(again.models.value, '1 models in OpenAI Codex');
-  assert.equal(again.roles.value, 'Deep thinking No model · Everyday tasks No model · Quick jobs No model');
-  assert.equal(again.roles.line, 'Chat Haiku 5.5 · Pictures off');
-  assert.equal(again.prefs.value, 'Expert interface · per run $5 · total $50, resets weekly');
-  assert.equal(again.prefs.line, 'Agents run in Local sandbox (Docker) · PR descriptions off · run names off');
+  assert.equal(again.network.value, 'Corporate proxy, proxy.acme.example:8080');
+  assert.equal(again.harness.value, '2 in use, runs start on OpenAI Codex');
+  assert.equal(again.models.value, '1 model in OpenAI Codex');
+  assert.equal(again.roles.value, 'Codex decides');
+  assert.match(again.roles.line, /Chat Haiku 5\.5, Pictures off$/);
+  assert.equal(again.prefs.value, 'Expert interface, $5 per run, $50 weekly');
+  assert.equal(again.prefs.line, 'Agents run in Local sandbox (Docker), PR descriptions off, run names off');
   a.work.execEnv = 'e2b'; a.work.totalCostLimitUsd = 10; a.work.costLimitResetPeriod = 'monthly';
   const third = Object.fromEntries(diffRows(s, a, { detect }).map((r) => [r.step, r]));
-  assert.match(third.prefs.value, /total \$10, resets monthly$/);
+  assert.match(third.prefs.value, /\$10 monthly$/);
   assert.match(third.prefs.line, /^Agents run in E2B sandbox/);
 });
 

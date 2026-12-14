@@ -18,10 +18,10 @@ test('corporate Copilot path: network part: proxy Test → Continue applies the 
   const h = await open({ detect: DETECT_PROXY, routes: net.routes });
   try {
     assert.ok(h.doc.querySelector('#setup-modal .card.setup-card.dlg'), 'the card is laid out by layoutDialog');
-    assert.equal(h.kicker().textContent, 'Step 1 of 7');
+    assert.equal(h.$('.sg-nav-step[aria-current="step"]').dataset.step, 'welcome');
     await h.click('.sg-primary');                                      // Start
     assert.equal(h.step(), 'network');
-    assert.equal(h.title(), 'How does this machine reach the internet?');
+    assert.equal(h.title(), 'Connect this machine to the internet');
     assert.equal(h.$('.sg-env .sg-env-name').textContent, 'Found in your environment');
     assert.equal(h.$('.sg-env .sg-env-value').textContent, 'proxy.acme.example:8080');
     assert.equal(h.field('network.networkProxy'), undefined, 'the found proxy is a collapsed row');
@@ -64,7 +64,7 @@ test('corporate Copilot path: network part: proxy Test → Continue applies the 
 test('Network gate: each of host, port, Login and No proxy hosts re-locks Continue after a pass; the pass expires on screen', async () => {
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON });
   try {
-    assert.equal(h.title(), 'How does this machine reach the internet?');
+    assert.equal(h.title(), 'Connect this machine to the internet');
     const edits = [
       ['host', () => h.type('network.networkProxy', 'p2.acme.example')],
       ['port', () => h.type('network.networkProxy.port', '3128')],
@@ -394,7 +394,7 @@ test('secrets: scrubbed after the 202; a failed network apply stays on Network a
     { name: 'the final Apply: keys scrubbed after the 202; Retry at copilot-signin posts at once without them', run: async () => {
       const h = await open({ entry: 'rerun', step: 'models', routes: { '/api/setup/apply': (_o, n) => reply({ id: `stp_${n}`, steps: STEPS3 }, 202) } });
       try {
-        await h.click('.sg-connect[data-value="openai"]');
+        await h.connect('openai');
         await h.type('access.openai.baseUrl', 'https://llm.acme.example/v1');
         await h.type('access.openai.apiKey', 'sk-secret');
         await h.goTo('review');

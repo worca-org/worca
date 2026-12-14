@@ -11,28 +11,30 @@ provider gives it models. Settings › Engines calls a harness an engine.
 On a fresh install the guide opens before the welcome. Its seven steps are **Welcome**, **Network**, **Harness**,
 **Models**, **Roles**, **Preferences** and **Review**; **Applying** and **Ready** follow them as screens.
 
-- **Welcome** ("Two things make Worca work") explains harness, provider and models, then lists what it found on
+- **Welcome** says in one line what a harness and a provider are, then lists what it found on
   this machine: the ready harnesses (Claude Code, and "not signed in" when it is not), Ollama and its models, Git,
   GitHub (the GitHub CLI, signed in), Docker (running), an E2B key, an Anthropic API key, the proxy in your
-  environment, and "{check} couldn’t check in time" for a check that ran out of time. Under **Needs a look** come
-  the cards for what it could not use: no direct connection (with **Set up proxy**), a team setup that was not used,
+  environment, and "{check} couldn’t check in time" for a check that ran out of time. Under **Needs a look** comes
+  one list of what it could not use: no direct connection (with **Set up proxy**), a team setup that was not used,
   the GitHub CLI not installed or not signed in (`gh auth login`), Git not installed, and Docker not running or not
-  installed. Each card has a command to copy where one applies and **Check again**; Git and Docker are
+  installed. Each row has a command to copy where one applies and **Check again**; Git and Docker are
   **Optional**. When your team shares a setup, a team item says "Using your team’s setup" with **Undo**. Nothing
   missing is an error: it is what the guide asks about next, and the check fills a field only when that field is
   empty. Click **Start** to go on.
 - **Network** is skipped on a first start when the machine reaches Anthropic directly and no proxy is set in its
-  environment. Otherwise pick **Direct** or **Corporate proxy**. With a proxy, click **Test** before **Continue**;
+  environment; the steps at the top then leave it out. Otherwise pick **Direct** or **Corporate proxy**. With a proxy, click **Test** before **Continue**;
   Direct needs no test.
-- **Harness**: pick the harnesses you want to use, and, when you pick two or more, the one runs start on.
-- **Models**: give each harness its models. Its built-in models come with its own sign-in; for Claude Code you can also
-  connect GitHub Copilot, an OpenAI-compatible server or an Anthropic-compatible gateway, and pick models from
-  their lists.
-- **Roles**: the model for Deep thinking, Everyday tasks and Quick jobs, the Chat model, and Pictures.
+- **Harness**: pick the harnesses you want to use. **Runs start here** marks the one runs start on, and **Start runs
+  here** on another moves it. **How to fix** and **Not on this machine** show the commands for the rest.
+- **Models**: every provider is one row with its model count. Claude Code's built-in models come with its sign-in.
+  **Add a provider** connects GitHub Copilot, an OpenAI-compatible server or an Anthropic-compatible gateway, for
+  Claude Code only. A new provider starts with no models added: tick the ones you want, or search for them.
+- **Roles**: keep **Worca’s picks**, use one model for everything, or choose a model and effort for Deep thinking,
+  Everyday tasks and Quick jobs.
 - **Preferences**: the interface level, where agents run, the spending limits and the AI helpers. All of them can
   be changed later in Settings.
 - **Review** lists what will be saved. Click **Apply** (the button reads **Finish** when nothing changed). Ready then
-  says whether every model answered its test call, and **Finish** takes you to Chat.
+  says whether every model answered its test call and offers **Pictures**, and **Finish** takes you to Chat.
 
 **Skip all** closes the guide and goes to the welcome; if you changed an answer it asks "Discard changes?" first. To
 come back, open Settings › General › Setup assistant and click **Run setup**.
@@ -64,8 +66,9 @@ command (`brew install gh`, `winget install --id GitHub.cli`, and the same for G
   `facts: { installed, signedIn }`. `?recheck=1` runs `gh --version` again.
 - The `harnesses` row counts the ready engines in its `line`; each `facts.engines[]` entry carries its own short
   `line` (at most 160 characters; the full `reason` is kept), plus `cause` (`missing`, `cli` or `signin`) and
-  `broker: true` when the engine's readiness gave them. The guide's Harness step reads them: a `missing` engine is a
-  chip with its install command, any other engine that is not ready is a "Not ready" card with its line.
+  `broker: true` when the engine's readiness gave them. The guide's Harness step reads them: a `missing` engine is
+  a row under **Not on this machine** with its install command, any other engine that is not ready is a "Not ready"
+  card whose **How to fix** shows its line and command.
 - Each check has 2.5 seconds; the engines check has 10, since its first run starts every engine's CLI. A check that takes longer is `warn` with "Couldn't check this in time." and `timedOut: true`, and a
   check that fails is `warn` with "Couldn't check this." (no `timedOut`).
 - `proxyEnv` shows `host:port` only, never a proxy login. `apiKey` says whether `ANTHROPIC_API_KEY` is set,
@@ -114,7 +117,7 @@ Every group and field is optional. The apply runs in three phases:
 
 `access.copilot.enterpriseHost` is the GHE.com tenant host, only with `accountType` `ghe-com` (sent or saved). It follows the rule of Models › Providers (see [models.md](models.md#providers)); a missing or invalid host is a 400 on `access.copilot.enterpriseHost`. A change that moves Copilot to another GitHub host signs it out in the same save, so the dialog never sends one for a saved sign-in or a saved tenant, and a change that would move a stored sign-in is a 400 on `access.copilot` with `code` `COPILOT_HOST_MOVE`.
 
-`models.askModels` is Chat's model per engine (the `askModels` setting): the guide sends only Chat's saved engine (`askEngine`, Claude when unset), and `null` clears it so Chat follows the Everyday tasks role again. Like a role, it may name a model this apply imports; unlike a role it is not tested (`testRoles` tests roles only).
+`models.askModels` is Chat's model per engine (the `askModels` setting): the guide has no Chat setting and leaves it as saved, and `null` clears it so Chat follows the Everyday tasks role again. Like a role, it may name a model this apply imports; unlike a role it is not tested (`testRoles` tests roles only).
 
 The answer to a valid apply is 202 `{ id, written, steps: [{ id, label }] }`. Progress then arrives on the
 WebSocket, one frame per step:
@@ -179,7 +182,7 @@ this machine knows is left out with a warning, such as
   succeeded. The proxy is then live before Models, so the Copilot calls there (`/api/providers/copilot/…`) go
   through it: a proxy turned on at runtime starts the local proxy and re-installs Worca's fetch dispatcher (D8).
   This is one of three exceptions to "nothing is saved before Apply" (the others are **Sign in with GitHub**, below,
-  and Roles' Pictures **Save**); every other group waits for Apply. The guide
+  and Ready's Pictures **Save**); every other group waits for Apply. The guide
   then reloads the saved values, so its final Apply carries no `network` group.
 - **Sign in to Copilot before Apply.** Apply never starts the Copilot device flow. The guide runs it
   through `/api/providers/copilot/login` first, and Apply's `copilot-signin` step only checks the stored
@@ -196,14 +199,15 @@ this machine knows is left out with a warning, such as
 `ui/public/setup-assistant/guide.mjs` builds the guide: the dialog, its state, the navigation and the flows. Each
 step is painted by its own module beside it (`step-welcome.mjs`, `step-network.mjs`, `step-harness.mjs`,
 `step-models.mjs` with `copilot-flow.mjs`, `step-roles.mjs`, `step-preferences.mjs`, `step-review.mjs`, and
-`screen-apply.mjs` for Applying and Ready); `answers.mjs` holds the pure rules (answers, gates, Review's rows and
+`screen-apply.mjs` for Applying and Ready, with `pictures.mjs`); `answers.mjs` holds the pure rules (answers, gates, Review's rows and
 the apply body). Every open loads the saved values first (`/api/settings`, `/api/proxy/status`, `/api/providers`,
 `/api/config`) plus `GET /api/setup/detect`, `GET /api/setup/team` and `GET /api/security/posture`. Detection fills
 a field only when the saved value is empty, and only on a first start.
 
-The guide is a 920 px card. Its head holds a nav of the seven steps (every step can be clicked at any time; all of
-them are disabled while an apply runs), "Step N of 7", a tag naming how it was opened ("Opened from Settings",
-"Opened from a fix-it link", or your team's notice; none on a first start), the step's title and a subtitle. The
+The guide is a 920 px card. Its head holds a nav of the steps (every step can be clicked at any time; all of them are
+disabled while an apply runs), the step's title, and a tag naming how it was opened ("Opened from Settings", "Opened
+from a fix-it link", or your team's notice; none on a first start). A title says what to do, so a step has no subtitle
+and no "Step N of 7". On a first start that skips Network, the nav leaves Network out until it has been opened. The
 foot holds the way out on the left (**Skip all** on a first start, else **Cancel**), and on the right the status
 line, the second button, **Back** (not on Welcome) and the primary button: **Start** on Welcome, **Continue** on
 Network to Preferences, **Apply** on Review (**Finish** when nothing changed). Once an answer changed, the way out
@@ -218,15 +222,18 @@ put the step back to its saved values:
 
 | Step | Title | What it asks | What it writes |
 |---|---|---|---|
-| Welcome | Two things make Worca work | Nothing. What the machine check found, the **Needs a look** cards (each with a command and **Check again**, which reads `GET /api/setup/detect?recheck=1`), and the team item ("Using your team’s setup" with **Undo**, or "Your team shares a setup" with **Use it**). When the check gave no answer: "Couldn’t check this machine" with **Check again**. | nothing |
-| Network | How does this machine reach the internet? | Skipped on a first start when the check found a working direct connection and no proxy in the environment (Review's **Change** still opens it). Otherwise **Direct** or **Corporate proxy**: host and port (**Auto-detect** fills them in from the system settings, see [Auto-detect](network-proxy.md#auto-detect)), login mode, account and password (NTLMv2 only), the hosts that go direct, and under **More: timeouts and local proxy port** the timeouts (filled in with their defaults) and the local proxy port. **Reset to defaults** puts the login mode, the no-proxy hosts, the local port and the timeouts back. A proxy found in `HTTPS_PROXY` on a first start shows as one "Found in your environment" line with **Change**. **Continue** saves and applies these values at once (only when they changed), with its progress inline. | `network`, on **Continue** |
-| Harness | Pick your harness | Which harnesses to use: a card per ready harness ("Ready", and "Runs start here" on the one runs start on), the **Installed, but not ready** cards with their sign-in command, and a chip per harness that is not on this machine, which opens its install command. With two or more picked, **Runs start on** picks the run harness. | `work.runEngine` |
-| Models | Give {harness} its models | Per harness (tabs when more than one is picked): **Built in to {harness}** (its sign-in: Claude Code's **Sign in** / **Sign in again** shows the terminal steps, `claude`, then `/logout` and `/login`, and **Check again** reads the sign-in past its cache), then, for Claude Code only (the others say "Not for {harness} yet"), **GitHub Copilot**, **OpenAI-compatible** and **Anthropic-compatible**. Copilot shows the plan (Individual, Business, Enterprise or **GHE.com tenant**, which adds a required **GHE.com host**, see [Copilot on a GHE.com tenant](#copilot-on-a-ghecom-tenant)), the device sign-in, **Use another account**, and a checklist of its models to import. OpenAI-compatible takes an address and a key; **Find models** lists the server's models (`GET /api/providers/openai/models`) in the same checklist, and the ticked ones are imported by Apply. Anthropic-compatible takes an address and a key. **Keys are saved** offers the secret vault (**In files** / **In the vault**). A panel beside them lists every model the harness has, by source. With the credential broker on, keys and the Copilot sign-in stay on the broker's key page, and **Check again** re-checks the Copilot sign-in. | `access` |
-| Roles | Three kinds of work, three models | Deep thinking, Everyday tasks and Quick jobs for each picked harness (and any harness with roles saved), each with its effort: the roles of Models › Jobs, which every step, helper job, Chat and the workspace scan follow (see [models.md](models.md#model-roles)). Worca's defaults are preselected. A Copilot or OpenAI-compatible model picked here is imported by Apply. On Chat's saved engine, the **Chat** row (model and effort; its empty choice, "Same as Everyday tasks", stores nothing). **Pictures**: the image model, saved at once with **Save** (`PATCH /api/providers/images`) and tried with **Test picture**. | `models` (Pictures on **Save**) |
-| Preferences | How do you want to work? | **Interface** (Simple, Advanced, Expert), **Where agents run** (Local, Docker, E2B: the default execution environment, `execEnv`; a tile that is not available here is disabled with the reason, a saved choice stays offered; in a container, the hardened box or a hosted Worca the instance's posture from `GET /api/security/posture` instead; the link **Which setup fits you?** opens [Choose a setup](choose-a-setup.md)), **Spending limits** (per run, total, and when the total resets) and **AI helpers** (AI-written PR descriptions, Smart run names). | `work` (all but `runEngine`) |
-| Review | Check it, then apply | One row each for Network, Harness, Models, Roles and Preferences. A row that differs from the saved value carries **Changed**, a team value **Team**, and **Change** jumps back. With changed roles, "Test models after applying" sits above Apply (on by default): the tests run on Applying, once the network, sign-ins and imports are saved. A re-run lists only the changed rows, plus Network (or Models) as **Saved** once it was saved ahead of Apply. | nothing: **Apply** posts the answers |
+| Welcome | Start with what’s on this machine | Nothing. One line on harness and provider, what the machine check found, the **Needs a look** list (each row with a command and **Check again**, which reads `GET /api/setup/detect?recheck=1`), and the team item ("Using your team’s setup" with **Undo**, or "Your team shares a setup" with **Use it**). When the check gave no answer: "Couldn’t check this machine" with **Check again**. | nothing |
+| Network | Connect this machine to the internet | Skipped on a first start when the check found a working direct connection and no proxy in the environment (Review's **Change** still opens it). Otherwise **Direct** or **Corporate proxy**: host and port (**Auto-detect** fills them in from the system settings, see [Auto-detect](network-proxy.md#auto-detect)), login mode, account and password (NTLMv2 only), the hosts that go direct, and under **More: timeouts and local proxy port** the timeouts (filled in with their defaults) and the local proxy port. **Reset to defaults** puts the login mode, the no-proxy hosts, the local port and the timeouts back. A proxy found in `HTTPS_PROXY` on a first start shows as one "Found in your environment" line with **Change**. **Continue** saves and applies these values at once (only when they changed), with its progress inline. | `network`, on **Continue** |
+| Harness | Choose the harnesses you want to use | Which harnesses to use: a card per installed harness. Its top picks it; the strip under it says **Ready** or **Not ready**, and **Runs start here**, **Start runs here** or "Not used". **How to fix** lists every harness that is not ready with its line and sign-in command. **Not on this machine** is one closed row; open, it lists the rest with their install commands. Each list has **Check again**. | `work.runEngine` |
+| Models | Add models from your providers | One row per provider, with its account or address and its count ("18 models", "2 of 12 added", or **Choose models** / **Sign in** while it waits). One row is open at a time; the one that waits opens by itself. **Built in to {harness}** holds its sign-in (Claude Code: `claude`, then `/logout` and `/login`; **Check again** reads it past the cache). **Add a provider** offers the rest, for Claude Code only: **GitHub Copilot**, **OpenAI-compatible** and **Anthropic-compatible**. Copilot shows the plan (Individual, Business, Enterprise or **GHE.com tenant**, which adds a required **GHE.com host**, see [Copilot on a GHE.com tenant](#copilot-on-a-ghecom-tenant)), the device sign-in, **Use another account**, and a checklist of its models. OpenAI-compatible takes an address and a key; **Find models** lists the server's models (`GET /api/providers/openai/models`) in the same checklist. Nothing is ticked at first; Apply imports the ticked ones. Anthropic-compatible takes an address and a key. The search field covers every model of every row, and ticks work in its results. **Remove** takes a provider off again before it is saved, unless a role uses one of its models. **Keys are saved** offers the secret vault (**In files** / **In the vault**). With the credential broker on, keys and the Copilot sign-in stay on the broker's key page, and **Check again** re-checks the Copilot sign-in. | `access` |
+| Roles | Choose preferred models for each job | The roles of the harness runs start on (named beside the title, with **Change**): the roles of Models › Jobs, which every step, helper job, Chat and the workspace scan follow (see [models.md](models.md#model-roles)). Three choices: **Worca’s picks** (the defaults; "Let {harness} decide" where Worca has none), **One model for everything**, and **Choose for each job** (Deep thinking, Everyday tasks, Quick jobs). The last two take a model and an effort; **Default** leaves the effort to the model. A Copilot or OpenAI-compatible model picked here is imported by Apply. One line says what the other picked harnesses use; Models › Jobs changes those, and Chat's own model. | `models` |
+| Preferences | Set how you want to work | **Interface** (Simple, Advanced, Expert, and one line on what the picked one adds), **Where agents run** (Local, Docker, E2B: the default execution environment, `execEnv`; a tile that is not available here is disabled with the reason, a saved choice stays offered; in a container, the hardened box or a hosted Worca the instance's posture from `GET /api/security/posture` instead; the link **Which setup fits you?** opens [Choose a setup](choose-a-setup.md)), **Spending limits** ("No limit" with **Set a limit**, else per run, total, and when the total resets) and **AI helpers** (Smart run names, AI-written PR descriptions). | `work` (all but `runEngine`) |
+| Review | Check your choices and apply them | One row each for Network, Harness, Models, Roles and Preferences. A row that differs from the saved value carries **Changed**, a team value **Team**, and **Change** jumps back. With changed roles, "Test models after applying" sits above Apply (on by default): the tests run on Applying, once the network, sign-ins and imports are saved. A re-run lists only the changed rows, plus Network (or Models) as **Saved** once it was saved ahead of Apply. | nothing: **Apply** posts the answers |
 | Applying | Applying your setup | One row per apply step, filled from the `setup-apply` frames (or the poll). | — |
 | Ready | Worca is ready, Almost ready or Setup saved | See [Ready](#ready) below. | — |
+
+**No models added yet** is not a gate: with a provider connected and nothing ticked, the status line says "No Copilot
+models added yet." and **Continue** works.
 
 **The gates.** The primary button stays disabled while its step's gate holds, and the status line beside it gives
 the reason, word for word:
@@ -296,8 +303,10 @@ asks the app's `finishSetup()`, which posts `{ setupFinished: true }` to `/api/o
   and **Pick another**, which opens Roles with that role's menu open.
 - **Setup saved**: "Sign in to a model provider to start running." when no provider is signed in.
 
-Below them: the run harness with its model count and sources, the Pictures row, and a summary of the internet
-route, the interface, where agents run and the spending limits. The foot holds:
+Below them: the run harness with its model count and sources, its roles, and a summary of the internet route, the
+interface, where agents run and the spending limits. Under that card, **Pictures**: the image model, optional, so no
+step asks for it. **Set up** opens its form; **Test picture** tries it and **Save** saves it at once
+(`PATCH /api/providers/images`). The foot holds:
 
 - **Share as team setup** after an Apply, except on a first start that has a provider signed in; else, on a first
   start, **Open Settings**, which closes the guide and opens Settings. Other entries get no third button.

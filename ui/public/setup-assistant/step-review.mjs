@@ -28,13 +28,14 @@ export function paintReview(ctx) {
   const ahead = ctx.savedAhead();
 
   const table = el('table', 'sg-review'); const tbody = el('tbody'); table.append(tbody);
-  const rows = diffRows(S.saved, S.answers, { detect: S.detect, catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiModels });
+  const rows = diffRows(S.saved, S.answers, { detect: S.detect, catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiKnown });
   for (const r of rows) {
     const saved = !r.changed && !!ahead[r.step];
     if (entry !== 'first' && !r.changed && !saved) continue;
     const tr = el('tr'); tr.dataset.step = r.step; tr.dataset.group = r.group;
+    const name = el('th', 'sg-review-name', r.label); name.scope = 'row';
     const what = el('td', 'sg-review-what');
-    what.append(el('div', 'sg-review-name', r.label), el('div', 'sg-review-value', r.value));
+    what.append(el('div', 'sg-review-value', r.value));
     if (r.line) what.append(el('div', 'sg-review-line', r.line));
     const marks = el('td', 'sg-review-marks');
     if (r.changed) marks.append(badge(doc, 'amber', 'Changed'));
@@ -42,9 +43,10 @@ export function paintReview(ctx) {
     if (r.team) marks.append(badge(doc, 'team', 'Team'));
     const act = el('td', 'sg-review-act');
     const change = makeButton(doc, 'Change', 'btn btn-sm btn-quiet sg-change', () => ctx.goTo(r.step));
+    change.setAttribute('aria-label', `Change ${r.label}`);
     change.dataset.value = r.step;   // the shell's repaint finds the focused Change again by it
     act.append(change);
-    tr.append(what, marks, act); tbody.append(tr);
+    tr.append(name, what, marks, act); tbody.append(tr);
   }
   if (tbody.children.length) out.append(table);
 

@@ -1,7 +1,7 @@
 // ui/public/setup-assistant/guide.mjs — the setup guide's shell (plans/setup-assistant-design.md D11, D18, D19).
 // One JS-built dialog over the setup backend: GET /api/setup/detect, POST /api/setup/apply and the `setup-apply`
 // WebSocket frames. Seven steps (Welcome · Network · Harness · Models · Roles · Preferences · Review), then the
-// Applying and Ready screens. This module owns the dialog, its 7-segment nav, head and foot, the state, focus, and
+// Applying and Ready screens. This module owns the dialog, its step nav, head and foot, the state, focus, and
 // the load / apply / poll / frame / network-apply / Share / Claude-check / Auto-detect / proxy-test flows. Each step's
 // body comes from its own painter module (step-*.mjs, screen-apply.mjs). The answers themselves (diff, gates, resets) are answers.mjs. Pure DOM; `doc`, `fetchJson` and
 // `timers` are injected for jsdom.
@@ -12,14 +12,14 @@ import { copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { ROLE_LABELS } from '../../../src/shared/model-roles.mjs';
 import {
   GUIDE_STEPS, stepId, TEST_PASS_MS, LOGIN_RETRY_STEPS, networkSavedLine, copilotHostOf, initialAnswers, buildApplyBody,
-  nextGate, networkAnswered, stepDiffers, resetStep, syncImports, pendingCopilotModels, harnessName, runHarness, modelsTab,
+  nextGate, networkAnswered, stepDiffers, resetStep, syncImports, pendingCopilotModels, modelsTab,
   readyState, onlyRoleTestsFailed, proxyKey, stepOfField,
 } from './answers.mjs';
 import { el as make, button as makeButton } from './ui.mjs';
 import { createCopilotFlow } from './copilot-flow.mjs';
 import { paintWelcome } from './step-welcome.mjs';
 import { paintNetwork } from './step-network.mjs';
-import { paintHarness } from './step-harness.mjs';
+import { paintHarness, runHarnessTag } from './step-harness.mjs';
 import { paintModels } from './step-models.mjs';
 import { paintRoles } from './step-roles.mjs';
 import { paintPreferences } from './step-preferences.mjs';
@@ -35,14 +35,15 @@ const PAINTERS = Object.freeze({ welcome: paintWelcome, network: paintNetwork, h
   prefs: paintPreferences, review: paintReview, apply: paintApplying, ready: paintReady });
 
 // ── words ──
+// One title per step: it says what to do. The nav above it shows the position, so no step has a subtitle or a count.
 const TITLES = Object.freeze({
-  welcome: ['Two things make Worca work', 'A harness does the work. A provider gives it models.'],
-  network: ['How does this machine reach the internet?', 'Every model call takes this route. On a company network, set the proxy here.'],
-  harness: ['Pick your harness', 'The coding tool that does the work. One is enough.'],
-  models: ['Give {name} its models', 'Connect a provider, then pick the models you want.'],
-  roles: ['Three kinds of work, three models', 'Worca picked these for {name}. Change any of them.'],
-  prefs: ['How do you want to work?', 'Good defaults are set. Change them any time in Settings.'],
-  review: ['Check it, then apply', 'Nothing below is saved until you apply. Change any row first.'],
+  welcome: ['Start with what’s on this machine'],
+  network: ['Connect this machine to the internet'],
+  harness: ['Choose the harnesses you want to use'],
+  models: ['Add models from your providers'],
+  roles: ['Choose preferred models for each job'],
+  prefs: ['Set how you want to work'],
+  review: ['Check your choices and apply them'],
   apply: ['Applying your setup', 'Your settings are saved first. Then each step runs in order.'],
 });
 /** Applying's title once the job ended without finishing (a failed step, or lost). */
@@ -102,17 +103,24 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     cpFlow: null, cpT: null, cpSeq: 0, cpBusy: false, cpWriting: false, cpSavedHost: '', cpSwitch: false, cpChecking: false, cpChecked: '', provSeq: 0,
     copilotModels: [], copilotModelsAsked: false,
     // Models › OpenAI-compatible › Find models: the endpoint's rows ({ id, catalogId, name, inCatalog, importable, blocked }).
-    openaiModels: [], openaiFinding: false, openaiLine: '',
+    // openaiKnown keeps every row an address ever listed here, so a pick keeps its name and its catalog id when a later Find
+    // models fails or asks another address.
+    openaiModels: [], openaiKnown: [], openaiFinding: false, openaiLine: '',
     // Network applies on Continue (a network-only apply): netJob while it runs; netRetry { fromStep, body, login } after
     // a failed step; netPending what a Retry would resend; netSaved the line once it is saved.
     netJob: false, netRetry: null, netPending: null, netSaved: '',
     // Models › Claude › Check again (and Welcome's): claudeChecking while the detect is out, claudeChecked its line.
-    claudeChecking: false, claudeChecked: '', claudeRelogin: false,
-    // Roles: picturesSaved once Pictures were saved ahead of Apply; tab the harness tab on screen (Models, Roles);
-    // openRole the role whose picker opens on the next Roles paint (Ready's Pick another).
-    picturesSaved: false, tab: null, openRole: null,
-    // cpAsked: a fix-it link opened Models for Copilot (the entry, or the handle's goTo): Models shows Claude Code's tab.
-    // claudeKept: Models added Claude Code's tab (unpicked) for a gate: it stays while one of its cards is open.
+    claudeChecking: false, claudeChecked: '',
+    // View state of the steps: Harness' two folds; Models' search, open row (null = the one that needs an answer) and Add a
+    // provider; Roles' pressed choice with what each choice held (step-roles.mjs); Preferences' limits fields.
+    harnessFix: false, harnessMissing: false, modelQuery: '', openProvider: null, addProvider: false, rolesPick: null, rolesKept: null, limitsOpen: false,
+    // networkSeen once Network was on screen: it keeps its place in the nav from then on.
+    networkSeen: stepId(step) === 'network',
+    // picturesSaved once Pictures were saved ahead of Apply; openRole the role whose picker opens on the next Roles paint
+    // (Ready's Pick another).
+    picturesSaved: false, openRole: null,
+    // cpAsked: a fix-it link opened Models for Copilot (the entry, or the handle's goTo): Models shows Claude Code's rows.
+    // claudeKept: Models added Claude Code (unpicked) for a gate: it stays while one of its providers is connected.
     cpAsked: entry === 'fix' && stepId(step) === 'models', claudeKept: false,
     // The end: readyWait while finishSetup is asked, ready its answer (null = a plain screen), readyShown once it
     // answered, readyHeld while a refused row keeps Applying up, applied what teardown reports as saved.
@@ -126,10 +134,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     return b;
   });
   const nav = el('nav', 'sg-nav'); nav.setAttribute('aria-label', 'Setup steps'); nav.append(...navButtons);
-  const kickRow = el('div', 'sg-head-row');
   const title = el('h2', null); title.id = 'setup-title';
+  const side = el('div', 'sg-title-side');   // Roles' harness, and what opened the guide
+  const titleRow = el('div', 'sg-title-row'); titleRow.append(title, side);
   const sub = el('p', 'sg-sub');
-  const head = el('div', 'card-head sg-head'); head.append(nav, kickRow, title, sub);
+  const head = el('div', 'card-head sg-head'); head.append(nav, titleRow, sub);
   const body = el('div', 'sg-body');
   const status = el('small', 'hint sg-status'); status.setAttribute('role', 'status');
   const end = el('div', 'sg-foot-end');
@@ -211,7 +220,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
   const stepAfter = () => (S.step === 'welcome' && skipsNetwork() ? 'harness' : nextStep());
   const stepBefore = () => (S.step === 'harness' && skipsNetwork() ? 'welcome' : GUIDE_STEPS[Math.max(idx() - 1, 0)].id);
   /** Plain navigation: no answer changes. */
-  function goTo(id) { S.step = stepId(id); clearError(); S.cpChecked = ''; paint(); }
+  function goTo(id, { row = null } = {}) { if (row || stepId(id) !== S.step) S.openProvider = row; S.step = stepId(id); if (S.step === 'network') S.networkSeen = true; clearError(); S.cpChecked = ''; paint(); }
   // The nav: any step, any time, except while something is being written. From a finished setup it reloads first.
   const navLocked = () => S.applying || S.netJob || S.cpWriting || !!S.retryLogin || (S.step === 'apply' && (!S.done || S.readyWait));
   function navTo(id) {
@@ -224,34 +233,37 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
   function focusStep(id) {
     if (closed || onScreen() || navLocked()) return;
     if (stepId(id) === 'models' && S.answers) { S.answers.access.copilot = true; S.cpAsked = true; }
-    goTo(id);
+    goTo(id, { row: stepId(id) === 'models' ? 'copilot' : null });
   }
 
   // ── painting ──
   function paint() { paintHead(); paintBody(); paintFoot(); keepFocus(); }
-  /** The name of the harness the step is about: Models' tab on screen (its own rule), else the tab picked, else the run harness. */
-  const harnessOnScreen = () => harnessName(S.step === 'models' && S.answers ? modelsTab(S.answers, S.tab, tabOpts()).tab : S.tab || runHarness(S.answers));
-  /** Models' tab rule options (answers.mjs modelsTab), the same for the title and the painter. */
+  // Network takes a place in the nav only when it needs an answer, or once the person is on it or has been there.
+  const navHidden = (id) => id === 'network' && S.step !== 'network' && !S.networkSeen && !!S.answers && skipsNetwork();
+  /** Models' harness rule options (answers.mjs modelsTab), the same for the shell and the painter. */
   const tabOpts = () => ({ saved: S.saved, copilotAsked: S.cpAsked, kept: S.claudeKept });
   const readyInfo = () => readyState({ job: { results: S.results }, testRoles: S.body?.models ? S.body.models.testRoles !== false : true, missing: S.ready?.missing || [] });
   function paintHead() {
     const at = idx();
+    const shown = navButtons.filter((b) => !navHidden(b.dataset.step)).length;
+    nav.style.setProperty('--sg-steps', String(shown));
     navButtons.forEach((b, i) => {
+      b.hidden = navHidden(b.dataset.step);
       b.dataset.state = at < 0 || i < at ? 'done' : i === at ? 'current' : 'todo';
       if (i === at) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
       b.disabled = navLocked();
     });
-    kickRow.replaceChildren();
-    if (at >= 0) {
-      kickRow.append(el('p', 'sg-kicker', `Step ${at + 1} of ${GUIDE_STEPS.length}`));
-      const tag = entry === 'team' ? (teamLabel || ENTRY_TAGS.team) : ENTRY_TAGS[entry];
-      if (tag) kickRow.append(el('span', 'badge grey sg-entry-tag', tag));
-    }
-    kickRow.hidden = at < 0;
-    const [t, s] = S.step === 'ready' ? [readyInfo().title, readyInfo().sub]
+    const [t, s = ''] = S.step === 'ready' ? [readyInfo().title, readyInfo().sub]
       : S.step === 'apply' && S.done && !S.done.ok && !S.readyWait ? [STOPPED_TITLE, TITLES.apply[1]] : TITLES[S.step] || TITLES.welcome;
-    title.textContent = t.replace('{name}', harnessOnScreen());
-    sub.textContent = s.replace('{name}', harnessOnScreen());
+    title.textContent = t;
+    sub.textContent = s; sub.hidden = !s;
+    side.replaceChildren();
+    if (at >= 0) {
+      if (S.step === 'roles' && S.answers) side.append(runHarnessTag(ctx));
+      const tag = entry === 'team' ? (teamLabel || ENTRY_TAGS.team) : ENTRY_TAGS[entry];
+      if (tag) side.append(el('span', 'badge grey sg-entry-tag', tag));
+    }
+    side.hidden = !side.children.length;
   }
 
   // A repaint within the same step (Test, a seg pick, More) keeps the scroll position and the focused control: it
@@ -291,7 +303,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     }
     // The network saved on Continue: one line atop every later step.
     if (S.netSaved && idx() > GUIDE_STEPS.findIndex((s) => s.id === 'network')) body.append(el('p', 'hint sg-net-saved', S.netSaved));
-    if (S.step === 'models' && modelsTab(S.answers, S.tab, tabOpts()).added) S.claudeKept = true;
+    if (S.step === 'models' && modelsTab(S.answers, null, tabOpts()).added) S.claudeKept = true;
     const node = PAINTERS[S.step]?.(ctx);
     if (node) body.append(node);
     markField(S.errField);
@@ -378,7 +390,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
 
   const pending = () => pendingCopilotModels(S.copilotModels);
   const gateCtx = () => ({ saved: S.saved, tested: S.tested, now: now(), detect: S.detect, entry, netSaved: savedAheadLine(),
-    catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiModels });
+    catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiKnown });
   /** What the steps were saved as: the baseline "Use saved values" and "Skip step" put a step back to. */
   const savedBase = () => initialAnswers({ saved: S.saved, detect: S.detect, entry: 'rerun' });
   // The second button, Network to Preferences: "Skip step" while the primary is blocked, else "Use saved values" once
@@ -399,7 +411,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     }
     const from = S.step;
     if (from === 'models') copilotFlow().cancel();      // a code on screen belonged to the answers being reset
-    resetStep(from, S.answers, savedBase(), { pending: S.copilotModels.length ? pending() : undefined, openaiModels: S.openaiModels });
+    resetStep(from, S.answers, savedBase(), { pending: S.copilotModels.length ? pending() : undefined, openaiModels: S.openaiKnown });
     clearError();
     if (goOn) goTo(nextStep()); else paint();
   }
@@ -455,7 +467,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
   /** Back from a finished setup: the answers are read again from what is saved, then the step opens. */
   async function backToGuide(id) {
     S.done = null; S.job = null; S.results = new Map(); S.body = null; S.readyHeld = false; S.note = ''; S.retryLogin = null;
-    S.step = stepId(id);
+    S.step = stepId(id); if (S.step === 'network') S.networkSeen = true;
     const openRole = S.openRole; S.openRole = null;   // load's first paint shows the old answers: open the role after it
     await load();
     if (closed) return;
@@ -545,9 +557,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
 
   // ── flows the painters call ──
   // Claude's (and Welcome's) Check again: detect once more, past its cache; S.detect is replaced. Every answer leaves a
-  // line, so an unchanged answer still shows it was asked. After "Sign in again", a signed-in answer closes the steps.
+  // line, so an unchanged answer still shows it was asked.
   // A failed request keeps the rows and says so. Resolves true when the check answered.
-  async function recheck({ relogin = false, button = null } = {}) {
+  async function recheck({ button = null } = {}) {
     if (S.claudeChecking) return false;
     S.claudeChecking = true;
     // In place, not a repaint: the pressed button keeps the focus while it is busy (paintBody puts it back after).
@@ -560,7 +572,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
       S.detect = r.data;
       const ok = (S.detect?.checks || []).find((c) => c.id === 'claude')?.state === 'ok';
       S.claudeChecked = ok ? 'Checked just now: signed in.' : 'Checked just now: still not signed in.';
-      if (relogin) S.claudeRelogin = !ok;
     }
     paint();
     return r.ok;
@@ -614,12 +625,28 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
       key ? { headers: { 'x-worca-endpoint-key': key } } : undefined);
     if (closed) return r;
     S.openaiFinding = false;
-    if (r.ok && Array.isArray(r.data?.models)) S.openaiModels = r.data.models;
+    if (r.ok && Array.isArray(r.data?.models)) { S.openaiModels = r.data.models; knowOpenai(r.data.models); }
     else { S.openaiModels = []; S.openaiLine = r.data?.error || `HTTP ${r.status}`; }
     paint();
     return r;
   }
-  // Roles › Pictures: saved at once (PATCH /api/providers/images answers the providers state), never by Apply.
+  /**
+   * Remember the rows an address listed. A model's catalog id holds its server's name, so the same model at another
+   * address has another one: a role or Chat that names the old id follows to the new, or Apply would refuse it.
+   */
+  function knowOpenai(rows) {
+    const listed = rows.filter((m) => m?.id);
+    const moved = new Map();
+    for (const m of listed) {
+      const before = S.openaiKnown.find((x) => x.id === m.id);
+      if (before && (S.answers.access.openaiImportModels || []).includes(m.id) && (before.catalogId || before.id) !== (m.catalogId || m.id)) moved.set(before.catalogId || before.id, m.catalogId || m.id);
+    }
+    S.openaiKnown = [...listed, ...S.openaiKnown.filter((x) => !listed.some((m) => m.id === x.id))];
+    if (!moved.size) return;
+    const m = S.answers.models;
+    for (const v of [...Object.values(m.modelRoles || {}).flatMap((h) => Object.values(h || {})), m.askModel]) if (v?.model && moved.has(v.model)) v.model = moved.get(v.model);
+  }
+  // Ready › Pictures: saved at once (PATCH /api/providers/images answers the providers state), never by Apply.
   async function savePictures(patch) {
     const r = await call('/api/providers/images', { method: 'PATCH', body: patch });
     if (closed) return r;

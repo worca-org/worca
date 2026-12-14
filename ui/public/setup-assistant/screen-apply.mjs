@@ -8,13 +8,12 @@ import { markTile } from '../models/brand-marks.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { connectionOf, PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 import { ROLE_LABELS, MODEL_ROLES, isCliDecides, decidesLabel } from '../../../src/shared/model-roles.mjs';
-import { IMAGE_SERVICES } from '../../../src/shared/image-services.mjs';
 import { diffRows, harnessModelCount, harnessName, runHarness, pendingCopilotModels } from './answers.mjs';
+import { picturesRow } from './pictures.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
 import { el as make, button as makeButton, badge, resultRow } from './ui.mjs';
 
 const NO_PROVIDER_LINE = 'Sign in to a model provider to start running.';
-const NO_PICTURES_LINE = 'Designs get no drawn pictures';
 
 // ── Applying ──
 
@@ -32,11 +31,11 @@ export function paintApplying(ctx) {
 // ── Ready ──
 
 /** The context harnessModelCount and diffRows read. */
-const countCtx = (S) => ({ saved: S.saved, detect: S.detect, catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiModels });
+const countCtx = (S) => ({ saved: S.saved, detect: S.detect, catalog: S.saved.catalog, copilotModels: S.copilotModels, openaiModels: S.openaiKnown });
 /** The catalog rows a role can name: the saved catalog, then the Copilot and OpenAI-compatible models Apply imported. */
 function knownModels(S) {
   const rows = [...(Array.isArray(S.saved?.catalog) ? S.saved.catalog : []), ...pendingCopilotModels(S.copilotModels)];
-  for (const m of S.openaiModels || []) {
+  for (const m of S.openaiKnown || []) {
     if (m?.catalogId && !rows.some((x) => x?.id === m.catalogId)) rows.push({ id: m.catalogId, label: m.name || m.id, upstream: { provider: 'openai', model: m.id } });
   }
   return rows;
@@ -97,7 +96,7 @@ export function paintReady(ctx) {
       if (test.state === 'ok') state.append(badge(doc, 'green', 'Answered'));
       else {
         const again = btn('Try again', 'btn btn-sm sg-try-again', () => ctx.flows.retryRoleTest(id));
-        // Roles opens on this harness with this role's menu open (step-roles.mjs reads S.openRole).
+        // Roles opens with this role's menu open (step-roles.mjs reads S.openRole).
         const other = btn('Pick another', 'btn btn-sm btn-quiet sg-pick-another', () => { ctx.set({ openRole: `${run}.${r}` }, { repaint: false }); void ctx.flows.back('roles'); });
         again.dataset.value = r; other.dataset.value = r;
         state.append(badge(doc, 'red', 'Did not answer'), again, other);
@@ -108,20 +107,6 @@ export function paintReady(ctx) {
     list.append(li);
   }
 
-  // Pictures: the saved image service, or Off with the way to set it up.
-  const im = S.saved?.providers?.images || {};
-  const pic = el('li', 'sg-ready-role sg-ready-pictures'); pic.dataset.role = 'pictures';
-  const picModel = el('div', 'sg-ready-role-model');
-  if (im.configured) {
-    picModel.append(el('span', 'sg-ready-role-label', im.model || IMAGE_SERVICES[im.service]?.model || 'On'));
-    const service = IMAGE_SERVICES[im.service]?.label;
-    if (service) picModel.append(el('span', 'sg-ready-role-source', service));
-    pic.append(el('span', 'sg-ready-role-name', 'Pictures'), picModel, badge(doc, 'green', 'On'));
-  } else {
-    picModel.append(el('span', 'sg-ready-role-label', 'Off'), el('span', 'sg-ready-role-source', NO_PICTURES_LINE));
-    pic.append(el('span', 'sg-ready-role-name', 'Pictures'), picModel, btn('Set up', 'btn btn-sm sg-pictures-setup', () => { void ctx.flows.back('roles'); }));
-  }
-  list.append(pic);
   card.append(list);
 
   // The other answers in one line each.
@@ -132,6 +117,7 @@ export function paintReady(ctx) {
   for (const t of [`Internet: ${S.answers.network.mode === 'proxy' ? 'proxy' : 'direct'}`, `Interface: ${LEVEL_INFO[level]?.label || level}`,
     `Agents run: ${place}`, `Spending: ${spendingWords(w)}`]) summary.append(el('li', 'sg-ready-item', t));
   card.append(summary);
-  out.append(card);
+  // Pictures: optional, so no step asks for it. It is set up here.
+  out.append(card, picturesRow(ctx));
   return out;
 }

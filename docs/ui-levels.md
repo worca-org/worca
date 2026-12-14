@@ -438,6 +438,10 @@ missing (`data-needs-git`), at every level.
 | Element | Level |
 |---|---|
 | Setup assistant › Welcome: the Docker and E2B key found items, and the Docker needs-a-look cards | S |
+| Setup assistant › Harness: the harness cards with Start runs here and How to fix, and the Not on this machine list | S |
+| Setup assistant › Models: the model search, Add a provider, and one row per provider with its checklist | S |
+| Setup assistant › Roles: Worca’s picks, One model for everything, Choose for each job, with the effort track | S |
+| Setup assistant › Ready: the Pictures row with its form | S |
 | Setup assistant › Models › Keys are saved (a native install with a usable key store and keys in their files): In files or In the vault, and the docs link; with the vault on, one line | S |
 | Setup assistant › Preferences › Where agents run: Local, Docker and E2B tiles (one that is not available here is disabled, with the reason), and the Which setup fits you? link; in a container or the hardened box the posture rows instead | S |
 | Setup assistant › Network, managed view: the proxy login the operator manages, status only (a rejected login says the operator must replace the login file) | S |

@@ -52,7 +52,7 @@ test('re-run: saved values in the fields, only changed rows on Review, nothing c
     const rows = reviewRows(h);
     assert.deepEqual(rows.map((r) => r.dataset.step), ['prefs']);
     assert.equal(rows[0].querySelector('.sg-review-name').textContent, 'Preferences');
-    assert.match(rows[0].querySelector('.sg-review-value').textContent, /per run \$7/);
+    assert.match(rows[0].querySelector('.sg-review-value').textContent, /\$7 per run/);
     assert.match(rows[0].querySelector('.sg-review-line').textContent, /^Agents run in Local/);
     assert.equal(rows[0].querySelector('.sg-review-marks .badge.amber').textContent, 'Changed');
     assert.equal(rows[0].querySelector('.badge.green'), null);
@@ -60,7 +60,7 @@ test('re-run: saved values in the fields, only changed rows on Review, nothing c
     assert.equal(h.next().textContent, 'Apply');
     await h.click(rows[0].querySelector('button.sg-change'));
     assert.equal(h.step(), 'prefs');
-    assert.equal(h.title(), 'How do you want to work?');
+    assert.equal(h.title(), 'Set how you want to work');
   } finally { h.close(); }
 });
 
@@ -140,7 +140,7 @@ test('Review: Saved marks: the Network row after its save on Continue, and the M
         assert.deepEqual(rows.map((r) => r.dataset.step), ['network'], 'an unchanged but saved row shows on every entry');
         assert.equal(rows[0].querySelector('.badge.green').textContent, 'Saved');
         assert.equal(rows[0].querySelector('.badge.amber'), null);
-        assert.match(rows[0].querySelector('.sg-review-value').textContent, /Corporate proxy · proxy\.acme\.example:3128/);
+        assert.match(rows[0].querySelector('.sg-review-value').textContent, /Corporate proxy, proxy\.acme\.example:3128/);
         assert.equal(h.next().textContent, 'Finish');
         await h.nav('network');                                         // changed again after its save: Changed, never Saved
         await h.type('network.networkProxy.port', '3129');
@@ -234,7 +234,6 @@ test('Applying rows: one per step, a spinner on the first unfinished one, frames
         assert.equal(h.step(), 'apply');
         assert.equal(h.title(), 'Applying your setup');
         assert.equal(h.sub(), 'Your settings are saved first. Then each step runs in order.');
-        assert.equal(h.kicker(), null, 'Applying has no kicker');
         let rows = applyRows(h);
         assert.equal(rows.length, 3);
         assert.deepEqual(rows.map((r) => r.querySelector('.sg-row-name').textContent), ['Proxy', 'Copilot', 'Deep thinking']);
@@ -292,7 +291,7 @@ test('Applying rows: one per step, a spinner on the first unfinished one, frames
         assert.equal(g.title(), 'Setup stopped', 'a job that ended without finishing');
         await g.click('.sg-back-review');
         assert.equal(g.step(), 'review');
-        assert.equal(g.title(), 'Check it, then apply');
+        assert.equal(g.title(), 'Check your choices and apply them');
       } finally { g.close(); }
     } },
     { name: 'frames that beat the 202 are replayed for their id only', run: async () => {
@@ -365,7 +364,7 @@ test('a 400 field error returns to its step, marks the input and shows the serve
   try {
     await applyLimit(h);
     assert.equal(h.step(), 'prefs');
-    assert.equal(h.title(), 'How do you want to work?');
+    assert.equal(h.title(), 'Set how you want to work');
     assert.equal(h.status().textContent, 'x');
     assert.ok(h.status().classList.contains('err'));
     assert.equal(h.field('work.pipelineCostLimitUsd').getAttribute('aria-invalid'), 'true');
@@ -599,16 +598,14 @@ test('Escape on the ready screen after an Apply closes as later and asks nothing
   } finally { h.close(); }
 });
 
-// Ready's Pictures Set up goes back the way Back does: the saved settings are read again, then Roles opens.
-test('the ready screen: Pictures Set up reads the saved settings again, then opens Roles', async () => {
+// Pictures are set up on Ready itself (its form is in test/ui-setup-guide-roles.test.mjs).
+test('the ready screen: Pictures Set up opens its form there', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(READY), routes: APPLY });
   try {
     await applyToReady(h);
-    const reads = () => h.log.filter((c) => c.url === '/api/settings').length;
-    const before = reads();
-    await h.click('.sg-ready-role[data-role="pictures"] .sg-pictures-setup');
-    assert.equal(h.step(), 'roles');
-    assert.equal(reads(), before + 1);
+    await h.click('.sg-pictures .sg-pic-open');
+    assert.equal(h.step(), 'ready');
+    assert.ok(h.$('.sg-pictures .sg-pic-form'));
   } finally { h.close(); }
 });
 
@@ -622,15 +619,14 @@ test('the ready screen: a first start with a provider: Worca is ready, Open Sett
     await applyToReady(h);
     assert.equal(h.title(), 'Worca is ready');
     assert.equal(h.sub(), 'Your setup is saved. The models were not tested.');
-    assert.equal(h.kicker(), null, 'Ready has no kicker');
     assert.equal(h.$('.sg-ready-missing'), null);
     assert.equal(h.$('.sg-ready-harness .sg-ready-name').textContent, 'Claude Code');
     assert.equal(h.$('.sg-ready-harness .sg-ready-count').textContent, `${CATALOG.length} models · Built in`);
-    assert.deepEqual(h.$$('.sg-ready-role .sg-ready-role-name').map((n) => n.textContent), ['Deep thinking', 'Everyday tasks', 'Quick jobs', 'Pictures']);
-    const pictures = h.$('.sg-ready-role[data-role="pictures"]');
-    assert.equal(pictures.querySelector('.sg-ready-role-label').textContent, 'Off');
-    assert.equal(pictures.querySelector('.sg-ready-role-source').textContent, 'Designs get no drawn pictures');
-    assert.equal(pictures.querySelector('.sg-pictures-setup').textContent, 'Set up');
+    assert.deepEqual(h.$$('.sg-ready-role .sg-ready-role-name').map((n) => n.textContent), ['Deep thinking', 'Everyday tasks', 'Quick jobs']);
+    const pictures = h.$('.sg-pictures');
+    assert.equal(pictures.querySelector('.badge').textContent, 'Off');
+    assert.equal(pictures.querySelector('.sg-pic-line').textContent, 'Draws pictures for your designs');
+    assert.equal(pictures.querySelector('.sg-pic-open').textContent, 'Set up');
     assert.deepEqual(h.$$('.sg-ready-summary .sg-ready-item').map((n) => n.textContent),
       ['Internet: direct', 'Interface: Simple', 'Agents run: Local', 'Spending: $7 per run']);
     assert.deepEqual(h.footButtons(), ['Open Settings', 'Back', 'Finish']);
@@ -821,22 +817,21 @@ test('Review, Applying and Ready CSS: the review rows, the apply rows on Applyin
   assert.match(css, /\.setup-card \.sg-ready-missing\{/);
 });
 
-// Review M5: Ready's Pictures row for a configured image service: its model, the service and On, no Set up.
-test('the ready screen: configured Pictures read the model and the service, with On', async () => {
+// Review M5: Ready's Pictures row for a configured image service: its model and the service, with Change.
+test('the ready screen: configured Pictures read the model and the service, with Change', async () => {
   const providers = { ...PROVIDERS, images: { configured: true, service: 'xai', model: 'grok-imagine-image-2.0' } };
   const h = await open({ entry: 'rerun', providers, deps: readyDeps(READY), routes: APPLY });
   try {
     await applyToReady(h);
-    const pictures = h.$('.sg-ready-role[data-role="pictures"]');
-    assert.equal(pictures.querySelector('.sg-ready-role-label').textContent, 'grok-imagine-image-2.0');
-    assert.equal(pictures.querySelector('.sg-ready-role-source').textContent, 'xAI');
-    assert.equal(pictures.querySelector('.badge.green').textContent, 'On');
-    assert.equal(pictures.querySelector('.sg-pictures-setup'), null);
+    const pictures = h.$('.sg-pictures');
+    assert.equal(pictures.querySelector('.sg-pic-line').textContent, 'grok-imagine-image-2.0 · xAI');
+    assert.equal(pictures.querySelector('.badge.grey'), null);
+    assert.equal(pictures.querySelector('.sg-pic-open').textContent, 'Change');
   } finally { h.close(); }
   // No model saved: the service's own model.
   const g = await open({ entry: 'rerun', providers: { ...PROVIDERS, images: { configured: true, service: 'openai' } }, deps: readyDeps(READY), routes: APPLY });
   try {
     await applyToReady(g);
-    assert.equal(g.$('.sg-ready-role[data-role="pictures"] .sg-ready-role-label').textContent, 'gpt-image-2.6-flare');
+    assert.match(g.$('.sg-pictures .sg-pic-line').textContent, /^gpt-image-2\.6-flare/);
   } finally { g.close(); }
 });

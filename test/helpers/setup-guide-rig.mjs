@@ -79,7 +79,6 @@ export async function open({ entry = 'first', step = 'welcome', settings = SETTI
     state: () => handle._testing.state(),
     title: () => $('#setup-title').textContent,
     sub: () => $('p.sg-sub').textContent,
-    kicker: () => $('.sg-kicker'),
     step: () => $('.sg-body').dataset.step,
     status: () => $('.sg-status'),
     next: () => $('.sg-primary'),
@@ -90,6 +89,12 @@ export async function open({ entry = 'first', step = 'welcome', settings = SETTI
     async flush() { const due = queue.splice(0); for (const t of due) await t.f(); await settle(); },
     async click(sel) { const n = typeof sel === 'string' ? $(sel) : sel; assert.ok(n, `no ${sel}`); n.click(); await settle(); },
     async nav(id) { await h.click(`.sg-nav-step[data-step="${id}"]`); },
+    /** Models: open the row of `key` ('builtin.claude', 'copilot', …) unless it is open. */
+    async openRow(key) { if ($(`button.sg-src[data-value="${key}"]`)?.getAttribute('aria-expanded') === 'false') await h.click(`button.sg-src[data-value="${key}"]`); },
+    /** Models: Add a provider, then the tile of `name`. */
+    async connect(name) { if (!$('.sg-add-tile')) await h.click('.sg-add-provider'); await h.click(`.sg-add-tile[data-value="${name}"]`); },
+    /** Roles: choose 'worca' | 'one' | 'each'. */
+    async rolesMode(mode) { const r = $(`.sg-opt-radio[value="${mode}"]`); assert.ok(r, `no ${mode}`); if (!r.checked) await h.toggle(`.sg-opt-radio[value="${mode}"]`); },
     async type(sel, value) {
       const n = typeof sel === 'string' ? (h.field(sel) || $(sel)) : sel; assert.ok(n, `no ${sel}`);
       n.value = value; n.dispatchEvent(new window.Event('input', { bubbles: true })); await settle();

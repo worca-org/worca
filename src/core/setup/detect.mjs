@@ -29,7 +29,8 @@ function directFetch(url, opts = {}) {
   const undici = loadUndici();
   if (!undici) return fetch(url, opts);       // no undici: Node's default dispatcher, as env-proxy.mjs falls back
   directAgent ??= new undici.Agent();
-  return fetch(url, { ...opts, dispatcher: directAgent });
+  // undici's own fetch: Node's built-in one refuses an Agent of another undici major ("invalid onRequestStart method").
+  return undici.fetch(url, { ...opts, dispatcher: directAgent });
 }
 
 /** host:port only: a proxy URL may carry user:password, and a scheme-less value (proxy:8080) is common. */

@@ -128,10 +128,14 @@ export function modelsTab(answers, tab = null, { saved = null, copilotAsked = fa
 }
 /** The command that signs a harness in, once, in a terminal; null when there is none. */
 export function signInCommand(name) {
-  if (name === 'cursor') return 'cursor-agent login';   // src/core/engines/cursor.mjs
+  if (Object.hasOwn(CLI_ONLY, name)) return CLI_ONLY[name].signIn;
   return engineSetup(name)?.signIn?.commands?.[0] || null;
 }
-const CURSOR_INSTALL = 'Install the Cursor CLI (cursor-agent).';
+/** The harnesses with no chat, so with no entry in ENGINE_SETUP: what to install and the sign-in command (docs/models.md). */
+const CLI_ONLY = Object.freeze({
+  cursor: Object.freeze({ install: 'Install the Cursor CLI (cursor-agent).', signIn: 'cursor-agent login' }),
+  gemini: Object.freeze({ install: 'Install the Antigravity CLI (agy).', signIn: 'agy login' }),
+});
 /** The harnesses the Models step must find models for before it goes on: the others never block it. */
 const GATED_HARNESSES = Object.freeze(['claude', 'codex', 'copilot']);
 
@@ -172,7 +176,7 @@ export function harnessCards(detect, { catalog = [], picked = [] } = {}) {
     }
     if (state === 'missing') {
       const install = engineSetup(name)?.install?.[0] || null;
-      out.missing.push(name === 'cursor' ? { name, label, install: null, text: CURSOR_INSTALL } : { name, label, install });
+      out.missing.push(Object.hasOwn(CLI_ONLY, name) ? { name, label, install: null, text: CLI_ONLY[name].install } : { name, label, install });
     } else out.notReady.push({ name, label, line, command: signInCommand(name) });
   }
   return out;
@@ -451,6 +455,47 @@ export function buildApplyBody(saved, answers) {
   return body;
 }
 
+// ── Roles: the three choices ──
+
+/** A harness's short name, as "Let <name> decide" says it. */
+export const harnessShort = (h) => (h === 'codex' ? 'Codex' : h === 'copilot' ? 'Copilot' : engineLabel(h).replace(/ \(.*\)$/, ''));
+/** Whether Worca has a default model for every role of harness `h` (Claude Code and Codex, src/core/role-defaults.mjs). */
+export function hasWorcaPicks(h, saved) {
+  const d = saved?.settings?.roleDefaults?.[h];
+  return MODEL_ROLES.every((r) => !!d?.[r]?.model);
+}
+/** Worca's picks cannot run while Claude Code is signed out: the roles then stay empty, which means the same picks later. */
+export const picksNeedSignIn = (h, saved) => h === 'claude' && saved?.settings?.claudeAuth === 'signed-out';
+/**
+ * Which of the Roles step's three choices the answers of harness `h` (the run harness) stand for. 'worca': every role
+ * is empty or Worca's own pick (on a harness without picks: the harness decides). 'one': the same model and effort
+ * everywhere. Else 'each'.
+ */
+export function rolesMode(answers, saved, h = runHarness(answers)) {
+  const now = MODEL_ROLES.map((r) => answers?.models?.modelRoles?.[h]?.[r] || null);
+  const picks = hasWorcaPicks(h, saved);
+  const asWorca = (v, r) => !v || (picks ? same(v, { model: saved.settings.roleDefaults[h][r].model }) : isCliDecides(v));
+  if (now.every((v, i) => asWorca(v, MODEL_ROLES[i]))) return 'worca';
+  if (now.every((v) => v?.model && same(v, now[0]))) return 'one';
+  return 'each';
+}
+/** The roles of `h` for the first choice: Worca's picks, or none while they cannot run and where the harness decides. */
+export function worcaRoles(h, saved) {
+  if (!hasWorcaPicks(h, saved) || picksNeedSignIn(h, saved)) return {};
+  return Object.fromEntries(MODEL_ROLES.map((r) => [r, { model: saved.settings.roleDefaults[h][r].model }]));
+}
+
+/** The effort ids as words, in the Roles step's track and on Review. */
+export const EFFORT_LABELS = Object.freeze({ none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max', ultra: 'Ultra' });
+
+/** The spending limits in words: "no spending limit", "$5 per run", "$5 per run, $50 monthly". */
+export function limitWords(w) {
+  const parts = [];
+  if (w.pipelineCostLimitUsd != null) parts.push(`$${w.pipelineCostLimitUsd} per run`);
+  if (w.totalCostLimitUsd != null) parts.push(`$${w.totalCostLimitUsd} ${w.costLimitResetPeriod === 'weekly' ? 'weekly' : 'monthly'}`);
+  return parts.join(', ') || 'no spending limit';
+}
+
 /** A catalog id → its label: the catalog, then the Copilot models still to import. */
 function labeller(catalog, copilotModels) {
   const all = [...(Array.isArray(catalog) ? catalog : []), ...pendingCopilotModels(copilotModels)];
@@ -483,30 +528,39 @@ export function diffRows(saved, answers, { detect = null, catalog, copilotModels
   const defaulted = (r) => (answers.found?.defaults || []).includes(`models.modelRoles.${run}.${r}`)
     && same(roles[r], { model: saved.settings?.roleDefaults?.[run]?.[r]?.model });
   const decides = decidesLabel(run === 'codex' ? 'Codex' : engineLabel(run));
-  const roleWords = (r) => (isCliDecides(roles[r]) ? decides : defaulted(r) ? `Worca’s default (${labelOf(roles[r].model)})` : roles[r]?.model ? labelOf(roles[r].model) : 'No model');
+  const pickWords = (v) => labelOf(v.model) + (v.effort ? ` at ${EFFORT_LABELS[v.effort] || v.effort}` : '');
+  const roleWords = (r) => (isCliDecides(roles[r]) ? decides : roles[r]?.model ? pickWords(roles[r]) : 'No model');
   const chatFallbackText = chatFallback(askEngineOf(saved.settings));
   const chatLine = { role: 'Chat', model: answers.models.askModel?.model || null, fallback: chatFallbackText };
   const pictures = saved.providers?.images?.configured ? 'on' : 'off';
 
-  const money = (v) => (v == null ? 'none' : `$${v}`);
   const naming = w.smartNaming || {};
   const place = EXEC_ENV_CHOICES.find((c) => c.name === (w.execEnv || 'local'))?.label || w.execEnv;
+  const mode = rolesMode(answers, saved);
+  const roleValue = mode === 'worca' ? (hasWorcaPicks(run, saved) ? 'Worca’s picks' : `${harnessShort(run)} decides`)
+    : mode === 'one' ? `${pickWords(roles.everyday)} for everything` : 'Chosen for each job';
+  const modelCount = harnessModelCount(run, answers, ctx);
+  const others = Object.keys(body.models?.modelRoles || {}).filter((h) => h !== run && picked.includes(h));
+  const roleLine = [
+    ...(mode === 'each' ? [MODEL_ROLES.map((r) => `${ROLE_LABELS[r]} ${roleWords(r)}`).join(', ')] : []),
+    ...(others.length ? [`Also sets ${others.map(harnessName).join(', ')}`] : []),
+    `Chat ${chatLine.model ? labelOf(chatLine.model) : chatFallbackText}, Pictures ${pictures}`,
+  ].join(' · ');
   return [
     { step: 'network', group: 'network', label: 'Network', changed: !!body.network, team: false,
-      value: n.mode === 'proxy' ? `Corporate proxy · ${n.host}:${n.port || '8080'}` : 'Direct', line: '' },
+      value: n.mode === 'proxy' ? `Corporate proxy, ${n.host}:${n.port || '8080'}` : 'Direct', line: '' },
     { step: 'harness', group: 'work', label: 'Harness', changed: workSent.includes('runEngine'), team: team.includes('work.runEngine'),
-      value: (picked.map(harnessName).join(', ') || 'None') + (picked.length > 1 ? ` · runs start on ${harnessName(run)}` : ''), line: '' },
+      value: picked.length > 1 ? `${picked.length} in use, runs start on ${harnessName(run)}` : picked.length ? harnessName(picked[0]) : 'None', line: '' },
     { step: 'models', group: 'access', label: 'Models', changed: !!body.access, team: false,
-      value: `${harnessModelCount(run, answers, ctx)} models in ${harnessName(run)}`,
-      line: sources.join(', ') + (a.vault === 'move' ? ' · keys move into the vault' : '') },
+      value: modelCount || run === 'claude' ? `${modelCount} ${modelCount === 1 ? 'model' : 'models'} in ${harnessName(run)}` : 'Picks its own models',
+      line: (run === 'claude' || body.access ? sources.join(', ') : '') + (a.vault === 'move' ? ' · keys move into the vault' : '') },
     { step: 'roles', group: 'models', label: 'Roles', changed: !!body.models, team: team.some((k) => k.startsWith('models.')),
-      value: MODEL_ROLES.map((r) => `${ROLE_LABELS[r]} ${roleWords(r)}`).join(' · '),
-      line: `Chat ${chatLine.model ? labelOf(chatLine.model) : chatFallbackText} · Pictures ${pictures}`,
+      value: roleValue, line: roleLine,
       lines: [...MODEL_ROLES.map((r) => ({ role: ROLE_LABELS[r], model: roles[r]?.model || null, ...(defaulted(r) ? { defaulted: true } : {}),
         ...(isCliDecides(roles[r]) ? { fallback: decides } : {}) })), chatLine] },
     { step: 'prefs', group: 'work', label: 'Preferences', changed: workSent.some((k) => k !== 'runEngine'), team: team.some((k) => k.startsWith('work.') && k !== 'work.runEngine'),
-      value: `${LEVEL_INFO[w.uiLevel || 'simple']?.label || 'Simple'} interface · per run ${money(w.pipelineCostLimitUsd)} · total ${money(w.totalCostLimitUsd)}${w.totalCostLimitUsd == null ? '' : `, resets ${w.costLimitResetPeriod === 'weekly' ? 'weekly' : 'monthly'}`}`,
-      line: `Agents run in ${place} · PR descriptions ${w.autoGeneratePrDescription === false ? 'off' : 'on'} · run names ${naming.suggestTitle !== false && naming.suggestBranch !== false ? 'on' : 'off'}` },
+      value: `${LEVEL_INFO[w.uiLevel || 'simple']?.label || 'Simple'} interface, ${limitWords(w)}`,
+      line: `Agents run in ${place}, PR descriptions ${w.autoGeneratePrDescription === false ? 'off' : 'on'}, run names ${naming.suggestTitle !== false && naming.suggestBranch !== false ? 'on' : 'off'}` },
   ];
 }
 
@@ -539,6 +593,7 @@ export function nextGate(step, answers, { saved, tested = null, now = Date.now()
       if (harnessModelCount(h, answers, ctx, { hidden: h !== 'claude' }) === 0) return { ok: false, reason: `${harnessName(h)} has no models yet. Connect a provider or sign in.` };
     }
   }
+  if (step === 'models') return { ok: true, reason: noneAddedLine(answers, ctx) };
   if (step === 'review' && !diffRows(saved, answers, ctx).some((r) => r.changed)) {
     if (netSaved) return { ok: true, finish: true, reason: `${netSaved} Nothing else to change.` };
     if (entry === 'first') return { ok: true, finish: true, reason: claudeMissing(answers, ctx) ? CLAUDE_MISSING_LINE : 'Nothing to change: your current setup already works.' };
@@ -547,7 +602,19 @@ export function nextGate(step, answers, { saved, tested = null, now = Date.now()
     if (entry === 'rerun' || entry === 'fix') return { ok: true, finish: true, reason: NO_CHANGES_LINE };
     return { ok: false, reason: 'Nothing changed.' };
   }
-  return { ok: true, reason: '' };
+  return { ok: true, reason: step === 'review' && !netSaved ? NOT_SAVED_LINE : '' };
+}
+/** Review's status beside Apply, while nothing was saved ahead of it. */
+export const NOT_SAVED_LINE = 'Nothing is saved until you apply.';
+/** "No Copilot models added yet.": a connected provider offers models and none is added. It never blocks Continue. */
+function noneAddedLine(answers, { catalog, copilotModels, openaiModels }) {
+  const a = answers.access;
+  const has = (p) => catalog.some((m) => m?.bridged === p);
+  const none = [
+    a.copilot && a.copilotConnected && copilotModels.length && !copilotModels.some((m) => m?.inCatalog) && !has('copilot') && !a.importModels.length && 'Copilot',
+    a.openai && openaiModels.length && !openaiModels.some((m) => m?.inCatalog) && !has('openai') && !a.openaiImportModels.length && 'OpenAI-compatible',
+  ].filter(Boolean);
+  return none.length ? `No ${none.join(' or ')} models added yet.` : '';
 }
 
 /** Finished with nothing to run on: Claude Code is picked and has no model it can use. */

@@ -1,33 +1,23 @@
-// ui/public/setup-assistant/step-roles.mjs — the setup guide's fifth step, Roles (boards 09, 10, 40, 41).
-// Per harness tab, three role cards (Deep thinking, Everyday tasks, Quick jobs): the model, picked in the shared model
-// menu (models/model-picker.mjs), and its effort. Under them the Chat row (the model new chats start with, on Chat's
-// harness tab only) and Pictures (the image service, saved at once through the shell's savePictures, never by Apply).
-// The answers change through ctx.edit, which also keeps the Copilot imports in step (syncImports). Pure DOM over the
-// guide's context (guide.mjs GuideCtx).
-import { openModelPicker, pickLabel } from '../models/model-picker.mjs';
-import { modelMark } from '../models/brand-marks.mjs';
+// ui/public/setup-assistant/step-roles.mjs — the setup guide's fifth step, Roles, for the harness runs start on.
+// Three choices: Worca's picks (or the harness decides, where Worca has none), one model for everything, or a model and
+// an effort for each job. The chosen one is outlined and holds its own rows. Models are picked in the shared menu
+// (models/model-picker.mjs), the effort on a track with a stop per level. Other harnesses keep what they have: Models ›
+// Jobs changes them, Chat's own model and the rest. The answers change through ctx.edit, which also keeps the Copilot
+// imports in step (syncImports). Pure DOM over the guide's context (guide.mjs GuideCtx).
+import { openModelPicker, pickLabel, splitForPicker } from '../models/model-picker.mjs';
+import { markTile, modelMark } from '../models/brand-marks.mjs';
 import { roleEmptyLabel, ENGINE_EFFORTS } from '../engine-settings-view.mjs';
 import { icon } from '../icons.mjs';
 import { effortsOn, connectionOf, PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
-import { ROLE_LABELS, ROLE_SUBS, MODEL_ROLES, ROLE_HARNESSES, CLI_DECIDES, isCliDecides, decidesLabel } from '../../../src/shared/model-roles.mjs';
-import { IMAGE_SERVICES, pictureSeconds, originOf } from '../../../src/shared/image-services.mjs';
-import { askEngineOf, harnessName, runHarness, pendingCopilotModels, picturesBody, safeHttpUrl, TYPE_MODEL_ID } from './answers.mjs';
+import { ROLE_LABELS, ROLE_SUBS, MODEL_ROLES, CLI_DECIDES, isCliDecides, decidesLabel } from '../../../src/shared/model-roles.mjs';
+import { harnessName, harnessShort, runHarness, pendingCopilotModels, rolesMode, worcaRoles, hasWorcaPicks, picksNeedSignIn, EFFORT_LABELS } from './answers.mjs';
 import { el as make, button as makeButton, badge } from './ui.mjs';
 
-const NEEDS_MODEL = "Pick a model first: a role's effort goes with its model.";
-const SAME_AS_EVERYDAY = 'Same as Everyday tasks';
-const PICTURES_LINE = 'Draws pictures for your designs';
-const BROKER_KEY_LINE = 'Keys are kept by the credential broker. Add this one on its key page.';
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-/** The effort ids in the design's words: "X-high" for xhigh, any other id with its first letter in upper case. */
-const EFFORT_WORDS = Object.freeze(Object.fromEntries([...new Set(Object.values(ENGINE_EFFORTS).flat())]
-  .map((e) => [e, e === 'xhigh' ? 'X-high' : cap(e)])));
-const effortWord = (e) => EFFORT_WORDS[e] || cap(String(e));
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-/** The service seg's word: the preset's label cut before a bracket ("Other (OpenAI-compatible)" → "Other"). */
-const serviceWord = (s) => s.label.replace(/\s*\(.*$/, '');
+/** Whether the guide is still on screen (a request answered after a close paints nothing). */
+const live = (doc) => !!doc.getElementById('setup-modal');
 
-/** Paint Roles' body: the harness tabs, the team line, the role cards, then Chat and Pictures. */
+/** Paint Roles' body: the team line, the three choices, the team models no source offers, the other harnesses. */
 export function paintRoles(ctx) {
   const { doc, S } = ctx;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
@@ -39,65 +29,220 @@ export function paintRoles(ctx) {
       if (S.step === 'roles' && S.copilotModels.length && live(doc)) ctx.repaint();
     });
   }
-  const tabs = roleTabs(S);
-  const tab = tabs.includes(S.tab) ? S.tab : tabs[0];
-  const view = { ctx, doc, S, el, btn, tab, catalog: pickerCatalog(S) };
-  // Ready's "Pick another" (S.openRole, { harness, role } or "<harness>.<role>"): this tab, that role's menu open.
+  const h = runHarness(S.answers);
+  const catalog = pickerCatalog(S);
+  const view = { ctx, doc, S, el, btn, h, catalog, mode: modeOf(S, h), short: harnessShort(h), picks: hasWorcaPicks(h, S.saved),
+    offered: splitForPicker(catalog, h).primary };
+  // Ready's "Pick another" (S.openRole, "<harness>.<role>"): that role's menu open.
   if (S.openRole) queueMicrotask(() => openRequested(view));
 
   const out = doc.createDocumentFragment();
-  if (tabs.length > 1) {
-    const seg = el('div', 'seg sg-tabs sg-role-tabs'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Harness');
-    for (const h of tabs) {
-      const b = btn(harnessName(h), null, () => { if (h !== tab) ctx.set({ tab: h }); });
-      b.dataset.value = h; b.setAttribute('aria-pressed', String(h === tab));
-      seg.append(b);
-    }
-    out.append(seg);
-  }
   if ((S.answers.found?.team || []).some((k) => k.startsWith('models.'))) {
     const line = el('p', 'hint sg-team-line');
     line.append(badge(doc, 'team', 'Team'), doc.createTextNode(' Your team recommends these roles.'));
     out.append(line);
   }
-  const cards = el('div', 'sg-role-cards');
-  for (const r of MODEL_ROLES) cards.append(roleCard(view, tab, r));
-  out.append(cards);
-  const extras = el('div', 'sg-role-extras');
-  if (tab === askEngineOf(S.saved?.settings)) extras.append(chatRow(view, tab));
-  extras.append(picturesRow(view));
-  out.append(extras);
+  const list = el('div', 'sg-opts'); list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Models for each job');
+  list.append(worcaChoice(view), oneChoice(view), eachChoice(view));
+  out.append(list);
+  // A team role no source here serves; "Your pick is kept." only when there is a pick to keep (ux-2-1).
+  for (const u of (S.answers.found?.unmapped || []).filter((x) => (x?.harness || 'claude') === h)) {
+    const p = el('p', 'hint sg-role-team');
+    p.append(el('strong', 'sg-role-team-name', `Your team named ${u.upstream} for ${ROLE_LABELS[u.role] || u.role}.`),
+      doc.createTextNode(` None of your sources offer it.${S.answers.models.modelRoles?.[h]?.[u.role]?.model ? ' Your pick is kept.' : ''}`));
+    out.append(p);
+  }
+  const others = othersLine(S, h);
+  if (others) out.append(el('p', 'hint sg-role-others', others));
   return out;
 }
 
-/** Whether the guide is still on screen (a request answered after a close paints nothing). */
-const live = (doc) => !!doc.getElementById('setup-modal');
-
-/** The harness tabs: the run harness first, then each picked one and each with a role saved in settings.json (so a
- *  saved one never hides), in ROLE_HARNESSES order. Saved roles are read from what is saved, never the answers. */
-function roleTabs(S) {
-  const run = runHarness(S.answers);
-  const saved = isRecord(S.saved?.settings?.modelRoles) ? S.saved.settings.modelRoles : {};
-  const hasSaved = (h) => Object.values(isRecord(saved[h]) ? saved[h] : {}).some((v) => v && (v.model || isCliDecides(v)));
-  const shown = new Set([...(S.answers.harness?.picked || []), ...ROLE_HARNESSES.filter(hasSaved)]);
-  return [run, ...ROLE_HARNESSES.filter((h) => h !== run && shown.has(h))];
-}
-
-/** The menus' catalog: /api/config's models, the Copilot models still to import and the OpenAI-compatible picks. */
+/**
+ * The menus' catalog: /api/config's models, the Copilot models still to import and the OpenAI-compatible picks. What was
+ * ticked on Models is the person's own (custom 'global', as it is once Apply imported it), so the menu's first list has it.
+ */
 function pickerCatalog(S) {
   const a = S.answers.access;
   const rows = [...(Array.isArray(S.saved?.catalog) ? S.saved.catalog : [])];
   const has = (id) => rows.some((m) => m?.id === id);
-  if (a.copilot) for (const p of pendingCopilotModels(S.copilotModels)) if (!has(p.id)) rows.push(p);
+  const ticked = (p) => (a.pickedImports || []).some((id) => id === p.upstream.model || `copilot-${id}` === p.id);
+  if (a.copilot) for (const p of pendingCopilotModels(S.copilotModels)) if (!has(p.id)) rows.push(ticked(p) ? { ...p, custom: 'global' } : p);
   if (a.openai) {
     for (const id of a.openaiImportModels || []) {
-      const row = (S.openaiModels || []).find((m) => m?.id === id);
+      const row = (S.openaiKnown || []).find((m) => m?.id === id);
       const catalogId = row?.catalogId || id;
-      if (!has(catalogId)) rows.push({ id: catalogId, label: row?.name || id, upstream: { provider: 'openai', api: null, model: id } });
+      if (!has(catalogId)) rows.push({ id: catalogId, label: row?.name || id, custom: 'global', upstream: { provider: 'openai', api: null, model: id } });
     }
   }
   return rows;
 }
+
+// ── the choice on screen ──
+
+const rolesKey = (S, h) => JSON.stringify(S.answers.models.modelRoles?.[h] || {});
+/**
+ * The choice on screen: what the answers stand for (rolesMode), or the one the person pressed while the answers are
+ * still the ones it was pressed with ("Choose for each job" starts on Worca's picks, which read as the first choice).
+ */
+function modeOf(S, h) {
+  const asked = S.rolesPick;
+  return asked && asked.h === h && asked.key === rolesKey(S, h) ? asked.mode : rolesMode(S.answers, S.saved, h);
+}
+/** Change this harness's roles and keep `mode` on screen. */
+function change(view, mode, mutate) {
+  const { ctx, S, h } = view;
+  ctx.edit((x) => { mutate((x.models.modelRoles[h] ||= {}), x); S.rolesPick = { h, mode, key: rolesKey(S, h) }; });
+}
+/** Press a choice. What the one before it held is kept, so going back to it brings it back. */
+function choose(view, mode) {
+  const { S, h } = view;
+  if (mode === view.mode) return;
+  const kept = ((S.rolesKept ||= {})[h] ||= {});
+  kept[view.mode] = structuredClone(S.answers.models.modelRoles?.[h] || {});
+  change(view, mode, (_roles, x) => {
+    x.models.modelRoles[h] = mode === 'worca' ? worcaRoles(h, S.saved) : structuredClone(kept[mode] || (mode === 'one' ? oneRoles(view) : kept[view.mode]));
+  });
+}
+/** One model for everything starts on the everyday model, else any role's, else the first one the menu offers. */
+function oneRoles({ S, h, offered }) {
+  const now = S.answers.models.modelRoles?.[h] || {};
+  const from = [now.everyday, now.deep, now.quick].find((v) => v?.model) || { model: S.saved?.settings?.roleDefaults?.[h]?.everyday?.model || offered[0]?.id };
+  return Object.fromEntries(MODEL_ROLES.map((r) => [r, { ...from }]));
+}
+
+/** A choice: a radio with its words, outlined while chosen, with its own rows under them. */
+function choice(view, mode, title, line, { recommended = false, off = '', body = null } = {}) {
+  const { doc, el } = view;
+  const on = view.mode === mode;
+  const box = el('div', 'sg-opt'); box.dataset.mode = mode; if (on) box.dataset.on = '';
+  const label = el('label', 'sg-opt-head');
+  const radio = el('input', 'sg-opt-radio'); radio.type = 'radio'; radio.name = 'sg-roles-mode'; radio.value = mode; radio.dataset.value = mode;
+  radio.checked = on; radio.disabled = !!off && !on;
+  radio.addEventListener('change', () => { if (radio.checked) choose(view, mode); });
+  const text = el('span', 'sg-opt-text');
+  const name = el('span', 'sg-opt-name', title);
+  if (recommended) name.append(' ', badge(doc, 'green', 'Recommended'));
+  text.append(name, el('span', 'sg-opt-line', off || line));
+  if (off) box.dataset.off = '';
+  label.append(radio, text);
+  box.append(label);
+  if (body) box.append(body);
+  return box;
+}
+const offLine = ({ offered, short }) => (offered.length ? '' : `Worca lists no ${short} models yet. You can add them later in Models.`);
+
+function worcaChoice(view) {
+  const { doc, S, el, h, catalog, picks, short } = view;
+  if (!picks) return choice(view, 'worca', decidesLabel(short), `${short} picks the model, and Worca can’t know which one runs.`, { recommended: true });
+  const strip = el('div', 'sg-picks');
+  for (const r of MODEL_ROLES) {
+    const id = S.saved.settings.roleDefaults[h][r].model;
+    const m = catalog.find((x) => x?.id === id);
+    const cell = el('div', 'sg-picks-item'); cell.dataset.role = r;
+    const text = el('span', 'sg-picks-text');
+    text.append(el('span', 'sg-picks-role', ROLE_LABELS[r]), el('span', 'sg-picks-model', m?.label || id));
+    cell.append(modelMark(doc, markOf(m || { id }), 'md'), text);
+    strip.append(cell);
+  }
+  return choice(view, 'worca', 'Worca’s picks', picksNeedSignIn(h, S.saved) ? 'These run once Claude Code is signed in. Until then, pick a model you have below.'
+    : 'A strong model for planning, a fast one for small jobs.', { recommended: !picksNeedSignIn(h, S.saved), body: strip });
+}
+
+function oneChoice(view) {
+  const { S, h } = view;
+  const off = offLine(view);
+  let body = null;
+  if (view.mode === 'one') {
+    const v = S.answers.models.modelRoles?.[h]?.everyday || null;
+    const all = (value) => change(view, 'one', (roles) => { for (const r of MODEL_ROLES) roles[r] = { ...value }; });
+    body = jobRows(view, [{ key: 'one', name: 'Every job', value: v,
+      onPick: (next) => { if (next?.model) all(withModel(next.model, v, h, view.catalog)); },
+      onEffort: (e) => { if (v?.model) all(e ? { model: v.model, effort: e } : { model: v.model }); } }]);
+  }
+  return choice(view, 'one', 'One model for everything', 'The same model and effort for planning, everyday work and small jobs.', { off, body });
+}
+
+function eachChoice(view) {
+  const { S, h } = view;
+  const off = offLine(view);
+  let body = null;
+  if (view.mode === 'each') {
+    body = jobRows(view, MODEL_ROLES.map((r) => {
+      const v = S.answers.models.modelRoles?.[h]?.[r] || null;
+      return { key: r, name: ROLE_LABELS[r], sub: ROLE_SUBS[r], role: r, value: v, team: (S.answers.found?.team || []).includes(`models.modelRoles.${h}.${r}`),
+        onPick: (next) => change(view, 'each', (roles) => {
+          if (!next) delete roles[r];
+          else if (isCliDecides(next)) roles[r] = { ...CLI_DECIDES };
+          else roles[r] = withModel(next.model, v, h, view.catalog);
+        }),
+        onEffort: (e) => { if (v?.model) change(view, 'each', (roles) => { roles[r] = e ? { model: v.model, effort: e } : { model: v.model }; }); } };
+    }));
+  }
+  return choice(view, 'each', 'Choose for each job', 'Set the model and effort for planning, everyday work and small jobs.', { off, body });
+}
+
+// ── the job rows: the job, its model, its effort ──
+
+function jobRows(view, jobs) {
+  const { doc, el } = view;
+  const box = el('div', 'sg-jobs');
+  const head = el('div', 'sg-job sg-job-head'); head.setAttribute('aria-hidden', 'true');
+  head.append(el('span', null, 'Job'), el('span', null, 'Model'), el('span', null, 'Effort'));
+  box.append(head);
+  for (const j of jobs) {
+    const row = el('div', 'sg-job'); row.dataset.job = j.key;
+    const what = el('div', 'sg-job-text');
+    const name = el('span', 'sg-job-name', j.name);
+    if (j.team) name.append(' ', badge(doc, 'team', 'Team'));
+    what.append(name);
+    if (j.sub) what.append(el('span', 'sg-job-sub', j.sub));
+    row.append(what, modelButton(view, j), effortTrack(view, j));
+    box.append(row);
+  }
+  return box;
+}
+
+/** The model button: the model's mark, its name over where it comes from. It opens the shared menu. */
+function modelButton(view, j) {
+  const { ctx, doc, S, btn, el, h, catalog } = view;
+  const own = j.value;
+  const st = S.saved?.settings || {};
+  const empty = roleEmptyLabel(h, j.role || 'everyday', { roleDefaults: isRecord(st.roleDefaults) ? st.roleDefaults : null, claudeAuth: st.claudeAuth || 'unknown', catalog, own });
+  const decide = decidesLabel(view.short);
+  let label; let source; let mark = null;
+  if (own?.model) {
+    const pl = pickLabel(own, catalog);
+    label = pl.text; source = pl.missing ? '' : sourceOf(pl.model, own.model === empty.dflt);
+    if (pl.model) mark = modelMark(doc, markOf(pl.model), 'md');
+  } else if (isCliDecides(own) || !(empty.dflt || empty.refuses)) {
+    label = decide; source = 'The harness picks'; mark = markTile(doc, { kind: 'harness', key: h });
+  } else { label = 'No model'; source = empty.dflt ? empty.label : 'Pick one, or its jobs stop'; }
+  // One model for everything is never empty. Elsewhere an empty role means "the harness decides", or Worca's default.
+  const clearLabel = j.key === 'one' ? '' : empty.decide ? 'No model set' : decide;
+  const b = btn(null, 'sg-role-pick', () => {
+    openModelPicker({ doc, win: ctx.win, anchor: b, catalog, engine: h, value: own ?? null, clearLabel,
+      decideLabel: j.key !== 'one' && empty.decide ? decide : '', modelOnly: true, effortRow: false, onPick: j.onPick });
+  });
+  b.dataset.value = `${h}.${j.key}`;
+  b.dataset.saField = `models.modelRoles.${h}.${j.key}`;   // an apply 400 marks it (the shell's markField)
+  b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', `${j.name} model: ${label}`);
+  const words = el('span', 'sg-role-words');
+  words.append(el('span', 'sg-role-model', label));
+  if (source) words.append(el('span', 'sg-role-source', source));
+  if (mark) b.append(mark);
+  b.append(words, icon(doc, 'chevron-down', 14, 'ic sg-role-chev'));
+  return b;
+}
+
+/** Where a picked model comes from, as the button's second line. */
+function sourceOf(entry, defaulted) {
+  const c = connectionOf(entry);
+  if (c.kind === 'provider') return PROVIDER_LABELS[c.provider] || c.provider;
+  if (c.kind === 'env') return 'Custom endpoint';
+  return defaulted ? 'Built in · Worca’s default' : 'Built in';
+}
+/** A catalog row as the mark helper reads it (/api/config rows carry `upstreamModel`, not `upstream`). */
+const markOf = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
 
 /** The efforts a pick of `modelId` offers on `h`: the model's own (effortsOn), else the harness's. */
 function effortsFor(modelId, h, catalog) {
@@ -110,284 +255,58 @@ function withModel(model, cur, h, catalog) {
   return { model, ...(cur?.effort && effortsFor(model, h, catalog).includes(cur.effort) ? { effort: cur.effort } : {}) };
 }
 
-/** Where a picked model comes from, as the trigger's second line. */
-function sourceOf(entry, defaulted) {
-  const c = connectionOf(entry);
-  if (c.kind === 'provider') return PROVIDER_LABELS[c.provider] || c.provider;
-  if (c.kind === 'env') return 'Custom endpoint';
-  return defaulted ? 'Built in · Worca’s default' : 'Built in';
-}
-/** A catalog row as the mark helper reads it (/api/config rows carry `upstreamModel`, not `upstream`). */
-const markOf = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
-
-/** The Effort label, Model default and the seg, for a value on harness `h`; null when the harness takes no effort. */
-function effortBlock(view, { key, h, value, onEffort }) {
-  const { el, btn, catalog } = view;
-  const model = value && !isCliDecides(value) ? value.model || '' : '';
-  const list = effortsFor(model, h, catalog);
-  if (!list.length) return null;
-  const box = el('div', 'sg-effort');
-  const top = el('div', 'sg-effort-top');
-  const dflt = btn('Model default', 'link-btn sg-effort-default', () => onEffort(''));
-  dflt.dataset.value = key;
-  top.append(el('span', 'sg-effort-label', 'Effort'), dflt);
-  const seg = el('div', 'seg sg-effort-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Effort');
-  for (const e of list) {
-    const b = btn(effortWord(e), 'sg-effort-btn', () => onEffort(e));
-    b.dataset.value = `${key}:${e}`; b.setAttribute('aria-pressed', String(!!model && value.effort === e));
-    seg.append(b);
-  }
-  if (!model) for (const b of [dflt, ...seg.children]) { b.disabled = true; b.title = NEEDS_MODEL; }
-  box.append(top, seg);
+/**
+ * The effort: a track with a stop per level, filled up to the one picked, and Default beside it (not on it: Worca does
+ * not know which level a model's own default is). Radios, so the arrow keys move along it.
+ */
+function effortTrack(view, j) {
+  const { el, h, catalog } = view;
+  const v = j.value?.model ? j.value : null;
+  const list = effortsFor(v?.model, h, catalog);
+  if (!list.length) return el('span', 'hint sg-effort-none', 'No effort setting');
+  if (!v) return el('span', 'hint sg-effort-none', 'Pick a model to set the effort.');
+  const at = list.indexOf(v.effort);
+  const box = el('div', 'sg-effort'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', `${j.name} effort`);
+  const radio = (e, cls) => {
+    const label = el('label', cls);
+    const r = el('input', 'sg-effort-radio'); r.type = 'radio'; r.name = `sg-effort-${j.key}`; r.value = e; r.dataset.value = `${h}.${j.key}:${e || 'default'}`;
+    r.checked = (v.effort || '') === e;
+    r.addEventListener('change', () => { if (r.checked) j.onEffort(e); });
+    label.append(r, el('span', 'sg-effort-word', e ? EFFORT_LABELS[e] || e : 'Default'));
+    return label;
+  };
+  const dflt = radio('', 'sg-effort-default'); dflt.title = 'Use the model’s own default';
+  const track = el('div', 'sg-track');
+  track.style.setProperty('--n', String(list.length));
+  track.style.setProperty('--f', String(at > 0 ? at / (list.length - 1) : 0));
+  list.forEach((e, i) => { const stop = radio(e, 'sg-stop'); if (i < at) stop.dataset.past = ''; track.append(stop); });
+  box.append(dflt, track);
   return box;
 }
 
-// ── a role card ──
-
-function roleCard(view, h, r) {
-  const { ctx, doc, S, el, btn, catalog } = view;
-  const own = S.answers.models.modelRoles?.[h]?.[r];
-  const st = S.saved?.settings || {};
-  const empty = roleEmptyLabel(h, r, { roleDefaults: isRecord(st.roleDefaults) ? st.roleDefaults : null, claudeAuth: st.claudeAuth || 'unknown', catalog, own });
-  const c = el('div', 'sg-role-card'); c.dataset.harness = h; c.dataset.role = r;
-
-  const head = el('div', 'sg-role-head');
-  const text = el('div', 'sg-role-text');
-  text.append(el('span', 'sg-role-name', ROLE_LABELS[r]), el('span', 'sg-role-sub', ROLE_SUBS[r]));
-  head.append(text);
-  if ((S.answers.found?.team || []).includes(`models.modelRoles.${h}.${r}`)) head.append(badge(doc, 'team', 'Team'));
-  c.append(head);
-
-  // The trigger: the model, then where it comes from (or what an empty role means).
-  let label; let source; let mark = null;
-  if (isCliDecides(own)) { label = decidesLabel(empty.tool); source = 'The harness picks the model'; }
-  else if (own?.model) {
-    const pl = pickLabel(own, catalog);
-    label = pl.text; source = pl.missing ? '' : sourceOf(pl.model, own.model === empty.dflt);
-    if (pl.model) mark = modelMark(doc, markOf(pl.model), 'sm');
-  } else { label = 'No model'; source = empty.label; }
-  const trigger = btn(null, 'sg-role-pick', () => {
-    openModelPicker({ doc, win: ctx.win, anchor: trigger, catalog, engine: h, value: own ?? null, clearLabel: 'No model set',
-      decideLabel: empty.decide ? decidesLabel(empty.tool) : '', modelOnly: true, onPick: (next) => pickRole(view, h, r, next) });
-  });
-  trigger.dataset.value = `${h}.${r}`;
-  trigger.setAttribute('aria-haspopup', 'menu'); trigger.setAttribute('aria-expanded', 'false');
-  const words = el('span', 'sg-role-words');
-  words.append(el('span', 'sg-role-model', label));
-  if (source) words.append(el('span', 'sg-role-source', source));
-  if (mark) trigger.append(mark);
-  trigger.append(words, icon(doc, 'chevron-down', 14, 'ic sg-role-chev'));
-  c.append(trigger);
-
-  const eff = effortBlock(view, { key: `${h}.${r}`, h, value: own, onEffort: (e) => ctx.edit((x) => {
-    const cur = x.models.modelRoles?.[h]?.[r];
-    if (!cur?.model) return;
-    x.models.modelRoles[h][r] = e ? { model: cur.model, effort: e } : { model: cur.model };
-  }) });
-  if (eff) c.append(eff);
-
-  // A team role no source here serves; "Your pick is kept." only when there is a pick to keep (ux-2-1).
-  for (const u of (S.answers.found?.unmapped || []).filter((x) => (x?.harness || 'claude') === h && x?.role === r)) {
-    const p = el('p', 'hint sg-role-team');
-    p.append(el('strong', 'sg-role-team-name', `Your team named ${u.upstream}.`), doc.createTextNode(` None of your sources offer it.${own?.model ? ' Your pick is kept.' : ''}`));
-    c.append(p);
-  }
-  return c;
-}
-/** A menu pick for a role: a model (keeping an effort it offers), null (no model) or Let … decide. */
-function pickRole(view, h, r, next) {
-  const { ctx, catalog } = view;
-  ctx.edit((x) => {
-    const roles = (x.models.modelRoles[h] ||= {});
-    if (!next) delete roles[r];
-    else if (isCliDecides(next)) roles[r] = { ...CLI_DECIDES };
-    else roles[r] = withModel(next.model, roles[r], h, catalog);
-  });
-}
-/** Ready's "Pick another": open the asked role's menu on its harness tab. */
+/** Ready's "Pick another": that role's menu open (the one button there is while one model does everything). */
 function openRequested(view) {
-  const { ctx, doc, S } = view;
+  const { ctx, doc, S, h } = view;
   const want = S.openRole;
   if (!want || S.step !== 'roles' || !live(doc)) return;
-  const [harness, role] = typeof want === 'string' ? want.split('.') : [want.harness, want.role];
-  ctx.set({ openRole: null, ...(roleTabs(S).includes(harness) ? { tab: harness } : {}) });
-  const trigger = [...doc.querySelectorAll('#setup-modal button.sg-role-pick')].find((b) => b.dataset.value === `${harness}.${role}`);
-  trigger?.click();
+  const role = String(want).split('.')[1];
+  if (view.mode === 'worca') S.rolesPick = { h, mode: 'each', key: rolesKey(S, h) };
+  ctx.set({ openRole: null });
+  const key = `${h}.${view.mode === 'one' ? 'one' : role}`;
+  [...doc.querySelectorAll('#setup-modal button.sg-role-pick')].find((b) => b.dataset.value === key)?.click();
 }
 
-// ── Chat ──
-
-function chatRow(view, h) {
-  const { ctx, doc, S, el, btn, catalog } = view;
-  const m = S.answers.models; const v = m.askModel;
-  const labelOf = (value) => pickLabel(value, catalog).text;
-  // The empty choice names what Chat uses now: the Everyday pick on screen.
-  const everyday = m.modelRoles?.[h]?.everyday?.model ? m.modelRoles[h].everyday : null;
-  const line = v?.model ? `${labelOf(v)}${v.effort ? ` · ${effortWord(v.effort)}` : ''} answers in Chat`
-    : everyday ? `${SAME_AS_EVERYDAY} · ${labelOf(everyday)}` : SAME_AS_EVERYDAY;
-  const row = el('div', 'sg-chat-row sg-extra');
-  const head = el('div', 'sg-extra-head');
-  const text = el('div', 'sg-extra-text');
-  text.append(el('span', 'sg-extra-name', 'Chat'), el('span', 'sg-chat-line', line));
-  const change = btn('Change', 'btn btn-sm sg-chat-change', () => {
-    openModelPicker({ doc, win: ctx.win, anchor: change, catalog, engine: h, value: v ?? null, clearLabel: SAME_AS_EVERYDAY, modelOnly: true,
-      onPick: (next) => ctx.edit((x) => { x.models.askModel = next?.model ? withModel(next.model, x.models.askModel, h, catalog) : null; }) });
-  });
-  change.dataset.saField = `models.askModels.${h}`;   // an apply 400 marks it (the shell's markField)
-  change.setAttribute('aria-haspopup', 'menu'); change.setAttribute('aria-expanded', 'false');
-  change.title = `New chats on ${harnessName(h)} start with this model.`;
-  head.append(text, change);
-  row.append(head);
-  // "Same as Everyday tasks" stores nothing, so an effort goes with a model of Chat's own only.
-  if (v?.model) {
-    const eff = effortBlock(view, { key: 'chat', h, value: v, onEffort: (e) => ctx.edit((x) => {
-      const cur = x.models.askModel;
-      if (cur?.model) x.models.askModel = e ? { model: cur.model, effort: e } : { model: cur.model };
-    }) });
-    if (eff) row.append(eff);
+/** What the other picked harnesses use, in one line; '' when there is no other. */
+function othersLine(S, run) {
+  const others = (S.answers.harness?.picked || []).filter((x) => x !== run);
+  if (!others.length) return '';
+  const groups = { picks: [], own: [], set: [] };
+  for (const x of others) {
+    if (rolesMode(S.answers, S.saved, x) !== 'worca') groups.set.push(x);
+    else groups[hasWorcaPicks(x, S.saved) ? 'picks' : 'own'].push(x);
   }
-  return row;
-}
-
-// ── Pictures ──
-
-/** The form's values for service `id`: the saved ones for the saved service, else the preset's. The saved key stays
- *  for the saved service, or for a preset at the saved address's origin (bridge-view.mjs applyImagesPreset). */
-function picturesForm(im, id) {
-  const storedService = Object.hasOwn(IMAGE_SERVICES, im.service || '') ? im.service : 'openai';
-  const p = IMAGE_SERVICES[id];
-  const same = id === storedService;
-  const v = same ? { baseUrl: String(im.baseUrl || p.baseUrl || ''), model: String(im.model || p.model || ''), price: String(im.price ?? p.price ?? '') }
-    : { baseUrl: p.baseUrl, model: p.model, price: p.price == null ? '' : String(p.price) };
-  const origin = originOf(p.baseUrl);
-  const keep = same || (!!origin && origin === originOf(im.baseUrl));
-  const typed = !p.models.length || (v.model !== '' && !p.models.includes(v.model));
-  return { service: id, baseUrl: v.baseUrl, model: typed ? TYPE_MODEL_ID : v.model, typedModel: typed ? v.model : '', price: v.price,
-    apiKey: keep ? String(im.keyRef || im.keyMasked || '') : '' };
-}
-/** The PATCH /api/providers/images (and POST /api/images/test) body for the form on screen. */
-function picturesFormBody(f, im, broker) {
-  const model = f.model === TYPE_MODEL_ID ? (f.typedModel.trim() || TYPE_MODEL_ID) : f.model;
-  return picturesBody({ service: f.service, baseUrl: f.baseUrl, model, price: f.price, ...(broker ? {} : { apiKey: f.apiKey }) }, im);
-}
-
-function picturesRow(view) {
-  const { ctx, doc, S, el, btn } = view;
-  const pv = S.saved?.providers || {};
-  const im = isRecord(pv.images) ? pv.images : {};
-  const broker = !!pv.broker?.enabled || im.settable === false;
-  const row = el('div', 'sg-pictures sg-extra');
-  const head = el('div', 'sg-extra-head');
-  const text = el('div', 'sg-extra-text');
-  const title = el('span', 'sg-extra-title');
-  title.append(el('span', 'sg-extra-name', 'Pictures'));
-  if (!im.configured) title.append(badge(doc, 'grey', 'Off'));
-  const service = IMAGE_SERVICES[im.service] || IMAGE_SERVICES.openai;
-  text.append(title, el('span', 'sg-pic-line', im.configured ? `${im.model || service.model || ''} · ${service.label}` : PICTURES_LINE));
-  head.append(text);
-  if (!S.picOpen) {
-    head.append(btn(im.configured ? 'Change' : 'Set up', 'btn btn-sm sg-pic-open',
-      () => ctx.set({ picOpen: true, picForm: picturesForm(im, Object.hasOwn(IMAGE_SERVICES, im.service || '') ? im.service : 'openai'), picLine: null, picBusy: '' })));
-  }
-  row.append(head);
-  if (S.picOpen && S.picForm) row.append(picturesFormView(view, im, broker));
-  return row;
-}
-
-function picturesFormView(view, im, broker) {
-  const { ctx, doc, S, el, btn } = view;
-  const f = S.picForm;
-  const p = IMAGE_SERVICES[f.service];
-  const form = el('div', 'sg-pic-form');
-
-  const seg = el('div', 'seg sg-pic-service'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Service');
-  for (const s of Object.values(IMAGE_SERVICES)) {
-    const b = btn(serviceWord(s), null, () => { if (s.id !== f.service) ctx.set({ picForm: picturesForm(im, s.id), picLine: null }); });
-    b.dataset.value = s.id; b.setAttribute('aria-pressed', String(s.id === f.service));
-    seg.append(b);
-  }
-  form.append(seg);
-
-  const field = (label, control, cls) => {
-    const box = el('div', `field sg-field ${cls}`);
-    control.id = `${cls}-input`;
-    const l = el('label', null, label); l.htmlFor = control.id;
-    box.append(l, control);
-    return box;
-  };
-  const input = (cls, key, attrs = {}) => {
-    const n = el('input', `input ${cls}`); n.type = attrs.type || 'text'; n.value = f[key];
-    for (const [k, v] of Object.entries(attrs)) if (k !== 'type') n.setAttribute(k, v);
-    n.addEventListener('input', () => { f[key] = n.value; });
-    return n;
-  };
-  const fields = el('div', 'sg-pic-fields');
-  const modelBox = el('div', 'field sg-field sg-pic-model-field');
-  if (p.models.length) {
-    const sel = el('select', 'select sg-pic-model'); sel.id = 'sg-pic-model-input';
-    const option = (v, t) => { const o = el('option', null, t); o.value = v; sel.append(o); };
-    if (!p.model) option('', 'Pick a model');
-    for (const id of p.models) option(id, id);
-    option(TYPE_MODEL_ID, 'Type a model id');
-    sel.value = f.model;
-    sel.addEventListener('change', () => ctx.set({ picForm: { ...f, model: sel.value } }));
-    const l = el('label', null, 'Model'); l.htmlFor = sel.id;
-    modelBox.append(l, sel);
-    if (f.model === TYPE_MODEL_ID) {
-      const typed = input('sg-pic-model-id', 'typedModel', { placeholder: 'Model id, as the service names it', 'aria-label': 'Model id', spellcheck: 'false' });
-      modelBox.append(typed);
-    }
-  } else {
-    const typed = input('sg-pic-model-id', 'typedModel', { placeholder: 'Model id, as the service names it', spellcheck: 'false' });
-    typed.id = 'sg-pic-model-input';
-    const l = el('label', null, 'Model'); l.htmlFor = typed.id;
-    modelBox.append(l, typed);
-  }
-  fields.append(modelBox, field('Price per picture ($)', input('sg-pic-price', 'price', { inputmode: 'decimal', placeholder: '0 for a free server' }), 'sg-pic-price-field'));
-  if (f.service === 'other') fields.append(field('Base URL', input('sg-pic-url', 'baseUrl', { placeholder: 'https://images.example.com/v1', spellcheck: 'false' }), 'sg-pic-url-field'));
-  if (!broker) {
-    const key = field('API key', input('sg-pic-key', 'apiKey', { type: 'password', autocomplete: 'off', placeholder: 'API key, or ${VAR}' }), 'sg-pic-key-field');
-    if (f.apiKey && f.apiKey === String(im.keyRef || im.keyMasked || '')) key.append(el('small', 'hint', 'A key is saved. Type a new one to replace it.'));
-    fields.append(key);
-  }
-  form.append(fields);
-  if (broker) {
-    const note = el('p', 'hint sg-broker', BROKER_KEY_LINE);
-    const href = safeHttpUrl(S.saved?.providers?.broker?.keyPage);
-    if (href) {
-      const link = el('a', 'link', 'Open the key page'); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      note.append(' ', link);
-    }
-    form.append(note);
-  }
-
-  const body = () => picturesFormBody(S.picForm, im, broker);
-  const actions = el('div', 'sg-pic-actions');
-  const test = btn(S.picBusy === 'test' ? 'Testing…' : 'Test picture', 'btn btn-sm sg-pic-test', async () => {
-    if (S.picBusy) return;
-    ctx.set({ picBusy: 'test', picLine: null });
-    const r = await ctx.flows.testPictures(body());
-    if (!live(doc)) return;
-    const d = isRecord(r?.data) ? r.data : {};
-    ctx.set({ picBusy: '', picLine: r?.ok && d.ok ? { ok: true, text: `Test picture made · ${d.w}×${d.h} in ${pictureSeconds(d.ms)} s` }
-      : { ok: false, text: d.message || d.error || `HTTP ${r?.status}` } });
-  });
-  const save = btn(S.picBusy === 'save' ? 'Saving…' : 'Save', 'btn btn-sm btn-primary sg-pic-save', async () => {
-    if (S.picBusy) return;
-    ctx.set({ picBusy: 'save', picLine: null });
-    const r = await ctx.flows.savePictures(body());
-    if (!live(doc)) return;
-    if (r?.ok) ctx.set({ picBusy: '', picOpen: false, picForm: null, picLine: null });
-    else ctx.set({ picBusy: '', picLine: { ok: false, text: r?.data?.error || `HTTP ${r?.status}` } });
-  });
-  const cancel = btn('Cancel', 'btn btn-sm btn-quiet sg-pic-cancel', () => ctx.set({ picOpen: false, picForm: null, picLine: null }));
-  test.disabled = save.disabled = !!S.picBusy;
-  actions.append(test, save, cancel);
-  form.append(actions);
-  if (S.picLine) {
-    const line = el('p', `hint sg-pic-result${S.picLine.ok ? '' : ' err'}`, S.picLine.text);
-    line.setAttribute('role', 'status');
-    form.append(line);
-  }
-  return form;
+  const names = (l) => (l.length > 2 ? `${l.length} other harnesses` : l.map(harnessName).join(' and '));
+  const says = (l, one, many) => (l.length ? `${names(l)} ${l.length === 1 ? one : many}` : '');
+  return [says(groups.picks, 'uses Worca’s picks.', 'use Worca’s picks.'), says(groups.set, 'keeps its saved models.', 'keep their saved models.'),
+    says(groups.own, 'chooses its own models.', 'choose their own models.'), S.answers.work.uiLevel === 'expert' ? 'Change them later in Models › Jobs.' : 'To change them later, switch to the Expert interface and open Models › Jobs.'].filter(Boolean).join(' ');
 }

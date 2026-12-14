@@ -1,6 +1,6 @@
 // ui/public/setup-assistant/step-preferences.mjs — the setup guide's sixth step, Preferences (boards 11, 42, 43).
-// Four titled sections, each a bordered card: Interface (three level tiles), Where agents run (Local, Docker, E2B
-// tiles, each with its words in a tip, or the posture card when Worca runs in a box), Spending limits and AI helpers. The Team line sits above them
+// Three level tiles with one line for the picked one, then three cards: Where agents run (Local, Docker, E2B tiles, each
+// with its words in a tip, or the posture card when Worca runs in a box), Spending limits and AI helpers. The Team line sits above them
 // when the team filled a work key, with a Team chip on each section it filled. It writes the `work` answers through
 // ctx.edit only (the apply is the shell's). Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { icon } from '../icons.mjs';
@@ -19,11 +19,11 @@ export const EXEC_ENV_CHOICES = Object.freeze([
   Object.freeze({ name: 'docker', label: 'Local sandbox (Docker)', tile: 'Docker', icon: 'cube', line: 'Each run gets its own container on this machine. The first run builds the image.' }),
   Object.freeze({ name: 'e2b', label: 'E2B sandbox', tile: 'E2B', icon: 'cloud', line: 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.' }),
 ]);
-/** The short adds line of each level tile. LEVEL_INFO[l].adds keeps the longer sentence for the level menu (the tile's title). */
+/** What a level shows or adds, under the tiles for the one picked. LEVEL_INFO[l].adds keeps the longer sentence (the tile's title). */
 export const LEVEL_ADDS = Object.freeze({
-  simple: 'Shows Chat, Runs, Workflows, Projects',
-  advanced: 'Adds Schedules, Statistics, Workspaces, Marketplace, Connectors',
-  expert: 'Adds Team metrics, Team policy, Models',
+  simple: 'Shows Chat, Runs, Workflows and Projects.',
+  advanced: 'Adds Schedules, Statistics, Workspaces, Marketplace and Connectors.',
+  expert: 'Adds Team metrics, Team policy and Models.',
 });
 const TEAM_LINE = 'Your team recommends some of these values.';
 /** How to get a sandbox whose check gave no reason: the first line of its disabled tile's tip. */
@@ -80,13 +80,16 @@ export function paintPreferences(ctx) {
     const info = LEVEL_INFO[l];
     const t = btn(null, 'sg-tile sg-level', () => { if (l !== shown) ctx.edit((a) => { a.work.uiLevel = l; }); });
     t.dataset.value = l; t.setAttribute('aria-pressed', String(l === shown)); t.title = info.adds;
+    const dot = el('span', 'sg-tile-dot'); dot.setAttribute('aria-hidden', 'true'); dot.append(icon(doc, 'check', 10));
     const text = el('span', 'sg-tile-text'); text.append(el('span', 'sg-tile-name', info.label), el('span', 'sg-tile-line', info.who));
-    const [word, ...rest] = LEVEL_ADDS[l].split(' ');
-    const adds = el('span', 'sg-level-adds'); adds.append(el('span', 'sg-level-adds-word', word), doc.createTextNode(' '), el('span', 'sg-level-adds-what', rest.join(' ')));
-    t.append(text, adds);
+    t.append(dot, text);
     levels.append(t);
   }
-  out.append(section('level', 'sliders', 'Interface: how much of Worca you see', levels));
+  const level = el('div', 'sg-level-group');
+  const adds = el('p', 'hint sg-level-adds', LEVEL_ADDS[shown] || '');
+  if (SECTION_KEYS.level.some((k) => team.includes(`work.${k}`))) adds.prepend(badge(doc, 'team', 'Team'), ' ');
+  level.append(levels, adds);
+  out.append(level);
 
   // ── Where agents run, Spending limits and AI helpers: cards that wrap ──
   const grid = el('div', 'sg-pref-grid');
@@ -100,22 +103,30 @@ export function paintPreferences(ctx) {
     const i = el('input', 'input'); i.type = 'number'; i.id = id; i.min = '0'; i.step = '0.01'; i.placeholder = 'No limit';
     i.value = w[k] == null ? '' : String(w[k]); i.dataset.saField = `work.${k}`;
     // Typing repaints only the foot: the field keeps its focus and caret.
-    i.addEventListener('input', () => ctx.edit((a) => { a.work[k] = i.value.trim() === '' ? null : Number(i.value); }, { repaint: false }));
+    i.addEventListener('input', () => { S.limitsOpen = true; ctx.edit((a) => { a.work[k] = i.value.trim() === '' ? null : Number(i.value); }, { repaint: false }); });
     f.append(lab, i);
     return f;
   };
-  const pair = el('div', 'sg-pref-pair');
-  pair.append(money('pipelineCostLimitUsd', 'sg-pref-per-run', 'Per run ($)'), money('totalCostLimitUsd', 'sg-pref-total', 'Total ($)'));
-  const period = w.costLimitResetPeriod || 'monthly';
-  const resets = el('div', 'seg'); resets.setAttribute('role', 'group'); resets.setAttribute('aria-label', 'Total resets');
-  for (const [v, t] of [['weekly', 'Weekly'], ['monthly', 'Monthly']]) {
-    const b = btn(t, null, () => { if (v !== period) ctx.edit((a) => { a.work.costLimitResetPeriod = v; }); });
-    b.dataset.value = v; b.setAttribute('aria-pressed', String(v === period));
-    resets.append(b);
+  // No limit is one line. "Set a limit", a limit that is set or a refused value shows the fields.
+  const limited = S.limitsOpen || w.pipelineCostLimitUsd != null || w.totalCostLimitUsd != null || /^work\.\w*(?:CostLimit|costLimit)/.test(S.errField || '');
+  if (!limited) {
+    const row = el('div', 'sg-pref-row');
+    row.append(el('span', 'sg-pref-value', 'No limit'), btn('Set a limit', 'btn btn-sm sg-set-limit', () => ctx.set({ limitsOpen: true })));
+    grid.append(section('limits', 'scale', 'Spending limits', row, hint('A run that reaches its limit pauses before the next step.')));
+  } else {
+    const pair = el('div', 'sg-pref-pair');
+    pair.append(money('pipelineCostLimitUsd', 'sg-pref-per-run', 'Per run ($)'), money('totalCostLimitUsd', 'sg-pref-total', 'Total ($)'));
+    const period = w.costLimitResetPeriod || 'monthly';
+    const resets = el('div', 'seg'); resets.setAttribute('role', 'group'); resets.setAttribute('aria-label', 'Total resets');
+    for (const [v, t] of [['weekly', 'Weekly'], ['monthly', 'Monthly']]) {
+      const b = btn(t, null, () => { if (v !== period) ctx.edit((a) => { a.work.costLimitResetPeriod = v; }); });
+      b.dataset.value = v; b.setAttribute('aria-pressed', String(v === period));
+      resets.append(b);
+    }
+    const resetRow = el('div', 'sg-pref-row'); resetRow.append(el('span', 'sg-pref-label', 'Total resets'), resets);
+    // No line under them: each empty field already reads "No limit".
+    grid.append(section('limits', 'scale', 'Spending limits', pair, resetRow));
   }
-  const resetRow = el('div', 'sg-pref-row'); resetRow.append(el('span', 'sg-pref-label', 'Total resets'), resets);
-  // No line under them: each empty field already reads "No limit".
-  grid.append(section('limits', 'scale', 'Spending limits', pair, resetRow));
 
   const naming = w.smartNaming || {};
   const sw = (label, checked, cls, onValue) => {
@@ -124,9 +135,9 @@ export function paintPreferences(ctx) {
     return row;
   };
   grid.append(section('helpers', 'brain', 'AI helpers',
-    sw('AI-written PR descriptions', w.autoGeneratePrDescription !== false, 'sg-pr-desc', (x, on) => { x.autoGeneratePrDescription = on; }),
     sw('Smart run names', naming.suggestTitle !== false && naming.suggestBranch !== false, 'sg-smart-naming',
       (x, on) => { x.smartNaming = { ...(x.smartNaming || {}), suggestTitle: on, suggestBranch: on }; }),
+    sw('AI-written PR descriptions', w.autoGeneratePrDescription !== false, 'sg-pr-desc', (x, on) => { x.autoGeneratePrDescription = on; }),
     hint('Short calls on the Quick jobs model.')));
   out.append(grid);
   return out;

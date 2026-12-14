@@ -16,46 +16,39 @@ const TEAM_HOME = { file: { found: false }, homes: [{ home: 'acme', hash: 'h1', 
 const openTeam = (extra = {}) => open({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme', ...extra });
 const FINISHED = async () => ({ missing: [] });
 
-test('the head: Step N of 7, the title and the subtitle on every step', async () => {
+test('the head: one title per step, no subtitle and no step count; the nav marks the step', async () => {
   const copy = {
-    welcome: ['Two things make Worca work', 'A harness does the work. A provider gives it models.'],
-    network: ['How does this machine reach the internet?', 'Every model call takes this route. On a company network, set the proxy here.'],
-    harness: ['Pick your harness', 'The coding tool that does the work. One is enough.'],
-    models: ['Give Claude Code its models', 'Connect a provider, then pick the models you want.'],
-    roles: ['Three kinds of work, three models', 'Worca picked these for Claude Code. Change any of them.'],
-    prefs: ['How do you want to work?', 'Good defaults are set. Change them any time in Settings.'],
-    review: ['Check it, then apply', 'Nothing below is saved until you apply. Change any row first.'],
+    welcome: 'Start with what’s on this machine',
+    network: 'Connect this machine to the internet',
+    harness: 'Choose the harnesses you want to use',
+    models: 'Add models from your providers',
+    roles: 'Choose preferred models for each job',
+    prefs: 'Set how you want to work',
+    review: 'Check your choices and apply them',
   };
   for (const entry of ['first', 'rerun']) {
     const h = await open({ entry });
     try {
-      for (const [i, s] of GUIDE_STEPS.entries()) {
+      for (const s of GUIDE_STEPS) {
         await h.nav(s.id);
         assert.equal(h.step(), s.id);
-        assert.equal(h.kicker().textContent, `Step ${i + 1} of 7`, `${entry} ${s.id}`);
-        assert.equal(h.title(), copy[s.id][0]);
-        assert.equal(h.sub(), copy[s.id][1]);
+        assert.equal(h.title(), copy[s.id]);
+        assert.equal(h.$('.sg-sub').hidden, true, s.id);
+        assert.equal(h.$('.sg-kicker'), null);
+        assert.equal(h.$('.sg-nav-step[aria-current="step"]').dataset.step, s.id);
         assert.equal(h.$('h2#setup-title').tagName, 'H2');
       }
     } finally { h.close(); }
   }
-  // {name} is the run harness's name: OpenAI Codex when runs start there.
-  const codex = await open({ entry: 'rerun', settings: { ...SETTINGS, runEngine: 'codex' } });
-  try {
-    await codex.nav('models');
-    assert.equal(codex.title(), 'Give OpenAI Codex its models');
-    await codex.nav('roles');
-    assert.equal(codex.sub(), 'Worca picked these for OpenAI Codex. Change any of them.');
-  } finally { codex.close(); }
-  // Applying, then Ready: no kicker and no entry tag; Ready's words come from readyState.
+  // Applying, then Ready: a subtitle and no entry tag; Ready's words come from readyState.
   const h = await openTeam({ routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) }, deps: { finishSetup: FINISHED } });
   try {
-    assert.equal(h.title(), 'Check it, then apply');
+    assert.equal(h.title(), 'Check your choices and apply them');
     await h.click('.sg-primary');
     assert.equal(h.step(), 'apply');
     assert.equal(h.title(), 'Applying your setup');
     assert.equal(h.sub(), 'Your settings are saved first. Then each step runs in order.');
-    assert.equal(h.kicker(), null);
+    assert.equal(h.$('.sg-sub').hidden, false);
     assert.equal(h.$('.sg-entry-tag'), null);
     for (const r of STEPS3) h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', result: { ...r, state: 'ok', line: 'Done.' } });
     h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
@@ -63,7 +56,7 @@ test('the head: Step N of 7, the title and the subtitle on every step', async ()
     assert.equal(h.step(), 'ready');
     assert.equal(h.title(), 'Worca is ready');
     assert.equal(h.sub(), 'Every model answered a test call.');
-    assert.equal(h.kicker(), null);
+    assert.equal(h.$('.sg-sub').hidden, false);
     assert.equal(h.$('.sg-entry-tag'), null);
   } finally { h.close(); }
 });
@@ -82,7 +75,7 @@ test('the nav: seven steps, aria-current, bars, every step reachable; disabled w
     assert.deepEqual(states(), ['current', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
     assert.deepEqual(current(), ['welcome']);
     await h.nav('review');                                            // any step, any time
-    assert.equal(h.title(), 'Check it, then apply');
+    assert.equal(h.title(), 'Check your choices and apply them');
     assert.deepEqual(states(), ['done', 'done', 'done', 'done', 'done', 'done', 'current']);
     assert.deepEqual(current(), ['review']);
     for (const s of ['harness', 'welcome', 'prefs', 'network', 'roles', 'models']) {
@@ -125,15 +118,15 @@ test('entry tags: rerun, fix, team; none on a first start', async () => {
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme' }), 'Your team has a recommended setup');
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme', teamLabel: 'Your team updated the recommended setup' }),
     'Your team updated the recommended setup');
-  // The tag sits beside "Step N of 7" in the head.
+  // The tag sits at the end of the title's row.
   const h = await open({ entry: 'rerun' });
-  try { assert.equal(h.$('.sg-entry-tag').parentElement, h.kicker().parentElement); } finally { h.close(); }
+  try { assert.equal(h.$('.sg-entry-tag').closest('.sg-title-row'), h.$('#setup-title').closest('.sg-title-row')); } finally { h.close(); }
 });
 
 test('entries and the handle: fix › network, fix › models with Copilot on, the handle\'s goTo(access) and goTo(models) turn Copilot on, a nav click onto Models does not, never mid-apply', async () => {
   let h = await open({ entry: 'fix', step: 'network' });
   try {
-    assert.equal(h.title(), 'How does this machine reach the internet?');
+    assert.equal(h.title(), 'Connect this machine to the internet');
     assert.equal(h.$('.sg-later').textContent, 'Cancel');
     assert.equal(h.$('.sg-back').textContent, 'Back');
   } finally { h.close(); }
@@ -156,7 +149,7 @@ test('entries and the handle: fix › network, fix › models with Copilot on, t
       assert.equal(h.state().answers.access.copilot, false);
       await h.goTo(id);                                                // app.js's second fix-it open
       assert.equal(h.step(), 'models');
-      assert.equal(h.title(), 'Give Claude Code its models');
+      assert.equal(h.title(), 'Add models from your providers');
       assert.equal(h.state().answers.access.copilot, true, `goTo(${id})`);
     } finally { h.close(); }
   }
@@ -218,7 +211,7 @@ test('keyboard: a step change moves focus into the dialog, and Tab / Shift+Tab w
     const inside = () => h.$('.setup-card').contains(h.doc.activeElement);
     h.next().focus();
     await h.click('.sg-primary');                                      // Start → Network
-    assert.equal(h.title(), 'How does this machine reach the internet?');
+    assert.equal(h.title(), 'Connect this machine to the internet');
     assert.ok(inside(), `focus is on ${h.doc.activeElement?.tagName}`);
     await h.click('.sg-back');
     assert.ok(inside(), 'Back keeps focus inside');
@@ -249,7 +242,7 @@ test('first start skips Network when the direct route works', async () => {
   try {
     await h.click('.sg-primary');                                      // Start
     assert.equal(h.step(), 'harness');
-    assert.equal(h.title(), 'Pick your harness');
+    assert.equal(h.title(), 'Choose the harnesses you want to use');
     await h.click('.sg-back');
     assert.equal(h.step(), 'welcome');
   } finally { h.close(); }
@@ -266,6 +259,26 @@ test('first start skips Network when the direct route works', async () => {
   } finally { h.close(); }
 });
 
+test('the nav: Network has a place only when it needs an answer, or once it was on screen', async () => {
+  const places = (h) => h.$$('.sg-nav-step').filter((b) => !b.hidden).map((b) => b.dataset.step);
+  const all = GUIDE_STEPS.map((s) => s.id); const without = all.filter((s) => s !== 'network');
+  const h = await open({ entry: 'first' });   // the direct route works
+  try {
+    assert.deepEqual(places(h), without);
+    assert.equal(h.$('.sg-nav').style.getPropertyValue('--sg-steps'), '6');
+    await h.nav('review');
+    await h.click('.sg-review tr[data-step="network"] button.sg-change');
+    assert.equal(h.step(), 'network');
+    assert.deepEqual(places(h), all);
+    await h.nav('welcome');
+    assert.deepEqual(places(h), all, 'it stays once seen');
+  } finally { h.close(); }
+  for (const opts of [{ entry: 'rerun' }, { entry: 'first', detect: { checks: [row('claude', 'ok'), row('direct', 'no')] } }, { entry: 'first', detect: null }]) {
+    const g = await open(opts);
+    try { assert.deepEqual(places(g), all, JSON.stringify(opts)); } finally { g.close(); }
+  }
+});
+
 test('load: a loading row, a failed load offers Try again', async () => {
   const held = deferred();
   let h = await open({ routes: { '/api/settings': () => held.promise } });
@@ -275,7 +288,7 @@ test('load: a loading row, a failed load offers Try again', async () => {
     assert.equal(h.next().disabled, true);
     held.resolve(reply(SETTINGS)); await settle();
     assert.doesNotMatch(h.$('.sg-body').textContent, /Loading/);
-    assert.equal(h.title(), 'Two things make Worca work');
+    assert.equal(h.title(), 'Start with what’s on this machine');
     assert.equal(h.next().disabled, false);
   } finally { h.close(); }
   h = await open({ routes: { '/api/settings': (_o, n) => { if (n === 1) throw new Error('down'); return reply(SETTINGS); } } });
@@ -285,8 +298,8 @@ test('load: a loading row, a failed load offers Try again', async () => {
     assert.ok(h.status().classList.contains('err'));
     assert.equal(h.next().disabled, true);
     await h.click('.sg-reload');
-    assert.equal(h.title(), 'Two things make Worca work');
-    assert.ok(h.$('.sg-body[data-step="welcome"] .sg-explain'), 'Welcome\'s body paints');
+    assert.equal(h.title(), 'Start with what’s on this machine');
+    assert.ok(h.$('.sg-body[data-step="welcome"] .sg-intro'), 'Welcome\'s body paints');
     assert.equal(h.$('.sg-body .badge.red'), null);
     assert.equal(h.status().textContent, '');
     assert.equal(h.status().classList.contains('err'), false);
@@ -335,14 +348,13 @@ test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
   assert.ok(css.includes('.setup-modal .card.setup-card.sg-card{width:min(920px,100%);}'));
   assert.equal(css.includes('.setup-modal .card.setup-card{'), false, 'the old 640 px card rule is gone');
   assert.equal(/\.sa-[a-z]/.test(css), false, 'no rule of the old dialog is left');
-  assert.ok(css.includes('.setup-card .sg-body{display:flex;flex-direction:column;gap:16px;min-width:0;}'));
+  assert.ok(css.includes('.setup-card .sg-body{display:flex;flex-direction:column;gap:16px;min-width:0;container:sg-body / inline-size;}'));
   assert.ok(css.includes('.setup-card.sg-card{--dlg-gap-head:20px;--dlg-gap-foot:20px;}'));   // the body's 20px 24px
-  assert.ok(css.includes('.setup-card .sg-nav{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));'));
+  assert.ok(css.includes('.setup-card .sg-nav{display:grid;grid-template-columns:repeat(var(--sg-steps,7),minmax(0,1fr));'));
   assert.match(css, /\.setup-card \.sg-nav-bar\{[^}]*height:4px;[^}]*border-radius:var\(--r-xs\);[^}]*background:var\(--line-2\);/);
   assert.ok(css.includes('.setup-card .sg-nav-step:is([data-state="done"],[data-state="current"]) .sg-nav-bar{background:var(--ink);}'));
   assert.ok(css.includes('.setup-card .sg-nav-label{font-size:var(--fs-caption);'));
   assert.ok(css.includes('.setup-card .sg-nav-step[aria-current="step"] .sg-nav-label{font-weight:600;color:var(--ink);}'));
-  assert.ok(css.includes('.setup-card .sg-kicker{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}'));
   assert.ok(css.includes('.setup-card .sg-sub{margin:0;font-size:var(--fs-body);color:var(--ink-2);}'));
   // The right group is laid out from the right (primary, Back, second, status) and wraps upward, so on a narrow foot
   // the status and the second button move to a row above and Back and the primary never split (CDP proof C4 at 390).
@@ -357,12 +369,7 @@ test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
   assert.ok(css.includes('.setup-card .dlg-foot .confirm-actions{flex-wrap:wrap;}'));
   // The head and foot rules always show in the guide, not only while content scrolls under them.
   assert.ok(css.includes('.setup-card.dlg > .dlg-head::after,.setup-card.dlg > .dlg-foot::before{opacity:1;}'));
-  // Models' two columns wrap: the providers take the room, the models panel keeps 260px.
-  assert.ok(css.includes('.setup-card .sg-cols{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px;min-width:0;}'));
-  assert.match(css, /\.setup-card \.sg-main\{[^}]*flex:999 1 420px;min-width:0;/);
-  assert.match(css, /\.setup-card \.sg-panel\{[^}]*flex:1 1 260px;min-width:0;/);
   assert.match(css, /\.setup-card \.sg-row\{[^}]*flex-wrap:wrap[^}]*min-width:0[^}]*\}/);
-  assert.ok(css.includes('.setup-card .sg-team-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;}'));
   assert.ok(css.includes('.badge.team{background:var(--blue-bg);color:var(--blue-ink-strong);}'));
   assert.ok(css.includes('.setup-card .hint{color:var(--ink-2);}'));
   // An error line stays red: .setup-card .hint.err comes after .setup-card .hint, with the same weight plus one class.
@@ -387,7 +394,7 @@ test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
   // Every new rule starts its line with .setup-card or .setup-modal (the split-by-feature check reads line starts).
   const part = read('ui/public/setup-assistant/setup-wizard.css');
   for (const line of part.split('\n').filter((l) => l.includes('.sg-') && !l.trimStart().startsWith('/*'))) {
-    assert.ok(/^\.setup-(card|modal)[ .]/.test(line), line);
+    assert.ok(/^\s*\.setup-(card|modal)[ .]/.test(line), line);   // indented inside @container
   }
 });
 
@@ -419,14 +426,9 @@ test('Welcome: found items, each titled with its check line; a timed-out row rea
   let h = await open({ entry: 'rerun', detect, settings: { ...SETTINGS, roleDefaults: { claude: { deep: { model: 'claude-haiku-5-5' } } } } });
   try {
     assert.equal(h.step(), 'welcome');
-    // The explainer: three columns, then the note.
-    const cols = h.$$('.sg-body .sg-explain > .sg-explain-cols > .sg-explain-col');
-    assert.deepEqual(cols.map((c) => c.querySelector('.sg-explain-name').textContent), ['Provider', 'Models', 'Harness']);
-    assert.deepEqual(cols.map((c) => c.querySelector('.sg-explain-what').textContent), ['Where models come from', 'Do the thinking', 'Does the work on your machine']);
-    assert.deepEqual(cols.map((c) => [...c.querySelectorAll('.sg-explain-item')].map((i) => i.textContent)),
-      [['Anthropic', 'GitHub Copilot', 'Ollama'], ['Haiku 5.5', 'Opus 5.5'], ['Claude Code', 'OpenAI Codex', 'Cursor']]);   // the role default first
-    for (const c of cols) for (const i of c.querySelectorAll('.sg-explain-item')) assert.ok(i.querySelector('.mdl-mark'), i.textContent);
-    assert.equal(h.$('.sg-body .sg-explain > p.sg-explain-note').textContent, 'They mix. A harness has models of its own and can take more from any provider.');
+    // One sentence says what the next steps ask for.
+    assert.equal(h.$('.sg-body p.sg-intro').textContent, 'A harness is the coding tool that does the work. A provider gives it models. You’ll choose both next, starting from what’s here.');
+    assert.deepEqual(h.$$('.sg-intro strong').map((n) => n.textContent), ['harness', 'provider']);
     // Found on this machine: one item per found row, titled with its check line, in welcomeFindings' order.
     const found = h.$('.sg-body .sg-found');
     assert.equal(found.tagName, 'UL');
@@ -453,11 +455,10 @@ test('Welcome: found items, each titled with its check line; a timed-out row rea
     assert.equal(h.$('.sg-body .sg-look-card'), null, 'nothing needs a look');
     assert.deepEqual(h.footButtons(), ['Cancel', 'Start']);
   } finally { h.close(); }
-  // An empty catalog: no example model names; a not-signed-in Claude reads so.
+  // A not-signed-in Claude reads so.
   h = await open({ entry: 'first', routes: { '/api/config': reply({ models: [] }) },
     detect: { checks: [row('claude', 'no', { facts: { installed: true, auth: 'signed-out' } }), row('direct', 'ok')] } });
   try {
-    assert.equal(h.$$('.sg-body .sg-explain-col')[1].querySelectorAll('.sg-explain-item').length, 0);
     assert.deepEqual(welcomeText(h, '.sg-body .sg-found-item'), ['Claude Code not signed in']);
   } finally { h.close(); }
 });
@@ -537,7 +538,7 @@ test('Welcome: the machine check failed: the card and Check again', async () => 
     assert.equal(card.button.textContent, 'Check again');
     assert.equal(h.$('.sg-body .sg-found'), null, 'nothing found');
     assert.equal(h.$$('.sg-body .sg-look-card').length, 1, 'no needs-a-look cards');
-    assert.ok(h.$('.sg-body .sg-explain'), 'the explainer stays');
+    assert.ok(h.$('.sg-body .sg-intro'), 'the intro stays');
     assert.equal(h.next().disabled, false, 'Start still works');
     card.button.click(); await settle();
     assert.equal(card.button.textContent, 'Checking…');
@@ -849,19 +850,26 @@ const openHarness = async ({ routes = {}, ...opts } = {}) => {
   await h.nav('harness');
   return h;
 };
-/** A ready card by its harness: { node, pressed, name, line, tags, mark }. */
+/** A harness's card: { node: the part that picks it, pressed, name, line, state: the strip's words, mark }. */
 function tile(h, name) {
-  const t = h.$$('.sg-body button.sg-tile.sg-harness').find((n) => n.dataset.harness === name);
-  if (!t) return null;
-  return { node: t, pressed: t.getAttribute('aria-pressed'), name: t.querySelector('.sg-tile-name').textContent, line: t.querySelector('.sg-tile-line').textContent,
-    tags: [...t.querySelectorAll('.badge')].map((b) => `${b.className}:${b.textContent}`), mark: t.querySelector('.mdl-mark') };
+  const box = h.$(`.sg-body .sg-hc[data-harness="${name}"]`);
+  if (!box) return null;
+  const t = box.querySelector('button.sg-tile.sg-harness');
+  return { box, node: t, pressed: t?.getAttribute('aria-pressed') ?? null, name: box.querySelector('.sg-tile-name').textContent, line: box.querySelector('.sg-tile-line').textContent,
+    state: [...box.querySelector('.sg-hc-state').children].map((n) => n.textContent), mark: box.querySelector('.mdl-mark') };
 }
 const tiles = (h) => h.$$('.sg-body button.sg-tile.sg-harness').map((n) => n.dataset.harness);
-const runOn = (h) => h.$('.sg-body .seg[aria-label="Runs start on"]');
-const missingChips = (h) => h.$$('.sg-body button.sg-missing');
-const chip = (h, name) => missingChips(h).find((n) => n.dataset.harness === name);
+/** The harness runs start on, by its card; null when no picked card has it. */
+const startsOn = (h) => h.$('.sg-hc[data-start]')?.dataset.harness ?? null;
+const startOn = (h, name) => h.click(`.sg-run-here[data-value="${name}"]`);
+const missingRow = (h) => h.$('.sg-body button.sg-missing');
+const openMissing = async (h) => { if (missingRow(h).getAttribute('aria-expanded') !== 'true') await h.click(missingRow(h)); };
+const notReady = (h) => h.$$('.sg-body .sg-hc').filter((c) => !c.querySelector('button.sg-harness')).map((c) => c.dataset.harness);
+/** A row of How to fix or Not on this machine: { name, line, command, copy, mark }. */
+const lineOf = (n) => ({ name: n.querySelector('.sg-line-name').textContent, line: n.querySelector('.sg-line-sub')?.textContent ?? null,
+  command: n.querySelector('.sg-command code')?.textContent ?? null, copy: !!n.querySelector('.sg-command button'), mark: !!n.querySelector('.mdl-mark') });
 
-test('Harness: cards: ready cards with the built-in count, Ready and Runs start here; picking toggles aria-pressed', async () => {
+test('Harness: cards: the built-in count, and a strip with Ready and where runs start; picking toggles aria-pressed', async () => {
   let h = await openHarness({ detect: harnessDetect([ready('claude'), ready('codex'), ready('cursor')]) });
   try {
     assert.equal(h.step(), 'harness');
@@ -876,17 +884,18 @@ test('Harness: cards: ready cards with the built-in count, Ready and Runs start 
       assert.equal(t.node.type, 'button');
       assert.equal(t.node.disabled, false);
     }
-    assert.deepEqual(claude.tags, ['badge green:Ready', 'badge grey:Runs start here']);
-    assert.deepEqual(codex.tags, ['badge green:Ready']);
+    assert.deepEqual(claude.state, ['Ready', 'Runs start here']);
+    assert.deepEqual(codex.state, ['Ready', 'Not used']);
     assert.deepEqual([claude.pressed, codex.pressed, cursor.pressed], ['true', 'false', 'false']);
-    assert.equal(h.$('.sg-body .sg-look-card'), null, 'nothing installed but not ready');
-    assert.equal(missingChips(h).length, 5, 'the five harnesses not found are chips');
+    assert.deepEqual(notReady(h), [], 'nothing installed but not ready');
+    assert.equal(missingRow(h).querySelector('.sg-line-sub').textContent, 'GitHub Copilot CLI, Antigravity (AGY), Goose, OpenCode, Qwen Code', 'the five harnesses not found are one row');
     assert.equal(h.next().textContent, 'Continue');
     assert.equal(h.next().disabled, false);
     // Picking toggles the card and the picked set; the pressed card keeps the focus across the repaint.
     codex.node.focus();
     await h.click(codex.node);
     assert.equal(tile(h, 'codex').pressed, 'true');
+    assert.deepEqual(tile(h, 'codex').state, ['Ready', 'Start runs here']);
     assert.deepEqual(h.state().answers.harness.picked, ['claude', 'codex']);
     assert.equal(h.doc.activeElement, tile(h, 'codex').node, 'the focus stays on the card that was pressed');
     await h.click(tile(h, 'codex').node);
@@ -898,7 +907,7 @@ test('Harness: cards: ready cards with the built-in count, Ready and Runs start 
     assert.deepEqual(h.state().answers.harness.picked, []);
     assert.equal(h.status().textContent, 'Pick a harness to go on');
     assert.equal(h.next().disabled, true);
-    assert.deepEqual(tile(h, 'claude').tags, ['badge green:Ready'], 'no run harness tag on a card that is not picked');
+    assert.equal(startsOn(h), null, 'runs start on no card that is not picked');
   } finally { h.close(); }
   // Claude installed but not signed in: no models yet. One built-in reads in the singular.
   h = await openHarness({ detect: harnessDetect([ready('codex'), ready('qwen')], row('claude', 'no', { facts: { installed: true, auth: 'signed-out' } })),
@@ -907,72 +916,62 @@ test('Harness: cards: ready cards with the built-in count, Ready and Runs start 
     assert.deepEqual(tiles(h), ['claude', 'codex', 'qwen']);
     assert.equal(tile(h, 'qwen').line, '1 model built in');
     assert.equal(tile(h, 'claude').line, 'No models yet. Sign-in is optional.');
-    assert.deepEqual(tile(h, 'claude').tags, ['badge green:Ready', 'badge grey:Runs start here']);
+    assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Runs start here']);
   } finally { h.close(); }
-  // A saved run harness that is not ready now keeps its card: amber Not ready, still pressable, never in the section.
+  // A saved run harness that is not ready now keeps its card: Not ready, still pressable, with How to fix.
   h = await openHarness({ settings: { ...SETTINGS, runEngine: 'codex' }, detect: harnessDetect([ready('claude'), eng('codex', { cause: 'signin' })]) });
   try {
     assert.deepEqual(tiles(h), ['claude', 'codex']);
     const codex = tile(h, 'codex');
-    assert.deepEqual(codex.tags, ['badge amber:Not ready', 'badge grey:Runs start here']);
+    assert.deepEqual(codex.state, ['Not ready', 'Runs start here', 'How to fix']);
     assert.equal(codex.pressed, 'true');
     assert.equal(codex.line, '2 models built in');
-    assert.equal(codex.node.title, 'Not signed in. OpenAI Codex runs only on its own sign-in.', 'the reason rides the card');
-    assert.equal(h.$('.sg-body .sg-look-card'), null);
+    assert.equal(codex.box.querySelector('.sg-dot').title, 'Not signed in. OpenAI Codex runs only on its own sign-in.', 'the reason rides the state');
+    assert.deepEqual(notReady(h), []);
     await h.click(codex.node);
-    assert.equal(tile(h, 'codex')?.pressed ?? 'gone', 'gone', 'unpicked, it is a not-ready card again');
-    assert.deepEqual(h.$$('.sg-body .sg-look-card').map((c) => c.dataset.harness), ['codex']);
+    assert.deepEqual(notReady(h), ['codex'], 'unpicked, it is a not-ready card again: nothing to press');
   } finally { h.close(); }
-  // The look (jsdom loads no stylesheet): a --line-2 border at --r-md; pressed is the field fill with an ink edge, not solid ink.
+  // The look (jsdom loads no stylesheet): a --line-2 border at --r-md; picked is an ink outline, never a fill.
   const css = readStyleCss();
   assert.match(css, /\.setup-card \.sg-tile\{[^}]*border:1px solid var\(--line-2\);[^}]*border-radius:var\(--r-md\);/);
-  assert.ok(css.includes('.setup-card .sg-tile[aria-pressed="true"]{border-color:var(--ink);background:var(--field);}'));
-  assert.match(css, /\.setup-card \.sg-missing\{[^}]*height:28px;[^}]*border:1px dashed var\(--line-2\);/);
+  assert.ok(css.includes('.setup-card .sg-tile[aria-pressed="true"]:not(:focus-visible){outline:1px solid var(--ink);outline-offset:-2px;}'));
+  assert.ok(css.includes('.setup-card .sg-hc[data-start]{border-color:var(--ink);outline:1px solid var(--ink);}'));
 });
 
-test('Harness: picking sets runs start on: the seg with two picked; dropping the run harness moves runEngine', async () => {
+test('Harness: Start runs here moves where runs start; dropping the run harness moves runEngine', async () => {
   let h = await openHarness({ detect: harnessDetect([ready('claude'), ready('codex'), ready('cursor')]) });
   try {
-    assert.equal(runOn(h), null, 'one picked: no seg');
+    assert.equal(startsOn(h), 'claude');
+    assert.equal(h.$('.sg-run-here'), null, 'one picked: nothing to choose');
     // Picked in any order, the set keeps the harness order (so "the first picked" is stable).
     await h.click(tile(h, 'cursor').node);
     await h.click(tile(h, 'codex').node);
     assert.deepEqual(h.state().answers.harness.picked, ['claude', 'codex', 'cursor']);
     await h.click(tile(h, 'cursor').node);
-    const seg = runOn(h);
-    assert.ok(seg, 'two picked: the seg');
-    assert.equal(seg.getAttribute('role'), 'group');
-    assert.equal(seg.parentElement.querySelector('.sg-run-on-label').textContent, 'Runs start on');
-    const segButtons = () => [...runOn(h).querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]);
-    assert.deepEqual(segButtons(), [['Claude Code', 'true'], ['OpenAI Codex', 'false']]);
-    const pick = async (label) => h.click([...runOn(h).querySelectorAll('button')].find((b) => b.textContent === label));
-    await pick('OpenAI Codex');
+    assert.deepEqual(h.$$('.sg-run-here').map((b) => [b.dataset.value, b.getAttribute('aria-label')]), [['codex', 'Start runs on OpenAI Codex']]);
+    await startOn(h, 'codex');
     assert.equal(h.state().answers.work.runEngine, 'codex');
-    assert.deepEqual(segButtons(), [['Claude Code', 'false'], ['OpenAI Codex', 'true']]);
-    assert.deepEqual(tile(h, 'codex').tags, ['badge green:Ready', 'badge grey:Runs start here']);
-    assert.deepEqual(tile(h, 'claude').tags, ['badge green:Ready']);
-    assert.equal(h.title(), 'Pick your harness');
+    assert.deepEqual(tile(h, 'codex').state, ['Ready', 'Runs start here']);
+    assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Start runs here']);
     // Put back to what the saved value means (unset = Claude Code): the saved null is written, so nothing is sent.
-    await pick('Claude Code');
+    await startOn(h, 'claude');
     assert.equal(h.state().answers.work.runEngine, null);
     // Dropping the run harness: runs start on the first picked one.
-    await pick('OpenAI Codex');
+    await startOn(h, 'codex');
     await h.click(tile(h, 'cursor').node);
-    assert.deepEqual(segButtons().map(([t]) => t), ['Claude Code', 'OpenAI Codex', 'Cursor']);
     await h.click(tile(h, 'claude').node);
     assert.equal(h.state().answers.work.runEngine, 'codex', 'dropping another harness keeps the run harness');
     await h.click(tile(h, 'codex').node);
     assert.deepEqual(h.state().answers.harness.picked, ['cursor']);
     assert.equal(h.state().answers.work.runEngine, 'cursor');
-    assert.equal(runOn(h), null);
-    assert.deepEqual(tile(h, 'cursor').tags, ['badge green:Ready', 'badge grey:Runs start here']);
+    assert.equal(startsOn(h), 'cursor');
   } finally { h.close(); }
   // A saved run harness: dropping it moves runs to the first picked; nothing picked puts the saved value back.
   const roles = { claude: { deep: { model: 'claude-opus-5-5' } } };
   h = await openHarness({ settings: { ...SETTINGS, runEngine: 'codex', modelRoles: roles }, detect: harnessDetect([ready('claude'), ready('codex'), ready('cursor')]) });
   try {
     assert.deepEqual(h.state().answers.harness.picked, ['claude', 'codex']);
-    assert.ok(runOn(h));
+    assert.equal(startsOn(h), 'codex');
     await h.click(tile(h, 'codex').node);
     assert.equal(h.state().answers.work.runEngine, 'claude', 'Claude Code differs from the saved Codex, so it is written');
     await h.click(tile(h, 'claude').node);
@@ -981,12 +980,12 @@ test('Harness: picking sets runs start on: the seg with two picked; dropping the
     await h.click(tile(h, 'cursor').node);
     assert.equal(h.state().answers.work.runEngine, 'cursor');
     await h.click(tile(h, 'codex').node);
-    await h.click([...runOn(h).querySelectorAll('button')].find((b) => b.textContent === 'OpenAI Codex'));
+    await startOn(h, 'codex');
     assert.equal(h.state().answers.work.runEngine, 'codex', 'the saved value itself');
   } finally { h.close(); }
 });
 
-test('Harness: not ready and missing: the sign-in line and command, the install panel and its command from ENGINE_SETUP', async () => {
+test('Harness: How to fix lists every harness that is not ready; Not on this machine lists how to add the rest; Check again in each', async () => {
   const engines = [ready('claude'), eng('codex', { cause: 'signin' }), eng('copilot', { cause: 'missing' }), eng('gemini', { cause: 'cli' }),
     eng('goose', { cause: 'missing' }), eng('opencode', { cause: 'cli', broker: true, line: 'Signed in on the <b>key page</b> only.' })];
   const later = harnessDetect([...engines.filter((e) => e.name !== 'copilot'), ready('copilot')]);
@@ -994,90 +993,71 @@ test('Harness: not ready and missing: the sign-in line and command, the install 
   const h = await openHarness({ detect: harnessDetect(engines), routes: { '/api/setup/detect?recheck=1': () => recheck } });
   try {
     assert.deepEqual(tiles(h), ['claude']);
-    // Installed, but not ready: a card each, with the reason, the sign-in command and Check again.
-    const titles = h.$$('.sg-body h3.sg-section-title').map((n) => n.textContent);
-    assert.deepEqual(titles, ['Installed, but not ready', 'Not on this machine. Click one to see how to add it.']);
-    const cards = h.$$('.sg-body .sg-look-card');
-    assert.deepEqual(cards.map((c) => c.dataset.harness), ['codex', 'gemini', 'opencode']);
-    const card = (c) => ({ title: c.querySelector('.sg-look-title').textContent, badges: [...c.querySelectorAll('.badge')].map((b) => `${b.className}:${b.textContent}`),
-      body: c.querySelector('.sg-look-body').textContent, command: c.querySelector('.sg-command code')?.textContent ?? null,
-      copy: !!c.querySelector('.sg-command button'), button: c.querySelector('button.sg-look-act')?.textContent, mark: !!c.querySelector('.mdl-mark') });
-    assert.deepEqual(card(cards[0]), { title: 'OpenAI Codex', badges: ['badge amber:Not ready'], body: 'Not signed in. OpenAI Codex runs only on its own sign-in.',
-      command: engineSetup('codex').signIn.commands[0], copy: true, button: 'Check again', mark: true });
-    assert.deepEqual(card(cards[1]), { title: 'Gemini CLI', badges: ['badge amber:Not ready'], body: 'Installed, but it did not start when Worca checked it.',
-      command: engineSetup('gemini').signIn.commands[0], copy: true, button: 'Check again', mark: true });
-    assert.equal(card(cards[2]).body, 'Signed in on the <b>key page</b> only.', 'the broker line is text, never markup');
-    assert.equal(cards[2].querySelector('b'), null);
-    // Not on this machine: chips, closed; a click opens the panel with the install command.
-    assert.deepEqual(missingChips(h).map((c) => [c.dataset.harness, c.textContent, c.getAttribute('aria-expanded')]),
-      [['copilot', 'GitHub Copilot CLI', 'false'], ['cursor', 'Cursor', 'false'], ['goose', 'Goose', 'false'], ['qwen', 'Qwen Code', 'false']]);
-    for (const c of missingChips(h)) { assert.equal(c.type, 'button'); assert.ok(c.querySelector('.mdl-mark'), c.dataset.harness); }
-    assert.equal(h.$('.sg-body .sg-missing-panel'), null);
-    chip(h, 'copilot').focus();
-    await h.click(chip(h, 'copilot'));
-    assert.equal(chip(h, 'copilot').getAttribute('aria-expanded'), 'true');
-    assert.equal(h.doc.activeElement, chip(h, 'copilot'), 'the chip keeps the focus');
-    let panel = h.$('.sg-body .sg-missing-panel');
-    assert.equal(panel.dataset.harness, 'copilot');
-    assert.equal(chip(h, 'copilot').getAttribute('aria-controls'), panel.id);
-    assert.equal(panel.querySelector('.sg-look-title').textContent, 'GitHub Copilot CLI is not installed');
-    assert.equal(panel.querySelector('.sg-look-body').textContent, 'Install it, then check again. It will show up as a harness.');
-    assert.equal(panel.querySelector('.sg-command code').textContent, 'npm install -g @github/copilot');
-    assert.equal(panel.querySelector('.sg-command code').textContent, engineSetup('copilot').install[0]);
-    assert.equal(panel.querySelector('button.sg-look-act').textContent, 'Check again');
-    // Another chip moves the panel (and keeps the focus); Cursor has text, no command; a second click closes it.
-    chip(h, 'cursor').focus();
-    await h.click(chip(h, 'cursor'));
-    assert.equal(h.doc.activeElement, chip(h, 'cursor'));
-    assert.equal(chip(h, 'copilot').getAttribute('aria-expanded'), 'false');
-    assert.equal(chip(h, 'cursor').getAttribute('aria-expanded'), 'true');
-    panel = h.$('.sg-body .sg-missing-panel');
-    assert.equal(panel.querySelector('.sg-look-title').textContent, 'Cursor is not installed');
-    assert.equal(panel.querySelector('.sg-command'), null);
-    assert.equal(panel.querySelector('.sg-missing-text').textContent, 'Install the Cursor CLI (cursor-agent).');
-    await h.click(chip(h, 'cursor'));
-    assert.equal(h.$('.sg-body .sg-missing-panel'), null);
-    assert.equal(chip(h, 'cursor').getAttribute('aria-expanded'), 'false');
-    // Check again reads the machine past the cache: the installed Copilot CLI is a card now, its panel gone.
-    await h.click(chip(h, 'copilot'));
-    await h.click(h.$('.sg-body .sg-missing-panel button.sg-look-act'));
+    assert.deepEqual(notReady(h), ['codex', 'gemini', 'opencode']);
+    assert.deepEqual(tile(h, 'codex').state, ['Not ready', 'How to fix']);
+    assert.equal(h.$('.sg-fix-panel'), null, 'closed until asked');
+    await h.click('.sg-fix[data-value="codex"]');
+    assert.equal(h.$('.sg-fix[data-value="codex"]').getAttribute('aria-controls'), h.$('.sg-fix-panel').id);
+    assert.deepEqual(h.$$('.sg-fix').map((b) => `${b.textContent}:${b.getAttribute('aria-expanded')}`), ['Hide:true', 'Hide:true', 'Hide:true'], 'one panel for all of them');
+    const fixes = h.$$('.sg-fix-panel .sg-line');
+    assert.deepEqual(fixes.map(lineOf), [
+      { name: 'OpenAI Codex', line: 'Not signed in. OpenAI Codex runs only on its own sign-in.', command: 'codex login', copy: true, mark: true },
+      { name: 'Antigravity (AGY)', line: 'Installed, but it did not start when Worca checked it.', command: 'agy login', copy: true, mark: true },
+      { ...lineOf(fixes[2]), name: 'OpenCode', line: 'Signed in on the <b>key page</b> only.' }], 'the broker line is text, never markup');
+    assert.equal(fixes[2].querySelector('b'), null);
+    assert.equal(h.$('.sg-fix-panel .sg-strip-line').textContent, 'Run the command in a terminal, then check again.');
+    // Not on this machine: one closed row that names them; open, a row each with its install command or words.
+    assert.equal(missingRow(h).type, 'button');
+    assert.equal(missingRow(h).querySelector('.sg-line-name').textContent, 'Not on this machine');
+    assert.equal(missingRow(h).querySelector('.sg-line-sub').textContent, 'GitHub Copilot CLI, Cursor, Goose, Qwen Code');
+    missingRow(h).focus();
+    await h.click(missingRow(h));
+    assert.equal(missingRow(h).getAttribute('aria-expanded'), 'true');
+    assert.equal(missingRow(h).getAttribute('aria-controls'), h.$('.sg-missing-rows').id);
+    assert.equal(h.doc.activeElement, missingRow(h), 'the row keeps the focus');
+    const add = h.$$('.sg-missing-rows .sg-line');
+    assert.deepEqual(add.map((n) => [n.dataset.harness, lineOf(n).command]), ['copilot', 'cursor', 'goose', 'qwen'].map((n) => [n, engineSetup(n)?.install?.[0] ?? null]));
+    assert.equal(lineOf(add[0]).command, 'npm install -g @github/copilot');
+    assert.equal(add[1].querySelector('.sg-missing-text').textContent, 'Install the Cursor CLI (cursor-agent).');
+    assert.equal(h.$('.sg-missing-rows .sg-strip-line').textContent, 'Install it, then check again. It will show up as a harness.');
+    // Check again reads the machine past the cache: the installed Copilot CLI is a card now.
+    await h.click('.sg-look-act[data-value="missing"]');
     assert.equal(h.log.filter((r) => r.url === '/api/setup/detect?recheck=1').length, 1);
     assert.deepEqual(tiles(h), ['claude', 'copilot']);
     assert.equal(tile(h, 'copilot').name, 'GitHub Copilot CLI');
     assert.equal(tile(h, 'copilot').pressed, 'false');
-    assert.equal(chip(h, 'copilot'), undefined);
-    assert.equal(h.$('.sg-body .sg-missing-panel'), null);
+    assert.equal(h.$('.sg-missing-rows .sg-line[data-harness="copilot"]'), null);
     assert.equal(h.$('.sg-body .sg-check-line'), null);
     // A failed check keeps the cards and says why.
     recheck = reply({ error: 'The check is down.' }, 500);
-    await h.click(h.$$('.sg-body .sg-look-card')[0].querySelector('button.sg-look-act'));
+    await h.click('.sg-look-act[data-value="fix"]');
     assert.equal(h.$('.sg-body p.hint.err.sg-check-line').textContent, 'Couldn\'t check just now: The check is down.');
-    assert.deepEqual(h.$$('.sg-body .sg-look-card').map((c) => c.dataset.harness), ['codex', 'gemini', 'opencode']);
+    assert.deepEqual(notReady(h), ['codex', 'gemini', 'opencode']);
     recheck = reply(later);
-    await h.click(h.$$('.sg-body .sg-look-card')[0].querySelector('button.sg-look-act'));
+    await h.click('.sg-look-act[data-value="fix"]');
     assert.equal(h.$('.sg-body .sg-check-line'), null, 'a later answer clears the line');
+    await h.click('.sg-fix[data-value="codex"]');
+    assert.equal(h.$('.sg-fix-panel'), null, 'Hide closes it');
   } finally { h.close(); }
 });
 
-test('Harness: a missing Claude: in the missing chips with npm install -g @anthropic-ai/claude-code', async () => {
+test('Harness: a missing Claude: under Not on this machine with npm install -g @anthropic-ai/claude-code', async () => {
   // Claude's rule is its own row (installed false), even where its engines entry has no cause.
   const h = await openHarness({ entry: 'first', detect: harnessDetect([eng('claude'), ready('codex')], row('claude', 'no', { facts: { installed: false } })) });
   try {
     assert.deepEqual(tiles(h), ['codex']);
     assert.deepEqual(h.state().answers.harness.picked, ['codex'], 'the first ready harness is picked');
-    assert.deepEqual(tile(h, 'codex').tags, ['badge green:Ready'], 'runs start on the saved (unset) Claude Code, which is not picked');
-    assert.equal(h.$('.sg-body .sg-look-card'), null, 'not under Installed, but not ready');
-    assert.equal(missingChips(h)[0].dataset.harness, 'claude');
-    assert.equal(missingChips(h)[0].textContent, 'Claude Code');
-    await h.click(chip(h, 'claude'));
-    const panel = h.$('.sg-body .sg-missing-panel');
-    assert.equal(panel.querySelector('.sg-look-title').textContent, 'Claude Code is not installed');
-    assert.equal(panel.querySelector('.sg-command code').textContent, 'npm install -g @anthropic-ai/claude-code');
+    assert.equal(startsOn(h), null, 'runs start on the saved (unset) Claude Code, which is not picked');
+    assert.deepEqual(tile(h, 'codex').state, ['Ready', 'Start runs here']);
+    assert.deepEqual(notReady(h), []);
+    await openMissing(h);
+    assert.equal(h.$('.sg-missing-rows .sg-line').dataset.harness, 'claude');
+    assert.equal(lineOf(h.$('.sg-missing-rows .sg-line')).command, 'npm install -g @anthropic-ai/claude-code');
     // Picking Codex's card: runs start there, and it is written (the saved unset value means Claude Code).
     await h.click(tile(h, 'codex').node);
     await h.click(tile(h, 'codex').node);
     assert.equal(h.state().answers.work.runEngine, 'codex');
-    assert.deepEqual(tile(h, 'codex').tags, ['badge green:Ready', 'badge grey:Runs start here']);
+    assert.deepEqual(tile(h, 'codex').state, ['Ready', 'Runs start here']);
   } finally { h.close(); }
 });
 
@@ -1102,7 +1082,7 @@ test('Harness: Use saved values resets the pick and runEngine', async () => {
   try {
     assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue'], 'as saved: no second button');
     await h.click(tile(h, 'codex').node);
-    await h.click([...runOn(h).querySelectorAll('button')].find((b) => b.textContent === 'OpenAI Codex'));
+    await startOn(h, 'codex');
     assert.equal(h.state().answers.work.runEngine, 'codex');
     assert.deepEqual(h.footButtons(), ['Cancel', 'Use saved values', 'Back', 'Continue']);
     await h.click('.sg-second');
@@ -1110,8 +1090,7 @@ test('Harness: Use saved values resets the pick and runEngine', async () => {
     assert.deepEqual(h.state().answers.harness.picked, ['claude']);
     assert.equal(h.state().answers.work.runEngine, null);
     assert.equal(tile(h, 'codex').pressed, 'false');
-    assert.deepEqual(tile(h, 'claude').tags, ['badge green:Ready', 'badge grey:Runs start here']);
-    assert.equal(runOn(h), null);
+    assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Runs start here']);
     assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue']);
     // A picked set back where it started, in another order of clicks, is as saved too.
     await h.click(tile(h, 'codex').node);
@@ -1149,7 +1128,8 @@ test('server text renders as text: a Copilot login, a result line, a detect line
     noMarkup();
     await net.done(h);
     assert.equal(h.step(), 'harness');
-    assert.equal(h.$('.sg-look-card[data-harness="codex"] .sg-look-body').textContent, evil, 'a harness reason');
+    await h.click('.sg-fix[data-value="codex"]');
+    assert.equal(h.$('.sg-fix-panel .sg-line[data-harness="codex"] .sg-line-sub').textContent, evil, 'a harness reason');
     noMarkup();
     await h.goTo('models');
     await h.click('.sg-cp-signin');
@@ -1186,21 +1166,19 @@ const POSTURE_BOX = { where: 'hardened', whereLabel: 'Hardened box', rows: [
   { id: 'broker', label: 'Credential broker', status: 'on', value: 'On', tone: 'ok', detail: 'The broker holds the model key. Worca and its agents hold none.' },
   { id: 'network', label: 'Outbound network', status: 'unknown', value: 'Sidecar', tone: 'neutral', detail: 'Through the egress sidecar.' }] };
 
-test('Preferences: level tiles show the three levels with who and adds; a click writes uiLevel', async () => {
+test('Preferences: level tiles show the three levels with who; one line says what the picked one adds; a click writes uiLevel', async () => {
   // Nothing saved: the level on screen is the pressed tile, and the answer stays null until a click.
   let h = await openPrefs({ settings: { ...SETTINGS, uiLevel: null }, level: 'advanced' });
   try {
     assert.equal(h.step(), 'prefs');
-    assert.equal(prefSection(h, 'level').querySelector('.sg-pref-title').textContent, 'Interface: how much of Worca you see');
     const group = h.$('.sg-body .sg-levels');
     assert.equal(group.getAttribute('role'), 'group');
     assert.equal(group.getAttribute('aria-label'), 'Interface');
     const tiles = h.$$('.sg-body button.sg-tile.sg-level');
     assert.deepEqual(tiles.map((t) => t.dataset.value), ['simple', 'advanced', 'expert']);
-    assert.deepEqual(tiles.map((t) => [t.querySelector('.sg-tile-name').textContent, t.querySelector('.sg-tile-line').textContent, t.querySelector('.sg-level-adds').textContent]), [
-      ['Simple', 'New to Worca', 'Shows Chat, Runs, Workflows, Projects'],
-      ['Advanced', 'Regular use', 'Adds Schedules, Statistics, Workspaces, Marketplace, Connectors'],
-      ['Expert', LEVEL_INFO.expert.who, 'Adds Team metrics, Team policy, Models']]);
+    assert.deepEqual(tiles.map((t) => [t.querySelector('.sg-tile-name').textContent, t.querySelector('.sg-tile-line').textContent]),
+      [['Simple', 'New to Worca'], ['Advanced', 'Regular use'], ['Expert', LEVEL_INFO.expert.who]]);
+    assert.equal(h.$('.sg-level-adds').textContent, 'Adds Schedules, Statistics, Workspaces, Marketplace and Connectors.');
     for (const t of tiles) {
       assert.equal(t.type, 'button');
       assert.equal(t.title, LEVEL_INFO[t.dataset.value].adds, 'the longer level-menu sentence rides the tile');
@@ -1213,6 +1191,7 @@ test('Preferences: level tiles show the three levels with who and adds; a click 
     levelTile(h, 'expert').focus();
     await h.click(levelTile(h, 'expert'));
     assert.equal(h.state().answers.work.uiLevel, 'expert');
+    assert.equal(h.$('.sg-level-adds').textContent, 'Adds Team metrics, Team policy and Models.');
     assert.deepEqual(h.$$('.sg-body button.sg-tile.sg-level').map((t) => t.getAttribute('aria-pressed')), ['false', 'false', 'true']);
     assert.equal(h.doc.activeElement, levelTile(h, 'expert'), 'the focus stays on the tile that was pressed');
     assert.equal(h.doc.documentElement.dataset.level, 'advanced', 'the page level changes only once it is applied');
@@ -1362,7 +1341,7 @@ test('Preferences: limits and helpers: empty is null; Smart run names writes bot
     const helpers = prefSection(h, 'helpers');
     assert.equal(helpers.querySelector('.sg-pref-title').textContent, 'AI helpers');
     assert.equal(helpers.querySelector('.sg-pref-hint').textContent, 'Short calls on the Quick jobs model.');
-    assert.deepEqual([...helpers.querySelectorAll('.switch-row .switch-label')].map((n) => n.textContent), ['AI-written PR descriptions', 'Smart run names']);
+    assert.deepEqual([...helpers.querySelectorAll('.switch-row .switch-label')].map((n) => n.textContent), ['Smart run names', 'AI-written PR descriptions']);
     assert.deepEqual([h.$('.sg-body input.sg-pr-desc').checked, h.$('.sg-body input.sg-smart-naming').checked], [true, true]);
     await h.toggle('.sg-body input.sg-pr-desc');
     assert.equal(h.state().answers.work.autoGeneratePrDescription, false);
@@ -1371,6 +1350,17 @@ test('Preferences: limits and helpers: empty is null; Smart run names writes bot
     assert.equal(h.$('.sg-body input.sg-smart-naming').checked, false);
     assert.deepEqual(await applyPrefs(h), { pipelineCostLimitUsd: null, totalCostLimitUsd: 12.5, costLimitResetPeriod: 'weekly',
       autoGeneratePrDescription: false, smartNaming: { suggestTitle: false, suggestBranch: false } });
+  } finally { h.close(); }
+  // No limit is one line until a limit is asked for; the fields then stay, empty or not.
+  h = await openPrefs({ settings: { ...SETTINGS, pipelineCostLimitUsd: null } });
+  try {
+    assert.equal(prefSection(h, 'limits').querySelector('.sg-pref-value').textContent, 'No limit');
+    assert.equal(h.field('work.pipelineCostLimitUsd'), undefined);
+    await h.click('.sg-set-limit');
+    assert.equal(h.field('work.pipelineCostLimitUsd').value, '');
+    await h.nav('review'); await h.nav('prefs');
+    assert.ok(h.field('work.pipelineCostLimitUsd'));
+    assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue'], 'opening them changes nothing');
   } finally { h.close(); }
   // One of the two naming keys off reads as off; turning it on writes both on.
   h = await openPrefs({ settings: { ...SETTINGS, smartNaming: { suggestTitle: true, suggestBranch: false } } });
@@ -1388,7 +1378,8 @@ test('Preferences: limits and helpers: empty is null; Smart run names writes bot
     assert.equal(h.$('.sg-body p.sg-team-line').textContent, 'Team Your team recommends some of these values.');
     assert.equal(h.$('.sg-body p.sg-team-line .badge.team').textContent, 'Team');
     const teamed = h.$$('.sg-body .sg-pref').filter((s) => s.querySelector('.sg-pref-head .badge.team')).map((s) => s.dataset.section);
-    assert.deepEqual(teamed, ['level', 'limits']);
+    assert.deepEqual(teamed, ['limits']);
+    assert.ok(h.$('.sg-level-adds .badge.team'), 'the level says so in its line');
     assert.equal(levelTile(h, 'advanced').getAttribute('aria-pressed'), 'true');
     assert.equal(h.field('work.pipelineCostLimitUsd').value, '8');
   } finally { h.close(); }
@@ -1417,9 +1408,8 @@ test('Preferences: limits and helpers: empty is null; Smart run names writes bot
   } finally { h.close(); }
 });
 
-test('Preferences CSS: the body gap is 12, level and place tiles reuse the tile, the posture rows', () => {
+test('Preferences CSS: level and place tiles reuse the tile, the posture rows', () => {
   const css = readStyleCss();
-  assert.ok(css.includes('.setup-card .sg-body[data-step="prefs"]{gap:12px;}'));
   assert.match(css, /\.setup-card \.sg-pref\{[^}]*border:1px solid var\(--line\);[^}]*border-radius:var\(--r-md\);/);
   assert.match(css, /\.setup-card \.sg-level\{[^}]*flex:1 1 200px;/);
   assert.match(css, /\.setup-card \.sg-places\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\);/);
@@ -1444,7 +1434,7 @@ test('first start skips Network when the direct route works … Review\'s Change
     assert.equal(row.querySelector('.sg-review-value').textContent, 'Direct');
     await h.click(row.querySelector('button.sg-change'));
     assert.equal(h.step(), 'network');
-    assert.equal(h.title(), 'How does this machine reach the internet?');
+    assert.equal(h.title(), 'Connect this machine to the internet');
   } finally { h.close(); }
 });
 

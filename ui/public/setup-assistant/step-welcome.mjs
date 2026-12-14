@@ -1,15 +1,12 @@
 // ui/public/setup-assistant/step-welcome.mjs — the setup guide's first step, Welcome (boards 02, 15, 16, 22, 23, 24).
-// The explainer (provider, models, harness), what the machine check found, the team item, and the cards for what needs
-// a look. Every item's and card's words come from welcomeFindings (answers.mjs); the team item switches the answers
-// through teamSwitch. Pure DOM over the guide's context (guide.mjs GuideCtx).
-import { markTile, markUrl, modelMark } from '../models/brand-marks.mjs';
-import { icon } from '../icons.mjs';
-import { welcomeFindings, featuredModels, harnessName, teamSwitch } from './answers.mjs';
+// What a harness and a provider are, what the machine check found, the team item, and one list of what needs a look.
+// Every item's and row's words come from welcomeFindings (answers.mjs); the team item switches the answers through
+// teamSwitch. Pure DOM over the guide's context (guide.mjs GuideCtx).
+import { markTile, markUrl } from '../models/brand-marks.mjs';
+import { welcomeFindings, teamSwitch } from './answers.mjs';
 import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
 
-const EXPLAIN_NOTE = 'They mix. A harness has models of its own and can take more from any provider.';
 const FAILED_BODY = 'Worca continues without it. Every step still works; nothing is filled in for you.';
-const EXPLAIN_HARNESSES = Object.freeze(['claude', 'codex', 'cursor']);
 /** Found items with a mark of the icon pack that no brand-marks table names: the pack's own file. */
 const PACK_MARKS = Object.freeze({ ollama: 'ollama', gh: 'github' });
 
@@ -41,36 +38,11 @@ export function paintWelcome(ctx) {
   const out = doc.createDocumentFragment();
   const findings = welcomeFindings(S.detect);
 
-  // ── the explainer: Provider → Models → Harness ──
-  const explain = el('div', 'sg-explain');
-  const cols = el('div', 'sg-explain-cols');
-  const column = (name, what, items) => {
-    const col = el('div', 'sg-explain-col');
-    const head = el('div', 'sg-explain-head');
-    head.append(el('span', 'sg-explain-name', name), el('span', 'sg-explain-what', what));
-    const list = el('ul', 'sg-explain-list');
-    for (const [tile, label] of items) {
-      const li = el('li', 'sg-explain-item'); li.append(tile, el('span', null, label));
-      list.append(li);
-    }
-    col.append(head, list);
-    return col;
-  };
-  const arrow = () => { const a = el('span', 'sg-explain-arrow'); a.setAttribute('aria-hidden', 'true'); a.append(icon(doc, 'chevron', 20)); return a; };
-  const models = featuredModels(S.saved?.catalog, 'claude', S.saved?.settings?.roleDefaults);
-  cols.append(
-    column('Provider', 'Where models come from', [
-      [markTile(doc, { kind: 'provider', key: 'anthropic' }), 'Anthropic'],
-      [markTile(doc, { kind: 'provider', key: 'copilot' }), 'GitHub Copilot'],
-      [packTile(doc, 'ollama', 'md'), 'Ollama'],
-    ]),
-    arrow(),
-    column('Models', 'Do the thinking', models.map((m) => [modelMark(doc, m), m.label || m.id])),
-    arrow(),
-    column('Harness', 'Does the work on your machine', EXPLAIN_HARNESSES.map((h) => [markTile(doc, { kind: 'harness', key: h }), harnessName(h)])),
-  );
-  explain.append(cols, el('p', 'sg-explain-note', EXPLAIN_NOTE));
-  out.append(explain);
+  // ── the two words the next steps need ──
+  const intro = el('p', 'sg-intro');
+  intro.append('A ', el('strong', null, 'harness'), ' is the coding tool that does the work. A ', el('strong', null, 'provider'),
+    ' gives it models. You’ll choose both next, starting from what’s here.');
+  out.append(intro);
 
   // ── Found on this machine, with the team item ──
   const list = el('ul', 'sg-found');
@@ -97,26 +69,31 @@ export function paintWelcome(ctx) {
     b.disabled = !!S.claudeChecking; b.dataset.value = key;
     return b;
   };
-  if (findings.failed) out.append(lookCard(doc, el, { key: 'detect', title: 'Couldn’t check this machine', body: FAILED_BODY, optional: false }, recheckBtn('detect')));
+  if (findings.failed) {
+    const list = el('div', 'sg-list');
+    list.append(lookRow(doc, el, { key: 'detect', title: 'Couldn’t check this machine', body: FAILED_BODY, optional: false }, recheckBtn('detect')));
+    out.append(list);
+  }
   if (S.welcomeCheckLine) out.append(el('p', 'hint err sg-check-line', S.welcomeCheckLine));
 
   // ── Needs a look ──
   if (findings.look.length) {
     const group = el('div', 'sg-look-group');
-    group.append(el('h3', 'sg-section-title', 'Needs a look'));
+    const rows = el('div', 'sg-list');
+    group.append(el('h3', 'sg-section-title', 'Needs a look'), rows);
     for (const c of findings.look) {
       const act = c.action === 'network'
         ? btn('Set up proxy', 'btn btn-sm sg-look-act', () => setUpProxy(ctx))
         : recheckBtn(c.key);
-      group.append(lookCard(doc, el, c, act));
+      rows.append(lookRow(doc, el, c, act));
     }
     out.append(group);
   }
   return out;
 }
 
-/** One card: a mark, the title with its one badge, the body, the command to copy and the action button. */
-function lookCard(doc, el, c, act) {
+/** One row: a mark, the title with its one badge, the body, the command to copy and the action button. */
+function lookRow(doc, el, c, act) {
   const card = el('div', 'sg-look-card'); card.dataset.key = c.key;
   card.append(markFor(doc, c.key, 'md') || markTile(doc, { kind: 'glyph', key: 'alert' }));
   const main = el('div', 'sg-look-main');

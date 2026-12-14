@@ -36,7 +36,7 @@ export const BUTTON_SPEC = Object.freeze({
     'button.sx-ns-tz-change', 'button.sx-ns-retry',
     // The setup guide (ui/public/setup-assistant): the step nav, the harness and level tiles, the not-installed chips,
     // the role model triggers, the model checklist's toggle and a picked model's remove.
-    'button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-pick-toggle', 'button.sg-remove'],
+    'button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-src', 'button.sg-add-tile'],
   // .btn labels that still type "+" instead of icon(doc, 'plus'), exactly as shown; slice 3 emptied this
   // (docs/design-system.md › Button). The static twin is DEBT.typedPlus in test/fixtures/design-debt.json.
   plusDebt: [],
@@ -245,7 +245,7 @@ export const STRAY_SPEC = Object.freeze({
     'button.chat-widget-fold', 'button.chat-run-fold', 'button.chat-widgets-chip-open',
     'button.aip-preview', 'button.aip-tile', 'button.aip-tile-x',
     // Setup guide
-    'button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-pick-toggle', 'button.sg-remove'],
+    'button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-src', 'button.sg-add-tile'],
   skip: '#wfv-canvas',
 });
 export function auditStray(root, spec, env) {

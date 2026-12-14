@@ -288,20 +288,20 @@ test('the New schedule dialog\'s pills, day chips and text buttons are controls 
   assert.deepEqual([...new Set(run('<button id="p" class="btn btn-lg" data-h="40">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
 });
 
-test('the setup guide\'s nav, tiles, chips, role triggers, pick toggles and removes are controls; its four long labels are decided (setup guide)', () => {
+test('the setup guide\'s nav, tiles, list rows and role triggers are controls; its four long labels are decided (setup guide)', () => {
   // docs/design-system.md: the guide's own controls (ui/public/setup-assistant/*.mjs). npm run verify:setup-guide
   // (check C7) audits the card with BUTTON_SPEC as is.
-  for (const hook of ['button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-pick-toggle', 'button.sg-remove']) {
+  for (const hook of ['button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-src', 'button.sg-add-tile']) {
     assert.ok(BUTTON_SPEC.controls.includes(hook) && STRAY_SPEC.allow.includes(hook), hook);
   }
   const html = `<div id="setup-modal" class="viewer-modal confirm-modal setup-modal"><div class="card setup-card sg-card">
     <div class="card-head sg-head"><nav class="sg-nav"><button class="sg-nav-step" data-step="welcome" aria-current="step"><span class="sg-nav-bar"></span><span class="sg-nav-label">Welcome</span></button>
     <button class="sg-nav-step" data-step="network"><span class="sg-nav-bar"></span><span class="sg-nav-label">Network</span></button></nav></div>
     <div class="sg-body"><button class="sg-tile sg-harness" aria-pressed="true" data-h="120">Claude Code</button>
-    <button class="sg-missing" aria-expanded="false" data-h="28">Gemini CLI</button>
+    <button class="sg-list-head sg-missing" aria-expanded="false" data-h="56">Not on this machine</button>
     <button class="sg-role-pick" aria-haspopup="menu" data-h="48">Haiku 5.5</button>
-    <button class="sg-pick-toggle" aria-expanded="false" data-h="28">Pick from 12 models</button>
-    <button class="sg-remove" aria-label="Remove Sonnet 5.5" data-h="24"></button>
+    <button class="sg-list-head sg-src" aria-expanded="false" data-h="56">GitHub Copilot 2 of 12 added</button>
+    <button class="sg-tile sg-add-tile" data-h="70">OpenAI-compatible</button>
     <button class="btn btn-sm" data-h="28">Sign in with GitHub</button><button class="btn btn-sm" data-h="28">Switch and sign in</button>
     <button class="btn btn-sm" data-h="28">Sign out and sign in again</button></div>
     <div class="confirm-actions sg-foot"><button class="btn btn-quiet sg-second sg-share">Share as team setup</button>

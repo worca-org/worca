@@ -1,7 +1,7 @@
 // test/ui-setup-guide-models.test.mjs
 // ui/public/setup-assistant/step-models.mjs and copilot-flow.mjs — the setup guide's Models step in jsdom (boards 06–08,
-// 17, 21, 33–39): the built-in card and its sign-in, GitHub Copilot (plan, GHE.com host, device sign-in, the asks, the
-// credential broker), OpenAI-compatible and Anthropic-compatible, the model checklist, the right panel and "Keys are
+// 17, 21, 33–39): the search, the built-in row and its sign-in, GitHub Copilot (plan, GHE.com host, device sign-in, the asks, the
+// credential broker), OpenAI-compatible and Anthropic-compatible, the model checklist and "Keys are
 // saved". Ported from the old dialog's rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with
 // the "Model access" → "Models" and "sa-" → "sg-" word changes.
 import { test } from 'node:test';
@@ -15,14 +15,18 @@ import {
   open, reply, deferred, settle, focus, providerReads, check, SETTINGS, PROVIDERS, BROKER, CATALOG, DETECT, STEPS3, COPILOT_ROUTES,
 } from './helpers/setup-guide-rig.mjs';
 
-const builtin = (h) => h.$('.sg-provider[data-provider="builtin"]');
+const CLAUDE_ROW = 'builtin.claude';
+const builtin = (h, name = 'claude') => h.$(`.sg-provider[data-provider="builtin.${name}"]`);
+/** The providers with a row, in order. */
+const rowKeys = (h) => h.$$('.sg-provider').map((r) => r.dataset.provider);
+/** A row's right side: the account or address, then the count (or what it asks for). */
+const side = (row) => [row.querySelector('.sg-src > .sg-line-side').textContent, row.querySelector('.sg-count').textContent].filter(Boolean).join(' | ');
 /** A connected Copilot card folds its plan behind Change plan: open it. */
 async function showPlan(h) { if (h.$('.sg-cp-plan')) await h.click('.sg-cp-plan'); }
 /** The names the Copilot checklist offers (it is opened first). */
 async function offered(h) {
-  const t = h.$('.sg-pick-toggle[data-value="copilot"]');
-  if (t && t.getAttribute('aria-expanded') !== 'true') await h.click(t);
-  return h.$$('.sg-pick[data-kind="copilot"] .sg-pick-name').map((n) => n.textContent).join(' | ');
+  await h.openRow('copilot');
+  return h.$$('.sg-pick-list[data-kind="copilot"] .sg-pick-name').map((n) => n.textContent).join(' | ');
 }
 /**
  * A change that Apply sends: the per-run limit 5 → 7, then Review and Apply. The Preferences painter lands with Task 9,
@@ -37,26 +41,24 @@ async function applyLimit(h, value = 7) {
 // ── Models › the built-in card (Claude Code) ──
 
 // :1076
-test('Models › Claude: Sign in again shows the terminal steps; Check again reads past the cache', async () => {
+test('Models › Claude: the open row shows the terminal steps; Check again reads past the cache', async () => {
   let signedIn = true;
   const recheck = () => reply({ checks: [check('claude', signedIn ? 'ok' : 'no'), check('git', 'ok'), check('direct', 'ok')] });
   const h = await open({ entry: 'rerun', routes: { '/api/setup/detect?recheck=1': () => recheck() } });
   try {
     await h.goTo('models');
-    assert.equal(builtin(h).querySelector('.sg-provider-name').textContent, 'Built in to Claude Code');
-    assert.equal(builtin(h).querySelector('.badge').textContent, 'Included');
-    await h.click('.sg-claude-relogin');
-    assert.match(builtin(h).textContent, /run claude, then \/logout and \/login/);
+    assert.equal(builtin(h).querySelector('.sg-line-name').textContent, 'Built in to Claude Code');
+    assert.equal(side(builtin(h)), 'Included | 2 models');
+    await h.openRow(CLAUDE_ROW);
+    assert.match(builtin(h).textContent, /run claude in a terminal, then \/logout and \/login/);
     await h.click('.sg-recheck');
     assert.ok(h.log.some((r) => r.url === '/api/setup/detect?recheck=1'));
     assert.match(builtin(h).textContent, /Checked just now: signed in\./);
-    assert.equal(h.$('.sg-recheck'), null, 'the steps close once it is signed in');
     signedIn = false;
-    await h.click('.sg-claude-relogin');
     await h.click('.sg-recheck');
     assert.match(builtin(h).textContent, /Run claude, then \/login, in a terminal/, 'signed out now: the sign-in steps');
     assert.match(builtin(h).textContent, /Checked just now: still not signed in\./);
-    assert.equal(builtin(h).querySelector('.badge').textContent, 'Optional');
+    assert.equal(side(builtin(h)), 'Not signed in | Sign in');
   } finally { h.close(); }
 });
 
@@ -70,7 +72,7 @@ test('Models › Claude: Check again is busy while it checks, then says what it 
   try {
     await h.goTo('models');
     const where = () => builtin(h).querySelector('.sg-claude-where')?.textContent;
-    await h.click('.sg-claude-signin');
+    await h.openRow(CLAUDE_ROW);
     assert.equal(where(), `Worca checked ${dir}. If your terminal is signed in, Worca may be running with a different HOME or CLAUDE_CONFIG_DIR.`);
     gate = deferred();
     const b = h.$('.sg-recheck'); b.focus();
@@ -81,6 +83,7 @@ test('Models › Claude: Check again is busy while it checks, then says what it 
     b.dispatchEvent(new h.window.Event('click', { bubbles: true }));   // a press on the disabled button still dispatches
     await h.settle();
     await h.goTo('models');                                             // a repaint while it checks
+    await h.openRow(CLAUDE_ROW);
     assert.equal(h.$('.sg-recheck').textContent, 'Checking…', 'a repaint keeps it busy');
     assert.equal(h.$('.sg-recheck').disabled, true);
     gate.resolve(); gate = null; await h.settle();
@@ -108,7 +111,7 @@ test('Models › Claude: a sign-in panel that names no folder (CLI not found) sh
   const h = await open({ entry: 'rerun', detect: notFound });
   try {
     await h.goTo('models');
-    await h.click('.sg-claude-signin');
+    await h.openRow(CLAUDE_ROW);
     assert.ok(builtin(h).querySelector('.sg-recheck'), 'the sign-in panel is shown');
     assert.equal(builtin(h).querySelector('.sg-claude-where'), null);
     assert.doesNotMatch(builtin(h).textContent, /Worca checked/);
@@ -178,7 +181,7 @@ test('Models › Copilot › GHE.com tenant: host field for GHE.com only; Sign i
     assert.equal(planButton(h, 'ghe-com').getAttribute('aria-pressed'), 'true');
     assert.equal(hostField(h).closest('.field').querySelector('label').textContent, 'GHE.com host');
     assert.equal(hostField(h).placeholder, 'acme.ghe.com');
-    assert.match(hostField(h).closest('.field').textContent, /Your tenant\. Sign-in, models and quota then use it\./);
+    assert.match(h.$('.sg-cp-host-hint').textContent, /Your tenant\. Sign-in, models and quota then use it\./);
     assert.equal(h.status().textContent, GHE_HOST_LINE, 'Next waits for a host');
     await h.type('access.copilot.enterpriseHost', ' https://Acme.ghe.com/ ');
     await h.click('.sg-cp-signin');
@@ -190,7 +193,7 @@ test('Models › Copilot › GHE.com tenant: host field for GHE.com only; Sign i
     assert.equal(h.$('.mv-cp-open').textContent, 'Open acme.ghe.com/login/device');
     await h.flush();
     assert.match(h.$('.sg-copilot').textContent, /Connected as @jdoe/);
-    assert.equal(h.status().textContent, '', 'signed in on the tenant: nothing asks to move');
+    assert.equal(h.status().textContent, 'No Copilot models added yet.', 'signed in on the tenant: nothing asks to move');
     await h.goTo('review');
     await h.click('.sg-primary');
     assert.deepEqual(h.applies().at(-1).body.access.copilot, { signIn: true }, 'the tenant is saved already: Apply sends no account change');
@@ -420,7 +423,7 @@ test('Skip step and the ask\'s Cancel wait while a Copilot save is in flight: th
     assert.equal(h.$('.sg-second').disabled, true, 'Skip would reset the answers the save and the sign-in are about to use');
     assert.equal(h.$('.sg-cp-move-cancel').disabled, true, 'the save is already out: Cancel cannot send nothing');
     await h.click('.sg-second'); await h.click('.sg-cp-move-cancel');
-    assert.equal(h.title(), 'Give Claude Code its models', 'still on the step');
+    assert.equal(h.title(), 'Add models from your providers', 'still on the step');
     assert.equal(planButton(h, 'ghe-com').getAttribute('aria-pressed'), 'true');
     save.resolve(reply(TENANT()));
     await h.settle();
@@ -514,7 +517,7 @@ test('a refusal on screen goes with the plan pick or the ask\'s Cancel that make
       await ask.click('.sg-cp-move-go');
       assert.equal(ask.status().textContent, GHE_HOST_LINE);
       await leave();
-      assert.equal(ask.status().textContent, '', 'the host line is stale once the plan is not GHE.com');
+      assert.equal(ask.status().textContent, 'No Copilot models added yet.', 'the host line is stale once the plan is not GHE.com');
       assert.equal(ask.status().classList.contains('err'), false);
       assert.equal(ask.next().disabled, false);
     }
@@ -836,7 +839,7 @@ test('Models › Copilot: an Apply refused for moving a sign-in reads the settin
     server.st.copilot = { ...ON_TENANT, login: 'carol' };                     // another tab moves and signs in
     await h.goTo('review');
     await h.click('.sg-primary');
-    assert.equal(h.title(), 'Give Claude Code its models');
+    assert.equal(h.title(), 'Add models from your providers');
     assert.equal(h.status().textContent, refusal);
     assert.match(h.$('.sg-cp').textContent, /Connected as @carol · acme\.ghe\.com/);
     assert.doesNotMatch(h.$('.sg-copilot').textContent, /jdoe/);
@@ -958,8 +961,8 @@ test('Models › a saved API key: the field says how to replace it', async () =>
   const h = await open({ entry: 'rerun', providers });
   try {
     await h.goTo('models');
-    if (!h.$('.sg-key')) await h.click('.sg-connect[data-value="openai"]');
-    assert.match(h.$('.sg-key').closest('.field').textContent, /A key is saved\. Type a new one to replace it\./);
+    await h.openRow('openai');
+    assert.match(h.$('.sg-key-saved').textContent, /A key is saved\. Type a new one to replace it\./);
     assert.equal(h.$('.sg-key').placeholder, 'sk-…1234');
   } finally { h.close(); }
 });
@@ -971,15 +974,19 @@ test('credential broker: no key input, no Copilot sign-in, the key page link onl
       broker: { enabled: true, keyPage } };
     const h = await open({ entry: 'fix', step: 'models', providers });
     try {
-      assert.ok(h.$('.sg-provider[data-provider="openai"] .sg-provider-close')); assert.ok(h.$('.sg-provider[data-provider="anthropic"] .sg-provider-close'));
-      assert.equal(h.$$('.sg-key').length, 0, 'no API key input');
-      assert.equal(h.field('access.openai.apiKey'), undefined);
-      assert.equal(h.$('.sg-cp-signin'), null, 'no Copilot sign-in');
-      const links = h.$$('.sg-broker a.link');
-      if (href) {
-        assert.equal(links.length, 3);
-        for (const a of links) { assert.equal(a.getAttribute('href'), href); assert.equal(a.rel, 'noopener noreferrer'); assert.equal(a.target, '_blank'); }
-      } else assert.equal(links.length, 0, keyPage);
+      let links = 0;
+      for (const name of ['copilot', 'openai', 'anthropic']) {
+        await h.openRow(name);
+        const card = h.$(`.sg-provider[data-provider="${name}"]`);
+        assert.ok(card.querySelector('.sg-broker'), name);
+        assert.equal(h.$$('.sg-key').length, 0, 'no API key input');
+        assert.equal(h.field('access.openai.apiKey'), undefined);
+        assert.equal(h.$('.sg-cp-signin'), null, 'no Copilot sign-in');
+        for (const a of card.querySelectorAll('.sg-broker a.link')) {
+          assert.equal(a.getAttribute('href'), href); assert.equal(a.rel, 'noopener noreferrer'); assert.equal(a.target, '_blank'); links++;
+        }
+      }
+      assert.equal(links, href ? 3 : 0, keyPage);
     } finally { h.close(); }
   }
 });
@@ -1009,7 +1016,7 @@ test('broker: a key-page sign-in is picked up when the window regains focus (sav
   const g = await open({ entry: 'fix', step: 'models', routes: route() });
   try {
     await focus(g);
-    await g.click('.sg-connect[data-value="openai"]');
+    await g.connect('openai');
     assert.equal(g.next().disabled, true);
     await g.click('.sg-second');
     await g.goTo('models');
@@ -1108,7 +1115,7 @@ test('broker: a keep-answers reload (409 SETTINGS_CHANGED) syncs the Copilot ans
     await h.goTo('models');
     assert.equal(h.next().disabled, true);
     await applyLimit(h);
-    assert.equal(h.title(), 'Check it, then apply');
+    assert.equal(h.title(), 'Check your choices and apply them');
     await h.goTo('models');
     assert.match(copilotRow(h).textContent, SIGNED_IN);
     assert.equal(h.next().disabled, false);
@@ -1131,104 +1138,97 @@ const cpModel = (name, over = {}) => ({ id: name.toLowerCase(), name, catalogId:
 /** Copilot's list: three to pick, one already in the catalogue, one GitHub's picker hides. */
 const CP_LIST = [cpModel('Alpha'), cpModel('Beta'), cpModel('Gamma'), cpModel('Delta', { inCatalog: true }), cpModel('Old', { pickerEnabled: false })];
 const cpRoutes = (list = CP_LIST) => ({ ...COPILOT_ROUTES(), '/api/providers/copilot/models': reply({ models: list }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) });
-const pickRows = (h, kind = 'copilot') => h.$$(`.sg-pick[data-kind="${kind}"] .sg-pick-row`).map((li) => {
+const pickRows = (h, kind = 'copilot') => h.$$(`.sg-pick-list[data-kind="${kind}"] .sg-pick-row`).map((li) => {
   const cb = li.querySelector('.sg-pick-cb');
   return `${li.querySelector('.sg-pick-name').textContent}:${cb.checked ? 'on' : 'off'}${cb.disabled ? ':fixed' : ''}`;
 });
-const openPick = async (h, kind = 'copilot') => {
-  const t = h.$(`.sg-pick-toggle[data-value="${kind}"]`);
-  if (t.getAttribute('aria-expanded') !== 'true') await h.click(t);
-};
 const access = (h) => h.state().answers.access;
 
-test('Models: the built-in card states: Included with three names, Optional with Sign in, unknown with Check', async () => {
+test('Models: the built-in row: Included with three names and the count, Sign in while signed out, Not checked while unsure', async () => {
   const signedIn = await open({ entry: 'rerun', settings: { ...SETTINGS, roleDefaults: ROLE_DEFAULTS }, routes: { '/api/config': reply({ models: BIG }) } });
   try {
-    await signedIn.goTo('models');
+    await signedIn.nav('models');
     const c = builtin(signedIn);
-    assert.equal(c.querySelector('.sg-provider-line').textContent, 'Opus 5.5, Sonnet 5.5, Haiku 5.5 and 2 more');
-    assert.equal(c.querySelector('.badge').textContent, 'Included');
-    assert.ok(c.querySelector('.badge.green'));
-    assert.equal(c.querySelector('.sg-claude-relogin').textContent, 'Sign in again');
-    assert.equal(c.querySelector('.sg-signin'), null, 'the sign-in panel is folded');
+    assert.equal(c.querySelector('.sg-line-sub').textContent, 'Opus 5.5, Sonnet 5.5, Haiku 5.5 and 2 more');
+    assert.equal(side(c), 'Included | 5 models');
+    assert.equal(c.querySelector('.sg-signin'), null, 'nothing to do: the row is closed');
+    assert.equal(signedIn.$('.sg-model-search').placeholder, 'Search 5 models');
+    await signedIn.click('button.sg-src');
+    assert.ok(builtin(signedIn).querySelector('.sg-signin'));
+    await signedIn.click('button.sg-src');
+    assert.equal(builtin(signedIn).querySelector('.sg-signin'), null, 'the row closes again');
   } finally { signedIn.close(); }
   const out = { checks: [check('claude', 'no', { facts: { installed: true, auth: 'signed-out' } }), check('git', 'ok'), check('direct', 'ok')] };
   const signedOut = await open({ entry: 'rerun', detect: out });
   try {
-    await signedOut.goTo('models');
-    const c = () => builtin(signedOut);
-    assert.equal(c().querySelector('.sg-provider-line').textContent, 'Its own models come with a sign-in. Optional.');
-    assert.ok(c().querySelector('.badge.grey'));
-    assert.equal(c().querySelector('.badge').textContent, 'Optional');
-    await signedOut.click('.sg-claude-signin');
-    assert.equal(c().querySelector('.sg-signin-line').textContent, 'Run claude, then /login, in a terminal. Then check again here.');
-    assert.equal(c().querySelector('.sg-command-text').textContent, 'claude');
-    assert.equal(signedOut.$('.sg-claude-signin'), null, 'the head button goes while the panel is open');
-    await signedOut.click('.sg-claude-cancel');
-    assert.equal(c().querySelector('.sg-signin'), null, 'Cancel folds it');
-    assert.ok(signedOut.$('.sg-claude-signin'));
+    await signedOut.nav('models');
+    const c = builtin(signedOut);
+    assert.equal(c.querySelector('.sg-line-sub').textContent, 'Its own models come with a sign-in. Optional.');
+    assert.equal(side(c), 'Not signed in | Sign in');
+    assert.ok('todo' in c.querySelector('.sg-count').dataset);
+    assert.equal(c.querySelector('.sg-signin-line').textContent, 'Run claude, then /login, in a terminal. Then check again here.', 'Continue waits for it: its row is open');
+    assert.equal(c.querySelector('.sg-command-text').textContent, 'claude');
+    assert.equal(signedOut.$('.sg-model-search').placeholder, 'Search models');
   } finally { signedOut.close(); }
   const unsure = { checks: [check('claude', 'warn', { facts: { installed: true, auth: 'unknown' } }), check('git', 'ok'), check('direct', 'ok')] };
   const unknown = await open({ entry: 'rerun', detect: unsure, routes: { '/api/setup/detect?recheck=1': reply(DETECT) } });
   try {
-    await unknown.goTo('models');
+    await unknown.nav('models');
     const c = () => builtin(unknown);
-    assert.equal(c().querySelector('.sg-provider-line').textContent, 'Worca couldn’t tell whether it is signed in.');
-    assert.ok(c().querySelector('.badge.amber'));
-    assert.equal(c().querySelector('.badge').textContent, 'Check');
-    assert.equal(c().querySelector('.sg-claude-check').textContent, 'Check');
-    await unknown.click('.sg-claude-check');
-    assert.equal(unknown.log.filter((r) => r.url === '/api/setup/detect?recheck=1').length, 1, 'Check reads past the cache');
-    assert.equal(c().querySelector('.badge').textContent, 'Included', 'the answer repaints the card');
+    assert.equal(c().querySelector('.sg-line-sub').textContent, 'Worca couldn’t tell whether it is signed in.');
+    assert.match(side(c()), /^Not checked/);
+    await unknown.openRow(CLAUDE_ROW);
+    await unknown.click('.sg-recheck');
+    assert.equal(unknown.log.filter((r) => r.url === '/api/setup/detect?recheck=1').length, 1, 'Check again reads past the cache');
+    assert.equal(side(c()), 'Included | 2 models', 'the answer repaints the row');
     assert.match(c().textContent, /Checked just now: signed in\./);
   } finally { unknown.close(); }
 });
 
-test('Models: non-Claude tabs say Not for {name} yet for Copilot, OpenAI-compatible and Anthropic-compatible', async () => {
+const HINT = (h) => h.$('.sg-only-claude')?.textContent ?? null;
+const ONLY_CLAUDE = 'These providers work with Claude Code only. Your other harnesses use their own models.';
+const NO_CLAUDE = 'Other providers work with Claude Code only. Pick it on Harness to add one.';
+
+test('Models: providers are Claude Code’s: the hint says so with another harness picked; without Claude Code its own row and no Add a provider', async () => {
   const h = await open({ entry: 'rerun', settings: CODEX_SETTINGS, detect: DETECT_CODEX, routes: { '/api/config': reply({ models: CODEX }) } });
   try {
     await h.nav('models');
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex']);
-    assert.deepEqual(h.$$('.sg-main .sg-not-yet'), [], 'the Claude Code tab offers every provider');
-    assert.equal(h.$$('.sg-main .sg-connect').length, 3);
-    await h.click('.sg-panel .sg-tabs button[data-value="codex"]');
-    assert.equal(h.$('.sg-panel .sg-tabs button[data-value="codex"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(builtin(h).querySelector('.sg-provider-name').textContent, 'Built in to OpenAI Codex');
-    assert.equal(builtin(h).querySelector('.sg-provider-line').textContent, 'GPT-6');
-    for (const name of ['copilot', 'openai', 'anthropic']) {
-      const card = h.$(`.sg-provider[data-provider="${name}"]`);
-      assert.ok(card.classList.contains('sg-provider-off'), name);
-      assert.equal(card.querySelector('.sg-not-yet').textContent, 'Not for OpenAI Codex yet', name);
-      assert.equal(card.querySelector('button'), null, `${name}: nothing to connect`);
-    }
-    await h.click('.sg-claude-relogin');
-    assert.equal(builtin(h).querySelector('.sg-signin-line').textContent, 'Sign in once in a terminal. Then check again here.');
-    assert.equal(builtin(h).querySelector('.sg-command-text').textContent, 'codex login');
-    assert.equal(h.$('.sg-panel-name').textContent, 'OpenAI Codex');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW]);
+    assert.equal(HINT(h), ONLY_CLAUDE);
+    await h.click('.sg-add-provider');
+    assert.deepEqual(h.$$('.sg-add-tile').map((t) => t.dataset.value), ['copilot', 'openai', 'anthropic']);
+    assert.equal(h.$('.sg-add-provider').textContent, 'Close');
+    await h.click('.sg-add-provider');
+    assert.equal(h.$('.sg-add-tile'), null);
   } finally { h.close(); }
+  const g = await open({ entry: 'rerun', settings: { ...SETTINGS, runEngine: 'codex' }, detect: DETECT_CODEX, routes: { '/api/config': reply({ models: CODEX }) } });
+  try {
+    await g.nav('models');
+    assert.deepEqual(rowKeys(g), ['builtin.codex']);
+    assert.equal(builtin(g, 'codex').querySelector('.sg-line-name').textContent, 'Built in to OpenAI Codex');
+    assert.equal(builtin(g, 'codex').querySelector('.sg-line-sub').textContent, 'GPT-6');
+    assert.equal(g.$('.sg-add-provider'), null);
+    assert.equal(HINT(g), NO_CLAUDE);
+    await g.openRow('builtin.codex');
+    assert.equal(g.$('.sg-command-text').textContent, 'codex login');
+  } finally { g.close(); }
 });
 
-// Review M4: a fix-it link opens Models for Copilot; the Copilot card lives on Claude Code's tab, so that tab shows (and
-// opens first) even when only Codex is picked, and stays after the sign-in. Never a gate on a card that is not on screen.
-test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code\'s tab with the Copilot card; the sign-in clears the gate', async () => {
+// Review M4: a fix-it link opens Models for Copilot, whose row is Claude Code's, so both show even when only Codex is
+// picked, and stay after the sign-in. Never a gate on a row that is not on screen.
+test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code and the Copilot row, open; the sign-in clears the gate', async () => {
   const settings = { ...SETTINGS, runEngine: 'codex' };
   const h = await open({ entry: 'fix', step: 'models', settings, detect: DETECT_CODEX,
     routes: { '/api/config': reply({ models: CODEX }), ...COPILOT_ROUTES() } });
   try {
     assert.deepEqual(h.state().answers.harness.picked, ['codex']);
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex']);
-    assert.equal(h.$('.sg-panel .sg-tabs button[data-value="claude"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(h.title(), 'Give Claude Code its models');
-    assert.equal(h.$('.sg-provider[data-provider="copilot"] .sg-not-yet'), null, 'the Copilot card is live');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'copilot']);
     assert.equal(h.status().textContent, 'Sign in to GitHub Copilot to continue');
     assert.equal(h.next().disabled, true);
-    await h.click('.sg-panel .sg-tabs button[data-value="codex"]');
-    assert.equal(h.title(), 'Give OpenAI Codex its models');
-    await h.click('.sg-panel .sg-tabs button[data-value="claude"]');
     await h.click('.sg-cp-signin');
     await h.flush();
     assert.equal(h.state().answers.access.copilotConnected, true);
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex'], 'the tab stays after the sign-in');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'copilot'], 'the rows stay after the sign-in');
     assert.equal(h.next().disabled, false);
   } finally { h.close(); }
   // The handle's goTo('models') (a second fix-it open over a re-run) does the same, for a Copilot signed in already too.
@@ -1236,43 +1236,42 @@ test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code
     routes: { '/api/config': reply({ models: CODEX }), ...COPILOT_ROUTES() } });
   try {
     await g.nav('models');
-    assert.deepEqual(g.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), [], 'one harness: no tabs');
+    assert.deepEqual(rowKeys(g), ['builtin.codex']);
     await g.goTo('models');
-    assert.deepEqual(g.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex']);
-    assert.equal(g.title(), 'Give Claude Code its models');
+    assert.deepEqual(rowKeys(g), [CLAUDE_ROW, 'copilot']);
+    assert.ok(g.$('.sg-cp-on'), 'the Copilot row is open');
   } finally { g.close(); }
 });
 
-// Review cycle 2, issue 3: the OpenAI address and GHE.com host gates sit on cards drawn on Claude Code's tab too, so that
-// tab shows (and opens) while one would block, even with Claude Code unticked; it stays while its card is open.
-test('Models: with only Codex picked, an open OpenAI-compatible card with no address, or a GHE.com plan with no host, shows Claude Code\'s tab with the card', async () => {
+// Review cycle 2, issue 3: the OpenAI address and GHE.com host gates sit on Claude Code's rows too, so those show (and
+// open) while one would block, even with Claude Code unticked; they stay while the provider is connected.
+test('Models: with only Codex picked, an OpenAI-compatible with no address, or a GHE.com plan with no host, shows its row, open', async () => {
   const settings = { ...SETTINGS, runEngine: 'codex' };
   const h = await open({ entry: 'rerun', settings, detect: DETECT_CODEX, routes: { '/api/config': reply({ models: CODEX }) } });
   try {
     assert.deepEqual(h.state().answers.harness.picked, ['codex']);
-    h.state().answers.access.openai = true;   // connected on Claude Code's tab, then Claude Code unticked on Harness
+    h.state().answers.access.openai = true;   // connected for Claude Code, then Claude Code unticked on Harness
     await h.nav('models');
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex']);
-    assert.equal(h.$('.sg-panel .sg-tabs button[data-value="claude"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(h.title(), 'Give Claude Code its models');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'openai']);
     assert.ok(h.field('access.openai.baseUrl'), 'the address field is on screen');
     assert.equal(h.status().textContent, 'Enter the server address');
     await h.type('access.openai.baseUrl', 'http://llm.local/v1');
     assert.equal(h.next().disabled, false);
     await h.nav('roles'); await h.nav('models');
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex'], 'the tab stays while its card is open');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'openai'], 'they stay while it is connected');
+    await h.openRow('openai');
     await h.click('.sg-provider-close[data-value="openai"]');
     await h.nav('roles'); await h.nav('models');
-    assert.deepEqual(h.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), [], 'its card closed: one harness, no tabs');
+    assert.deepEqual(rowKeys(h), ['builtin.codex'], 'removed: Codex alone');
   } finally { h.close(); }
   const g = await open({ entry: 'rerun', settings, detect: DETECT_CODEX, providers: { ...PROVIDERS, copilot: { connected: true, accountType: 'ghe-com', login: 'jdoe' } },
     routes: { '/api/config': reply({ models: CODEX }), ...COPILOT_ROUTES() } });
   try {
     await g.nav('models');
     assert.equal(g.status().textContent, GHE_HOST_LINE);
-    assert.deepEqual(g.$$('.sg-panel .sg-tabs button').map((b) => b.textContent), ['Claude Code', 'OpenAI Codex']);
-    assert.equal(g.$('.sg-provider[data-provider="copilot"] .sg-not-yet'), null, 'the Copilot card is live');
-    assert.ok(g.$('.sg-cp-plan'), 'Change plan opens the host field');
+    assert.deepEqual(rowKeys(g), [CLAUDE_ROW, 'copilot']);
+    await g.openRow('copilot');
+    assert.ok(g.$('.sg-cp-plan') || hostField(g), 'Change plan opens the host field');
   } finally { g.close(); }
 });
 
@@ -1285,7 +1284,7 @@ test('Models: OpenAI Find models: the key rides in the header only, the picks ri
   const h = await open({ entry: 'rerun', routes: { [find]: reply({ models: rows }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
     await h.nav('models');
-    await h.click('.sg-connect[data-value="openai"]');
+    await h.connect('openai');
     assert.equal(h.$('.sg-find').disabled, true, 'no address yet');
     assert.equal(h.status().textContent, 'Enter the server address');
     await h.type('access.openai.baseUrl', url);
@@ -1297,21 +1296,20 @@ test('Models: OpenAI Find models: the key rides in the header only, the picks ri
     assert.equal(asked[0].url, find);
     assert.doesNotMatch(asked[0].url, /sk-secret/, 'the key never rides in the address');
     assert.deepEqual(asked[0].headers, { 'x-worca-endpoint-key': 'sk-secret' });
-    assert.equal(h.$('.sg-provider[data-provider="openai"] .sg-provider-line').textContent, '3 models on offer');
-    assert.equal(h.$('.sg-pick-toggle[data-value="openai"]').textContent, 'Pick from 2 models');
-    await openPick(h, 'openai');
+    const row = () => h.$('.sg-provider[data-provider="openai"]');
+    assert.equal(side(row()), 'llm.local | 1 of 3 added', 'one is in the catalogue already');
+    await h.openRow('openai');
     assert.deepEqual(pickRows(h, 'openai'), ['Llama 3:off', 'GPT X:on:fixed', 'Embed 1:off:fixed']);
-    const why = h.$$('.sg-pick[data-kind="openai"] .sg-pick-row')[2];
+    const why = h.$$('.sg-pick-list[data-kind="openai"] .sg-pick-row')[2];
     assert.equal(why.querySelector('label').title, 'Not a chat model');
     assert.equal(why.querySelector('.sg-pick-why').textContent, 'Not a chat model');
-    await h.click('.sg-pick[data-kind="openai"] .sg-pick-all');
+    await h.click('.sg-pick-all[data-value="openai"]');
     assert.deepEqual(access(h).openaiImportModels, ['llama-3'], 'Add all skips the catalogue row and the one that cannot be imported');
-    await h.click('.sg-pick[data-kind="openai"] .sg-pick-clear');
+    await h.click('.sg-pick-clear[data-value="openai"]');
     assert.deepEqual(access(h).openaiImportModels, []);
     await h.toggle('.sg-pick-cb[value="llama-3"]');
     assert.deepEqual(access(h).openaiImportModels, ['llama-3']);
-    assert.equal(h.$('.sg-pick-toggle[data-value="openai"]').textContent, '1 of 2 models added');
-    assert.ok(h.$('.sg-panel .sg-group[data-source="openai"] .sg-model[data-id="openai-llama-3"]'), 'the pick shows on the right by its catalog id');
+    assert.equal(side(row()), 'llm.local | 2 of 3 added');
     await h.type('access.openai.apiKey', '');
     await h.click('.sg-find');
     assert.equal(h.log.filter((r) => r.url === find).at(-1).headers, undefined, 'no key typed: no header');
@@ -1322,18 +1320,19 @@ test('Models: OpenAI Find models: the key rides in the header only, the picks ri
   const failed = await open({ entry: 'rerun', routes: { [find]: reply({ error: 'The server did not answer.' }, 502) } });
   try {
     await failed.goTo('models');
-    await failed.click('.sg-connect[data-value="openai"]');
+    await failed.connect('openai');
     await failed.type('access.openai.baseUrl', url);
     await failed.click('.sg-find');
     assert.equal(failed.$('.sg-find-line').textContent, 'The server did not answer.');
-    assert.equal(failed.$('.sg-pick[data-kind="openai"]'), null);
+    assert.equal(failed.$('.sg-pick-list[data-kind="openai"]'), null);
   } finally { failed.close(); }
-  // Ollama found by the check: the closed card says so, and Connect fills its address.
+  // Ollama found by the check: its tile says so, and adding it fills the address.
   const ollama = await open({ entry: 'rerun', detect: { checks: [...DETECT.checks, check('ollama', 'ok', { facts: { models: 2 } })] } });
   try {
     await ollama.goTo('models');
-    assert.equal(ollama.$('.sg-provider[data-provider="openai"] .sg-provider-line').textContent, 'Any server with the OpenAI API. Ollama found here.');
-    await ollama.click('.sg-connect[data-value="openai"]');
+    await ollama.click('.sg-add-provider');
+    assert.equal(ollama.$('.sg-add-tile[data-value="openai"] .sg-line-sub').textContent, 'Any server with the OpenAI API. Ollama found here.');
+    await ollama.connect('openai');
     assert.equal(ollama.field('access.openai.baseUrl').value, 'http://127.0.0.1:11434/v1');
     assert.equal(ollama.$('.sg-find').disabled, false);
   } finally { ollama.close(); }
@@ -1349,18 +1348,18 @@ test('Models: OpenAI-compatible: a row a role names reads In use on Roles, and C
   const h = await open({ entry: 'rerun', routes: { [find]: reply({ models: rows }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
     await h.nav('models');
-    await h.click('.sg-connect[data-value="openai"]');
+    await h.connect('openai');
     await h.type('access.openai.baseUrl', url);
     await h.click('.sg-find');
-    await openPick(h, 'openai');
-    await h.click('.sg-pick[data-kind="openai"] .sg-pick-all');
+    await h.openRow('openai');
+    await h.click('.sg-pick-all[data-value="openai"]');
     assert.deepEqual(access(h).openaiImportModels, ['llama-3', 'qwen-2']);
     h.state().answers.models.modelRoles.claude = { deep: { model: 'openai-llama-3' } };   // Roles names one of them
     await h.nav('roles'); await h.nav('models');
-    await openPick(h, 'openai');
+    await h.openRow('openai');
     assert.deepEqual(pickRows(h, 'openai'), ['Llama 3:on:fixed', 'Qwen 2:on']);
-    assert.equal(h.$$('.sg-pick[data-kind="openai"] .sg-pick-row')[0].querySelector('.sg-pick-why').textContent, 'In use on Roles');
-    await h.click('.sg-pick[data-kind="openai"] .sg-pick-clear');
+    assert.equal(h.$$('.sg-pick-list[data-kind="openai"] .sg-pick-row')[0].querySelector('.sg-pick-why').textContent, 'In use on Roles');
+    await h.click('.sg-pick-clear[data-value="openai"]');
     assert.deepEqual(access(h).openaiImportModels, ['llama-3'], 'Clear keeps the model a role names');
     assert.deepEqual(pickRows(h, 'openai'), ['Llama 3:on:fixed', 'Qwen 2:off']);
     await h.nav('review');
@@ -1371,23 +1370,24 @@ test('Models: OpenAI-compatible: a row a role names reads In use on Roles, and C
 });
 
 // Review cycle 2, issue 2: Close on a card whose pick a role names would drop that import, and the Apply would name a
-// model it does not import (a 400 on Roles). Close is disabled, "In use on Roles", until no role names one.
-test('Models: Close on the OpenAI-compatible or Copilot card is disabled while a role names one of its imports', async () => {
+// model it does not import (a 400 on Roles). Remove is disabled, "In use on Roles", until no role names one.
+test('Models: Remove on the OpenAI-compatible or Copilot card is disabled while a role names one of its imports', async () => {
   const url = 'http://llm.local/v1';
   const find = `/api/providers/openai/models?baseUrl=${encodeURIComponent(url)}`;
   const rows = [{ id: 'llama-3', name: 'Llama 3', catalogId: 'openai-llama-3', inCatalog: false, importable: true }];
   const h = await open({ entry: 'rerun', routes: { [find]: reply({ models: rows }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
     await h.nav('models');
-    await h.click('.sg-connect[data-value="openai"]');
+    await h.connect('openai');
     await h.type('access.openai.baseUrl', url);
     await h.click('.sg-find');
-    await openPick(h, 'openai');
+    await h.openRow('openai');
     await h.toggle('.sg-pick-cb[value="llama-3"]');
     const close = () => h.$('.sg-provider-close[data-value="openai"]');
+    await h.openRow('openai');
     assert.equal(close().disabled, false, 'no role names it yet');
     h.state().answers.models.modelRoles.claude = { deep: { model: 'openai-llama-3' } };
-    await h.nav('roles'); await h.nav('models');
+    await h.nav('roles'); await h.nav('models'); await h.openRow('openai');
     assert.equal(close().disabled, true);
     assert.equal(close().title, 'In use on Roles');
     close().dispatchEvent(new h.window.Event('click')); await settle();   // a click event still reaches a disabled button: the handler refuses too
@@ -1401,6 +1401,7 @@ test('Models: Close on the OpenAI-compatible or Copilot card is disabled while a
     Object.assign(g.state().answers.access, { copilot: true, importModels: ['opus-x'] });
     g.state().answers.models.modelRoles.claude = { quick: { model: 'copilot-opus-x' } };
     await g.nav('models');
+    await g.openRow('copilot');
     const close = g.$('.sg-provider-close[data-value="copilot"]');
     assert.equal(close.disabled, true);
     assert.equal(close.title, 'In use on Roles');
@@ -1412,35 +1413,22 @@ test('Models: Close on the OpenAI-compatible or Copilot card is disabled while a
   } finally { g.close(); }
 });
 
-test('Models: Copilot checklist: search, Add all, Clear, No model matches., the trigger counts; picks fill access.pickedImports and, through syncImports, access.importModels; a row a role names reads In use on Roles; 200 at most', async () => {
+test('Models: Copilot checklist: Add all, Clear, the row’s count; picks fill access.pickedImports and, through syncImports, access.importModels; a row a role names reads In use on Roles; 200 at most', async () => {
   const settings = { ...SETTINGS, modelRoles: { claude: { deep: { model: 'copilot-gamma' } } } };
   const h = await open({ entry: 'rerun', settings, providers: CONNECTED, routes: cpRoutes() });
   try {
     await h.goTo('models'); await h.flush();
-    const toggle = () => h.$('.sg-pick-toggle[data-value="copilot"]');
-    assert.equal(toggle().textContent, '1 of 3 models added', 'the role pick counts; Delta is in the catalogue, Old is not offered');
-    assert.equal(toggle().getAttribute('aria-expanded'), 'false');
-    await openPick(h);
-    assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+    const count = () => h.$('.sg-copilot .sg-count').textContent;
+    assert.equal(count(), '2 of 4 added', 'the role pick and Delta, in the catalogue; Old is not offered');
+    assert.equal(h.$('.sg-pick-title').textContent, '2 of 4 models added');
     assert.deepEqual(pickRows(h), ['Alpha:off', 'Beta:off', 'Gamma:on:fixed', 'Delta:on:fixed']);
-    const gamma = h.$$('.sg-pick[data-kind="copilot"] .sg-pick-row')[2];
+    const gamma = h.$$('.sg-pick-list[data-kind="copilot"] .sg-pick-row')[2];
     assert.equal(gamma.querySelector('label').title, 'In use on Roles');
     assert.equal(gamma.querySelector('.sg-pick-why').textContent, 'In use on Roles');
-    const search = h.$('.sg-pick-search');
-    assert.equal(search.placeholder, 'Search models');
-    search.focus();
-    await h.type(search, 'alp');
-    assert.deepEqual(pickRows(h), ['Alpha:off']);
-    assert.equal(h.doc.activeElement, search, 'the search keeps its focus');
-    assert.equal(h.$('.sg-pick-none').hidden, true);
-    await h.type(search, 'zzz');
-    assert.equal(h.$('.sg-pick-none').hidden, false);
-    assert.equal(h.$('.sg-pick-none').textContent, 'No model matches.');
-    await h.type(search, '');
     await h.click('.sg-pick-all');
     assert.deepEqual(access(h).pickedImports, ['alpha', 'beta']);
     assert.deepEqual(access(h).importModels, ['alpha', 'beta', 'gamma'], 'syncImports adds the role pick');
-    assert.equal(toggle().textContent, '3 of 3 models added');
+    assert.equal(count(), '4 of 4 added');
     await h.click('.sg-pick-clear');
     assert.deepEqual(access(h).pickedImports, []);
     assert.deepEqual(access(h).importModels, ['gamma'], 'Clear never drops a model a role names');
@@ -1455,7 +1443,7 @@ test('Models: Copilot checklist: search, Add all, Clear, No model matches., the 
   const cap = await open({ entry: 'rerun', settings: { ...SETTINGS, modelRoles: { claude: { deep: { model: 'copilot-m204' } } } }, providers: CONNECTED, routes: cpRoutes(many) });
   try {
     await cap.goTo('models'); await cap.flush();
-    await openPick(cap);
+    await cap.openRow('copilot');
     assert.equal(cap.$('.sg-pick-cap'), null);
     await cap.click('.sg-pick-all');
     assert.equal(access(cap).pickedImports.length, 199);
@@ -1467,46 +1455,75 @@ test('Models: Copilot checklist: search, Add all, Clear, No model matches., the 
   } finally { cap.close(); }
 });
 
-test('Models: the right panel: tabs with two harnesses, groups with counts, Built in folded to its three featured rows, Show all / Show fewer, the remove button only on this session\'s picks', async () => {
-  const saved = { id: 'copilot-delta', label: 'Delta (Copilot)', custom: true, bridged: 'copilot' };
-  const settings = { ...CODEX_SETTINGS, modelRoles: { ...CODEX_SETTINGS.modelRoles, claude: { deep: { model: 'copilot-gamma' } } } };
-  const h = await open({ entry: 'rerun', settings, detect: DETECT_CODEX, providers: CONNECTED, routes: { ...cpRoutes(), '/api/config': reply({ models: [...CODEX, saved] }) } });
+test('Models: nothing added yet: the row says Choose models and is open, the foot says so, and Continue never waits for it', async () => {
+  const h = await open({ entry: 'rerun', providers: CONNECTED, routes: cpRoutes([cpModel('Alpha'), cpModel('Beta')]) });
   try {
-    await h.goTo('models'); await h.flush();
-    assert.equal(h.$('.sg-panel .sg-tabs').getAttribute('aria-label'), 'Harness');
-    assert.equal(h.$('.sg-panel-name').textContent, 'Claude Code');
-    assert.equal(h.$('.sg-panel-count').textContent, '6 models', '5 built in and the saved Delta');
-    const group = (src) => h.$(`.sg-panel .sg-group[data-source="${src}"]`);
-    const ids = (src) => [...group(src).querySelectorAll('.sg-model')].map((li) => li.dataset.id);
-    assert.deepEqual(h.$$('.sg-panel .sg-group').map((g) => g.dataset.source), ['built-in', 'copilot']);
-    assert.equal(group('built-in').querySelector('.sg-group-name').textContent, 'Built in');
-    assert.equal(group('built-in').querySelector('.badge.grey').textContent, '5');
-    assert.deepEqual(ids('built-in'), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], 'folded to the featured three');
-    assert.equal(group('built-in').querySelector('.sg-show-all').textContent, 'Show all 5');
-    await h.click(group('built-in').querySelector('.sg-show-all'));
-    assert.equal(ids('built-in').length, 5);
-    assert.equal(group('built-in').querySelector('.sg-show-all').textContent, 'Show fewer');
-    await h.click(group('built-in').querySelector('.sg-show-all'));
-    assert.equal(ids('built-in').length, 3);
-    assert.equal(group('copilot').querySelector('.sg-group-name').textContent, 'GitHub Copilot');
-    assert.deepEqual(ids('copilot'), ['copilot-delta']);
-    assert.deepEqual(h.$$('.sg-panel .sg-remove'), [], 'a saved model cannot go here');
-    await openPick(h);
+    await h.nav('models'); await h.flush();
+    const row = () => h.$('.sg-copilot');
+    assert.equal(side(row()), '@jdoe | Choose models');
+    assert.equal(row().querySelector('.sg-pick-title').textContent, 'Tick the models you want to add');
+    assert.equal(row().querySelector('.sg-pick-none').textContent, 'None are added yet. You can also search for one above.');
+    assert.equal(row().querySelector('.sg-pick-all').textContent, 'Add all 2');
+    assert.equal(h.status().textContent, 'No Copilot models added yet.');
+    assert.equal(h.next().disabled, false);
     await h.toggle('.sg-pick-cb[value="alpha"]');
-    assert.deepEqual(ids('copilot'), ['copilot-delta', 'copilot-alpha', 'copilot-gamma'], 'the pick, and the model a role names (syncImports)');
-    assert.equal(h.$('.sg-panel-count').textContent, '8 models');
-    const rm = h.$$('.sg-panel .sg-remove');
-    assert.equal(rm.length, 1, 'only this session\'s pick: not the saved one, not the one a role names');
-    assert.equal(rm[0].getAttribute('aria-label'), 'Remove Alpha (Copilot)');
-    assert.equal(rm[0].closest('.sg-model').dataset.id, 'copilot-alpha');
-    await h.click(rm[0]);
-    assert.deepEqual(access(h).pickedImports, []);
-    assert.deepEqual(ids('copilot'), ['copilot-delta', 'copilot-gamma']);
-    await h.click('.sg-panel .sg-tabs button[data-value="codex"]');
-    assert.equal(h.$('.sg-panel-name').textContent, 'OpenAI Codex');
-    assert.equal(h.$('.sg-panel-count').textContent, '1 model');
-    assert.deepEqual(ids('built-in'), ['gpt-6']);
-    assert.equal(group('built-in').querySelector('.sg-show-all'), null, 'nothing folded');
+    assert.equal(side(row()), '@jdoe | 1 of 2 added');
+    assert.ok(row().querySelector('.sg-pick-list'), 'the row stays open after the first tick');
+    assert.equal(h.status().textContent, '');
+  } finally { h.close(); }
+});
+
+test('Models: the search covers every row, groups what it finds, ticks and Add all work in it, and it keeps its focus', async () => {
+  const h = await open({ entry: 'rerun', providers: CONNECTED, routes: cpRoutes() });
+  try {
+    await h.nav('models'); await h.flush();
+    const search = h.$('.sg-model-search');
+    assert.equal(search.placeholder, 'Search 6 models', 'two built in and four from Copilot');
+    search.focus();
+    await h.type(search, 'p');   // Opus 5.5, Alpha
+    assert.equal(h.doc.activeElement, search, 'the search keeps its focus');
+    assert.equal(h.$('.sg-provs').hidden, true, 'the rows give way to the matches');
+    const groups = () => h.$$('.sg-group').map((g) => `${g.querySelector('.sg-group-name').textContent} (${g.querySelector('.sg-group-count').textContent}): ${[...g.querySelectorAll('.sg-pick-name')].map((n) => n.textContent).join(', ')}`);
+    assert.deepEqual(groups(), ['Built in to Claude Code (1 match): Opus 5.5', 'GitHub Copilot (1 match): Alpha']);
+    assert.equal(h.$('.sg-group .sg-pick-why').textContent, 'Included', 'a built-in model has no tick');
+    await h.click('.sg-found-all');
+    assert.deepEqual(access(h).pickedImports, ['alpha'], 'Add all adds the matches only');
+    assert.equal(h.$('.sg-model-search').value, 'p', 'the search stays after a tick');
+    await h.type('.sg-model-search', 'zzz');
+    assert.equal(h.$('.sg-found-models .sg-pick-none').textContent, 'No model matches “zzz”.');
+    await h.type('.sg-model-search', '');
+    assert.equal(h.$('.sg-provs').hidden, false);
+  } finally { h.close(); }
+});
+
+// PR review: a later Find models that fails, or another address, must not lose what a role names: the old list is what
+// maps a pick to its catalog id, and without it Remove and Clear came back and Apply named an unknown model.
+test('Models: a failed Find models keeps the role’s pick known; the same model at another address is followed', async () => {
+  const A = 'http://a.local/v1'; const B = 'http://b.local/v1';
+  const find = (u) => `/api/providers/openai/models?baseUrl=${encodeURIComponent(u)}`;
+  const at = (host) => ({ id: 'llama-3', name: 'Llama 3', catalogId: `${host}-llama-3`, inCatalog: false, importable: true });
+  let down = false;
+  const h = await open({ entry: 'rerun', routes: { [find(A)]: () => (down ? reply({ error: 'Down.' }, 502) : reply({ models: [at('a')] })), [find(B)]: reply({ models: [at('b')] }),
+    '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
+  try {
+    await h.nav('models');
+    await h.connect('openai');
+    await h.type('access.openai.baseUrl', A);
+    await h.click('.sg-find');
+    await h.toggle('.sg-pick-cb[value="llama-3"]');
+    h.state().answers.models.modelRoles.claude = { deep: { model: 'a-llama-3' } };
+    down = true;
+    await h.click('.sg-find');
+    assert.equal(h.$('.sg-find-line').textContent, 'Down.');
+    assert.deepEqual(pickRows(h, 'openai'), ['Llama 3:on:fixed'], 'the pick stays on screen, with its name');
+    assert.equal(h.$('.sg-provider-close[data-value="openai"]').disabled, true, 'still in use on Roles');
+    await h.type('access.openai.baseUrl', B);
+    await h.click('.sg-find');
+    await h.nav('review');
+    await h.click('.sg-primary');
+    const body = h.applies()[0].body;
+    assert.deepEqual(body.access.openai.importModels, ['llama-3']);
+    assert.equal(body.models.modelRoles.claude.deep.model, 'b-llama-3', 'the role follows the model to its new catalog id');
   } finally { h.close(); }
 });
 
@@ -1516,19 +1533,16 @@ test('Models: the per-harness gate: Claude with nothing reads Claude Code has no
   try {
     assert.equal(h.status().textContent, 'Claude Code has no models yet. Connect a provider or sign in.');
     assert.equal(h.next().disabled, true);
-    assert.equal(h.$('.sg-panel-empty').textContent, 'No models yet. Connect a provider, or sign in.');
-    assert.equal(h.$('.sg-panel-count').textContent, '0 models');
-    await h.click('.sg-connect[data-value="copilot"]');
+    await h.connect('copilot');
     assert.equal(h.status().textContent, 'Sign in to GitHub Copilot to continue');
     await h.click('.sg-cp-signin');
     await h.flush();
     assert.match(h.$('.sg-cp').textContent, /Connected as @jdoe/);
     assert.equal(h.status().textContent, 'Claude Code has no models yet. Connect a provider or sign in.', 'connected, but nothing picked to import');
-    await openPick(h);
+    await h.openRow('copilot');
     await h.toggle('.sg-pick-cb[value="alpha"]');
     assert.equal(h.status().textContent, '');
     assert.equal(h.next().disabled, false);
-    assert.equal(h.$('.sg-panel-empty'), null);
   } finally { h.close(); }
 });
 
@@ -1537,18 +1551,18 @@ test('Models: Skip step and Use saved values put access back, empty the checklis
   const h = await open({ entry: 'rerun', settings, providers: CONNECTED, routes: cpRoutes() });
   try {
     await h.goTo('models'); await h.flush();
-    await openPick(h);
+    await h.openRow('copilot');
     await h.click('.sg-pick-all');
     assert.deepEqual(access(h).importModels, ['alpha', 'beta', 'gamma']);
-    await h.click('.sg-connect[data-value="anthropic"]');
+    await h.connect('anthropic');
     await h.type('access.anthropic.baseUrl', 'https://llm.example.com');
     assert.equal(h.$('.sg-second').textContent, 'Use saved values');
     await h.click('.sg-second');
     assert.deepEqual(access(h).pickedImports, [], 'the checklist picks are emptied');
     assert.deepEqual(access(h).importModels, ['gamma'], 'a model a role names stays');
     assert.equal(access(h).anthropic, false, 'access is put back');
-    assert.ok(h.$('.sg-connect[data-value="anthropic"]'));
-    assert.equal(h.$('.sg-pick-toggle[data-value="copilot"]').textContent, '1 of 3 models added');
+    assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'copilot']);
+    assert.equal(h.$('.sg-copilot .sg-count').textContent, '2 of 4 added');
   } finally { h.close(); }
   const code = await open({ entry: 'rerun', routes: cpRoutes() });
   const polls = () => code.log.filter((r) => r.url.startsWith('/api/providers/copilot/login/')).length;
@@ -1633,7 +1647,8 @@ test('corporate Copilot path: device sign-in → roles → Apply, in one dialog'
     assert.match(h.$('.sg-cp').textContent, /Connected as @jdoe/);
     assert.equal(h.next().disabled, false);
     await h.nav('roles');
-    const trigger = h.$('.sg-role-card[data-harness="claude"][data-role="deep"] button.sg-role-pick');
+    await h.rolesMode('each');
+    const trigger = h.$('button.sg-role-pick[data-value="claude.deep"]');
     await h.click(trigger);
     const pop = h.doc.querySelector('.mdl-pick-pop');
     let group = ''; let row = null;

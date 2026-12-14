@@ -1,20 +1,22 @@
-// ui/public/setup-assistant/step-harness.mjs — the setup guide's third step, Harness (boards 05, 18, 21, 31, 32).
-// The ready harnesses as cards to pick, "Runs start on" once two are picked, the harnesses installed but not ready
-// (their reason, the sign-in command, Check again), and the ones not on this machine as chips that open how to add
-// them. Which harness is ready, not ready or missing, and every line and command, come from harnessCards
-// (answers.mjs); the picks change the answers through ctx.edit. Pure DOM over the guide's context (guide.mjs GuideCtx).
+// ui/public/setup-assistant/step-harness.mjs — the setup guide's third step, Harness.
+// One card per installed harness. Its top says what it is (mark, name, models) and picks it; the tinted strip under it
+// says the state on this machine: Ready or Not ready, and "Runs start here", "Start runs here", "Not used" or "How to
+// fix". Under the cards, how to fix the ones that are not ready, and one closed row for the ones not on this machine.
+// Which harness is ready, not ready or missing, and every line and command, come from harnessCards (answers.mjs); the
+// picks change the answers through ctx.edit. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { markTile } from '../models/brand-marks.mjs';
 import { icon } from '../icons.mjs';
 import { ROLE_HARNESSES } from '../../../src/shared/model-roles.mjs';
 import { harnessCards, harnessName, runHarness } from './answers.mjs';
-import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
+import { el as make, button as makeButton, commandBox } from './ui.mjs';
 
-const NOT_READY_TITLE = 'Installed, but not ready';
-const MISSING_TITLE = 'Not on this machine. Click one to see how to add it.';
-const MISSING_BODY = 'Install it, then check again. It will show up as a harness.';
-const PANEL_ID = 'sg-missing-panel';
+const FIX_LINE = 'Run the command in a terminal, then check again.';
+const MISSING_TITLE = 'Not on this machine';
+const MISSING_LINE = 'Install it, then check again. It will show up as a harness.';
+const FIX_ID = 'sg-fix-panel';
+const MISSING_ID = 'sg-missing-panel';
 
-/** The line under a ready card's name: its built-in count, a signed-out Claude Code, or a harness with none. */
+/** The line under a card's name: its built-in count, a signed-out Claude Code, or a harness with none. */
 function modelsLine(c) {
   if (c.name === 'claude' && c.signedIn === false) return 'No models yet. Sign-in is optional.';
   if (c.builtIn > 0) return c.builtIn === 1 ? '1 model built in' : `${c.builtIn} models built in`;
@@ -42,110 +44,131 @@ export function paintHarness(ctx) {
   const savedRun = S.saved?.settings?.runEngine ?? null;
   const run = runHarness(S.answers);
   const cards = harnessCards(S.detect, { catalog: S.saved?.catalog || [], picked });
+  // A saved run harness that is not ready keeps its card among the ready ones; it needs the same fix.
+  const broken = [...cards.ready.filter((c) => c.notReady), ...cards.notReady];
+  const fixing = !!S.harnessFix && broken.length > 0;
 
-  // ── the ready cards ──
   const toggle = (name) => ctx.edit((a) => {
     const now = a.harness?.picked || [];
     const next = ordered(now.includes(name) ? now.filter((h) => h !== name) : [...now, name]);
     a.harness = { picked: next };
     if (!next.includes(runHarness(a))) setRun(a, next[0] ?? null, savedRun);
   });
-  if (cards.ready.length) {
-    const grid = el('div', 'sg-tiles');
-    for (const c of cards.ready) {
-      const on = picked.includes(c.name);
-      const b = btn(null, 'sg-tile sg-harness', () => toggle(c.name));
-      b.dataset.harness = c.name; b.dataset.value = c.name;   // data-value: the shell's repaint finds the pressed card again
-      b.setAttribute('aria-pressed', String(on));
-      if (c.notReady && c.line) b.title = c.line;
-      const top = el('span', 'sg-tile-top');
-      const dot = el('span', 'sg-tile-dot'); dot.setAttribute('aria-hidden', 'true'); dot.append(icon(doc, 'check', 10));
-      top.append(markTile(doc, { kind: 'harness', key: c.name, size: 'lg' }), dot);
-      const text = el('span', 'sg-tile-text');
-      text.append(el('span', 'sg-tile-name', c.label), el('span', 'sg-tile-line', modelsLine(c)));
-      const tags = el('span', 'sg-tile-tags');
-      tags.append(c.notReady ? badge(doc, 'amber', 'Not ready') : badge(doc, 'green', 'Ready'));
-      if (on && c.name === run) tags.append(badge(doc, 'grey', 'Runs start here'));
-      b.append(top, text, tags);
-      grid.append(b);
-    }
-    out.append(grid);
-  }
 
-  // ── Runs start on: the picked harnesses, once two or more are picked ──
-  if (picked.length > 1) {
-    const row = el('div', 'sg-run-on');
-    const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Runs start on');
-    for (const h of picked) {
-      const b = btn(harnessName(h), null, () => { if (h !== run) ctx.edit((a) => setRun(a, h, savedRun)); });
-      b.dataset.value = h; b.setAttribute('aria-pressed', String(h === run));
-      seg.append(b);
+  const card = (c, pickable) => {
+    const on = picked.includes(c.name);
+    const start = on && c.name === run;
+    const box = el('div', 'sg-hc'); box.dataset.harness = c.name;
+    if (start) box.dataset.start = '';
+    if (pickable && !on) box.dataset.off = '';
+    const top = pickable ? btn(null, 'sg-tile sg-harness', () => toggle(c.name)) : el('div', 'sg-hc-top');
+    if (pickable) { top.dataset.harness = c.name; top.dataset.value = c.name; top.setAttribute('aria-pressed', String(on)); }
+    const text = el('span', 'sg-tile-text');
+    text.append(el('span', 'sg-tile-name', c.label), el('span', 'sg-tile-line', modelsLine({ builtIn: 0, ...c })));
+    top.append(markTile(doc, { kind: 'harness', key: c.name, size: 'lg' }), text);
+    if (pickable) {
+      const dot = el('span', 'sg-tile-dot'); dot.setAttribute('aria-hidden', 'true'); dot.append(icon(doc, 'check', 10));
+      top.append(dot);
     }
-    row.append(el('span', 'sg-run-on-label', 'Runs start on'), seg);
-    out.append(row);
-  }
+    const strip = el('div', 'sg-hc-state');
+    const ready = pickable && !c.notReady;
+    const state = el('span', 'sg-dot', ready ? 'Ready' : 'Not ready'); state.dataset.state = ready ? 'ready' : 'not-ready';
+    if (c.line) state.title = c.line;
+    strip.append(state);
+    if (start) strip.append(el('span', 'sg-start', 'Runs start here'));
+    else if (pickable && on) {
+      const b = btn('Start runs here', 'btn btn-sm btn-quiet sg-run-here', () => ctx.edit((a) => setRun(a, c.name, savedRun)));
+      b.dataset.value = c.name; b.setAttribute('aria-label', `Start runs on ${c.label}`);
+      strip.append(b);
+    } else if (ready) strip.append(el('span', 'sg-not-used', 'Not used'));
+    if (!ready) {
+      const b = btn(fixing ? 'Hide' : 'How to fix', 'btn btn-sm btn-quiet sg-fix', () => ctx.set({ harnessFix: !fixing }));
+      b.dataset.value = c.name; b.setAttribute('aria-expanded', String(fixing));
+      if (fixing) b.setAttribute('aria-controls', FIX_ID);
+      b.setAttribute('aria-label', fixing ? `Hide how to get ${c.label} ready` : `How to get ${c.label} ready`);
+      strip.append(b);
+    }
+    box.append(top, strip);
+    return box;
+  };
+  const grid = el('div', 'sg-hcs');
+  grid.append(...cards.ready.map((c) => card(c, true)), ...cards.notReady.map((c) => card(c, false)));
+  if (grid.children.length) out.append(grid);
 
   // Check again: the machine check once more (the shell's recheck replaces S.detect and repaints); a failure says why.
-  const recheckBtn = (name) => {
+  const strip = (line, value) => {
+    const s = el('div', 'sg-strip');
     const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b); });
-    b.dataset.value = name; b.disabled = !!S.claudeChecking;
-    return b;
+    b.dataset.value = value; b.disabled = !!S.claudeChecking;
+    s.append(el('span', 'sg-strip-line', line), b);
+    return s;
+  };
+  const row = (c, line, tail) => {
+    const r = el('div', 'sg-line'); r.dataset.harness = c.name;
+    const text = el('div', 'sg-line-text');
+    text.append(el('span', 'sg-line-name', c.label));
+    if (line) text.append(el('span', 'sg-line-sub', line));
+    r.append(markTile(doc, { kind: 'harness', key: c.name, size: 'lg' }), text);
+    if (tail) r.append(tail);
+    return r;
   };
 
-  // ── Installed, but not ready ──
-  if (cards.notReady.length) {
-    const group = el('div', 'sg-look-group');
-    group.append(el('h3', 'sg-section-title', NOT_READY_TITLE));
-    for (const c of cards.notReady) {
-      const card = el('div', 'sg-look-card'); card.dataset.harness = c.name;
-      const main = el('div', 'sg-look-main');
-      const head = el('div', 'sg-look-head');
-      head.append(el('span', 'sg-look-title', c.label), badge(doc, 'amber', 'Not ready'));
-      main.append(head, el('p', 'sg-look-body', c.line));
-      card.append(markTile(doc, { kind: 'harness', key: c.name }), main);
-      if (c.command) card.append(commandBox(doc, c.command));
-      card.append(recheckBtn(c.name));
-      group.append(card);
-    }
-    out.append(group);
+  // ── How to fix: every harness that is installed but not ready ──
+  if (fixing) {
+    const list = el('div', 'sg-list sg-fix-panel'); list.id = FIX_ID;
+    for (const c of broken) list.append(row(c, c.line, c.command ? commandBox(doc, c.command) : null));
+    list.append(strip(FIX_LINE, 'fix'));
+    out.append(list);
   }
 
-  // ── Not on this machine: chips; one opens how to add it ──
+  // ── Not on this machine: one closed row; open, a row per harness with how to add it ──
   if (cards.missing.length) {
-    const open = cards.missing.find((m) => m.name === S.harnessHint) || null;
-    const group = el('div', 'sg-look-group');
-    group.append(el('h3', 'sg-section-title', MISSING_TITLE));
-    const list = el('div', 'sg-missing-list');
-    for (const m of cards.missing) {
-      const b = btn(null, 'sg-missing', () => ctx.set({ harnessHint: open?.name === m.name ? null : m.name }));
-      b.dataset.harness = m.name; b.dataset.value = m.name;
-      b.setAttribute('aria-expanded', String(open?.name === m.name));
-      if (open?.name === m.name) b.setAttribute('aria-controls', PANEL_ID);
-      b.append(markTile(doc, { kind: 'harness', key: m.name, size: 'sm' }), el('span', 'sg-missing-name', m.label));
-      list.append(b);
-    }
-    group.append(list);
+    const open = !!S.harnessMissing;
+    const list = el('div', 'sg-list sg-missing-panel');
+    const head = btn(null, 'sg-list-head sg-missing', () => ctx.set({ harnessMissing: !open }));
+    head.setAttribute('aria-expanded', String(open));
+    if (open) head.setAttribute('aria-controls', MISSING_ID);
+    const text = el('span', 'sg-line-text');
+    text.append(el('span', 'sg-line-name', MISSING_TITLE));
+    if (!open) {
+      const stack = el('span', 'sg-stack');
+      stack.append(...cards.missing.slice(0, 3).map((m) => markTile(doc, { kind: 'harness', key: m.name })));
+      text.append(el('span', 'sg-line-sub', cards.missing.map((m) => m.label).join(', ')));
+      head.append(stack, text, el('span', 'sg-line-side', 'How to add'));
+    } else head.append(text);
+    head.append(icon(doc, open ? 'chevron-up' : 'chevron-down', 16, 'ic sg-chev'));
+    list.append(head);
     if (open) {
-      const panel = el('div', 'sg-look-card sg-missing-panel'); panel.id = PANEL_ID; panel.dataset.harness = open.name;
-      const main = el('div', 'sg-look-main');
-      main.append(el('span', 'sg-look-title', `${open.label} is not installed`), el('p', 'sg-look-body', MISSING_BODY));
-      panel.append(markTile(doc, { kind: 'harness', key: open.name }), main);
-      if (open.install) panel.append(commandBox(doc, open.install));
-      else if (open.text) panel.append(el('span', 'sg-missing-text', open.text));
-      panel.append(recheckBtn(open.name));
-      group.append(panel);
+      const rows = el('div', 'sg-missing-rows'); rows.id = MISSING_ID;
+      for (const m of cards.missing) rows.append(row(m, '', m.install ? commandBox(doc, m.install) : m.text ? el('span', 'sg-line-side sg-missing-text', m.text) : null));
+      rows.append(strip(MISSING_LINE, 'missing'));
+      list.append(rows);
     }
-    out.append(group);
+    out.append(list);
   }
   if (S.harnessCheckLine) out.append(el('p', 'hint err sg-check-line', S.harnessCheckLine));
   return out;
 }
 
-/** Check again, from a not-ready card or the install panel: in place, like Welcome's (a repaint would replace the button). */
+/** Check again, from How to fix or Not on this machine: in place, like Welcome's (a repaint would replace the button). */
 async function checkAgain(ctx, b) {
   if (ctx.S.claudeChecking) return;
   ctx.set({ harnessCheckLine: '' }, { repaint: false });
   b.closest('.sg-body')?.querySelector('.sg-check-line')?.remove();
   const ok = await ctx.flows.recheck({ button: b });
   if (!ok) ctx.set({ harnessCheckLine: ctx.S.claudeChecked });
+}
+
+/** The run harness as Roles' title shows it: its mark and name, with Change while another harness is picked. */
+export function runHarnessTag(ctx) {
+  const { doc, S } = ctx;
+  const run = runHarness(S.answers);
+  const box = make(doc, 'div', 'sg-run-tag'); box.dataset.harness = run;
+  box.append(markTile(doc, { kind: 'harness', key: run, size: 'sm' }), make(doc, 'span', 'sg-run-name', harnessName(run)));
+  if ((S.answers.harness?.picked || []).length > 1) {
+    const b = makeButton(doc, 'Change', 'btn btn-sm btn-quiet sg-run-change', () => ctx.goTo('harness'));
+    b.setAttribute('aria-label', 'Change the harness runs start on');
+    box.append(b);
+  }
+  return box;
 }
