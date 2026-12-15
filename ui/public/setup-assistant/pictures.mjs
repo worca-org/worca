@@ -1,9 +1,10 @@
 // ui/public/setup-assistant/pictures.mjs — Pictures in the setup guide: the image service, its model, price and key, with
-// Test picture and Save. It is optional, so no step asks for it: the Ready screen shows the row. It is saved at once
+// Test picture and Save. It is the one optional job, under Roles' three choices (step-roles.mjs). It is saved at once
 // through the shell's savePictures, never by Apply. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { IMAGE_SERVICES, pictureSeconds, originOf } from '../../../src/shared/image-services.mjs';
 import { picturesBody, safeHttpUrl, TYPE_MODEL_ID } from './answers.mjs';
 import { el as make, button as makeButton, badge } from './ui.mjs';
+import { markTile } from '../models/brand-marks.mjs';
 
 const PICTURES_LINE = 'Draws pictures for your designs';
 const BROKER_KEY_LINE = 'Keys are kept by the credential broker. Add this one on its key page.';
@@ -33,7 +34,7 @@ function picturesFormBody(f, im, broker) {
   return picturesBody({ service: f.service, baseUrl: f.baseUrl, model, price: f.price, ...(broker ? {} : { apiKey: f.apiKey }) }, im);
 }
 
-/** The Pictures row: what draws pictures now, and its form once open. Ready shows it (screen-apply.mjs). */
+/** The Pictures row: what draws pictures now, and its form once open. Roles shows it under its three choices. */
 export function picturesRow(ctx) {
   const { doc, S } = ctx;
   const view = { ctx, doc, S, el: (tag, cls, text) => make(doc, tag, cls, text), btn: (text, cls, on) => makeButton(doc, text, cls, on) };
@@ -43,6 +44,7 @@ export function picturesRow(ctx) {
   const broker = !!pv.broker?.enabled || im.settable === false;
   const row = el('div', 'sg-pictures sg-extra');
   const head = el('div', 'sg-extra-head');
+  head.append(markTile(doc, { kind: 'glyph', key: 'image', size: 'lg' }));
   const text = el('div', 'sg-extra-text');
   const title = el('span', 'sg-extra-title');
   title.append(el('span', 'sg-extra-name', 'Pictures'));
@@ -145,9 +147,9 @@ function picturesFormView(view, im, broker) {
     if (r?.ok) ctx.set({ picBusy: '', picOpen: false, picForm: null, picLine: null });
     else ctx.set({ picBusy: '', picLine: { ok: false, text: r?.data?.error || `HTTP ${r?.status}` } });
   });
-  const cancel = btn('Cancel', 'btn btn-sm btn-quiet sg-pic-cancel', () => ctx.set({ picOpen: false, picForm: null, picLine: null }));
+  const cancel = btn('Cancel', 'btn btn-sm sg-pic-cancel', () => ctx.set({ picOpen: false, picForm: null, picLine: null }));
   test.disabled = save.disabled = !!S.picBusy;
-  actions.append(test, save, cancel);
+  actions.append(cancel, test, save);   // The house order: the way out first, the primary last.
   form.append(actions);
   if (S.picLine) {
     const line = el('p', `hint sg-pic-result${S.picLine.ok ? '' : ' err'}`, S.picLine.text);

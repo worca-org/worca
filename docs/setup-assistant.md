@@ -30,14 +30,20 @@ On a fresh install the guide opens before the welcome. Its seven steps are **Wel
   **Add a provider** connects GitHub Copilot, an OpenAI-compatible server or an Anthropic-compatible gateway, for
   Claude Code only. A new provider starts with no models added: tick the ones you want, or search for them.
 - **Roles**: keep **Worca’s picks**, use one model for everything, or choose a model and effort for Deep thinking,
-  Everyday tasks and Quick jobs.
+  Everyday tasks and Quick jobs. Below them, **Pictures**: the image model for your designs. It is optional and off
+  until you set it up. **Set up** opens its form; **Test picture** tries it and **Save** saves it at once
+  (`PATCH /api/providers/images`).
 - **Preferences**: the interface level, where agents run, the spending limits and the AI helpers. All of them can
   be changed later in Settings.
 - **Review** lists what will be saved. Click **Apply** (the button reads **Finish** when nothing changed). Ready then
-  says whether every model answered its test call and offers **Pictures**, and **Finish** takes you to Chat.
+  says whether every model answered its test call, and **Finish** takes you to Chat. When the jobs' models change,
+  Apply tests every job, not only the changed ones: each with the model runs will use, Worca's pick where none is set.
 
 **Skip all** closes the guide and goes to the welcome; if you changed an answer it asks "Discard changes?" first. To
 come back, open Settings › General › Setup assistant and click **Run setup**.
+
+That card, first in General, also shows your setup at a glance: the harness runs start on, the network (Direct or
+the proxy address), and the model and effort of each job, with the same marks as the guide.
 
 ## Server API
 
@@ -182,7 +188,7 @@ this machine knows is left out with a warning, such as
   succeeded. The proxy is then live before Models, so the Copilot calls there (`/api/providers/copilot/…`) go
   through it: a proxy turned on at runtime starts the local proxy and re-installs Worca's fetch dispatcher (D8).
   This is one of three exceptions to "nothing is saved before Apply" (the others are **Sign in with GitHub**, below,
-  and Ready's Pictures **Save**); every other group waits for Apply. The guide
+  and the Pictures **Save** on Roles); every other group waits for Apply. The guide
   then reloads the saved values, so its final Apply carries no `network` group.
 - **Sign in to Copilot before Apply.** Apply never starts the Copilot device flow. The guide runs it
   through `/api/providers/copilot/login` first, and Apply's `copilot-signin` step only checks the stored
@@ -205,8 +211,8 @@ the apply body). Every open loads the saved values first (`/api/settings`, `/api
 a field only when the saved value is empty, and only on a first start.
 
 The guide is a 920 px card. Its head holds a nav of the steps (every step can be clicked at any time; all of them are
-disabled while an apply runs), the step's title, and a tag naming how it was opened ("Opened from Settings", "Opened
-from a fix-it link", or your team's notice; none on a first start). A title says what to do, so a step has no subtitle
+disabled while an apply runs), the step's title, and, when your team has a recommended setup, a tag
+with its notice. A title says what to do, so a step has no subtitle
 and no "Step N of 7". On a first start that skips Network, the nav leaves Network out until it has been opened. The
 foot holds the way out on the left (**Skip all** on a first start, else **Cancel**), and on the right the status
 line, the second button, **Back** (not on Welcome) and the primary button: **Start** on Welcome, **Continue** on
@@ -298,15 +304,13 @@ asks the app's `finishSetup()`, which posts `{ setupFinished: true }` to `/api/o
 - **Worca is ready**: "Every model answered a test call.", or "Your setup is saved. The models were not tested."
   when no role test ran.
 - **Almost ready**: "One model did not answer its test call." (or "{n} models did not answer their test calls.")
-  when only role tests failed. Each role row says **Answered** or **Did not answer**; one that did not answer has
+  when only role tests failed. Each role row says **Works** (it replied to a test message) or **Did not answer**; one that did not answer has
   **Try again**, which re-sends the kept answers from that role's test (`fromStep` `role-test.<engine>.<role>`),
   and **Pick another**, which opens Roles with that role's menu open.
 - **Setup saved**: "Sign in to a model provider to start running." when no provider is signed in.
 
 Below them: the run harness with its model count and sources, its roles, and a summary of the internet route, the
-interface, where agents run and the spending limits. Under that card, **Pictures**: the image model, optional, so no
-step asks for it. **Set up** opens its form; **Test picture** tries it and **Save** saves it at once
-(`PATCH /api/providers/images`). The foot holds:
+interface, where agents run and the spending limits. The foot holds:
 
 - **Share as team setup** after an Apply, except on a first start that has a provider signed in; else, on a first
   start, **Open Settings**, which closes the guide and opens Settings. Other entries get no third button.

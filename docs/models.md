@@ -1725,7 +1725,7 @@ talks to answers at all.
   that time. Cost-cap, usage-limit, sign-in, quota, model and error pauses, and your
   own pauses, are never resumed. The audit trail says "Network back: … run resumed
   by worca (network watch)": the system resumed it, not a person.
-- **Settings**: *Settings › Runs › Wait for the network* (Advanced) switches it off
+- **Settings**: *Settings › General › Wait for the network* (Advanced) switches it off
   or changes the longest wait (30 minutes to 24 hours); `settings.json` key
   `networkWait: { enabled, maxWaitMin }`. For tests and CI the env wins when set:
   `WORCA_NETWORK_WAIT` (`0` / `false` = off), `WORCA_NETWORK_WAIT_MAX_MS` (the longest
@@ -1776,7 +1776,7 @@ talks to answers at all.
   of the CLI's own ~3 minutes of retries, then pauses as recoverable, resume it
   once the limit clears.
 - **A step loses the network**: worca waits for the endpoint (up to 4 hours by
-  default, Settings › Runs › Wait for the network) and retries by itself; see
+  default, Settings › General › Wait for the network) and retries by itself; see
   [When the network drops](#when-the-network-drops).
 - **"prompt is too long" early in a run**: expected on a translated model:
   Copilot's prompt limits are well below Anthropic's, and the run compacts.

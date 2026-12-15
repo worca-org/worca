@@ -48,7 +48,8 @@ const TITLES = Object.freeze({
 });
 /** Applying's title once the job ended without finishing (a failed step, or lost). */
 const STOPPED_TITLE = 'Setup stopped';
-const ENTRY_TAGS = Object.freeze({ rerun: 'Opened from Settings', fix: 'Opened from a fix-it link', team: 'Your team has a recommended setup' });
+// Only a team's notice: how the guide was opened (Settings, a fix-it link) is something the person just did.
+const ENTRY_TAGS = Object.freeze({ team: 'Your team has a recommended setup' });
 const UNREACHABLE = 'Worca could not be reached. Check that it is still running.';
 const LOST = 'Worca lost track of this setup. Check the rows, then go back to review.';
 const RETRY_PASSWORD = 'Type the proxy password again to retry';
@@ -170,7 +171,8 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     if (active && active !== doc.body && active.isConnected) return;
     const primary = foot.querySelector('.sg-primary:not([disabled])');
     // preventScroll: paintBody owns the body's scroll position (kept on a repaint, the top on a new step).
-    (focusables().find((n) => body.contains(n)) || primary || focusables()[0] || card).focus({ preventScroll: true });
+    // Never an ⓘ: a focused tip opens its bubble, which would greet every step it leads (Welcome's Harnesses).
+    (focusables().find((n) => body.contains(n) && !n.classList.contains('info-tip')) || primary || focusables()[0] || card).focus({ preventScroll: true });
   }
 
   const opener = doc.activeElement; let closed = false;
@@ -326,7 +328,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     if (S.applying || S.netJob) { foot.append(end); setStatus('Working…'); return; }   // a request is out: no buttons
     if (S.netRetry && S.step === 'network') {             // a failed network apply: Retry from its step, no way out
       const needPw = S.netRetry.login && !String(S.answers.network.password || '').trim();
-      end.append(btn('Skip step', 'btn btn-quiet sg-second', () => { void skip(true); }), btn('Back', 'btn sg-back', () => goTo(stepBefore())));
+      end.append(btn('Skip step', 'btn sg-second', () => { void skip(true); }), btn('Back', 'btn sg-back', () => goTo(stepBefore())));
       const again = btn('Retry', 'btn btn-primary sg-primary', () => applyNetwork(S.netRetry.body, S.netRetry));
       again.disabled = needPw; end.append(again); foot.append(end);
       setStatus(S.error || (needPw ? RETRY_PASSWORD : ''), !!S.error);
@@ -341,11 +343,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
       return;
     }
     // The way out on the left; on the right one group: the status line, the second button, Back and the primary.
-    foot.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn btn-quiet sg-later', () => { void cancel(); }));
+    foot.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn sg-later', () => { void cancel(); }));
     const gate = S.answers ? nextGate(S.step, S.answers, gateCtx()) : { ok: false, reason: '' };
     const second = S.answers ? secondFor(gate) : null;
     if (second) {
-      const b = btn(second, 'btn btn-quiet sg-second', () => { void skip(second === 'Skip step'); });
+      const b = btn(second, 'btn sg-second', () => { void skip(second === 'Skip step'); });
       b.disabled = copilotBusyOnModels();   // a reset would undo the answers a Copilot save or sign-in start is about to use
       end.append(b);
     }
@@ -364,10 +366,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
       // a first start without it can open Settings instead. Other entries get no third button.
       const firstRun = entry === 'first' && !!S.ready && !(S.ready.missing || []).includes('provider');
       if (S.viaApply && !firstRun) {
-        const share = btn('Share as team setup', 'btn btn-quiet sg-second sg-share', () => { void shareDraft(); });
+        const share = btn('Share as team setup', 'btn sg-second sg-share', () => { void shareDraft(); });
         share.disabled = S.sharing;                              // one draft at a time (ux-1-5)
         end.append(share);
-      } else if (entry === 'first') end.append(btn('Open Settings', 'btn btn-quiet sg-second sg-settings', () => openSettings()));
+      } else if (entry === 'first') end.append(btn('Open Settings', 'btn sg-second sg-settings', () => openSettings()));
       end.append(btn('Back', 'btn sg-back', () => { void backToGuide('review'); }));
       end.append(btn('Finish', 'btn btn-primary sg-primary sg-finish', () => finishGuide()));
       foot.append(end);
@@ -611,7 +613,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
       // The pass ends on screen too: repaint the foot when it expires (ux-2-4).
       timers.clearTimeout(S.passT); S.passT = timers.setTimeout(() => { if (!closed) paintFoot(); }, TEST_PASS_MS);
     } else S.expanded = true;                            // a failed test opens the collapsed "Found" row (ux-2-4)
-    S.error = r.ok ? (r.data.ok ? '' : 'The test did not pass. Check the values and test again.') : (r.data.error || 'The test could not run');
+    // A failure the body lists host by host needs no second line in the foot: it keeps the gate's own reason. A test that
+    // could not run, or failed with no rows, says so there.
+    S.error = !r.ok ? (r.data.error || 'The test could not run') : r.data.ok || S.testResults.length ? '' : 'The test did not pass. Check the values and test again.';
     paint();
   }
 

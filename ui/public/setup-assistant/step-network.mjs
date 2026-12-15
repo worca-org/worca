@@ -44,7 +44,7 @@ export function paintNetwork(ctx) {
   const typed = (set) => (v) => ctx.edit((a) => set(a.network, v), { untest: true, repaint: false });
   const picked = (set) => (v) => ctx.edit((a) => set(a.network, v), { untest: true });
 
-  // ── Direct | Corporate proxy, and what the check found about the direct route ──
+  // ── Direct | Corporate proxy, and under it what the check found about the direct route ──| Corporate proxy, and what the check found about the direct route ──
   const mode = el('div', 'sg-net-mode');
   const seg = el('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Connection');
   for (const [v, t] of [['direct', 'Direct'], ['proxy', 'Corporate proxy']]) {
@@ -66,7 +66,7 @@ export function paintNetwork(ctx) {
       // Found in the environment (HTTPS_PROXY): one card with Change; a failing Test opens the fields (the shell).
       const card = el('div', 'sg-env');
       card.append(el('span', 'sg-env-name', 'Found in your environment'), el('code', 'sg-env-value', S.answers.found.proxy),
-        btn('Change', 'btn btn-sm btn-quiet sg-change', () => ctx.set({ expanded: true })));
+        btn('Change', 'btn btn-sm sg-change', () => ctx.set({ expanded: true })));
       const bar = el('div', 'sg-net-actions'); bar.append(test);
       out.append(card, bar);
     } else out.append(...proxyForm(ctx, { el, btn, n, proxy, locked, test, typed, picked }));
@@ -140,11 +140,13 @@ function proxyForm(ctx, { el, btn, n, proxy, locked, test, typed, picked }) {
 
   // The egress sidecar listens on its own port: no local proxy port in a container.
   const topic = proxy.sidecar ? 'timeouts' : 'timeouts and local proxy port';
-  const more = btn(`${S.more ? 'Hide' : 'More'}: ${topic}`, 'link-btn sg-more', () => ctx.set({ more: !S.more }));
+  // A bordered button keeps its words short (button-audit): the topic rides in its title and accessible name.
+  const more = btn(S.more ? 'Fewer settings' : 'More settings', 'btn btn-sm sg-more', () => ctx.set({ more: !S.more }));
+  more.title = `${S.more ? 'Hide' : 'Show'} ${topic}`; more.setAttribute('aria-label', more.title);
   more.setAttribute('aria-expanded', String(!!S.more));
   // Reset to defaults: every value here that has a default (login mode, no proxy hosts, local port, timeouts). The
   // proxy address and the account have none, so they stay. Like any edit, it drops a passing Test.
-  const reset = btn('Reset to defaults', 'btn btn-sm btn-quiet sg-reset', () => picked((x) => { Object.assign(x, { auth: 'auto', noProxy: '', fixedPort: '', timeouts: {} }); })());
+  const reset = btn('Reset to defaults', 'btn btn-sm sg-reset', () => picked((x) => { Object.assign(x, { auth: 'auto', noProxy: '', fixedPort: '', timeouts: {} }); })());
   const bar = el('div', 'sg-net-actions'); bar.append(test, reset, more);
   nodes.push(bar);
   if (!S.more) return nodes;

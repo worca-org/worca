@@ -77,12 +77,12 @@ export function paintHarness(ctx) {
     strip.append(state);
     if (start) strip.append(el('span', 'sg-start', 'Runs start here'));
     else if (pickable && on) {
-      const b = btn('Start runs here', 'btn btn-sm btn-quiet sg-run-here', () => ctx.edit((a) => setRun(a, c.name, savedRun)));
+      const b = btn('Start runs here', 'btn btn-sm sg-run-here', () => ctx.edit((a) => setRun(a, c.name, savedRun)));
       b.dataset.value = c.name; b.setAttribute('aria-label', `Start runs on ${c.label}`);
       strip.append(b);
     } else if (ready) strip.append(el('span', 'sg-not-used', 'Not used'));
     if (!ready) {
-      const b = btn(fixing ? 'Hide' : 'How to fix', 'btn btn-sm btn-quiet sg-fix', () => ctx.set({ harnessFix: !fixing }));
+      const b = btn(fixing ? 'Hide' : 'How to fix', 'btn btn-sm sg-fix', () => ctx.set({ harnessFix: !fixing }));
       b.dataset.value = c.name; b.setAttribute('aria-expanded', String(fixing));
       if (fixing) b.setAttribute('aria-controls', FIX_ID);
       b.setAttribute('aria-label', fixing ? `Hide how to get ${c.label} ready` : `How to get ${c.label} ready`);
@@ -166,7 +166,7 @@ export function runHarnessTag(ctx) {
   const box = make(doc, 'div', 'sg-run-tag'); box.dataset.harness = run;
   box.append(markTile(doc, { kind: 'harness', key: run, size: 'sm' }), make(doc, 'span', 'sg-run-name', harnessName(run)));
   if ((S.answers.harness?.picked || []).length > 1) {
-    const b = makeButton(doc, 'Change', 'btn btn-sm btn-quiet sg-run-change', () => ctx.goTo('harness'));
+    const b = makeButton(doc, 'Change', 'btn btn-sm sg-run-change', () => ctx.goTo('harness'));
     b.setAttribute('aria-label', 'Change the harness runs start on');
     box.append(b);
   }

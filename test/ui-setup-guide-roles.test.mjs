@@ -1,5 +1,5 @@
 // test/ui-setup-guide-roles.test.mjs — the setup guide's fifth step, Roles (ui/public/setup-assistant/step-roles.mjs):
-// the three choices, the job rows with their model menus and effort track, and Pictures (pictures.mjs, on Ready). Ported from the
+// the three choices, the job rows with their model menus and effort track, and Pictures (pictures.mjs, under the three choices). Ported from the
 // old dialog's rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with the new markup; the
 // role menus are the shared model picker (ui/public/models/model-picker.mjs), opened from `button.sg-role-pick`.
 import { test } from 'node:test';
@@ -58,7 +58,10 @@ async function pick(h, anchor, label, group) {
 function effort(node) {
   const box = node.querySelector('.sg-effort');
   if (!box) return null;
-  const stops = [...box.querySelectorAll('.sg-stop')];
+  assert.ok(box.firstElementChild.matches('.ic.sg-effort-icon'), 'the track leads with the effort gauge');
+  assert.equal(box.querySelector('.sg-track > .sg-stop').textContent, 'Default', 'Default is the first stop on the track');
+  assert.ok(box.querySelector('.sg-track > .sg-track-dash'), 'a dashed link from Default to the lowest effort');
+  const stops = [...box.querySelectorAll('.sg-stop:not(.sg-stop-default)')];
   const on = box.querySelector('input:checked').closest('label');
   return { words: stops.map((l) => l.textContent), on: on.textContent, past: stops.filter((l) => 'past' in l.dataset).map((l) => l.textContent), fill: box.querySelector('.sg-track').style.getPropertyValue('--f') };
 }
@@ -72,7 +75,7 @@ const harnesses = (engines) => check('harnesses', 'warn', { label: 'Engines', fa
 
 const ENGINES2 = (names) => ({ checks: [check('claude', 'ok'), harnesses(names.map((name) => ({ name, ready: true }))), check('git', 'ok')] });
 
-test('Roles is about the harness runs start on: its mark and name by the title with Change; the others get one line', async () => {
+test('Roles is about the harness runs start on: its mark and name by the title with Change; no line about the others', async () => {
   const settings = { ...SETTINGS, runEngine: 'codex', modelRoles: { claude: { deep: { model: 'claude-opus-5-5' } }, codex: { deep: { cliDecides: true } }, copilot: { quick: { cliDecides: true } } } };
   const h = await open({ entry: 'rerun', settings, detect: ENGINES2(['claude', 'codex', 'copilot']) });
   try {
@@ -80,7 +83,7 @@ test('Roles is about the harness runs start on: its mark and name by the title w
     assert.equal(h.title(), 'Choose preferred models for each job');
     assert.equal(h.$('.sg-run-tag').dataset.harness, 'codex');
     assert.equal(h.$('.sg-run-name').textContent, 'OpenAI Codex');
-    assert.equal(h.$('.sg-role-others').textContent, 'Claude Code keeps its saved models. GitHub Copilot CLI chooses its own models. To change them later, switch to the Expert interface and open Models › Jobs.');
+    assert.equal(h.$('.sg-role-others'), null, 'the other harnesses get no line');
     await h.click('.sg-run-change');
     assert.equal(h.step(), 'harness');
   } finally { h.close(); }
@@ -102,7 +105,12 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     await h.nav('roles');
     assert.deepEqual(choices(h), ['Worca’s picks', 'One model for everything', 'Choose for each job']);
     assert.equal(chosen(h), 'worca');
-    assert.deepEqual(h.$$('.sg-picks-item').map((n) => n.querySelector('.sg-picks-text').textContent), ['Deep thinkingOpus 5.5', 'Everyday tasksHaiku 5.5', 'Quick jobsHaiku 5.5']);
+    assert.deepEqual(h.$$('.sg-picks-item').map((n) => [...n.querySelectorAll('.sg-picks-role, .sg-picks-model')].map((x) => x.textContent).join('|')), ['Opus 5.5|Deep thinking', 'Haiku 5.5|Everyday tasks', 'Haiku 5.5|Quick jobs']);
+    // No effort in Worca's picks: each says the harness picks it, as the job rows' Default does.
+    assert.deepEqual(h.$$('.sg-picks-item .sg-picks-effort').map((b) => `${b.textContent}|${b.title}`),
+      ['Default|Claude picks the effort', 'Default|Claude picks the effort', 'Default|Claude picks the effort'].map((x) => x.replace('Claude', h.$$('.sg-picks-effort')[0].title.split(' picks')[0])));
+    assert.equal(h.$$('.sg-picks-item > .sg-picks-foot > .sg-picks-effort > .ic').length, 3, 'each pick: its effort in a foot band, led by the gauge');
+    assert.equal(h.$('.sg-picks-effort').getAttribute('aria-label'), 'Effort: Default');
     assert.equal(h.$('.sg-role-pick'), null, 'no menus until one is asked for');
     assert.deepEqual(roles(h).claude, picks);
     // One model: it starts on the everyday one; the model and the effort go to every job.
@@ -149,7 +157,7 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     await out.nav('roles');
     assert.equal(chosen(out), 'worca');
     assert.equal(out.$('.sg-opt[data-mode="worca"] .sg-opt-line').textContent, 'These run once Claude Code is signed in. Until then, pick a model you have below.');
-    assert.equal(out.$('.sg-opt[data-mode="worca"] .badge'), null, 'not recommended while it cannot run');
+    assert.equal(out.$('.sg-opt[data-mode="worca"] .badge.green'), null, 'not recommended while it cannot run');
     assert.deepEqual(roles(out).claude || {}, {});
   } finally { out.close(); }
 });
@@ -344,24 +352,18 @@ test('an unmapped team role says none of your sources offer it on Roles', async 
   } finally { none.close(); }
 });
 
-/** A guide on Ready, after an Apply that changed the per-run limit. */
-async function openReady(opts) {
-  const steps = [{ id: 'settings', label: 'Settings' }];
-  const h = await open({ entry: 'rerun', ...opts, deps: { finishSetup: async () => ({ missing: [] }) }, routes: { ...opts.routes, '/api/setup/apply': reply({ id: 'stp_1', steps }, 202) } });
-  h.state().answers.work.pipelineCostLimitUsd = 7;
-  await h.nav('review');
-  await h.click('.sg-primary');
-  h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', result: { id: 'settings', state: 'ok', line: 'Saved.' } });
-  h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
-  await h.settle();
-  assert.equal(h.step(), 'ready');
+/** A guide on Roles, where Pictures sits under the three choices. */
+async function openPictures(opts) {
+  const h = await open({ entry: 'rerun', ...opts });
+  await h.nav('roles');
+  assert.equal(h.step(), 'roles');
   return h;
 }
 
-test('Pictures on Ready: Set up opens the form; the service seg fills the preset; Test picture posts the on-screen fields; Save PATCHes the picturesBody now, refreshes the saved providers and keeps Ready on screen; broker shows the key page', async () => {
+test('Pictures on Roles: Set up opens the form; the service seg fills the preset; Test picture posts the on-screen fields; Save PATCHes the picturesBody now, refreshes the saved providers and keeps Roles on screen; broker shows the key page', async () => {
   const saved = { ...PROVIDERS, images: { configured: true, service: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'my-model', price: 0.05, keyMasked: 'sk-…0001' } };
   const tests = [reply({ ok: true, w: 1024, h: 1536, ms: 2400 }), reply({ ok: false, message: 'The service refused the key.' })];
-  const h = await openReady({ routes: {
+  const h = await openPictures({ routes: {
     '/api/images/test': (_o, n) => tests[n - 1], '/api/providers/images': reply(saved),
   } });
   try {
@@ -410,6 +412,7 @@ test('Pictures on Ready: Set up opens the form; the service seg fills the preset
     assert.equal(pics().querySelector('.sg-pic-result').textContent, 'The service refused the key.');
     assert.ok(pics().querySelector('.sg-pic-result').classList.contains('err'));
     assert.equal(h.state().picturesSaved, false);
+    assert.deepEqual([...pics().querySelectorAll('.sg-pic-actions button')].map((b) => b.textContent), ['Cancel', 'Test picture', 'Save'], 'the way out first, the primary last');
     await h.click(pics().querySelector('button.sg-pic-save'));
     const patches = h.log.filter((r) => r.url === '/api/providers/images');
     assert.equal(patches.length, 1);
@@ -420,8 +423,8 @@ test('Pictures on Ready: Set up opens the form; the service seg fills the preset
     assert.equal(pics().querySelector('.sg-pic-form'), null, 'saved: the form folds');
     assert.equal(pics().querySelector('.sg-pic-line').textContent, 'my-model · OpenAI');
     assert.equal(pics().querySelector('.badge.grey'), null);
-    assert.equal(h.applies().length, 1, 'Apply never writes Pictures');
-    assert.equal(h.step(), 'ready');
+    assert.equal(h.applies().length, 0, 'Apply never writes Pictures');
+    assert.equal(h.step(), 'roles');
     // Change: the saved values, the masked key kept unless typed.
     await h.click(pics().querySelector('button.sg-pic-open'));
     assert.equal(pics().querySelector('button.sg-pic-open'), null);
@@ -443,7 +446,7 @@ test('Pictures on Ready: Set up opens the form; the service seg fills the preset
     assert.equal(price().value, '0.05');
   } finally { h.close(); }
   // A failed save keeps the form open with the server's words.
-  const bad = await openReady({ routes: { '/api/providers/images': reply({ error: 'Enter a price; 0 for a free server' }, 400) } });
+  const bad = await openPictures({ routes: { '/api/providers/images': reply({ error: 'Enter a price; 0 for a free server' }, 400) } });
   try {
     await bad.click('.sg-pictures button.sg-pic-open');
     await bad.click('.sg-pictures button.sg-pic-save');
@@ -452,7 +455,7 @@ test('Pictures on Ready: Set up opens the form; the service seg fills the preset
     assert.equal(bad.state().picturesSaved, false);
   } finally { bad.close(); }
   // The credential broker keeps the key: the key page line, no key field.
-  const br = await openReady({ providers: { ...BROKER('set'), images: { configured: true, service: 'openai', model: 'gpt-image-2.6-flare', keyMasked: 'sk-…0001', settable: false } },
+  const br = await openPictures({ providers: { ...BROKER('set'), images: { configured: true, service: 'openai', model: 'gpt-image-2.6-flare', keyMasked: 'sk-…0001', settable: false } },
     routes: { '/api/images/test': reply({ ok: true, w: 1, h: 1, ms: 1 }) } });
   try {
     await br.click('.sg-pictures button.sg-pic-open');
@@ -468,7 +471,7 @@ test('Pictures on Ready: Set up opens the form; the service seg fills the preset
 
 test('Pictures: a second Test picture press while one is out posts nothing', async () => {
   let release; const held = new Promise((r) => { release = r; });
-  const h = await openReady({ routes: { '/api/images/test': () => held.then(() => reply({ ok: true, w: 1, h: 1, ms: 10 })) } });
+  const h = await openPictures({ routes: { '/api/images/test': () => held.then(() => reply({ ok: true, w: 1, h: 1, ms: 10 })) } });
   try {
     await h.click('.sg-pictures button.sg-pic-open');
     const test = () => h.$('.sg-pictures button.sg-pic-test');

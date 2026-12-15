@@ -772,9 +772,9 @@ test('welcomeFindings: the found items, the timed-out item, each needs-a-look ca
   d.platform = 'darwin';
   const f = welcomeFindings(d);
   assert.equal(f.failed, false);
-  assert.deepEqual(f.found.map((x) => x.text), ['Claude Code not signed in', 'OpenAI Codex', 'Ollama 3 models', 'Git', 'GitHub', 'Docker', 'E2B key', 'Anthropic API key',
-    'Proxy proxy.acme.example:8080', 'Team setup couldn’t check in time']);
-  assert.equal(f.found[0].title, 'claude line'); assert.equal(f.found[2].title, 'ollama line');
+  assert.deepEqual(f.found.map((x) => `${x.group}:${x.text}`), ['harness:Claude Code not signed in', 'harness:OpenAI Codex', 'provider:Ollama', 'provider:Anthropic API key',
+    'tool:Git', 'tool:GitHub', 'tool:Docker', 'tool:E2B key', 'tool:Proxy proxy.acme.example:8080', 'tool:Team setup couldn’t check in time']);
+  assert.equal(f.found[0].title, 'claude line'); assert.equal(f.found[2].title, 'ollama line', 'Ollama shows no count; its title keeps the line');
   assert.deepEqual(f.look, [], 'a proxy in the environment answers the failed direct route');
 
   const look = (checks, platform) => welcomeFindings({ checks, platform }).look;

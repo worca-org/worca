@@ -363,12 +363,12 @@ inside the view.
 | Runs tab: Budget & cost limits (incl. Resume runs automatically when a usage limit resets) | S |
 | Runs tab: Pull requests (Draft the PR description with AI automatically) | S |
 | Runs tab: the filter box above its cards | S |
-| Runs tab: Network proxy | S; timeouts and the local port under More; in a container a line says the egress sidecar holds the login (no local port), and a login the operator manages shows status only (a rejected one says the operator must replace the login file); when the egress sidecar cannot be reached the line says so, its buttons are off and Retry checks again |
+| General tab: Network proxy | S; timeouts and the local port under More; in a container a line says the egress sidecar holds the login (no local port), and a login the operator manages shows status only (a rejected one says the operator must replace the login file); when the egress sidecar cannot be reached the line says so, its buttons are off and Retry checks again |
 | Labs tab (feature flags) | S; flags are independent of levels (docs/feature-flags.md) |
 | General: root folders; Runs tab: Scheduled runs defaults, Workspaces (scan models), chat notifications; Chat tab (limits, tools, web access, chat history) | A |
 | Runs tab: Actions (keep policy, port range, editor/terminal, cap) | A |
 | Runs tab › Actions: Preview ports (All local ports / Actions range only; locked to the range on a hosted Worca) | A, with its card |
-| Runs tab: Wait for the network | A |
+| General tab: Wait for the network | A |
 | Runs tab: Machine load (runs at once, test workers per run, archive finished runs after) | A |
 | Runs tab: Execution environment (default execution environment; the selected backend's copy, docs links, status chip and "Server: …" line; its Sandboxes at once and Max wait for an answer; for the Local sandbox (Docker) also Memory, CPUs and Processes per sandbox and Container runtime) | E |
 | Guardrails tab (list, details); Memory tab (files) | A |

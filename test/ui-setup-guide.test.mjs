@@ -110,16 +110,16 @@ test('the nav: seven steps, aria-current, bars, every step reachable; disabled w
   } finally { h.close(); }
 });
 
-test('entry tags: rerun, fix, team; none on a first start', async () => {
+test('entry tags: only the team notice; none from Settings, a fix-it link or a first start', async () => {
   const tagOf = async (opts) => { const h = await open(opts); try { return h.$('span.badge.grey.sg-entry-tag')?.textContent ?? null; } finally { h.close(); } };
   assert.equal(await tagOf({ entry: 'first' }), null);
-  assert.equal(await tagOf({ entry: 'rerun' }), 'Opened from Settings');
-  assert.equal(await tagOf({ entry: 'fix', step: 'network' }), 'Opened from a fix-it link');
+  assert.equal(await tagOf({ entry: 'rerun' }), null);
+  assert.equal(await tagOf({ entry: 'fix', step: 'network' }), null);
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme' }), 'Your team has a recommended setup');
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme', teamLabel: 'Your team updated the recommended setup' }),
     'Your team updated the recommended setup');
   // The tag sits at the end of the title's row.
-  const h = await open({ entry: 'rerun' });
+  const h = await open({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme' });
   try { assert.equal(h.$('.sg-entry-tag').closest('.sg-title-row'), h.$('#setup-title').closest('.sg-title-row')); } finally { h.close(); }
 });
 
@@ -173,12 +173,22 @@ test('entries and the handle: fix › network, fix › models with Copilot on, t
   } finally { h.close(); }
 });
 
+test('every step: no quiet or link-style button anywhere in the guide (a button always has a border)', async () => {
+  const h = await open({ entry: 'rerun' });
+  try {
+    for (const id of ['welcome', 'network', 'harness', 'models', 'roles', 'prefs', 'review']) {
+      await h.nav(id);
+      assert.deepEqual(h.$$('.btn-quiet, .link-btn').map((b) => `${b.className} "${b.textContent}"`), [], id);
+    }
+  } finally { h.close(); }
+});
+
 test('foot order: the way out, then status, second button, Back and the primary in one group', async () => {
   let h = await open({ entry: 'first' });
   try {
     assert.deepEqual(h.footButtons(), ['Skip all', 'Start']);          // Welcome has no Back
     const foot = h.$('.sg-foot');
-    assert.equal(foot.firstElementChild, h.$('button.btn.btn-quiet.sg-later'));
+    assert.equal(foot.firstElementChild, h.$('button.btn.sg-later'));
     assert.equal(foot.lastElementChild, h.$('div.sg-foot-end'));
     assert.ok(h.$('.sg-foot-end > small.hint.sg-status[role="status"]'));
     assert.ok(h.$('.sg-foot-end > button.btn.btn-primary.sg-primary'));
@@ -190,7 +200,7 @@ test('foot order: the way out, then status, second button, Back and the primary 
     assert.equal(h.step(), 'network');
     assert.deepEqual(h.footButtons(), ['Skip all', 'Skip step', 'Back', 'Continue']);
     const end = h.$('.sg-foot-end');
-    assert.deepEqual([...end.children].map((n) => n.className), ['hint sg-status', 'btn btn-quiet sg-second', 'btn sg-back', 'btn btn-primary sg-primary']);
+    assert.deepEqual([...end.children].map((n) => n.className), ['hint sg-status', 'btn sg-second', 'btn sg-back', 'btn btn-primary sg-primary']);
     assert.equal(h.status().textContent, 'Test the connection to continue');
     assert.equal(h.next().disabled, true);
     assert.equal(h.$('.sg-back').parentElement, h.next().parentElement, 'Back and the primary are one group');
@@ -215,6 +225,8 @@ test('keyboard: a step change moves focus into the dialog, and Tab / Shift+Tab w
     assert.ok(inside(), `focus is on ${h.doc.activeElement?.tagName}`);
     await h.click('.sg-back');
     assert.ok(inside(), 'Back keeps focus inside');
+    assert.ok(h.$('.sg-found-row .info-tip'), 'Welcome has its tips');
+    assert.equal(h.doc.activeElement.classList.contains('info-tip'), false, 'focus never lands on an ⓘ, which would open its bubble');
     h.navStep('roles').focus();
     await h.nav('roles');
     assert.ok(inside(), 'a nav click keeps focus inside');
@@ -299,7 +311,7 @@ test('load: a loading row, a failed load offers Try again', async () => {
     assert.equal(h.next().disabled, true);
     await h.click('.sg-reload');
     assert.equal(h.title(), 'Start with what’s on this machine');
-    assert.ok(h.$('.sg-body[data-step="welcome"] .sg-intro'), 'Welcome\'s body paints');
+    assert.ok(h.$('.sg-body[data-step="welcome"] .sg-found-panel'), 'Welcome\'s body paints');
     assert.equal(h.$('.sg-body .badge.red'), null);
     assert.equal(h.status().textContent, '');
     assert.equal(h.status().classList.contains('err'), false);
@@ -345,7 +357,8 @@ test('module source: no HTML sinks, no CSS.escape; built on layoutDialog and gua
 
 test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
   const css = readStyleCss();
-  assert.ok(css.includes('.setup-modal .card.setup-card.sg-card{width:min(920px,100%);}'));
+  assert.ok(css.includes('.setup-modal .card.setup-card.sg-card{width:min(920px,100%);max-height:calc(100dvh - clamp(24px,8vh,96px) - 24px);}'));
+  assert.ok(css.includes('.setup-modal.viewer-modal{place-items:start center;padding-top:clamp(24px,8vh,96px);}'), 'the card hangs from a fixed top, so steps do not move it');
   assert.equal(css.includes('.setup-modal .card.setup-card{'), false, 'the old 640 px card rule is gone');
   assert.equal(/\.sa-[a-z]/.test(css), false, 'no rule of the old dialog is left');
   assert.ok(css.includes('.setup-card .sg-body{display:flex;flex-direction:column;gap:16px;min-width:0;container:sg-body / inline-size;}'));
@@ -426,31 +439,34 @@ test('Welcome: found items, each titled with its check line; a timed-out row rea
   let h = await open({ entry: 'rerun', detect, settings: { ...SETTINGS, roleDefaults: { claude: { deep: { model: 'claude-haiku-5-5' } } } } });
   try {
     assert.equal(h.step(), 'welcome');
-    // One sentence says what the next steps ask for.
-    assert.equal(h.$('.sg-body p.sg-intro').textContent, 'A harness is the coding tool that does the work. A provider gives it models. You’ll choose both next, starting from what’s here.');
-    assert.deepEqual(h.$$('.sg-intro strong').map((n) => n.textContent), ['harness', 'provider']);
-    // Found on this machine: one item per found row, titled with its check line, in welcomeFindings' order.
-    const found = h.$('.sg-body .sg-found');
-    assert.equal(found.tagName, 'UL');
-    assert.equal(found.previousElementSibling.tagName, 'H3');
-    assert.equal(found.previousElementSibling.className, 'sg-section-title');
-    assert.equal(found.previousElementSibling.textContent, 'Found on this machine');
+    assert.equal(h.$('.sg-intro'), null, 'no intro paragraph: the two words are ⓘ tips on their rows');
+    // Found on this machine: a panel of rows (harnesses, providers, tools), each titled, the first two with a tip.
+    const panel = h.$('.sg-body .sg-found-panel');
+    assert.equal(panel.previousElementSibling.textContent, 'Found on this machine');
+    const rows = h.$$('.sg-found-row');
+    assert.deepEqual(rows.map((r) => [r.dataset.group, r.querySelector('h3.sg-tile-name').textContent, r.querySelector('.sg-tile-line').textContent]),
+      [['harness', 'Harnesses', 'Do the coding work'], ['provider', 'Model providers', 'Give the harnesses models'], ['tool', 'Tools', 'Used by your runs']]);
+    assert.deepEqual(rows.map((r) => r.querySelector('.info-tip .tip-content')?.textContent || null), [
+      'A harness is the coding tool that does the work, like Claude Code or Codex. You choose which ones Worca uses next.',
+      'A provider gives a harness its models: a subscription, an API key or a local server. You add them on Models.', null]);
     const items = h.$$('.sg-body ul.sg-found > li.sg-found-item');
+    const inRow = (g) => h.$$(`.sg-found-row[data-group="${g}"] li.sg-found-item`).map((li) => li.dataset.key);
+    assert.deepEqual(inRow('harness'), ['harness.claude', 'harness.codex']);
+    assert.deepEqual(inRow('provider'), ['ollama', 'apiKey']);
+    assert.deepEqual(inRow('tool'), ['git', 'gh', 'docker', 'e2b', 'proxyEnv', 'timeout.egress']);
     assert.deepEqual(items.map((li) => [li.dataset.key, li.textContent, li.title]), [
       ['harness.claude', 'Claude Code', 'claude line'],
       ['harness.codex', 'OpenAI Codex', 'Codex is ready.'],
-      ['ollama', 'Ollama 2 models', 'ollama line'],
+      ['ollama', 'Ollama', 'ollama line'],
+      ['apiKey', 'Anthropic API key', 'apiKey line'],
       ['git', 'Git', 'git line'],
       ['gh', 'GitHub', 'gh line'],
       ['docker', 'Docker', 'docker line'],
       ['e2b', 'E2B key', 'e2b line'],
-      ['apiKey', 'Anthropic API key', 'apiKey line'],
       ['proxyEnv', 'Proxy proxy.acme.example:8080', 'proxyEnv line'],
       ['timeout.egress', 'Egress couldn’t check in time', 'It did not answer in time.'],
     ]);
-    // A mark where the pack has one; none on Git, Docker, the E2B key, the proxy or a timed-out row.
-    const marked = items.filter((li) => li.querySelector('.mdl-mark')).map((li) => li.dataset.key);
-    assert.deepEqual(marked, ['harness.claude', 'harness.codex', 'ollama', 'gh', 'apiKey']);
+    assert.ok(items.every((li) => li.querySelector('.mdl-mark')), 'every item has a mark (a house icon where the pack has none)');
     assert.equal(h.$('.sg-body .sg-team'), null, 'a re-run has no team item');
     assert.equal(h.$('.sg-body .sg-look-card'), null, 'nothing needs a look');
     assert.deepEqual(h.footButtons(), ['Cancel', 'Start']);
@@ -538,7 +554,6 @@ test('Welcome: the machine check failed: the card and Check again', async () => 
     assert.equal(card.button.textContent, 'Check again');
     assert.equal(h.$('.sg-body .sg-found'), null, 'nothing found');
     assert.equal(h.$$('.sg-body .sg-look-card').length, 1, 'no needs-a-look cards');
-    assert.ok(h.$('.sg-body .sg-intro'), 'the intro stays');
     assert.equal(h.next().disabled, false, 'Start still works');
     card.button.click(); await settle();
     assert.equal(card.button.textContent, 'Checking…');
@@ -562,7 +577,7 @@ test('Welcome: the team item: Using your team’s setup with Undo on a first sta
     const a = () => h.state().answers;
     assert.equal(item().querySelector('.sg-team-line').textContent, 'Using your team’s setup');
     assert.equal(item().title, TEAM_CHECK.line);
-    const undo = item().querySelector('button.link-btn.sg-team-switch');
+    const undo = item().querySelector('button.btn.btn-sm.sg-team-switch');
     assert.equal(undo.textContent, 'Undo');
     assert.equal(undo.type, 'button');
     assert.equal(h.$$('.sg-body .sg-team').length, 1);

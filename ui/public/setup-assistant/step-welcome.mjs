@@ -3,12 +3,21 @@
 // Every item's and row's words come from welcomeFindings (answers.mjs); the team item switches the answers through
 // teamSwitch. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { markTile, markUrl } from '../models/brand-marks.mjs';
+import { infoTip } from '../bridge-view.mjs';
 import { welcomeFindings, teamSwitch } from './answers.mjs';
 import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
 
 const FAILED_BODY = 'Worca continues without it. Every step still works; nothing is filled in for you.';
 /** Found items with a mark of the icon pack that no brand-marks table names: the pack's own file. */
 const PACK_MARKS = Object.freeze({ ollama: 'ollama', gh: 'github' });
+/** Found items the pack has no file for: a plain tile with the house icon. */
+const GLYPH_MARKS = Object.freeze({ git: 'git', docker: 'cube', e2b: 'cloud', proxyEnv: 'globe' });
+/** Welcome's found groups, in order: the title and its ⓘ (what the two words the next steps use mean). */
+const FOUND_GROUPS = Object.freeze([
+  { id: 'harness', title: 'Harnesses', line: 'Do the coding work', tip: 'A harness is the coding tool that does the work, like Claude Code or Codex. You choose which ones Worca uses next.' },
+  { id: 'provider', title: 'Model providers', line: 'Give the harnesses models', tip: 'A provider gives a harness its models: a subscription, an API key or a local server. You add them on Models.' },
+  { id: 'tool', title: 'Tools', line: 'Used by your runs', tip: '' },
+]);
 
 /**
  * A small mark tile for a found item or card: the harness's, Anthropic's for the API key, the pack's own file for
@@ -17,6 +26,8 @@ const PACK_MARKS = Object.freeze({ ollama: 'ollama', gh: 'github' });
 function markFor(doc, key, size) {
   if (key.startsWith('harness.')) return markTile(doc, { kind: 'harness', key: key.slice('harness.'.length), size });
   if (key === 'apiKey') return markTile(doc, { kind: 'provider', key: 'anthropic', size });
+  if (Object.hasOwn(GLYPH_MARKS, key)) return markTile(doc, { kind: 'glyph', key: GLYPH_MARKS[key], size });
+  if (key.startsWith('timeout.') && size === 'sm') return markTile(doc, { kind: 'glyph', key: 'alert', size });
   if (!Object.hasOwn(PACK_MARKS, key)) return null;
   return packTile(doc, PACK_MARKS[key], size);
 }
@@ -38,27 +49,35 @@ export function paintWelcome(ctx) {
   const out = doc.createDocumentFragment();
   const findings = welcomeFindings(S.detect);
 
-  // ── the two words the next steps need ──
-  const intro = el('p', 'sg-intro');
-  intro.append('A ', el('strong', null, 'harness'), ' is the coding tool that does the work. A ', el('strong', null, 'provider'),
-    ' gives it models. You’ll choose both next, starting from what’s here.');
-  out.append(intro);
-
-  // ── Found on this machine, with the team item ──
-  const list = el('ul', 'sg-found');
-  for (const f of findings.found) {
-    const li = el('li', 'sg-found-item'); li.dataset.key = f.key;
-    if (f.title) li.title = f.title;
-    const mark = markFor(doc, f.key, 'sm');
-    if (mark) li.append(mark);
-    li.append(el('span', 'sg-found-name', f.text));
-    list.append(li);
+  // ── Found on this machine: a row per group (harnesses, providers, tools), each title with its ⓘ ──
+  const panel = el('div', 'sg-found-panel');
+  for (const g of FOUND_GROUPS) {
+    const items = findings.found.filter((f) => f.group === g.id);
+    const team = g.id === 'tool' ? teamItem(ctx, el, btn) : null;
+    if (!items.length && !team) continue;
+    const row = el('div', 'sg-found-row'); row.dataset.group = g.id;
+    // The harness tiles' words: the name, and a grey line under it.
+    const head = el('div', 'sg-found-head');
+    const name = el('div', 'sg-found-name-row');
+    name.append(el('h3', 'sg-tile-name', g.title));
+    if (g.tip) name.append(infoTip(doc, g.title, g.tip));
+    head.append(name, el('span', 'sg-tile-line', g.line));
+    const list = el('ul', 'sg-found');
+    for (const f of items) {
+      const li = el('li', 'sg-found-item'); li.dataset.key = f.key;
+      if (f.title) li.title = f.title;
+      const mark = markFor(doc, f.key, 'sm');
+      if (mark) li.append(mark);
+      li.append(el('span', 'sg-found-name', f.text));
+      list.append(li);
+    }
+    if (team) list.append(team);
+    row.append(head, list);
+    panel.append(row);
   }
-  const team = teamItem(ctx, el, btn);
-  if (team) list.append(team);
-  if (list.children.length) {
+  if (panel.children.length) {
     const group = el('div', 'sg-found-group');
-    group.append(el('h3', 'sg-section-title', 'Found on this machine'), list);
+    group.append(el('h3', 'sg-section-title', 'Found on this machine'), panel);
     out.append(group);
   }
 
@@ -121,7 +140,7 @@ function teamItem(ctx, el, btn) {
     const li = el('li', 'sg-found-item sg-team'); li.dataset.key = 'team';
     if (foundLine) li.title = foundLine;
     li.append(el('span', 'sg-team-line', using ? 'Using your team’s setup' : 'Your team shares a setup'),
-      btn(using ? 'Undo' : 'Use it', 'link-btn sg-team-switch', () => ctx.edit((a) => { teamSwitch(a, sets.on, sets.off, !using); })));
+      btn(using ? 'Undo' : 'Use it', 'btn btn-sm sg-team-switch', () => ctx.edit((a) => { teamSwitch(a, sets.on, sets.off, !using); })));
     return li;
   }
   const homes = S.teamHomes || [];

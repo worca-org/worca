@@ -756,21 +756,24 @@ export function welcomeFindings(detect) {
   const row = (id) => checkOf(detect, id);
   const ok = (id) => row(id)?.state === 'ok';
   const found = [];
-  const add = (key, text, r) => found.push({ key, text, title: r?.line || '' });
+  // `group`: the harnesses, the providers that give them models, then the tools runs use (git, GitHub, Docker…).
+  const add = (key, text, r, group) => found.push({ key, text, title: r?.line || '', group });
   const claudeRow = row('claude');
   const engines = row('harnesses')?.facts?.engines || [];
   for (const c of harnessCards(detect).ready) {
-    if (c.name === 'claude') add('harness.claude', `${c.label}${claudeRow?.state === 'no' && claudeRow.facts?.installed ? ' not signed in' : ''}`, claudeRow || engines.find((e) => e?.name === 'claude'));
-    else add(`harness.${c.name}`, c.label, engines.find((e) => e?.name === c.name));
+    if (c.name === 'claude') add('harness.claude', `${c.label}${claudeRow?.state === 'no' && claudeRow.facts?.installed ? ' not signed in' : ''}`, claudeRow || engines.find((e) => e?.name === 'claude'), 'harness');
+    else add(`harness.${c.name}`, c.label, engines.find((e) => e?.name === c.name), 'harness');
   }
-  if (ok('ollama')) add('ollama', `Ollama ${row('ollama').facts?.models ?? 0} models`, row('ollama'));
-  if (ok('git')) add('git', 'Git', row('git'));
-  if (ok('gh')) add('gh', 'GitHub', row('gh'));
-  if (row('docker')?.facts?.state === 'up') add('docker', 'Docker', row('docker'));
-  if (ok('e2b')) add('e2b', 'E2B key', row('e2b'));
-  if (ok('apiKey')) add('apiKey', 'Anthropic API key', row('apiKey'));
-  if (ok('proxyEnv') && row('proxyEnv').facts?.host) add('proxyEnv', `Proxy ${row('proxyEnv').facts.host}`, row('proxyEnv'));
-  for (const r of detect.checks || []) if (r?.timedOut) add(`timeout.${r.id}`, `${r.label} couldn’t check in time`, r);
+  // No model count: Models lists them (its title keeps the check's own line).
+  if (ok('ollama')) add('ollama', 'Ollama', row('ollama'), 'provider');
+  if (ok('apiKey')) add('apiKey', 'Anthropic API key', row('apiKey'), 'provider');
+  if (ok('git')) add('git', 'Git', row('git'), 'tool');
+  if (ok('gh')) add('gh', 'GitHub', row('gh'), 'tool');
+  if (row('docker')?.facts?.state === 'up') add('docker', 'Docker', row('docker'), 'tool');
+  if (ok('e2b')) add('e2b', 'E2B key', row('e2b'), 'tool');
+  if (ok('proxyEnv') && row('proxyEnv').facts?.host) add('proxyEnv', `Proxy ${row('proxyEnv').facts.host}`, row('proxyEnv'), 'tool');
+  const groupOf = (id) => (['claude', 'harnesses'].includes(id) ? 'harness' : ['ollama', 'apiKey'].includes(id) ? 'provider' : 'tool');
+  for (const r of detect.checks || []) if (r?.timedOut) add(`timeout.${r.id}`, `${r.label} couldn’t check in time`, r, groupOf(r.id));
 
   const platform = detect.platform;
   const look = [];
@@ -862,4 +865,32 @@ export function teamSwitch(answers, on, off, use) {
   if (sameSet(answers.harness?.picked, from?.harness?.picked)) answers.harness = { picked: [...(to?.harness?.picked || [])] };
   answers.found = { ...answers.found, team: [...(to?.found?.team || [])], defaults: [...(to?.found?.defaults || [])] };
   return answers;
+}
+
+/**
+ * Settings › General › Setup assistant: what the saved setup comes to. `[{ key, label, value, … }]` for the harness
+ * runs start on (`harness`: its id), the network (`mode`), and each job on that harness (`model`: the catalogue entry
+ * or `{ id }`, `name` without the effort, `effort`: its label); an empty job reads Worca's default, as runs use it.
+ * `value` is the whole fact in words. `saved` is the guide's own `{ settings, proxy, providers, catalog }`.
+ */
+export function setupSummary(saved) {
+  const a = initialAnswers({ saved, entry: 'rerun' });
+  const run = runHarness(a); const n = a.network;
+  const catalog = Array.isArray(saved.catalog) ? saved.catalog : [];
+  const labelOf = labeller(catalog, []);
+  const roles = a.models.modelRoles?.[run] || {};
+  const decides = decidesLabel(run === 'codex' ? 'Codex' : engineLabel(run));
+  const job = (r) => {
+    const v = roles[r]; const base = { key: r, label: ROLE_LABELS[r] };
+    if (isCliDecides(v)) return { ...base, value: decides, name: decides, model: null, effort: '' };
+    if (!v?.model) return { ...base, value: 'No model', name: 'No model', model: null, effort: '' };
+    const name = labelOf(v.model); const effort = v.effort ? EFFORT_LABELS[v.effort] || v.effort : '';
+    return { ...base, value: name + (effort ? ` at ${effort}` : ''), name, effort, model: catalog.find((m) => m?.id === v.model) || { id: v.model } };
+  };
+  const proxy = n.mode === 'proxy' && !!n.host;
+  return [
+    { key: 'harness', label: 'Runs start on', value: harnessName(run), harness: run },
+    { key: 'network', label: 'Network', value: proxy ? `Corporate proxy, ${n.host}:${n.port || '8080'}` : 'Direct', mode: proxy ? 'proxy' : 'direct' },
+    ...MODEL_ROLES.map(job),
+  ];
 }

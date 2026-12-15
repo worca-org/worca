@@ -189,15 +189,15 @@ test('setup assistant: the choice shows only with an offer; Move sends access.va
   const offer = { offer: true, state: 'off', label: 'macOS Keychain', inFiles: 3 };
   const picks = [];
   const s = vaultChoiceView(doc, { vault: offer, value: undefined, onPick: (v) => picks.push(v) });
-  assert.equal(s.querySelector('.seg button[aria-pressed="true"]').textContent, 'In files', 'skippable: In files is the default');
-  assert.equal(s.querySelector('.sg-keys-line').textContent, '3 saved secrets stay in their files, readable only by your user.');
+  assert.equal(s.querySelector('.sg-keys-pick button[aria-pressed="true"] .sg-tile-name').textContent, 'In files', 'skippable: In files is the default');
+  assert.equal(s.querySelector('.sg-keys-pick button[aria-pressed="true"] .sg-keys-line').textContent, '3 saved secrets stay in their files, readable only by your user.');
   assert.ok(s.querySelector('a[href*="secrets.md"]'));
-  const press = (box, text) => [...box.querySelectorAll('.seg button')].find((b) => b.textContent === text).dispatchEvent(new dom.window.Event('click'));
+  const press = (box, text) => [...box.querySelectorAll('.sg-keys-pick button')].find((b) => b.querySelector('.sg-tile-name').textContent === text).dispatchEvent(new dom.window.Event('click'));
   press(s, 'In the vault');
   press(vaultChoiceView(doc, { vault: offer, value: 'move', onPick: (v) => picks.push(v) }), 'In files');
   assert.deepEqual(picks, ['move', undefined], 'In the vault sends move; In files sends nothing (Keep is the default)');
   const on = vaultChoiceView(doc, { vault: { offer: false, state: 'on', label: 'macOS Keychain' } });
-  assert.match(on.querySelector('.sg-keys-line').textContent, /^Secret vault is on\./);
+  assert.equal(on.querySelector('.sg-tile-name').textContent, 'Secret vault is on');
   const answers = { network: { mode: 'direct' }, access: { claude: true, copilot: false, openai: false, anthropic: false, importModels: [], vault: 'move' },
     models: { modelRoles: {}, testRoles: false }, work: {} };
   assert.equal(buildApplyBody({ providers: {}, settings: {} }, answers).access?.vault, 'move');

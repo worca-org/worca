@@ -42,7 +42,7 @@ export function paintReview(ctx) {
     if (saved) marks.append(badge(doc, 'green', 'Saved'));
     if (r.team) marks.append(badge(doc, 'team', 'Team'));
     const act = el('td', 'sg-review-act');
-    const change = makeButton(doc, 'Change', 'btn btn-sm btn-quiet sg-change', () => ctx.goTo(r.step));
+    const change = makeButton(doc, 'Change', 'btn btn-sm sg-change', () => ctx.goTo(r.step));
     change.setAttribute('aria-label', `Change ${r.label}`);
     change.dataset.value = r.step;   // the shell's repaint finds the focused Change again by it
     act.append(change);

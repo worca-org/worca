@@ -10,8 +10,9 @@ import { roleEmptyLabel, ENGINE_EFFORTS } from '../engine-settings-view.mjs';
 import { icon } from '../icons.mjs';
 import { effortsOn, connectionOf, PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 import { ROLE_LABELS, ROLE_SUBS, MODEL_ROLES, CLI_DECIDES, isCliDecides, decidesLabel } from '../../../src/shared/model-roles.mjs';
-import { harnessName, harnessShort, runHarness, pendingCopilotModels, rolesMode, worcaRoles, hasWorcaPicks, picksNeedSignIn, EFFORT_LABELS } from './answers.mjs';
+import { harnessShort, runHarness, pendingCopilotModels, rolesMode, worcaRoles, hasWorcaPicks, picksNeedSignIn, EFFORT_LABELS } from './answers.mjs';
 import { el as make, button as makeButton, badge } from './ui.mjs';
+import { picturesRow } from './pictures.mjs';
 
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Whether the guide is still on screen (a request answered after a close paints nothing). */
@@ -45,6 +46,8 @@ export function paintRoles(ctx) {
   const list = el('div', 'sg-opts'); list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Models for each job');
   list.append(worcaChoice(view), oneChoice(view), eachChoice(view));
   out.append(list);
+  // Pictures: the one more job, optional and off until set up. It saves at once (Save), not with Apply.
+  out.append(picturesRow(ctx));
   // A team role no source here serves; "Your pick is kept." only when there is a pick to keep (ux-2-1).
   for (const u of (S.answers.found?.unmapped || []).filter((x) => (x?.harness || 'claude') === h)) {
     const p = el('p', 'hint sg-role-team');
@@ -52,8 +55,6 @@ export function paintRoles(ctx) {
       doc.createTextNode(` None of your sources offer it.${S.answers.models.modelRoles?.[h]?.[u.role]?.model ? ' Your pick is kept.' : ''}`));
     out.append(p);
   }
-  const others = othersLine(S, h);
-  if (others) out.append(el('p', 'hint sg-role-others', others));
   return out;
 }
 
@@ -136,12 +137,21 @@ function worcaChoice(view) {
   if (!picks) return choice(view, 'worca', decidesLabel(short), `${short} picks the model, and Worca can’t know which one runs.`, { recommended: true });
   const strip = el('div', 'sg-picks');
   for (const r of MODEL_ROLES) {
-    const id = S.saved.settings.roleDefaults[h][r].model;
+    const pick = S.saved.settings.roleDefaults[h][r]; const id = pick.model;
     const m = catalog.find((x) => x?.id === id);
     const cell = el('div', 'sg-picks-item'); cell.dataset.role = r;
+    // A tile as Settings' summary: the model in bold on top, the job in grey under it, the effort in a foot band.
     const text = el('span', 'sg-picks-text');
-    text.append(el('span', 'sg-picks-role', ROLE_LABELS[r]), el('span', 'sg-picks-model', m?.label || id));
-    cell.append(modelMark(doc, markOf(m || { id }), 'md'), text);
+    text.append(el('span', 'sg-picks-model sg-tile-name', m?.label || id), el('span', 'sg-picks-role sg-tile-line', ROLE_LABELS[r]));
+    const top = el('div', 'sg-picks-top'); top.append(modelMark(doc, markOf(m || { id }), 'md'), text);
+    // The effort, as the job rows below name it: a pick that sets none runs at the harness's own default.
+    const word = pick.effort ? EFFORT_LABELS[pick.effort] || pick.effort : 'Default';
+    const eff = el('span', 'sg-picks-effort');
+    const g = icon(doc, 'gauge', 14); g.setAttribute('aria-hidden', 'true');
+    eff.append(g, doc.createTextNode(word));
+    eff.title = pick.effort ? `${word} effort` : `${short} picks the effort`; eff.setAttribute('aria-label', `Effort: ${word}`);
+    const foot = el('div', 'sg-picks-foot'); foot.append(eff);
+    cell.append(top, foot);
     strip.append(cell);
   }
   return choice(view, 'worca', 'Worca’s picks', picksNeedSignIn(h, S.saved) ? 'These run once Claude Code is signed in. Until then, pick a model you have below.'
@@ -260,7 +270,7 @@ function withModel(model, cur, h, catalog) {
  * not know which level a model's own default is). Radios, so the arrow keys move along it.
  */
 function effortTrack(view, j) {
-  const { el, h, catalog } = view;
+  const { doc, el, h, catalog } = view;
   const v = j.value?.model ? j.value : null;
   const list = effortsFor(v?.model, h, catalog);
   if (!list.length) return el('span', 'hint sg-effort-none', 'No effort setting');
@@ -275,12 +285,17 @@ function effortTrack(view, j) {
     label.append(r, el('span', 'sg-effort-word', e ? EFFORT_LABELS[e] || e : 'Default'));
     return label;
   };
-  const dflt = radio('', 'sg-effort-default'); dflt.title = 'Use the model’s own default';
+  // Default is the track's first stop. Its link to the lowest effort is dashed: the model's own default is not
+  // necessarily less effort. The solid line, and its fill up to the pick, start at the lowest effort.
   const track = el('div', 'sg-track');
-  track.style.setProperty('--n', String(list.length));
+  track.style.setProperty('--n', String(list.length + 1));
   track.style.setProperty('--f', String(at > 0 ? at / (list.length - 1) : 0));
+  const dash = el('span', 'sg-track-dash'); dash.setAttribute('aria-hidden', 'true');
+  const dflt = radio('', 'sg-stop sg-stop-default'); dflt.title = 'The model’s own default: not necessarily less effort';
+  track.append(dash, dflt);
   list.forEach((e, i) => { const stop = radio(e, 'sg-stop'); if (i < at) stop.dataset.past = ''; track.append(stop); });
-  box.append(dflt, track);
+  const lead = icon(doc, 'gauge', 18); lead.classList.add('sg-effort-icon'); lead.setAttribute('aria-hidden', 'true');
+  box.append(lead, track);
   return box;
 }
 
@@ -296,17 +311,3 @@ function openRequested(view) {
   [...doc.querySelectorAll('#setup-modal button.sg-role-pick')].find((b) => b.dataset.value === key)?.click();
 }
 
-/** What the other picked harnesses use, in one line; '' when there is no other. */
-function othersLine(S, run) {
-  const others = (S.answers.harness?.picked || []).filter((x) => x !== run);
-  if (!others.length) return '';
-  const groups = { picks: [], own: [], set: [] };
-  for (const x of others) {
-    if (rolesMode(S.answers, S.saved, x) !== 'worca') groups.set.push(x);
-    else groups[hasWorcaPicks(x, S.saved) ? 'picks' : 'own'].push(x);
-  }
-  const names = (l) => (l.length > 2 ? `${l.length} other harnesses` : l.map(harnessName).join(' and '));
-  const says = (l, one, many) => (l.length ? `${names(l)} ${l.length === 1 ? one : many}` : '');
-  return [says(groups.picks, 'uses Worca’s picks.', 'use Worca’s picks.'), says(groups.set, 'keeps its saved models.', 'keep their saved models.'),
-    says(groups.own, 'chooses its own models.', 'choose their own models.'), S.answers.work.uiLevel === 'expert' ? 'Change them later in Models › Jobs.' : 'To change them later, switch to the Expert interface and open Models › Jobs.'].filter(Boolean).join(' ');
-}

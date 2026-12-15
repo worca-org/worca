@@ -475,7 +475,8 @@ test('only role tests failed: Ready reads Almost ready with Try again and Pick a
     assert.equal(role('deep').querySelector('.badge.red').textContent, 'Did not answer');
     assert.equal(role('deep').querySelector('.sg-try-again').textContent, 'Try again');
     assert.equal(role('deep').querySelector('.sg-pick-another').textContent, 'Pick another');
-    assert.equal(role('everyday').querySelector('.badge.green').textContent, 'Answered');
+    assert.equal(role('everyday').querySelector('.badge.green').textContent, 'Works');
+    assert.equal(role('everyday').querySelector('.badge.green').title, 'Sent a test message; the model replied.');
     assert.equal(role('everyday').querySelector('.sg-try-again'), null);
     assert.equal(role('quick').querySelector('.sg-ready-role-label').textContent, 'No model');
     assert.equal(role('quick').querySelector('.badge'), null, 'no test: no answer to show');
@@ -523,7 +524,7 @@ test('Try again: Applying opens at once with only Working…; a second press pos
     assert.equal(g.title(), 'Almost ready');
     assert.equal(g.status().textContent, 'boom');
     assert.ok(g.status().classList.contains('err'));
-    assert.equal(g.$('.sg-ready-role[data-role="everyday"] .badge.green').textContent, 'Answered', 'the earlier results are back');
+    assert.equal(g.$('.sg-ready-role[data-role="everyday"] .badge.green').textContent, 'Works', 'the earlier results are back');
     await g.click('.sg-ready-role[data-role="deep"] .sg-try-again');
     assert.equal(g.applies().length, 3);
     assert.equal(g.applies()[2].body.fromStep, 'role-test.claude.deep');
@@ -598,14 +599,17 @@ test('Escape on the ready screen after an Apply closes as later and asks nothing
   } finally { h.close(); }
 });
 
-// Pictures are set up on Ready itself (its form is in test/ui-setup-guide-roles.test.mjs).
-test('the ready screen: Pictures Set up opens its form there', async () => {
+// Pictures are set up on Roles, under its three choices (its form is in test/ui-setup-guide-roles.test.mjs); Ready has none.
+test('Pictures: Set up opens its form on Roles; Ready shows no Pictures row', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(READY), routes: APPLY });
   try {
-    await applyToReady(h);
+    await h.nav('roles');
     await h.click('.sg-pictures .sg-pic-open');
-    assert.equal(h.step(), 'ready');
+    assert.equal(h.step(), 'roles');
     assert.ok(h.$('.sg-pictures .sg-pic-form'));
+    assert.ok(h.$('.sg-pictures .mdl-mark'), 'a mark, as the jobs above have');
+    await applyToReady(h);
+    assert.equal(h.$('.sg-pictures'), null);
   } finally { h.close(); }
 });
 
@@ -623,10 +627,7 @@ test('the ready screen: a first start with a provider: Worca is ready, Open Sett
     assert.equal(h.$('.sg-ready-harness .sg-ready-name').textContent, 'Claude Code');
     assert.equal(h.$('.sg-ready-harness .sg-ready-count').textContent, `${CATALOG.length} models · Built in`);
     assert.deepEqual(h.$$('.sg-ready-role .sg-ready-role-name').map((n) => n.textContent), ['Deep thinking', 'Everyday tasks', 'Quick jobs']);
-    const pictures = h.$('.sg-pictures');
-    assert.equal(pictures.querySelector('.badge').textContent, 'Off');
-    assert.equal(pictures.querySelector('.sg-pic-line').textContent, 'Draws pictures for your designs');
-    assert.equal(pictures.querySelector('.sg-pic-open').textContent, 'Set up');
+    assert.equal(h.$('.sg-pictures'), null, 'Pictures is on Roles');
     assert.deepEqual(h.$$('.sg-ready-summary .sg-ready-item').map((n) => n.textContent),
       ['Internet: direct', 'Interface: Simple', 'Agents run: Local', 'Spending: $7 per run']);
     assert.deepEqual(h.footButtons(), ['Open Settings', 'Back', 'Finish']);
@@ -817,12 +818,12 @@ test('Review, Applying and Ready CSS: the review rows, the apply rows on Applyin
   assert.match(css, /\.setup-card \.sg-ready-missing\{/);
 });
 
-// Review M5: Ready's Pictures row for a configured image service: its model and the service, with Change.
-test('the ready screen: configured Pictures read the model and the service, with Change', async () => {
+// Review M5: the Pictures row (on Roles) for a configured image service: its model and the service, with Change; off by default.
+test('Roles: configured Pictures read the model and the service, with Change', async () => {
   const providers = { ...PROVIDERS, images: { configured: true, service: 'xai', model: 'grok-imagine-image-2.0' } };
   const h = await open({ entry: 'rerun', providers, deps: readyDeps(READY), routes: APPLY });
   try {
-    await applyToReady(h);
+    await h.nav('roles');
     const pictures = h.$('.sg-pictures');
     assert.equal(pictures.querySelector('.sg-pic-line').textContent, 'grok-imagine-image-2.0 · xAI');
     assert.equal(pictures.querySelector('.badge.grey'), null);
@@ -831,7 +832,7 @@ test('the ready screen: configured Pictures read the model and the service, with
   // No model saved: the service's own model.
   const g = await open({ entry: 'rerun', providers: { ...PROVIDERS, images: { configured: true, service: 'openai' } }, deps: readyDeps(READY), routes: APPLY });
   try {
-    await applyToReady(g);
+    await g.nav('roles');
     assert.match(g.$('.sg-pictures .sg-pic-line').textContent, /^gpt-image-2\.6-flare/);
   } finally { g.close(); }
 });

@@ -419,7 +419,7 @@ check('C12', `the walk Start → … → Review reaches every step and keeps the
   await click(q('#setupRunAgain'));
   const opened = await onStep('welcome', 15000);
   const tag = await ev(`${q('#setup-modal .sg-entry-tag')}?.textContent ?? null`);
-  check('C15', 'Settings › Run setup opens the guide with "Opened from Settings"', opened && tag === 'Opened from Settings', JSON.stringify({ opened, tag }));
+  check('C15', 'Settings › Run setup opens the guide, with no entry tag', opened && tag === null, JSON.stringify({ opened, tag }));
   // Network, with the proxy form open (an edit, so its Escape has a change to discard).
   if (opened) {
     navButtons = 7;

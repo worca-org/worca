@@ -25,6 +25,8 @@ const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 
 const PROVIDERS = Object.freeze(['copilot', 'openai', 'anthropic']);
 const PROVIDER_NAMES = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
 const IN_USE = 'In use on Roles';
+/** Models on one page of a checklist: four rows of three columns, so an open row never makes the step scroll. */
+const PAGE_SIZE = 12;
 const CAP_LINE = '200 models at most.';
 const EXPIRED_LINE = 'The device code expired. Start the sign-in again.';
 const ONLY_CLAUDE = 'These providers work with Claude Code only. Your other harnesses use their own models.';
@@ -37,8 +39,6 @@ const roleNamed = (answers) => new Set([
   ...Object.values(answers.models?.modelRoles || {}).flatMap((h) => Object.values(h || {}).map((v) => v?.model)),
   answers.models?.askModel?.model,
 ].filter(Boolean));
-/** "host:port" of an address, or what was typed. */
-const hostOf = (url) => { try { return new URL(String(url)).host || String(url); } catch { return String(url || ''); } };
 
 /** Paint Models' body: the search with Add a provider, the rows (or what the search found), then Keys are saved. */
 export function paintModels(ctx) {
@@ -156,7 +156,9 @@ function rowNode(view, r, open) {
   if (open) head.setAttribute('aria-controls', id);
   const text = el('span', 'sg-line-text');
   text.append(el('span', 'sg-line-name', r.name), el('span', 'sg-line-sub', r.line));
-  head.append(r.mark, text, el('span', 'sg-line-side', r.side));
+  // One pill per row: what it gives (18 models, 2 of 23 added) or, amber, what to do (Sign in, Choose models, Add an
+  // address). The account and the address are in the open row, so the head names no state of its own.
+  head.append(r.mark, text);
   // The count keeps its place on every row, so the list reads down one column.
   const count = el('span', 'sg-count');
   if (r.todo) { count.dataset.todo = ''; count.textContent = r.todo; }
@@ -200,22 +202,22 @@ function builtInRow(view, h, blocks) {
     if (isClaude) {
       box.append(el('p', 'sg-signin-line', signedIn ? 'To switch accounts, run claude in a terminal, then /logout and /login. Then check again here.'
         : 'Run claude, then /login, in a terminal. Then check again here.'));
-      // Signed out: say which config folder the CLI read; a server with another HOME reads another sign-in.
-      const dir = row?.facts?.configDirectory;
-      if (!signedIn && dir) box.append(el('p', 'hint sg-claude-where', claudeCheckedWhere(dir)));
     } else box.append(el('p', 'sg-signin-line', signedIn ? `${harnessName(h)} runs on its own sign-in.` : 'Sign in once in a terminal. Then check again here.'));
+    // As Copilot's connected line: the words on the left, the command and Check again on the right of the same line.
     const bar = el('div', 'sg-signin-actions');
     const command = isClaude ? 'claude' : signInCommand(h);
     if (command) bar.append(commandBox(doc, command));
     bar.append(recheckButton(view));
     box.append(bar);
+    // Signed out: say which config folder the CLI read; a server with another HOME reads another sign-in.
+    const dir = isClaude ? row?.facts?.configDirectory : null;
+    if (!signedIn && dir) box.append(el('p', 'hint sg-claude-where', claudeCheckedWhere(dir)));
     if (S.claudeChecked) box.append(el('p', 'hint sg-claude-checked', S.claudeChecked));
     return [box];
   };
   return { key: `builtin.${h}`, name: `Built in to ${harnessName(h)}`, mark: markTile(doc, { kind: 'harness', key: h, size: 'lg' }),
     line: usable || !isClaude ? names : unknown ? 'Worca couldn’t tell whether it is signed in.' : 'Its own models come with a sign-in. Optional.',
-    side: usable ? 'Included' : unknown ? 'Not checked' : 'Not signed in', blocks,
-    count: usable && all.length ? all.length : null, todo: blocks ? 'Sign in' : '', kind: null, body,
+    blocks, count: usable && all.length ? all.length : null, todo: usable ? '' : 'Sign in', kind: null, body,
     rows: usable ? all.map((m) => ({ id: m.id, catalogId: m.id, name: m.label || m.id, fixed: 'builtin', blocked: '' })) : [] };
 }
 /** "A, B and C". */
@@ -242,13 +244,13 @@ function providerRow(view, name) {
   const r = { key: name, kind: name === 'anthropic' ? null : name, name: PROVIDER_NAMES[name], line: aboutLine(view, name),
     mark: markTile(doc, { kind: 'provider', key: name, size: 'lg' }), rows: [], count: null, todo: '' };
   if (name === 'copilot') {
-    r.side = !a.copilotConnected ? 'Not signed in' : a.copilotLogin ? `@${a.copilotLogin}` : 'Connected';
+    if (!a.copilotConnected) r.todo = 'Sign in';
     r.body = () => copilotBody(view);
   } else {
-    r.side = String(a[`${name}Url`] || '').trim() ? hostOf(a[`${name}Url`]) : 'No address yet';
+    if (!String(a[`${name}Url`] || '').trim()) r.todo = 'Add an address';
     r.body = () => endpointBody(view, name);
   }
-  if (name === 'anthropic' || (name === 'copilot' && !a.copilotConnected)) return r;
+  if (r.todo || name === 'anthropic') return r;
   const t = tally(view, name);
   Object.assign(r, t);
   if (t.rows.length) { if (t.added) { r.count = t.added; r.of = t.rows.length; } else r.todo = 'Choose models'; }
@@ -299,7 +301,7 @@ function removeButton(view, name) {
   const pv = S.saved?.providers || {};
   if (name === 'copilot' ? view.a.copilotConnected : pv[name]?.configured) return null;
   const inUse = () => namedImports(S.answers, name, S.openaiKnown).length > 0;
-  const b = btn('Remove', 'btn btn-sm btn-quiet sg-provider-close', () => {
+  const b = btn('Remove', 'btn btn-sm sg-provider-close', () => {
     if (inUse()) return;
     if (name === 'copilot') { if (S.cpBusy) return; view.flow.cancel(); ctx.set({ cpSwitch: false }, { repaint: false }); }
     ctx.set({ openProvider: '' }, { repaint: false });
@@ -429,8 +431,8 @@ function copilotBody(view) {
     // A plan or host that moves the sign-in to another GitHub host asks first (the server signs the account out in the
     // same write); otherwise Use another account: sign out, then the device sign-in starts here.
     const li = cpRow(view, null, `Connected as @${a.copilotLogin || 'github'}${on ? ` · ${on}` : ''}`, null, 'sg-cp-on');
-    if (!S.cpPlanOpen && !moved) li.append(btn('Change plan', 'btn btn-sm btn-quiet sg-cp-plan', () => ctx.set({ cpPlanOpen: true })));
-    if (!S.cpSwitch && !moved) li.append(btn('Use another account', 'btn btn-sm btn-quiet sg-cp-switch', () => ctx.set({ cpSwitch: true })));
+    if (!S.cpPlanOpen && !moved) li.append(btn('Change plan', 'btn btn-sm sg-cp-plan', () => ctx.set({ cpPlanOpen: true })));
+    if (!S.cpSwitch && !moved) li.append(btn('Use another account', 'btn btn-sm sg-cp-switch', () => ctx.set({ cpSwitch: true })));
     const list = el('ul', 'sg-rows sg-cp'); list.append(li);
     if (moved) {
       const ask = cpRow(view, badge(doc, 'amber', 'Check'), moveTitle(moved), moveLine(a, moved), 'sg-cp-move');
@@ -438,7 +440,7 @@ function copilotBody(view) {
       const go = btn('Switch and sign in', 'btn btn-sm sg-cp-move-go', () => { void flow.move(); });
       go.disabled = !!S.cpBusy;
       // The save is already out once busy: Cancel could not send nothing, so it waits for the answer.
-      const cancel = btn('Cancel', 'btn btn-sm btn-quiet sg-cp-move-cancel', () => { flow.cancelMove(); });
+      const cancel = btn('Cancel', 'btn btn-sm sg-cp-move-cancel', () => { flow.cancelMove(); });
       cancel.disabled = !!S.cpBusy;
       ask.append(go, cancel);
       list.append(ask);
@@ -446,7 +448,7 @@ function copilotBody(view) {
       const ask = cpRow(view, badge(doc, 'amber', 'Check'), 'Sign out of GitHub Copilot?', 'Models bridged through Copilot stop working until you sign in again.', 'sg-cp-ask');
       const go = btn('Sign out and sign in again', 'btn btn-sm sg-cp-switch-go', () => { void flow.signOut(); });
       go.disabled = !!S.cpBusy;
-      ask.append(go, btn('Cancel', 'btn btn-sm btn-quiet sg-cp-switch-cancel', () => ctx.set({ cpSwitch: false })));
+      ask.append(go, btn('Cancel', 'btn btn-sm sg-cp-switch-cancel', () => ctx.set({ cpSwitch: false })));
       list.append(ask);
     }
     out.push(list);
@@ -458,7 +460,7 @@ function copilotBody(view) {
     const list = el('ul', 'sg-rows sg-cp-fail'); list.append(li); out.push(list);
   } else if (S.cpFlow) {
     // The device box polls by itself (copilot-flow.mjs): its Cancel drops the code.
-    const box = renderCopilotSignIn(S.cpFlow, { doc });
+    const box = renderCopilotSignIn(S.cpFlow, { doc, bordered: true });
     box.querySelector('.mv-cp-cancel')?.addEventListener('click', () => { flow.cancel(); ctx.repaint(); });
     out.push(box);
   }
@@ -486,7 +488,8 @@ function pickRows(view, kind) {
   const row = (m, gone = false) => ({ id: m.id, catalogId: m.catalogId || m.id, name: m.name || m.id,
     fixed: m.inCatalog ? 'catalog' : named.has(m.catalogId || m.id) && (a.openaiImportModels || []).includes(m.id) ? 'role' : null,
     blocked: m.importable === false ? (m.blocked || 'Cannot be imported') : '', gone });
-  const listed = S.openaiModels.filter(Boolean);
+  // By name, as Copilot's list comes from the server: a server lists its models in no order of its own.
+  const listed = S.openaiModels.filter(Boolean).sort((x, y) => String(x.name || x.id).localeCompare(String(y.name || y.id), undefined, { numeric: true }));
   const lost = (a.openaiImportModels || []).filter((id) => !listed.some((m) => m.id === id));
   return [...listed.map((m) => row(m)), ...lost.map((id) => row({ ...((S.openaiKnown || []).find((m) => m?.id === id) || { id }), inCatalog: false }, true))];
 }
@@ -539,13 +542,14 @@ function modelRow(view, kind, r, { on, full }) {
   else if (r.blocked) label.title = r.blocked;
   cb.addEventListener('change', () => picks(view, kind).toggle(r.id, cb.checked));
   label.append(cb, mark(), el('span', 'sg-pick-name', r.name));
-  const why = r.fixed === 'role' ? IN_USE : r.fixed === 'catalog' ? 'Added' : r.blocked || (r.gone ? 'Not at this address' : '');
+  const why = r.fixed === 'role' ? IN_USE : r.blocked || (r.gone ? 'Not at this address' : '');
   if (why) label.append(el('span', 'sg-pick-why', why));
   li.append(label);
   return li;
 }
 
-/** An open row's models: how many are added with Add all and Clear (or what to do while none is), then the ticks. */
+/** An open row's models: how many are added (or what to do while none is), the ticks, then a foot: the pager on the
+ *  left, Add all and Clear on the right. */
 function checklist(view, r) {
   const { S, el, btn } = view;
   const kind = r.kind; const p = picks(view, kind);
@@ -553,22 +557,49 @@ function checklist(view, r) {
   const bar = el('div', 'sg-pick-bar'); bar.dataset.kind = kind;
   const words = el('div', 'sg-pick-words');
   const name = PROVIDER_NAMES[kind];
-  const all = btn(added ? 'Add all' : `Add all ${rows.length}`, `btn btn-sm sg-pick-all${added ? ' btn-quiet' : ''}`, () => p.addAll(rows));
+  let acts;
+  const all = btn(added ? 'Add all' : `Add all ${rows.length}`, 'btn btn-sm sg-pick-all', () => p.addAll(rows));
   all.dataset.value = kind; all.setAttribute('aria-label', `Add all models from ${name}`); all.disabled = p.full || rows.every((x) => isOn(x) || x.blocked);
   if (added) {
     words.append(el('span', 'sg-pick-title', `${added} of ${rows.length} models added`));
-    const clear = btn('Clear', 'btn btn-sm btn-quiet sg-pick-clear', p.clear);
+    const clear = btn('Clear', 'btn btn-sm sg-pick-clear', p.clear);
     clear.dataset.value = kind; clear.setAttribute('aria-label', `Clear models from ${name}`); clear.disabled = !rows.some((x) => isOn(x) && !x.fixed);
-    bar.append(words, all, clear);
+    bar.append(words);
+    acts = [all, clear];
   } else {
     words.append(el('span', 'sg-pick-title', 'Tick the models you want to add'), el('span', 'hint sg-pick-none', 'None are added yet. You can also search for one above.'));
-    bar.append(words, all);
+    bar.append(words);
+    acts = [all];
   }
-  // pick-scroll: the one kind of scroller inside the guide, named apart from the .sg- rules, which never scroll.
-  const list = el('ul', 'sg-pick-list pick-scroll'); list.dataset.kind = kind;
-  for (const x of rows) list.append(modelRow(view, kind, x, { on: isOn(x), full: p.full }));
-  keepScroll(S, list, kind);
-  return [bar, list, ...(p.full ? [el('p', 'hint sg-pick-cap', CAP_LINE)] : [])];
+  // Up to three columns read top to bottom, a page at a time: no scroll of its own, so never one inside the step's.
+  const pages = Math.ceil(rows.length / PAGE_SIZE);
+  const page = Math.min(Math.max(0, S.pickPage?.[kind] || 0), Math.max(0, pages - 1));
+  const list = el('ul', 'sg-pick-list'); list.dataset.kind = kind;
+  for (const x of rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) list.append(modelRow(view, kind, x, { on: isOn(x), full: p.full }));
+  const foot = el('div', 'sg-pick-foot'); foot.dataset.kind = kind;
+  const end = el('div', 'sg-pick-acts'); end.append(...acts);
+  foot.append(pages > 1 ? pagerNode(view, kind, page, rows.length) : el('span', 'sg-pager-none'), end);
+  return [bar, list, foot, ...(p.full ? [el('p', 'hint sg-pick-cap', CAP_LINE)] : [])];
+}
+
+/** Under a checklist of more than one page, on the left: ‹ › to the page before and after, then which models show. */
+function pagerNode(view, kind, page, total) {
+  const { ctx, doc, S, el, btn } = view;
+  const last = Math.ceil(total / PAGE_SIZE) - 1;
+  const wrap = el('div', 'sg-pager'); wrap.dataset.kind = kind;
+  const from = page * PAGE_SIZE + 1; const to = Math.min(total, from + PAGE_SIZE - 1);
+  for (const [dir, ic, label, to2, off] of [['prev', 'chevron-left', 'Previous models', page - 1, page === 0], ['next', 'chevron', 'Next models', page + 1, page === last]]) {
+    const b = btn('', 'btn btn-sm btn-icon sg-page', () => {
+      ctx.set({ pickPage: { ...S.pickPage, [kind]: to2 } });
+      // The repaint drops the pressed button: focus its new self, or the other one at either end.
+      const again = (d) => doc.querySelector(`#setup-modal .sg-page[data-value="${kind}:${d}"]:not([disabled])`);
+      (again(dir) || again(dir === 'prev' ? 'next' : 'prev'))?.focus({ preventScroll: true });
+    });
+    b.append(icon(doc, ic, 16)); b.dataset.value = `${kind}:${dir}`; b.setAttribute('aria-label', label); b.disabled = off;
+    wrap.append(b);
+  }
+  wrap.append(el('span', 'hint sg-pager-at', `${from}–${to} of ${total}`));
+  return wrap;
 }
 
 /** What the search found: a group per provider with its matches, or that nothing matches. */
@@ -610,24 +641,41 @@ export function vaultChoiceView(doc, { vault, value, onPick } = {}) {
   if (!vault || vault.state === 'container' || ['disabled', 'unavailable', 'kept'].includes(vault.state)) return null;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const box = el('section', 'sg-keys');
-  box.append(el('h3', 'sg-section-title', KEYS_TITLE));
-  const more = el('p', 'hint sg-keys-docs');
+  // The title, with the docs link at the end of its line.
+  const head = el('div', 'sg-keys-head');
+  const more = el('span', 'hint sg-keys-docs');
   more.append(docsLink(doc, 'secrets', 'Secrets and the vault'));
+  head.append(el('h3', 'sg-section-title', KEYS_TITLE), more);
+  box.append(head);
+  const text = (name, line, cls = '') => {
+    const t = el('span', `sg-tile-text${cls}`);
+    t.append(el('span', 'sg-tile-name', name), el('span', 'sg-tile-line sg-keys-line', line));
+    return t;
+  };
   if (!vault.offer) {
-    box.append(el('p', 'sg-keys-line', `Secret vault is on. Saved keys are encrypted, with the key in ${vault.label}.${vault.settingsKeys === false ? ` ${SETTINGS_KEYS_IN_FILE_TEXT}` : ''}`), more);
+    // The vault is on: one card, as a provider row reads.
+    const card = el('div', 'sg-keys-card');
+    card.append(markTile(doc, { kind: 'glyph', key: 'lock', size: 'lg' }),
+      text('Secret vault is on', `Saved keys are encrypted, with the key in ${vault.label}.${vault.settingsKeys === false ? ` ${SETTINGS_KEYS_IN_FILE_TEXT}` : ''}`));
+    box.append(card);
     return box;
   }
+  // Keys still in their files: two tiles, as the harness tiles pick, each saying what it does.
   const now = value === 'move' ? 'move' : 'keep';
-  const seg = el('div', 'seg sg-keys-pick'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', KEYS_TITLE);
-  for (const [v, t] of [['keep', 'In files'], ['move', 'In the vault']]) {
-    const b = makeButton(doc, t, null, () => { if (v !== now) onPick?.(v === 'move' ? 'move' : undefined); });
-    b.dataset.value = v; b.setAttribute('aria-pressed', String(v === now));
-    seg.append(b);
-  }
   const n = vault.inFiles;
-  const line = el('p', 'hint sg-keys-line', now === 'move'
-    ? `Worca checks ${vault.label} first, then moves ${n} saved ${n === 1 ? 'secret' : 'secrets'} into the vault.`
-    : `${n} saved ${n === 1 ? 'secret stays in its file' : 'secrets stay in their files'}, readable only by your user.`);
-  box.append(seg, line, more);
+  const tiles = el('div', 'sg-tiles sg-keys-pick'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', KEYS_TITLE);
+  for (const [v, name, glyph, line] of [
+    ['keep', 'In files', 'file', `${n} saved ${n === 1 ? 'secret stays in its file' : 'secrets stay in their files'}, readable only by your user.`],
+    ['move', 'In the vault', 'lock', `Encrypted, with the key in ${vault.label}. Worca checks it first, then moves ${n === 1 ? 'it' : `all ${n}`}.`],
+  ]) {
+    const b = makeButton(doc, null, 'sg-tile sg-keys-tile', () => { if (v !== now) onPick?.(v === 'move' ? 'move' : undefined); });
+    b.dataset.value = v; b.setAttribute('aria-pressed', String(v === now));
+    const top = el('span', 'sg-keys-tile-top');
+    const dot = el('span', 'sg-tile-dot'); dot.setAttribute('aria-hidden', 'true'); dot.append(icon(doc, 'check', 10));
+    top.append(markTile(doc, { kind: 'glyph', key: glyph, size: 'lg' }), text(name, line), dot);
+    b.append(top);
+    tiles.append(b);
+  }
+  box.append(tiles);
   return box;
 }

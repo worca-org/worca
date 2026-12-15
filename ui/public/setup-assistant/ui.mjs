@@ -19,6 +19,7 @@ export function button(doc, text, cls, onClick) {
 /** A `.badge` chip in one of the house tones (green, amber, grey, red, team). */
 export function badge(doc, tone, text) { return el(doc, 'span', `badge ${tone}`, text); }
 
+
 /**
  * A copyable command: the command as `code`, then an icon-only copy button ("Copy command"). Icon-only on purpose: a
  * labelled copy button would make the command its `.btn` text, and a long install command fails the button audit.

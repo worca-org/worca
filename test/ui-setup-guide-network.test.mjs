@@ -119,12 +119,14 @@ test('Network › More: timeouts show their defaults and only a changed one is s
   let h = await open({ entry: 'rerun', proxy: { ...PROXY_ON, running: false } });
   try {
     await h.goTo('network');
-    const more = h.$('button.link-btn.sg-more');
-    assert.equal(more.textContent, 'More: timeouts and local proxy port');
+    const more = h.$('button.btn.btn-sm.sg-more');
+    assert.equal(more.textContent, 'More settings');
+    assert.equal(more.getAttribute('aria-label'), 'Show timeouts and local proxy port', 'the topic rides in its name');
     assert.equal(more.getAttribute('aria-expanded'), 'false');
     assert.equal(h.field('network.networkProxy.timeouts.connectMs'), undefined, 'closed: no timeouts');
     await h.click('.sg-more');
-    assert.equal(h.$('.sg-more').textContent, 'Hide: timeouts and local proxy port');
+    assert.equal(h.$('.sg-more').textContent, 'Fewer settings');
+    assert.equal(h.$('.sg-more').title, 'Hide timeouts and local proxy port');
     assert.equal(h.$('.sg-more').getAttribute('aria-expanded'), 'true');
     assert.deepEqual(['connectMs', 'authMs', 'idleMs'].map((k) => value(h, k)), ['60', '60', '300']);
     assert.deepEqual(['connectMs', 'authMs', 'idleMs'].map((k) => h.doc.querySelector(`label[for="${h.field(`network.networkProxy.timeouts.${k}`).id}"]`).textContent),
@@ -146,7 +148,7 @@ test('Network › More: timeouts show their defaults and only a changed one is s
     assert.deepEqual([...h.field('network.networkProxy.auth').options].map((o) => o.textContent),
       ['NTLMv2 (recommended)', 'Basic (password in cleartext)', 'Digest (password from HTTPS_PROXY)', 'No login']);
     await h.click('.sg-more');
-    assert.equal(h.$('.sg-more').textContent, 'More: timeouts and local proxy port');
+    assert.equal(h.$('.sg-more').textContent, 'More settings');
     assert.equal(h.field('network.networkProxy.timeouts.connectMs'), undefined, 'Hide folds it');
   } finally { h.close(); }
   h = await open({ entry: 'rerun', proxy: { ...PROXY_ON, running: true } });
@@ -164,7 +166,7 @@ test('Network: Reset to defaults puts login mode, no proxy hosts, local port and
   try {
     await h.goTo('network');
     await h.click('.sg-more');
-    assert.ok(h.$('button.btn.btn-sm.btn-quiet.sg-reset'));
+    assert.ok(h.$('button.btn.btn-sm.sg-reset'));
     assert.equal(h.$('.sg-reset').textContent, 'Reset to defaults');
     await h.click('.sg-reset');
     const v = (f) => h.field(f).value;
@@ -535,9 +537,9 @@ test('Network in a container: the password note names the sidecar, and More has 
   const h = await open({ entry: 'fix', step: 'network', proxy: { ...PROXY_ON, sidecar: true, managed: false } });
   try {
     assert.match(h.$('.sg-sidecar-note').textContent, /egress sidecar holds the login/);
-    assert.equal(h.$('.sg-more').textContent, 'More: timeouts');
+    assert.equal(h.$('.sg-more').title, 'Show timeouts');
     await h.click('.sg-more');
-    assert.equal(h.$('.sg-more').textContent, 'Hide: timeouts');
+    assert.equal(h.$('.sg-more').title, 'Hide timeouts');
     assert.equal(h.field('network.networkProxy.fixedPort'), undefined);
     assert.ok(h.field('network.networkProxy.timeouts.connectMs'));
   } finally { h.close(); }
@@ -588,7 +590,8 @@ test('Network: a result that needs a login names the account', async () => {
     assert.deepEqual(h.$$('ul.sg-results li').map((li) => li.textContent), ['api.anthropic.com: FAIL, 407 Proxy Authentication Required']);
     assert.equal(h.$('p.hint.err.sg-test-login').textContent, 'Check the account and password.');
     assert.equal(h.$('.sg-results').nextElementSibling, h.$('.sg-test-login'), 'under the list');
-    assert.equal(h.status().textContent, 'The test did not pass. Check the values and test again.');
+    assert.equal(h.status().textContent, 'Test the connection to continue', 'the body lists the failure: the foot keeps its plain reason');
+    assert.equal(h.status().classList.contains('err'), false);
   } finally { h.close(); }
   h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON, routes: results([{ host: 'api.anthropic.com', ok: false, error: 'refused' }]) });
   try {
