@@ -251,8 +251,9 @@ import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { renderChatSettings, collectChatSettings, renderScriptToolsToggle, collectScriptToolsToggle, renderSuggestionsToggle, collectSuggestionsToggle, renderSummariesToggle, collectSummariesToggle, renderReplyToRunsToggle, collectReplyToRunsToggle, renderRunStartToggle, collectRunStartToggle, renderAskWebFields, collectAskWebFields } from './chat-settings-view.mjs';
 import { renderCredentials } from './credentials-view.mjs';
 import { renderExtensionPairings, browserLabel, formatPairCode, renderExtensionInstall, selectInstallBrowser, detectBrowser } from './extension-settings-view.mjs';
-import { mountNetworkProxyCard } from './settings-network-proxy.mjs';
-import { openSetupAssistant, teamNotice, TEAM_SEEN_KEY } from './setup-assistant.mjs';
+import { mountNetworkProxyCard, fetchJson as proxyFetchJson } from './settings-network-proxy.mjs';
+import { openSetupAssistant, teamNotice, TEAM_SEEN_KEY } from './setup-assistant/guide.mjs';
+import { paintSetupSummary } from './setup-assistant/summary.mjs';
 import { loadCredentials } from './credential-badges.mjs';
 import { freeRequestsSuffix, typicalFreeRun, newRunFreeWarning, providerFreeLine } from './openrouter-free-view.mjs';
 import { PORT_ID_RE, MAX_PORTS_PER_SIDE, PORT_TYPES, SYNC_EXECUTION_ID } from '../../src/shared/graph/constants.mjs';
@@ -1865,7 +1866,6 @@ function handleServerMessage(msg) {
   }
 
   if (msg.type === 'automations-changed') {
-    if (!flagOn('gitAutomations')) return;
     if (currentView() === 'settings' && currentSettingsTab === 'automations') void loadAutomationsView();
     const sec = projDetail && projDetail.screen.querySelector('.pd-sec-automations');
     if (sec && sec.isConnected) void buildPdAutomations(sec, projDetail.key);
@@ -9994,8 +9994,8 @@ const WD_TABS = [
   { key: 'map', label: 'Map', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdMap(sec, id) },
   { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, id) => buildWdTeam(sec, id) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdActions(sec, id) },
-  // Workspace Git event automations: every member's repository, shown while the gitAutomations flag is on.
-  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => flagOn('gitAutomations'), build: (sec, id) => buildWdAutomations(sec, id) },
+  // Workspace Git event automations: every member's repository, always shown (Advanced level, needs Git).
+  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdAutomations(sec, id) },
 ];
 function initWdTabs(screen, w) {
   initDetailTabs(screen, WD_TABS.map((t) => ({ ...t, icon: PD_TAB_ICONS[t.key] })), w, {
@@ -14510,8 +14510,8 @@ const PD_TABS = [
   { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
   { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
-  // Git event automations (#711): shown while the gitAutomations flag is on (read when the page opens).
-  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => flagOn('gitAutomations'), build: (sec, key) => buildPdAutomations(sec, key) },
+  // Git event automations (#711): shown at the Advanced level, needs Git.
+  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdAutomations(sec, key) },
 ];
 function initPdTabs(screen, p) {
   initDetailTabs(screen, PD_TABS.map((t) => ({ ...t, icon: PD_TAB_ICONS[t.key] })), p, {
@@ -17233,6 +17233,9 @@ async function loadSettings() {
     setWorcaBox(data.box);
     void loadSecurityStatus(document.getElementById('securityStatusBody'));   // Settings › General › Security
     void loadSecretVaultCard(document, { confirm: confirmModal });   // Settings › General › Secret vault
+    // Settings › General › Setup assistant: its four reads only while Settings is on screen (loadSettings also follows a
+    // save made in another tab, from any page).
+    if (currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);
     if (el.aboutUpdateCheck) el.aboutUpdateCheck.checked = data.updateCheck !== false;
     void refreshVersionStatus();
     paintBudgetSettings(data);
@@ -18145,7 +18148,7 @@ document.getElementById('syncDefaultsReset')?.addEventListener('click', (e) => p
   { sync: null }, { button: e.currentTarget, gate: false, busy: 'Resetting…', done: 'Reset' }));
 settingsCardDirty('syncDefaultsSave');
 
-// Settings › Runs › Wait for the network (network-wait.mjs).
+// Settings › General › Wait for the network (network-wait.mjs).
 function paintNetworkWaitSettings(data) {
   const d = data && data.networkWait;
   const on = document.getElementById('networkWaitEnabled');
@@ -22238,7 +22241,7 @@ function addFixFlow(btn) {
   const row = btn.dataset.row;
   if (!row) return;
   closeModelEditorDialog();
-  if (row === 'copilot') openSetup({ entry: 'fix', step: 'access' });
+  if (row === 'copilot') openSetup({ entry: 'fix', step: 'models' });
   else goToProviders(row);
 }
 
@@ -22668,7 +22671,7 @@ function onModelsToolbarClick(t) {
   }
   if (t.classList.contains('mdl-fix') && t.dataset.row) {
     // Copilot signs in inside the setup assistant (AC-4.5); a key is set on its Providers row.
-    if (t.dataset.row === 'copilot') openSetup({ entry: 'fix', step: 'access' });
+    if (t.dataset.row === 'copilot') openSetup({ entry: 'fix', step: 'models' });
     else goToProviders(t.dataset.row);
     return true;
   }
@@ -41157,12 +41160,13 @@ async function finishSetup() {
   return { missing: gs.status && gs.status.providerSignedIn === false ? ['provider'] : [] };
 }
 /** The setup assistant (D18). A second open while one is up moves it to `step` instead. */
-function openSetup({ entry = 'rerun', step = 'check', team = null, teamHash = null } = {}) {
+function openSetup({ entry = 'rerun', step = 'welcome', team = null, teamHash = null, teamLabel = null } = {}) {
   if (setupDialog) { setupDialog.goTo(step); return; }
   setMobileNavOpen(false);
   const deps = { finishSetup };
-  setupDialog = openSetupAssistant({ doc: document, entry, step, team, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
+  setupDialog = openSetupAssistant({ doc: document, entry, step, team, teamLabel, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
     setupDialog = null;
+    if (applied && currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);
     if (next) location.hash = next;
     // A7: a first start always continues to the welcome; a finished re-run that applied something ends on the
     // doors, and a Finish with nothing applied goes back to the page; a fix-it run (entry 'fix') returns to
@@ -41196,7 +41200,7 @@ async function paintTeamNotice() {
 document.getElementById('acct-team-setup')?.addEventListener('click', () => {
   const n = teamNoticeNow; if (!n) return;
   acctFly.close();
-  openSetup({ entry: 'team', step: 'review', team: n.home, teamHash: n.hash });
+  openSetup({ entry: 'team', step: 'review', team: n.home, teamHash: n.hash, teamLabel: n.label });
 });
 
 function gsShelfHost() { return document.getElementById('getting-started-host'); }
@@ -42177,7 +42181,6 @@ function parseSettingsParam(param = '') {
   const i = param.indexOf('/');
   const tab = i === -1 ? param : param.slice(0, i);
   const sub = i === -1 ? '' : param.slice(i + 1);
-  if (tab === 'automations' && !flagOn('gitAutomations')) return ['general', ''];
   return SETTINGS_TABS.includes(tab) ? [tab, sub] : ['general', ''];
 }
 // The canonical param for a tab: General is plain '#settings', never '#settings/general'; a link to one of its
@@ -42557,6 +42560,22 @@ function paintSearchPlaceholder() {
 // entry point (tab click, hash, deep link, legacy redirect, boot, a direct
 // showView call such as addModelOn) goes through exactly one render.
 // `param` is already canonical: '' | '<tab>' | 'guardrails/<id>'.
+// The open pane's head: its tab's icon and name, at the top of the pane (sticky on a wide screen, where the column
+// scrolls out of reach of the name). Made once per pane from the tab button, so a renamed tab or icon follows.
+function paintSettingsHead(tab) {
+  const pane = settingsPanes.find((p) => p.dataset.tab === tab);
+  const b = el.settingsTabs?.querySelector(`button[data-tab="${tab}"]`);
+  if (!pane || !b || pane.querySelector(':scope > .settings-pane-head')) return;
+  const head = document.createElement('div');
+  head.className = 'settings-pane-head';
+  const svg = b.querySelector('svg')?.cloneNode(true);
+  const h = document.createElement('h1');
+  h.className = 'settings-pane-title';
+  h.textContent = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() || b.textContent.trim();
+  if (svg) head.append(svg);
+  head.append(h);
+  pane.prepend(head);
+}
 function showSettingsTab(param = '') {
   const [tab, sub] = parseSettingsParam(param);
   currentSettingsTab = tab;
@@ -42569,6 +42588,7 @@ function showSettingsTab(param = '') {
     }
   }
   paintSettingsSub(tab);
+  paintSettingsHead(tab);
   // A narrow screen scrolls the strip sideways: keep the open tab in sight (centred, the page itself does not move).
   const strip = el.settingsTabs, onTab = strip?.querySelector('button.on');
   if (onTab && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = onTab.offsetLeft - (strip.clientWidth - onTab.offsetWidth) / 2;
@@ -44180,7 +44200,7 @@ let pdAutomationsSeq = 0;
 async function buildPdAutomations(sec, key) {
   sec.classList.add('pd-sec-automations');
   const proj = projectByKey(key);
-  if (!proj || !flagOn('gitAutomations')) return;
+  if (!proj) return;
   const seq = ++pdAutomationsSeq;
   await buildAutomationsTab(sec, { target: { projectDir: proj.path }, where: 'this project', stale: () => seq !== pdAutomationsSeq,
     reload: () => buildPdAutomations(sec, key), openRun: (ev) => openAutomationRun(ev, key) });
@@ -44189,7 +44209,6 @@ async function buildPdAutomations(sec, key) {
 let wdAutomationsSeq = 0;
 async function buildWdAutomations(sec, id) {
   sec.classList.add('pd-sec-automations');
-  if (!flagOn('gitAutomations')) return;
   const seq = ++wdAutomationsSeq;
   await buildAutomationsTab(sec, { target: { workspaceId: id }, where: 'this workspace', stale: () => seq !== wdAutomationsSeq,
     reload: () => buildWdAutomations(sec, id),
@@ -44283,7 +44302,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
 let automationsOverviewSeq = 0;
 async function loadAutomationsView() {
   const host = document.getElementById('automations-body');
-  if (!host || !flagOn('gitAutomations')) return;
+  if (!host) return;
   const seq = ++automationsOverviewSeq;
   if (!(state.projects || []).length) await loadProjects();
   const r = await mcpApi('GET', '/api/automations');
