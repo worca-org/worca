@@ -3,7 +3,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readServerSource } from '../src/core/read-server-source.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import {
@@ -978,7 +978,7 @@ test('after graduation a tick polls no host; an approval of a formerly waiting e
 });
 
 test('server boot: graduateAutomations runs after migrateSecretVaultFlag, before listen and the runner; a failure holds the runner and both webhooks', () => {
-  const src = readFileSync(new URL('../ui/server.mjs', import.meta.url), 'utf8');
+  const src = readServerSource(undefined, { routes: false });
   const at = (needle, from = 0) => { const i = src.indexOf(needle, from); assert.ok(i >= 0, needle); return i; };
   const vault = at('await migrateSecretVaultFlag();');
   const grad = at('graduateAutomations({ settings: readSettings() })', vault);

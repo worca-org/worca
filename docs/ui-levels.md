@@ -363,12 +363,12 @@ inside the view.
 | Runs tab: Budget & cost limits (incl. Resume runs automatically when a usage limit resets) | S |
 | Runs tab: Pull requests (Draft the PR description with AI automatically) | S |
 | Runs tab: the filter box above its cards | S |
-| Runs tab: Network proxy | S; timeouts and the local port under More; in a container a line says the egress sidecar holds the login (no local port), and a login the operator manages shows status only (a rejected one says the operator must replace the login file); when the egress sidecar cannot be reached the line says so, its buttons are off and Retry checks again |
+| General tab: Network proxy | S; timeouts and the local port under More; in a container a line says the egress sidecar holds the login (no local port), and a login the operator manages shows status only (a rejected one says the operator must replace the login file); when the egress sidecar cannot be reached the line says so, its buttons are off and Retry checks again |
 | Labs tab (feature flags) | S; flags are independent of levels (docs/feature-flags.md) |
 | General: root folders; Runs tab: Scheduled runs defaults, Workspaces (scan models), chat notifications; Chat tab (limits, tools, web access, chat history) | A |
 | Runs tab: Actions (keep policy, port range, editor/terminal, cap) | A |
 | Runs tab › Actions: Preview ports (All local ports / Actions range only; locked to the range on a hosted Worca) | A, with its card |
-| Runs tab: Wait for the network | A |
+| General tab: Wait for the network | A |
 | Runs tab: Machine load (runs at once, test workers per run, archive finished runs after) | A |
 | Runs tab: Execution environment (default execution environment; the selected backend's copy, docs links, status chip and "Server: …" line; its Sandboxes at once and Max wait for an answer; for the Local sandbox (Docker) also Memory, CPUs and Processes per sandbox and Container runtime) | E |
 | Guardrails tab (list, details); Memory tab (files) | A |
@@ -437,9 +437,13 @@ missing (`data-needs-git`), at every level.
 
 | Element | Level |
 |---|---|
-| Setup assistant › Check this machine: the Docker and E2B sandbox rows | S |
-| Setup assistant › Model access › Secret vault (a native install with a usable key store and keys in their files): Keep in files or Move into the vault, and the docs link; with the vault on, one line | S |
-| Setup assistant › How you work › Where agents run: Local (not sandboxed), Local sandbox (Docker) when Docker answers, E2B sandbox when set up, and the Choose a setup link; in a container or the hardened box the posture rows instead | S |
+| Setup assistant › Welcome: the Docker and E2B key found items, and the Docker needs-a-look cards | S |
+| Setup assistant › Harness: the harness cards with Start runs here and How to fix, and the Not on this machine list | S |
+| Setup assistant › Models: the model search, Add a provider, and one row per provider with its checklist | S |
+| Setup assistant › Roles: Worca’s picks, One model for everything, Choose for each job, with the effort track | S |
+| Setup assistant › Ready: the Pictures row with its form | S |
+| Setup assistant › Models › Keys are saved (a native install with a usable key store and keys in their files): In files or In the vault, and the docs link; with the vault on, one line | S |
+| Setup assistant › Preferences › Where agents run: Local, Docker and E2B tiles (one that is not available here is disabled, with the reason), and the Which setup fits you? link; in a container or the hardened box the posture rows instead | S |
 | Setup assistant › Network, managed view: the proxy login the operator manages, status only (a rejected login says the operator must replace the login file) | S |
 | Statistics page | A |
 | Statistics: the Requirements tile (spend, features, a link to the page; behind the `requirements` flag), the Requirements row in the Group by tables and in the Cost report (money already spent there stays listed while the flag is off) | A, with the page |

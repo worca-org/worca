@@ -544,9 +544,9 @@ export async function branchExists(projectDir, branch) {
   return r.ok && !!r.stdout.trim();
 }
 
-/** True iff the GitHub CLI is on PATH. Memoized (reset via _testing.reset()). */
-export async function hasGh() {
-  if (_ghCache !== null) return _ghCache;
+/** True iff the GitHub CLI is on PATH. Memoized (reset via _testing.reset()); `fresh` asks gh again and updates the memo. */
+export async function hasGh({ fresh = false } = {}) {
+  if (_ghCache !== null && !fresh) return _ghCache;
   const r = await _run('gh', ['--version']);
   _ghCache = r.ok;
   return _ghCache;
@@ -1356,7 +1356,7 @@ async function restBaseRemote(projectDir) {
 }
 
 /** Does gh hold a login for `host`? Local only (gh's config and keyring; no request). The token it prints is unused. */
-const ghHasLogin = async (host) => (await _run('gh', ['auth', 'token', '--hostname', host], { env: credentialEnv('read') })).ok;
+export const ghHasLogin = async (host) => (await _run('gh', ['auth', 'token', '--hostname', host], { env: credentialEnv('read') })).ok;
 
 /**
  * Can a PR host on this machine read this project's pull requests? Local only: no request. false for another forge
