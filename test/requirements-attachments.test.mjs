@@ -6,7 +6,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import {
   REQ_ATTACH_LIMITS, REQ_ATT_ID_RE, displayName, uniqueName, sizeLabel, ATTACHMENT_SYSTEM_PROMPT, buildReadPrompt, normalizeSummary, mockSummary,
   checkNewFiles, readRule, buildAskPrompt, normalizeAnswer, mockAnswer, pushHistory, selectInlineAttachments, renderAttachmentsForPrompt,
-  renderDocumentsForPrompt, sourceNames, fenceTrackerText,
+  renderDocumentsForPrompt, sourceNames, fenceTrackerText, featureBytes,
 } from '../src/core/requirements/attachments.mjs';
 import { RoundError } from '../src/core/requirements/round.mjs';
 import {
@@ -22,7 +22,7 @@ useTempHome(after, 'worca-req-att-');
 
 test("the limits are the design's; the inline budget is Ask's", () => {
   const MB = 1024 * 1024;
-  assert.deepEqual(REQ_ATTACH_LIMITS, { files: 10, fileBytes: 25 * MB, requestBytes: 100 * MB, summary: 1500, answer: 600,
+  assert.deepEqual(REQ_ATTACH_LIMITS, { files: 10, fileBytes: 25 * MB, featureBytes: 100 * MB, requestBytes: 100 * MB, summary: 1500, answer: 600,
     question: 200, asks: 20, history: 10, entry: 3000, inlineBytes: 24 * 1024, name: 200 });
   assert.equal(REQ_ATTACH_LIMITS.inlineBytes, ASK_LIMITS.inlineAttachmentsMaxBytes);
   assert.ok(Object.isFrozen(REQ_ATTACH_LIMITS));
@@ -283,4 +283,28 @@ test('kindTitle / kindWord / genericSummary: a generic binary is a File; a PDF a
   assert.doesNotMatch(genericSummary('a.zip'), /Save it as PDF/);
   assert.match(genericSummary('Plan.DOCX'), /Save it as PDF and Replace it/);
   assert.equal('notAllowed' in reqUploadOptions(), false);
+});
+
+const MB = 1024 * 1024;
+
+test('featureBytes (D21): a failed download counts 0, a downloading row its declared size, any other its stored size (a failed read too); a missing size is 0', () => {
+  assert.equal(featureBytes([]), 0);
+  assert.equal(featureBytes([{ status: 'done', bytes: 5 * MB }, { status: 'downloading', bytes: 7 * MB }, { status: 'failed', bytes: 90 * MB, error: { job: 'download' } },
+    { status: 'failed', bytes: 80 * MB, sha256: 'pending:9' }, { status: 'reading' }]), 12 * MB);
+  assert.equal(featureBytes([{ status: 'failed', bytes: 25 * MB, sha256: 'abc', error: { code: 'SKIPPED_ENGINE' } }]), 25 * MB, 'a read that failed keeps its stored body');
+});
+
+test('checkNewFiles (D21, T4.5c): a feature is refused past 100 MB with its files counted; a replaced row is left out by the caller', () => {
+  const ex = [{ name: 'a.pdf', sha256: 'a1', bytes: 45 * MB, status: 'done' }, { name: 'b.pdf', sha256: 'b1', bytes: 45 * MB, status: 'done' }];
+  const up = (name, sha256, bytes) => ({ name, sha256, bytes });
+  assert.throws(() => checkNewFiles('feature', ex, [up('c.pdf', 'c1', 15 * MB)]), /^RequirementsError: c\.pdf was not added: the feature would be over 100 MB\.$/);
+  assert.deepEqual(checkNewFiles('feature', ex, [up('c.pdf', 'c1', 10 * MB)]).map((f) => f.name), ['c.pdf'], 'exactly 100 MB is allowed');
+  assert.throws(() => checkNewFiles('feature', ex, [up('c.pdf', 'c1', 6 * MB), up('d.pdf', 'd1', 6 * MB)]), /d\.pdf was not added: the feature would be over 100 MB\./, 'the batch counts together');
+  const failed = [{ ...ex[0], status: 'failed', error: { job: 'download' } }, ex[1]];
+  assert.equal(checkNewFiles('feature', failed, [up('c.pdf', 'c1', 20 * MB)]).length, 1, 'a failed download counts 0');
+  const unread = [{ ...ex[0], status: 'failed', error: { code: 'SKIPPED_ENGINE' } }, ex[1]];
+  assert.throws(() => checkNewFiles('feature', unread, [up('c.pdf', 'c1', 20 * MB)]), /over 100 MB/, 'a failed read still holds its body');
+  // replaceAttachment passes the rows without the replaced one: 90 MB in all, the 20 MB one replaced by 25 MB
+  const rest = [{ name: 'a.pdf', sha256: 'a1', bytes: 70 * MB, status: 'done' }];
+  assert.equal(checkNewFiles('feature', rest, [up('r.pdf', 'r1', 25 * MB)]).length, 1);
 });

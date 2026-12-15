@@ -533,6 +533,56 @@ Worca. Exporting costs nothing: no model is called.
   several issues or several trackers at once for one feature, epics and "is blocked by" links, and sending attachments to
   Jira.
 
+## GitHub issues
+
+With the **GitHub Issues** plugin connected (Marketplace › Installed › GitHub Issues), the same **From a ticket…**, **Add
+from a ticket…** and **Export ▾ › Export to GitHub…** steps work with issues. A repository is the tracker's project, and an
+issue is keyed `owner/repo#12`. Everything above applies unless this section says otherwise. The token needs **Issues: Read
+and write** to export, **Metadata: Read**, and **Issue types: Read** for an organisation's issue types; see the plugin's README.
+
+- **Covered repositories.** Worca offers, and accepts, only the repositories the feature's project or workspace covers: the
+  github.com remotes (every remote, not only origin) of the project's checkout, or of each workspace member's checkout. It
+  reads at most 50 members and keeps at most 100 repositories, deduplicated ignoring case; the answer is kept for a minute. A
+  repository the token cannot read is left out of the list. A link or key for any other repository is refused ("… is not a
+  repository this project covers").
+- **Find the issue.** The list shows the repository's issues, newest first, open ones only when asked (never filtered by
+  assignee); words search it, and a pasted link, `owner/repo#12` or `#12` finds that one issue. Pull requests are not offered.
+- **Fields card.** An issue's Fields are its labels, assignees, milestone and issue type (only those with a value). Each ticked
+  field is merged into the description under its own heading, as for Jira. Acceptance criteria come from an "Acceptance
+  criteria" heading in the issue body or, without one, from its task-list checkboxes outside code fences (at most 30).
+- **Files.** An issue's files are the images and attachments in its text and comments (GitHub's own upload hosts only, up to
+  50). Like any feature's files they count toward 10 files and 100 MB per feature, and 25 MB each.
+- **Add from a ticket.** The **Files** card has **Add from a ticket…**: it adds the picked files of an issue to a feature that
+  already exists. It changes nothing else: no link is saved, the spec stays, and a feature that follows no issue still follows
+  none. A file already on the feature from that issue is skipped and named. It is refused while a round runs, the feature is
+  starting or exporting, or it is archived.
+- **Section targets.** Each section goes to the **Description**, to a **New comment**, or is **Not sent**; GitHub has no other
+  text fields. A new issue offers the Description and Not sent; an update offers New comment too. The Description is the issue
+  body, with the footer and Worca's hidden marker line (not visible on the issue page) at its end.
+- **Update comment.** An update adds **one** comment (the sections sent to New comment, then what changed since the last export), posted
+  after the issue is updated. If the comment fails, the update stays: the link is saved and the result says the comment failed.
+  Updating replaces the issue's body, so Worca warns first if the body was edited in GitHub since the last export.
+- **Comment mode.** **Add a comment** posts what changed since the last export (or the import) as a comment and leaves the body
+  alone, as for Jira.
+- **Pickers and clearing.** The export dialog has pickers for **Labels**, **Assignees**, **Milestone** (open ones) and, where
+  the repository's organisation has issue types, **Issue type**. They are read fresh from GitHub each time. On an update a
+  picker starts at the issue's current values; clearing one is sent as an explicit clear (the labels or assignees emptied, no
+  milestone, no type), not as "leave it". A value that is gone from GitHub is refused with a message and nothing is written.
+  If GitHub drops a value because the token has no push access, the result says it "did not apply" it. No priority and no
+  `worca-FEAT-7` label are sent.
+- **GitHub needs these.** The title is required on a new issue: the block shows a Title input, filled from the feature, and Send
+  waits until it has text. GitHub has no other required fields. The title of an issue that exists is never changed.
+- **Denial.** If GitHub refuses the write, the export stops with "GitHub refused the export: the token needs the “Issues: Read
+  and write” permission." Nothing is recorded for a refused create, and the preview stays open.
+- **Read failure.** If Worca cannot read the repository's lists (labels, assignees, milestones, issue types), it says so and the
+  whole spec goes to the Description; no picker is offered.
+- **65,536 characters.** GitHub takes at most 65,536 characters in an issue body or a comment. A longer description or comment
+  is flagged in the preview and blocks Send: send fewer sections to the description, or some to a new comment.
+- **Known gaps.** A non-image file in a private repository shows as "forbidden" and is not offered: GitHub does not serve it to
+  the token. If a person edits Worca's hidden marker out of an issue whose create answer was lost, the issue is not found again
+  after the two-minute grace period. An update that crashes between the issue update and the link save leaves the link as it
+  was: the next update says the issue was edited in GitHub.
+
 ## Shaper's requirements (small runs)
 
 A Shaper run started with the `shaperSmallRuns` flag on keeps its agreed requirements on the feature, not on this page.

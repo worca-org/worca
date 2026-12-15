@@ -15,7 +15,7 @@ import { validateAttachmentUploads } from '../attachment-upload.mjs';
 import { classifyExtension } from '../ask/attachment-kind.mjs';
 import { RequirementsError } from './spec.mjs';
 import { firstLine } from './trackers.mjs';
-import { REQ_ATTACH_LIMITS, displayName, uniqueName } from './attachments.mjs';
+import { REQ_ATTACH_LIMITS, displayName, featureBytes, uniqueName } from './attachments.mjs';
 import { mintAttachmentId, insertAttachment, getAttachment, listAttachments, updateAttachment, appendTurn } from './store.mjs';
 import { attachmentsDir, attachmentFile } from './attachment-paths.mjs';
 
@@ -91,6 +91,8 @@ const VALIDATE = Object.freeze({ maxFiles: 1, maxBytesPerFile: L.fileBytes, maxB
   notAllowed: () => 'type', messages: { tooBig: () => 'size', totalTooBig: () => 'size', empty: () => 'content', mismatch: () => 'content',
     notUtf8: () => 'content', nul: () => 'content' } });
 const CHECK_TAIL = Object.freeze({ type: 'Worca reads text, images and PDF', size: 'it is over 25 MB', content: 'its content does not match its type' });
+/** D21: why a body over `maxBytes` is refused: the per-file cap when it applies, else the feature's budget. */
+const budgetText = (maxBytes) => (maxBytes < L.fileBytes ? 'it would take the feature over 100 MB' : 'it is over 25 MB');
 // Per-file download reasons: fixed phrases, never the plugin's text (design D16, adjusted for the build)
 const REASON = Object.freeze({ timeout: 'it did not answer within 2 minutes', auth: 'the API token was refused', network: 'the network connection failed',
   'rate-limit': 'it asked Worca to slow down' });
@@ -118,12 +120,16 @@ export async function runDownload(e) {
   let dir = null;
   let target = null;   // a body this download wrote into A8's store, until the row owns it (then null)
   try {
+    // D21: the file's room is the per-file cap, or what the feature has left beside its other files
+    const room = L.featureBytes - featureBytes(listAttachments(row.ownerType, row.ownerId).filter((x) => x.id !== row.id));
+    const maxBytes = Math.max(0, Math.min(L.fileBytes, room));
+    if (maxBytes === 0) { fail(row, 'REFUSED', budgetText(0), e.by); return false; }   // no room: the connector is not asked
     const folder = makeFetchFolder();   // inside the try (M1): a folder that cannot be made fails the file
     dir = folder.dir;
     let r;
     try {
       r = await callOf(d)({ plugin: f.plugin, sourceId: f.sourceId, profile: f.profile || undefined, op: 'downloadAttachment',
-        args: { key: f.key, id: f.id, maxBytes: L.fileBytes, dest: folder.dest }, timeoutMs: d.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS });
+        args: { key: f.key, id: f.id, maxBytes, dest: folder.dest }, timeoutMs: d.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS });
     } catch (err) {
       console.error(`requirements: the download of file ${row.id} from ${f.key} failed (${(err && err.kind) || 'plugin'}):`, firstLine(err));
       if (!e.cancelled) fail(row, 'DOWNLOAD', REASON[err && err.kind] || 'it answered with an error', e.by);
@@ -131,11 +137,11 @@ export async function runDownload(e) {
     }
     if (e.cancelled || !getAttachment(row.id)) return false;   // removed meanwhile: the result is thrown away (the folder goes below)
     if (r && r.gone) { fail(row, 'DOWNLOAD', r.forbidden ? 'this connection may not see it' : `it is no longer on ${f.key}`, e.by); return false; }
-    if (r && r.tooLarge) { fail(row, 'REFUSED', 'it is over 25 MB', e.by); return false; }
-    const c = checkFetched(dir, folder.dest, r);
+    if (r && r.tooLarge) { fail(row, 'REFUSED', budgetText(maxBytes), e.by); return false; }
+    const c = checkFetched(dir, folder.dest, r, maxBytes);
     if (!c.ok) {
       const unsent = c.why === 'missing' || c.why === 'empty';
-      fail(row, unsent ? 'DOWNLOAD' : 'REFUSED', unsent ? `${trackerOf(row)} did not send it` : c.why === 'too-large' ? 'it is over 25 MB'
+      fail(row, unsent ? 'DOWNLOAD' : 'REFUSED', unsent ? `${trackerOf(row)} did not send it` : c.why === 'too-large' ? budgetText(maxBytes)
         : `it is not the file ${trackerOf(row)} described`, e.by);
       return false;
     }
@@ -144,8 +150,12 @@ export async function runDownload(e) {
     const v = validateAttachmentUploads([{ name: row.name, dataBase64: c.body.toString('base64') }], VALIDATE);
     if (!v.ok) { fail(row, 'REFUSED', CHECK_TAIL[v.error] || CHECK_TAIL.content, e.by); return false; }
     const file = v.files[0];
-    const twin = listAttachments(row.ownerType, row.ownerId).find((x) => x.id !== row.id && x.sha256 === file.sha256);
+    const others = listAttachments(row.ownerType, row.ownerId).filter((x) => x.id !== row.id);
+    const twin = others.find((x) => x.sha256 === file.sha256);
     if (twin) { fail(row, 'REFUSED', `it is already attached as ${twin.name}`, e.by); return false; }
+    // D21: the final budget check on the file's actual bytes, in the same synchronous run as the store write below, so two
+    // downloads finishing together cannot both commit past the feature's budget
+    if (featureBytes(others) + file.bytes > L.featureBytes) { fail(row, 'REFUSED', 'it would take the feature over 100 MB', e.by); return false; }
     mkdirSync(attachmentsDir(), { recursive: true, mode: DIR_MODE });
     target = attachmentFile({ id: row.id, kind: file.kind, mime: file.mime, name: row.name });   // a generic binary keeps its name's extension (#1164)
     d.writeBody(target, c.body, { mode: FILE_MODE });   // the checked bytes; never a rename of dest, which could have changed after the check (S7)

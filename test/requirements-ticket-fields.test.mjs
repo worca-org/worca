@@ -22,7 +22,7 @@ test('readExportFields: success passes targets, required, names and projectUrl t
   const answer = { targets: [{ id: 'customfield_1', name: 'Team', kind: 'list' }], required: [{ id: 'customfield_2', kind: 'text' }],
     fields: [{ id: 'customfield_3', kind: 'number' }], names: { customfield_1: 'Team' }, projectUrl: 'https://acme.example/projects/ABC' };
   const r = await readExportFields(withCall(() => answer), conn, { key: 'ABC-1' });
-  assert.deepEqual(r, { ...answer, readFailed: false, gone: false });
+  assert.deepEqual(r, { ...answer, settable: [], readFailed: false, gone: false });
 });
 
 test('readExportFields: projectUrl is left out when the connector has none', async () => {

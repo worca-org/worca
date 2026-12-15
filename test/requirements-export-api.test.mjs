@@ -303,3 +303,29 @@ test('the setup: PUT and GET carry no criteria; a client that still sends one is
   assert.equal('criteria' in (await call('GET', setupPath())).json.setup, false);
   assert.deepEqual(getExportSetup('project', projKey).criteria, { target: 'description' }, 'nothing written to criteria_json');
 });
+
+test('T6.19: a connector that says the token may not write is 403 with { denied, permission, error }; nothing is written, in any mode', async () => {
+  await saveSetup();
+  const f = readyFeature();
+  const p = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'create' });
+  setMockSourceResponses({ createTicket: { denied: { permission: 'Issues: Read and write', message: 'forbidden' } } });
+  const denied = await call('POST', `${P}/${f.seq}/export`, { mode: 'create', previewHash: p.json.previewHash });
+  assert.deepEqual([denied.status, denied.json.denied, denied.json.permission], [403, true, 'Issues: Read and write']);
+  assert.equal(denied.json.error, 'Jira refused the export: the token needs the “Issues: Read and write” permission.');
+  assert.equal(getExportLink(f.seq), null, 'the pending marker is cleared');
+  setMockSourceResponses(null);
+  assert.equal((await call('POST', `${P}/${f.seq}/export`, { mode: 'create', previewHash: p.json.previewHash })).status, 200);
+  const was = getExportLink(f.seq);
+  updateFeature(f.seq, { spec: { ...readySpec(), rules: ['A rule for the comment'] } });
+  const c = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'comment' });
+  setMockSourceResponses({ commentTicket: { denied: { permission: 'Issues: Read and write' } } });
+  try {
+    const r = await call('POST', `${P}/${f.seq}/export`, { mode: 'comment', previewHash: c.json.previewHash });
+    assert.deepEqual([r.status, r.json.denied], [403, true]);
+    assert.deepEqual(getExportLink(f.seq), was, 'a denied comment moves nothing');
+    setMockSourceResponses({ commentTicket: { tooLong: true } });
+    const long = await call('POST', `${P}/${f.seq}/export`, { mode: 'comment', previewHash: c.json.previewHash });
+    assert.deepEqual([long.status, Array.isArray(long.json.tooLong)], [400, true]);
+    assert.deepEqual(getExportLink(f.seq), was);
+  } finally { setMockSourceResponses(null); }
+});

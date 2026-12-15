@@ -43,7 +43,7 @@ import { startFeature, startView, REASON_MAX } from './start.mjs';
 import { searchFeatures, resolveAttachments } from './attach.mjs';
 import { checkNote, NOTE_MAX } from './note-check.mjs';
 import { exportSetupView, exportOptions, saveSetup, previewExport, runExport, forgetLink, exportView, linkExport, exportFieldsView } from './export.mjs';
-import { importView, importOptions, searchTickets, previewImport, prepareImport, createImported, linkTicket } from './import.mjs';
+import { importView, importOptions, searchTickets, previewImport, prepareImport, createImported, linkTicket, addFromTicket } from './import.mjs';
 import { warmTrackerProbe } from './trackers.mjs';
 import { budgetStatus, requirementsWindowedSpendUsd } from '../cost-budget.mjs';
 import { renderSpecMarkdown } from './markdown.mjs';
@@ -51,7 +51,7 @@ import { saveSpecToCheckout, specFileName } from './save.mjs';
 import { assertBriefSection, parseSectionValue, renderBriefMarkdown, briefFileName, briefMatches } from './brief.mjs';
 import { makeBrief, isBriefBusy, briefTarget, briefEstimate, briefStaleness } from './brief-job.mjs';
 
-export const STATUS = Object.freeze({ BAD_REQUEST: 400, NOT_FOUND: 404, BUSY: 409, CONFLICT: 409, BUDGET: 409, NOT_READY: 409, TOO_LARGE: 413, TRACKER: 502, UNAVAILABLE: 503 });
+export const STATUS = Object.freeze({ BAD_REQUEST: 400, NOT_FOUND: 404, BUSY: 409, CONFLICT: 409, BUDGET: 409, NOT_READY: 409, TOO_LARGE: 413, FORBIDDEN: 403, TRACKER: 502, UNAVAILABLE: 503 });
 const P = '/api/requirements';
 
 /** Every requirements route, in registration order: the one list registerRequirementsRoutes registers from
@@ -91,6 +91,8 @@ export const REQUIREMENTS_ROUTES = Object.freeze([
   ['POST', `${P}/:seq/start`], ['POST', `${P}/:seq/note-check`], ['PUT', `${P}/:seq/early-start-reason`], ['POST', `${P}/:seq/revert`],
   ['POST', `${P}/:seq/export/preview`], ['POST', `${P}/:seq/export`], ['DELETE', `${P}/:seq/export/link`],
   ['POST', `${P}/:seq/export/link`], ['POST', `${P}/:seq/export/fields`],
+  // GitHub issues §3.6: Add from a ticket, the files of a ticket onto a feature
+  ['POST', `${P}/:seq/import`],
   // A3 §5: Feature chat, one chat per feature
   ['GET', `${P}/:seq/helper`], ['DELETE', `${P}/:seq/helper`], ['POST', `${P}/:seq/helper/messages`], ['POST', `${P}/:seq/helper/stop`],
   ['POST', `${P}/:seq/helper/retry`], ['POST', `${P}/:seq/helper/messages/:msgId/proposals/:n/accept`],
@@ -1050,6 +1052,13 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
     },
     [`POST ${P}/:seq/export/fields`]: async (req, res) => {
       res.json(await exportFieldsView(seqOf(req), req.body || {}, d));
+    },
+    // Add from a ticket: files only; the link, the spec and the other turns are untouched
+    [`POST ${P}/:seq/import`]: async (req, res) => {
+      const seq = seqOf(req);
+      const r = await addFromTicket(seq, req.body || {}, { by: by(req) }, d);
+      onChange(seq);
+      res.json({ ...(await featureView(seq, d)), ...r });
     },
     [`DELETE ${P}/:seq/export/link`]: async (req, res) => {
       const seq = seqOf(req);

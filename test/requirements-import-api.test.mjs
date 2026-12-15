@@ -232,7 +232,7 @@ test("the server's 'listening' starts the tracker probe once, with the flag on; 
 });
 
 // ---- Jira fields, readable attachments, Remember and the pasted link (plan §3.4, §3.5) ----
-const NOT_CONNECTED = 'That link points to a Jira that is not connected in Worca.';
+const NOT_CONNECTED = 'That link points to a tracker that is not connected in Worca.';
 const KEY = (over = {}) => ({ scopeType: 'project', scopeKey: projKey, ...ACME, trackerProject: 'SHOP', ...over });
 
 test('POST …/link: a link to a connected Jira answers its connection and key; an unconnected one is 400 notConnected; a connection that does not own it is refused; every error is a body', async () => {
@@ -293,4 +293,26 @@ test('POST …/link with two connections that own the link answers ambiguous wit
     [200, true, [['acme', 'acme.atlassian.net (Cloud)'], ['beta', 'jira.beta.test (Data Center)']]]);
   const pinned = await call('POST', imp('/link'), { url: 'https://mock.test/browse/SHOP-124', connection: { ...ACME, profile: 'beta' } });
   assert.deepEqual([pinned.status, pinned.json.connection.profile, pinned.json.key], [200, 'beta', 'SHOP-124']);
+});
+
+test('T5.6: Add from a ticket has a route; an unknown feature is 404, an archived one 409, a good one adds its files; the preview takes the feature number', async () => {
+  assert.ok(REQUIREMENTS_ROUTES.some((r) => r.method === 'POST' && r.path === `${P}/:seq/import`), 'the route table names it');
+  const body = (over = {}) => ({ ...ACME, key: 'SHOP-124', attachments: ['10041'], ...over });
+  assert.equal((await call('POST', `${P}/987654/import`, body())).status, 404);
+  const f = createFeature({ scopeType: 'project', scopeKey: projKey, title: 'Add files here', description: 'Body.' });
+  assert.equal((await call('POST', `${P}/${f.seq}/import`, body({ key: 'not a key' }))).status, 400);
+  const h = hold();
+  const ok = await call('POST', `${P}/${f.seq}/import`, body());
+  assert.deepEqual([ok.status, ok.json.alreadyOn, ok.json.filesNotStored, ok.json.notOnTicket], [200, [], [], { key: 'SHOP-124', attachments: [] }]);
+  assert.equal(ok.json.feature.seq, f.seq);
+  await h.drain(f.seq);
+  const again = await call('POST', `${P}/${f.seq}/import`, body());
+  assert.deepEqual([again.status, again.json.alreadyOn.length], [200, 1], 'the same file again is alreadyOn');
+  const p = await call('POST', imp('/preview'), { ...ACME, key: 'SHOP-124', seq: f.seq });
+  assert.deepEqual([p.status, p.json.attachments[0].already, p.json.feature.count], [200, true, 1]);
+  assert.equal((await call('POST', imp('/preview'), { ...ACME, key: 'SHOP-124', seq: 987654 })).status, 404);
+  assert.equal((await call('POST', `${P}/${f.seq}/archive`, {})).status, 200);
+  const archived = await call('POST', `${P}/${f.seq}/import`, body({ attachments: ['10042'] }));
+  assert.equal(archived.status, 409);
+  assert.equal(listAttachments('feature', f.seq).length, 1, 'nothing added to an archived feature');
 });

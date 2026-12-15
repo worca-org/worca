@@ -414,6 +414,29 @@ test('server: Start with Report back makes a plugin pipeline row; write-back rep
   } finally { await stopRun(runId); }
 });
 
+test('server (GitHub import I3): an imported link with key owner/repo#12 gives reportTo.taskId as stored (case kept) and its project', async () => {
+  const { linkPlugin } = await import('../src/core/plugin-store.mjs');
+  const { createProfile } = await import('../src/core/plugin-config.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const { emptySpec } = await import('../src/core/requirements/spec.mjs');
+  await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
+  createProfile('jira-source', 'acme', 'acme.atlassian.net (Cloud)');
+  const spec = { ...emptySpec(), goal: { text: 'Cancel', measure: 'fewer calls' }, criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }] };
+  const f = store.createFeature({ scopeType: 'project', scopeKey: projKey, title: 'From a GitHub issue', description: 'd' });
+  store.appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  store.updateFeature(f.seq, { status: 'done', criteriaSeq: 1, spec });
+  store.saveExportLink(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', trackerProject: 'Owner/Repo', key: 'Owner/Repo#12',
+    url: 'https://github.com/Owner/Repo/issues/12', createdAt: new Date().toISOString(), exportedAt: new Date().toISOString(), spec, fingerprint: 'f', origin: 'import' });
+  const s = await call('POST', `/api/requirements/${f.seq}/start`, {});
+  assert.equal(s.status, 201, JSON.stringify(s.json));
+  const runId = s.json.runId;
+  try {
+    const pid = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the pipeline');
+    const ref = JSON.parse(getDb().prepare('SELECT source_ref FROM pipelines WHERE id = ?').get(pid).source_ref);
+    assert.deepEqual([ref.taskId, ref.project, ref.url], ['Owner/Repo#12', 'Owner/Repo', 'https://github.com/Owner/Repo/issues/12']);
+  } finally { await stopRun(runId); }
+});
+
 test('server: the browser cannot drive an export op (D18): /api/sources/call refuses createTicket', async () => {
   const r = await call('POST', '/api/sources/call', { plugin: 'jira-source', sourceId: 'jira', op: 'createTicket', profile: 'acme', args: { ticket: {} } });
   assert.deepEqual([r.status, r.json.error], [400, 'op "createTicket" is not allowed for this source']);

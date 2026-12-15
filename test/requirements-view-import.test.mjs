@@ -1140,3 +1140,226 @@ test('M6: clearing the link box while its lookup is in flight drops the late ans
   assert.notEqual(text(dlg().querySelector('h2')), 'Start from SHOP-124');
   m.view.destroy();
 });
+
+// ---- GitHub Issues: a repository-scoped source (plans/…-githu-v5.md §4 Step 9, Step 5) ----
+const GH_CONN = { plugin: 'github-source', sourceId: 'github', profile: 'octo' };
+const GH_FORMAT = { keyPattern: '^[^/\\s]+/[^/\\s#]+#\\d+$', keyFlags: '', keyExample: 'octo/shop#12', upperCase: false, oneProject: true };
+const GH_RULES = { repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub' };
+const ghSources = (coveredRepos, defaultProject = coveredRepos.length === 1 ? coveredRepos[0] : null) => ({
+  sources: [{ plugin: 'github-source', sourceId: 'github', name: 'GitHub Issues', profiles: [{ id: 'octo', label: 'octo' }], rules: GH_RULES, importFormat: GH_FORMAT, coveredRepos }],
+  defaultConnection: GH_CONN, defaultProject });
+const GH_ISSUES = [{ key: 'octo/shop#12', title: 'Cancel button is hidden', url: 'https://github.com/octo/shop/issues/12', type: null, status: 'open', updatedOn: '24 Oct', linkedTo: null },
+  { key: 'octo/shop#9', title: 'Refund after a cancel', url: 'https://github.com/octo/shop/issues/9', type: null, status: 'open', updatedOn: '12 Oct', linkedTo: null }];
+const GH_FIELDS = [{ id: 'labels', name: 'Labels', text: 'bug, ui', picked: true, cut: false }, { id: 'assignees', name: 'Assignees', text: 'ann', picked: false, cut: false },
+  { id: 'milestone', name: 'Milestone', text: 'v2', picked: true, cut: false }, { id: 'issuetype', name: 'Issue type', text: 'Bug', picked: false, cut: false }];
+const GH_PREVIEW = (over = {}) => PREVIEW({ key: 'octo/shop#12', url: 'https://github.com/octo/shop/issues/12', tracker: 'GitHub Issues', connection: 'octo',
+  meta: { project: 'octo/shop', projectName: 'octo/shop', type: null, status: 'open', priority: null }, title: 'Cancel button is hidden', description: 'It vanishes.',
+  criteria: { from: null, name: null, field: null, picked: [], items: [] }, comments: [], attachments: [], fields: GH_FIELDS, redacted: 0, ...over });
+const ghRoutes = (covered, over = {}) => ROUTES({ [`GET ${IMP}`]: ghSources(covered),
+  [`POST ${IMP}/options`]: { projects: [{ value: 'octo/shop', label: 'octo/shop' }, { value: 'octo/api', label: 'octo/api' }, { value: 'octo/other', label: 'octo/other' }] },
+  [`POST ${IMP}/search`]: () => ({ tickets: GH_ISSUES }), [`POST ${IMP}/preview`]: () => GH_PREVIEW(),
+  [`POST ${IMP}/link`]: () => ({ connection: { ...GH_CONN, label: 'octo' }, key: 'octo/shop#12' }), ...over });
+
+test('T9.1 (m13): a GitHub source named GitHub Issues shows From a ticket…; the lead and the project label name it', async () => {
+  const m = await openNew(ghRoutes(['octo/shop', 'octo/api']));
+  const b = q('import-open', m.host);
+  assert.equal(b.hidden, false);
+  b.click();
+  await settle();
+  assert.match(text(dlg().querySelector('#req-pick-desc')), /through your GitHub Issues connection and changes nothing in GitHub Issues\./);
+  assert.equal(text(dlg().querySelector('label[for="req-pick-project"]')), 'GitHub Issues repository');
+  assert.equal(q('pick-search').placeholder, 'Search by words or #number');
+  m.view.destroy();
+});
+
+test('T9.2: the repository select lists only the covered repositories; with several there is no All and no search until one is chosen', async () => {
+  const m = await openNew(ghRoutes(['octo/shop', 'octo/api']));
+  q('import-open', m.host).click();
+  await settle();
+  assert.deepEqual([optionTexts(q('pick-project')), q('pick-project').value], [['Choose a repository', 'octo/shop', 'octo/api'], '']);
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/search`).length, 0, 'the search waits for a repository');
+  assert.equal(text(dlg().querySelector('.req-import-status')), 'Choose a repository to list its issues.');
+  q('pick-project').value = 'octo/api';
+  q('pick-project').dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/search`).pop().body.project, 'octo/api');
+  m.view.destroy();
+});
+
+test('T9.3: with one covered repository the open issues are listed before any key press; #12 is sent as typed', async () => {
+  const m = await openNew(ghRoutes(['octo/shop']));
+  q('import-open', m.host).click();
+  await settle();
+  const first = m.calls.find((c) => c.url === `${IMP}/search`);
+  assert.deepEqual([first.body.project, first.body.search], ['octo/shop', undefined]);
+  assert.deepEqual([q('pick-project').value, optionTexts(q('pick-project'))], ['octo/shop', ['octo/shop']]);
+  assert.equal(dlg().querySelectorAll('[role="radiogroup"] input').length, 2);
+  assert.equal(text(dlg().querySelector('.req-import-status')), 'Recently updated in octo/shop');
+  await typeSearch('#12');
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/search`).pop().body.search, '#12');
+  m.view.destroy();
+});
+
+test('M7: several covered repositories but one readable: that one is chosen and searched, since choosing the shown option would fire no change', async () => {
+  const m = await openNew(ghRoutes(['octo/shop', 'upstream/shop'], { [`POST ${IMP}/options`]: { projects: [{ value: 'octo/shop', label: 'octo/shop' }] } }));
+  q('import-open', m.host).click();
+  await settle();
+  assert.deepEqual([q('pick-project').value, optionTexts(q('pick-project'))], ['octo/shop', ['octo/shop']]);
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/search`).pop().body.project, 'octo/shop');
+  m.view.destroy();
+});
+
+test('an empty covered list says the git remotes name no GitHub repository, and searches nothing', async () => {
+  const m = await openNew(ghRoutes([]));
+  q('import-open', m.host).click();
+  await settle();
+  assert.equal(text(dlg().querySelector('.req-import-status')), "This project's git remotes name no GitHub repository.");
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/search`).length, 0);
+  m.view.destroy();
+});
+
+test('T9.4: a pasted GitHub issue link with no source chosen opens the preview', async () => {
+  const m = await openNew(ghRoutes(['octo/shop', 'octo/api']));
+  q('import-open', m.host).click();
+  await settle();
+  await pasteLink('https://github.com/octo/shop/issues/12');
+  assert.deepEqual(m.calls.find((c) => c.url === `${IMP}/link`).body, { url: 'https://github.com/octo/shop/issues/12' });
+  assert.equal(text(dlg().querySelector('h2')), 'Start from octo/shop#12');
+  const prev = m.calls.filter((c) => c.url === `${IMP}/preview`).pop();
+  assert.deepEqual([prev.body.plugin, prev.body.profile, prev.body.key], ['github-source', 'octo', 'octo/shop#12']);
+  m.view.destroy();
+});
+
+test('T9.5: a repository the project does not cover shows the server\'s sentence, on the link and on the preview', async () => {
+  const SAID = "octo/other is not one of this project's repositories.";
+  const m = await openNew(ghRoutes(['octo/shop'], { [`POST ${IMP}/link`]: { __status: 400, body: { error: SAID, notCovered: true, repo: 'octo/other' } } }));
+  q('import-open', m.host).click();
+  await settle();
+  await pasteLink('https://github.com/octo/other/issues/3');
+  assert.equal(text(dlg().querySelector('.req-export-alert')), SAID);
+  assert.equal(text(dlg().querySelector('h2')), 'Start from a ticket');
+  m.view.destroy();
+  const p = await openNew(ghRoutes(['octo/shop'], { [`POST ${IMP}/preview`]: { __status: 400, body: { error: SAID, notCovered: true, repo: 'octo/other' } } }));
+  q('import-open', p.host).click();
+  await settle();
+  q('pick-octo/shop#12').click();
+  q('pick-continue').click();
+  await settle();
+  assert.equal(text(dlg().querySelector('.req-export-alert')), SAID);
+  p.view.destroy();
+});
+
+test('T9.6, T4.7: the Fields card has the four GitHub fields; Remember is sent; the ticked ones become sections of the description', async () => {
+  const m = await openNew(ghRoutes(['octo/shop'], { 'POST /api/requirements': () => CREATED }));
+  q('import-open', m.host).click();
+  await settle();
+  q('pick-octo/shop#12').click();
+  q('pick-continue').click();
+  await settle();
+  const card = dlg().querySelector('.req-import-fields');
+  assert.equal(text(card.querySelector('h3')), 'Fields · 2 of 4');
+  assert.deepEqual(GH_FIELDS.map((f) => text(q(`ipv-field-${f.id}`).closest('label').querySelector('b'))), ['Labels', 'Assignees', 'Milestone', 'Issue type']);
+  assert.match(text(card.querySelector('.req-import-remember')), /^Remember these fields for octo\/shop issues$/);
+  q('ipv-remember').click();
+  q('ipv-use').click();
+  await settle();
+  assert.equal(m.host.querySelector('#req-new-desc').value, 'It vanishes.\n\n## Labels\n\nbug, ui\n\n## Milestone\n\nv2');
+  [...m.host.querySelectorAll('.req-new-btns .btn-primary')][0].click();
+  await settle();
+  const ft = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements').body.fromTicket;
+  assert.deepEqual([ft.fields, ft.remember], [['labels', 'milestone'], true]);
+  m.view.destroy();
+});
+
+test('Jira: the Fields card heading is the same for every tracker', async () => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ fields: [{ id: 'customfield_1', name: 'Risks', text: 'x', picked: true, cut: false }] }) }));
+  await toPreview(m);
+  assert.equal(text(dlg().querySelector('.req-import-fields h3')), 'Fields · 1 of 1');
+  assert.match(text(dlg().querySelector('.req-import-remember')), /^Remember these fields for SHOP tickets$/);
+  m.view.destroy();
+});
+
+// ---- Add from a ticket (the feature page's Files card) ----
+const FEAT_ATT = (id, bytes = 1000) => ({ id, name: `${id}.txt`, kind: 'text', mime: 'text/plain', bytes, status: 'done', error: null, summary: 's', summaryEdited: false, asks: [], history: [],
+  sendWithRun: false, costUsd: 0, readAt: null, readModel: null, estimateUsd: 0, mentions: [], href: `/api/requirements/4/attachments/${id}` });
+const FEATURE = (over = {}) => ({ seq: 4, id: 'FEAT-4', scopeType: 'project', scopeKey: 'shop-1', title: 'Cancel order', status: 'your_turn', rounds: 1, costUsd: 0.1, busy: false,
+  orientation: { summary: 'x', files: [], skipped: null }, spec: { goal: { text: 'Cancel', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [],
+    criteria: [], assumptions: [], openQuestions: [], edited: {} }, pending: null, lastError: null, state: 'your_turn', starts: [], unaskedRejections: [], changedSinceStart: [],
+  readiness: { ok: false, passed: 0, total: 6, checks: [], overridable: false }, attachments: [FEAT_ATT('a1'), FEAT_ATT('a2')], briefDocuments: [], unaskedFiles: [],
+  interview: { model: 'm', label: 'M', effort: 'medium', source: 'default' }, resetPeriod: 'monthly', ...over });
+const openFeature = async (f, routes = {}) => {
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }), [`GET ${IMP}`]: ghSources(['octo/shop']),
+    [`POST ${IMP}/search`]: () => ({ tickets: GH_ISSUES }), [`POST ${IMP}/options`]: { projects: [{ value: 'octo/shop', label: 'octo/shop' }] }, ...routes });
+  const m = make();
+  await m.view.show('feature/4');
+  await settle();
+  return { ...m, calls };
+};
+const GH_ATTS = [{ id: '501', name: 'trace.log', kind: 'text', mime: 'text/plain', bytes: 2000, refused: null, picked: true, capped: null },
+  { id: '502', name: 'shot.png', kind: 'image', mime: 'image/png', bytes: 3000, refused: null, picked: true, capped: null, already: true },
+  { id: '503', name: 'flow.pdf', kind: 'binary', mime: 'application/pdf', bytes: 4000, refused: null, picked: false, capped: null }];
+
+test('T5.7: Add from a ticket opens the picker, shows only the attachments, and posts only their ids', async () => {
+  const f = FEATURE();
+  const m = await openFeature(f, { [`POST ${IMP}/preview`]: () => GH_PREVIEW({ attachments: GH_ATTS }),
+    'POST /api/requirements/4/import': () => ({ feature: f, turns: [], filesNotStored: [], alreadyOn: [], notOnTicket: { key: 'octo/shop#12', attachments: [] } }) });
+  const btn = q('files-add-ticket', m.host);
+  assert.deepEqual([btn.textContent, btn.disabled, btn.previousElementSibling === q('files-add', m.host)], ['Add from a ticket…', false, true]);
+  btn.click();
+  await settle();
+  assert.equal(text(dlg().querySelector('h2')), 'Add files from a ticket');
+  assert.equal(m.calls.find((c) => c.url === `${IMP}/search`).body.project, 'octo/shop');
+  q('pick-octo/shop#12').click();
+  q('pick-continue').click();
+  await settle();
+  const prev = m.calls.filter((c) => c.url === `${IMP}/preview`).pop();
+  assert.deepEqual([prev.body.formFiles, prev.body.seq], [{ count: 2, bytes: 2000 }, 4]);
+  const d = dlg();
+  assert.equal(d.querySelector('.req-import-fields'), null, 'no Fields card');
+  assert.equal(d.querySelector('.req-import-desc'), null, 'no description');
+  assert.equal(d.querySelector('.req-import-sec h3').textContent, 'Attachments · 1 of 3');
+  assert.deepEqual([q('ipv-att-502').checked, q('ipv-att-502').disabled, text(d.querySelector('#req-ipv-why-502'))], [false, true, 'Already on this feature']);
+  const add = q('ipv-use');
+  assert.equal(add.textContent, 'Add files');
+  q('ipv-att-503').click();
+  add.click();
+  await settle();
+  const post = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements/4/import');
+  assert.deepEqual(post.body, { plugin: 'github-source', sourceId: 'github', profile: 'octo', key: 'octo/shop#12', attachments: ['501', '503'] });
+  assert.equal(dlg(), null, 'the dialog closes');
+  m.view.destroy();
+});
+
+test('Add from a ticket: the server\'s notes (not stored, already on, not on the ticket) show on the Files card', async () => {
+  const f = FEATURE();
+  const m = await openFeature(f, { [`POST ${IMP}/preview`]: () => GH_PREVIEW({ attachments: GH_ATTS }),
+    'POST /api/requirements/4/import': () => ({ feature: f, turns: [], filesNotStored: ['trace.log'], alreadyOn: ['shot.png'],
+      notOnTicket: { key: 'octo/shop#12', attachments: [{ id: '503', reason: 'Not offered: it is no longer on octo/shop#12.' }] } }) });
+  q('files-add-ticket', m.host).click();
+  await settle();
+  q('pick-octo/shop#12').click();
+  q('pick-continue').click();
+  await settle();
+  q('ipv-use').click();
+  await settle();
+  const said = text(m.host.querySelector('.req-files .req-file-refused'));
+  assert.match(said, /trace\.log was not added: Worca could not store it\./);
+  assert.match(said, /shot\.png was not added: it is already on this feature\./);
+  assert.match(said, /flow\.pdf was not added: it is no longer on octo\/shop#12\./);
+  m.view.destroy();
+});
+
+test('T5.7: Add from a ticket is disabled while an export runs, when locked and at the file cap; with no source it says so', async () => {
+  for (const over of [{ export: { tracker: { name: 'Jira' }, exporting: true } }, { status: 'archived' },
+    { attachments: Array.from({ length: 10 }, (_, i) => FEAT_ATT(`c${i}`)) }]) {
+    const m = await openFeature(FEATURE(over));
+    assert.equal(q('files-add-ticket', m.host).disabled, true, JSON.stringify(Object.keys(over)));
+    m.view.destroy();
+  }
+  const none = await openFeature(FEATURE(), { [`GET ${IMP}`]: { sources: [], defaultConnection: null, defaultProject: null } });
+  q('files-add-ticket', none.host).click();
+  await settle();
+  assert.equal(dlg(), null);
+  assert.equal(text(none.host.querySelector('.req-files .req-file-refused')), 'No tracker is connected for import.');
+  none.view.destroy();
+});
