@@ -15,27 +15,28 @@ const CAT = [
   { id: 'copilot/claude-sonnet-5-5', label: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], engine: 'copilot', builtin: true, connection: sign('copilot'), harnesses: ['copilot'] },
 ];
 const ENGINES = [{ name: 'claude', label: 'Claude Code', ready: true, reason: null }, { name: 'codex', label: 'OpenAI Codex', ready: false, reason: 'Codex is not signed in.' },
-  { name: 'cursor', label: 'Cursor', ready: false, reason: 'cursor is off while the credential broker is on', broker: true }];
+  { name: 'cursor', label: 'Cursor', ready: false, reason: 'cursor is off while the credential broker is on', broker: true },
+  { name: 'goose', label: 'Goose', ready: false, cause: 'missing', reason: 'cannot run goose (ENOENT)' }];
 const tree = (o = {}) => harnessTree(CAT, { engines: ENGINES, ...o });
 const of = (t, engine) => t.find((h) => h.engine === engine);
 const provs = (t, engine) => of(t, engine).providers.map((p) => [p.name, p.status ? `${p.status.tone}:${p.status.word}` : null,
   p.models.map((m) => `${m.id}|${m.name}|${m.note}|${m.blocked}`)]);
 
-test('harnessTree: a harness whose readiness row says not ready is left out; the default harness and the pick\'s own stay; no rows, or no row, lists it', () => {
+test('harnessTree: Chat\'s rules: a harness not installed here, or behind the broker, is left out; signed out stays; the default harness and the pick\'s own stay; no rows, or no row, lists it', () => {
   const names = (t) => t.map((h) => h.engine);
-  const READY = ['claude', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'];   // Codex is signed out, Cursor is behind the broker
-  assert.deepEqual(names(tree()), READY);
+  // Codex is signed out (listed: one step from running), Cursor is behind the broker, Goose is not installed.
+  const LISTED = ['claude', 'codex', 'copilot', 'gemini', 'opencode', 'qwen'];
+  assert.deepEqual(names(tree()), LISTED);
   assert.deepEqual(names(harnessTree(CAT, { engines: null })), ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'], 'readiness not known yet: nothing is left out');
-  assert.deepEqual(names(tree({ defaultEngine: 'codex' })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'the default harness stays');
-  assert.deepEqual(names(tree({ current: { model: 'openai-gpt-6.1-sol', engine: 'codex' } })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'a pinned pick\'s harness stays');
-  assert.deepEqual(names(tree({ current: { model: 'gpt-6.1-sol' } })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'a soft pick that runs on Codex alone keeps Codex');
-  assert.deepEqual(names(tree({ current: { model: 'openai-gpt-6.1-sol' } })), READY, 'a soft pick that runs on the default harness keeps nothing else');
-  assert.deepEqual(names(tree({ current: { model: 'gone-1', engine: 'cursor' } })), ['claude', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'], 'a lost pick\'s harness stays');
+  assert.deepEqual(names(tree({ defaultEngine: 'goose' })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'the default harness stays');
+  assert.deepEqual(names(tree({ current: { model: 'gone-1', engine: 'goose' } })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'a lost pick\'s harness stays');
+  assert.deepEqual(names(tree({ current: { model: 'openai-gpt-6.1-sol' } })), LISTED, 'a soft pick that runs on the default harness keeps nothing else');
+  assert.deepEqual(names(tree({ current: { model: 'gone-1', engine: 'cursor' } })), ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'opencode', 'qwen'], 'a pick on the broker-locked harness keeps it');
 });
 test('harnessTree: the listed harnesses in order; providers are modelGroups of what it runs plus its own sign-in; a two-harness model on both', () => {
   const t = tree({ defaultEngine: 'codex' });
   assert.deepEqual(t.map((h) => [h.engine, h.name, h.isDefault]), [['claude', 'Claude Code', false], ['codex', 'OpenAI Codex', true], ['copilot', 'GitHub Copilot', false],
-    ['gemini', 'Antigravity (AGY)', false], ['goose', 'Goose', false], ['opencode', 'OpenCode', false], ['qwen', 'Qwen Code', false]]);
+    ['gemini', 'Antigravity (AGY)', false], ['opencode', 'OpenCode', false], ['qwen', 'Qwen Code', false]]);
   assert.deepEqual(provs(t, 'claude'), [
     ['Claude sign-in', 'ok:Ready', ['claude-opus-5-5|Opus 5.5||false']],
     ['Anthropic-compatible', 'need:Needs key', ['ant-sonnet|Sonnet via gateway|Needs key|true']],

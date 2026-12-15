@@ -164,6 +164,8 @@ const commentSettled = (c, nowMs) => nowMs - Date.parse(c.updatedAt || commentVe
 /** How long a PR-level comment whose check failed (the helper model unreachable, an unreadable reply) waits
  *  before it is checked again. */
 export const TRIAGE_RETRY_MS = 10 * 60_000;
+/** A triage that was refused before it spawned (HelperRefused, a JobModelRefusal: off, cannot run, no model): a refusal is final. */
+const isTriageRefusal = (err) => err?.name === 'HelperRefused' || err?.name === 'JobModelRefusal';
 const commentKey = (c) => `issue-comment:${c.databaseId}@${commentVersion(c)}`;
 
 // A failure is its check's name at the PR head: a CI re-run gets new job ids, never a new key.
@@ -458,9 +460,17 @@ export function createPrWatcher(deps = {}) {
           if (typeof verdict !== 'boolean') throw new Error('no verdict');
           triageRetryAt.delete(key);
         } catch (err) {
-          if (!triageRetryAt.has(key)) deps.log?.(`pr-watch: ${w.prUrl}: could not check PR comment ${c.databaseId}: ${err?.message || err}`);
-          triageRetryAt.set(key, now() + TRIAGE_RETRY_MS);
-          later.push(key); continue;
+          if (isTriageRefusal(err)) {
+            // The helper harness is off, cannot run helper jobs or has no model: asking again changes nothing until a person sets
+            // it. Final for this comment, answered as when no triage is wired (every comment counts); never retried every tick.
+            deps.log?.(`pr-watch: ${w.prUrl}: PR comment ${c.databaseId} not checked, it counts as a request: ${err.message}`);
+            triageRetryAt.delete(key);
+            verdict = true;
+          } else {
+            if (!triageRetryAt.has(key)) deps.log?.(`pr-watch: ${w.prUrl}: could not check PR comment ${c.databaseId}: ${err?.message || err}`);
+            triageRetryAt.set(key, now() + TRIAGE_RETRY_MS);
+            later.push(key); continue;
+          }
         }
         if (verdict) verdicts.set(key, true);
       }

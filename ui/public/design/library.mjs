@@ -9,6 +9,7 @@ import { DESIGN_KIND_LABELS, DESIGN_FAST_DEFAULT, titleFromBrief } from '../../.
 
 export { titleFromBrief };
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
+import { engineLock, engineOff } from '../engine-locks.mjs';
 
 const LIST_URL = '/api/design';
 const DAY_MS = 86_400_000;
@@ -143,7 +144,8 @@ export async function makeDesign({ doc, fetch: fetchFn, body, engine = () => nul
       reasons: Array.isArray(answer.reasons) && answer.reasons.length ? answer.reasons : [errorOf(answer, '')],
       notes: answer.notes,
       onAllow: () => { void again({ allowUnguarded: true, engine: answer.engine }); },
-      ...(answer.engine !== 'claude' ? { onClaude: () => { void again({ engine: 'claude' }); } } : {}),
+      // Never offered while Claude is itself off or locked (the refused harness is not swapped for another one that is refused too).
+      ...(answer.engine !== 'claude' && engineLock('claude') === null && engineOff('claude') === null ? { onClaude: () => { void again({ engine: 'claude' }); } } : {}),
       onCancel: () => { onGate(null); resolve({ ok: false, error: '', canceled: true }); },
     }));
   });

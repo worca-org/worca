@@ -6,6 +6,7 @@ import { auxTextCall, modelReady } from '../title.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { CHAT_MODEL } from '../engines/chat-descriptor.mjs';
+import { pickEngine } from '../engines/pick.mjs';
 
 export const SUGGESTION_TIMEOUT_MS = 30_000;
 /** Codex's suggestion model: the cheapest priced gpt-5.6 model (list-prices.mjs; its chat descriptor's). */
@@ -26,10 +27,13 @@ let refusalWarned = false;
  *  Code and Codex — never the chat's own, possibly expensive, model there (no run model). An engine with no Worca
  *  default takes its chat descriptor's model as the floor (Copilot: an included model, no premium request on a paid
  *  plan; Gemini CLI, Goose, OpenCode, Qwen Code: the chat's own model). On Claude a pick that is not ready (a bridged
- *  entry signed out) gives null: no suggestion. A refusal gives null and one console warning per process. The call runs
+ *  entry signed out) gives null: no suggestion. No engine follows the default harness; an off one gives null. A refusal gives null and one console warning per process. The call runs
  *  locked down like the chat, with no MCP server (title.mjs auxTextCall). `deps` (roles, owners, claudeAuth) are test seams. */
 export function suggestionModel(engine, { ready = modelReady, chatModel = null, ...deps } = {}) {
-  const e = engine || 'claude';
+  // The thread's engine, else the default harness. A harness that is off (or barred) gives no suggestion: nothing falls back.
+  const picked = pickEngine(engine || null, { purpose: 'chat' });
+  if (picked.refusal) return null;
+  const e = picked.engine;
   const d = e === 'claude' ? null : chatDescriptor(e)?.suggestionModel ?? null;
   const floor = d === CHAT_MODEL ? (typeof chatModel === 'string' && chatModel ? chatModel : null) : d;
   let p;

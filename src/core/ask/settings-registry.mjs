@@ -7,7 +7,7 @@
 // No I/O here — every reader and writer comes in through deps.
 import {
   assertThemeInput, assertUiLevelInput, assertDebugSpawnInput, assertUpdateCheckInput, assertAutoGeneratePrDescriptionInput, assertCostLimitInputs,
-  assertHumanRateInput, assertAskLimitInputs, assertAskEngineInput, assertRunEngineInput, assertSyncSettingsInput,
+  assertHumanRateInput, assertAskLimitInputs, assertAskEngineInput, assertRunEngineInput, enginesProblem, assertSyncSettingsInput,
   assertScheduleDefaultsInput, assertWorkspaceScanInput, assertMemoryDefragModelInput, assertAgentGenModelInput, assertNamingModelInput, assertSecondOpinionModelInput, normalizeModelPair, normalizeRolePair,
   assertExecEnvInput, assertE2bIntInput, assertDockerSandboxInput,
   SETTINGS_POST_KEYS, DEFAULT_SYNC_SETTINGS, DEFAULT_SCHEDULE_GRACE_MIN, DEFAULT_SCHEDULE_IF_MISSED,
@@ -203,6 +203,16 @@ function buildUserDefs(roles, scanDefaults) {
       check: async (v, ctx) => { const pair = assertMemoryDefragModelInput(v, await ctx.models()); return pair ? { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) } : null; } }),
     userDef({ id: 'run.engine', label: 'Engine for new runs', group: 'Models', read: (s) => ownKey(s, 'runEngine'), body: (unit) => ({ runEngine: unit ?? null }),
       dflt: 'claude', fmt: RUN_ENGINE.fmt, allowed: RUN_ENGINE.allowed, check: (v) => assertRunEngineInput(v) }),
+    // Models › Jobs: the harnesses that never run (a list; [] and unset both read "none off"). Refused when the stored default harness is in it.
+    userDef({ id: 'engines.off', label: 'Harnesses that never run', group: 'Models', read: (s) => (Array.isArray(s.enginesOff) && s.enginesOff.length ? s.enginesOff : null),
+      body: (unit) => ({ enginesOff: unit ?? null }), dflt: null, fmt: (v) => (Array.isArray(v) && v.length ? v.map(engineLabel).join(', ') : 'None'),
+      allowed: `a list of ${RUN_ENGINES.map((e) => JSON.stringify(e)).join(' | ')}, each once`,
+      check: (v, ctx) => {
+        if (v == null || (Array.isArray(v) && !v.length)) return null;
+        const problem = enginesProblem({ runEngine: ctx.settings().runEngine, enginesOff: v, locked: ctx.locked() });
+        if (problem) fail(problem);
+        return [...v];
+      } }),
     // Settings › Runs › Execution environment (docs/e2b.md): where new runs execute, and the E2B mode's two limits.
     userDef({ id: 'run.execEnv', label: 'Execution environment for new runs', group: 'Runs', read: (s) => ownKey(s, 'execEnv'), body: (unit) => ({ execEnv: unit ?? null }),
       dflt: 'local', fmt: EXEC_ENV.fmt, allowed: EXEC_ENV.allowed, check: (v) => { const x = assertExecEnvInput(v); return x === 'local' ? null : x; } }),
@@ -330,7 +340,7 @@ export function createSettingsRegistry(deps = {}) {
     resolveSetting: () => { throw new Error('no project settings here'); }, assertProjectSettingsPatch: () => [],
     projectSettingIds: () => [], projects: async () => [],
     scanDefaults: WORKSPACE_SCAN_DEFAULT_MODELS,
-    applyUser: null, applyProject: null, serial: null, ...deps,
+    lockedEngines: () => [], applyUser: null, applyProject: null, serial: null, ...deps,
   };
   const roleList = () => { try { return (D.roles() || []).filter((r) => r && typeof r.key === 'string' && r.key); } catch { return []; } };
   const defsFor = (scope) => {
@@ -345,6 +355,7 @@ export function createSettingsRegistry(deps = {}) {
   const projectOf = async (key) => (await D.projects()).find((p) => p && p.key === key) || null;
   const ctxFor = (def, project, unit) => ({
     def, unit, project,
+    settings: () => D.readSettings() || {}, locked: () => { try { return D.lockedEngines() || []; } catch { return []; } },
     models: () => D.listModels(project ? project.path : ''),
     slot: (items) => D.assertSlotModels(items, { projectDir: project ? project.path : '' }),
     assertProject: (patch) => D.assertProjectSettingsPatch(patch, { roles: roleList().map((r) => r.key) }),

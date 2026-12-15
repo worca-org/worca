@@ -83,7 +83,8 @@ test('askCatalog: Copilot rows, their default, and askEngine copilot', async () 
   assert.deepEqual(plain.defaults.copilot, { model: 'copilot/gpt-5.4', effort: 'medium' }, 'no slot: the first row, at medium');
   const off = await mk({ engine: 'copilot', slots: {} }, { copilotAvailable: () => false }).askCatalog();
   assert.equal(off.models.some((m) => m.engine === 'copilot'), false);
-  assert.equal(off.askEngine, 'claude');
+  assert.equal(off.askEngine, 'copilot', 'a Copilot that cannot run a chat is refused, never swapped for Claude');
+  assert.equal(off.askEngineRefusal.engine, 'copilot');
 });
 
 test('a Copilot chat takes only Copilot models', async () => {

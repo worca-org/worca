@@ -18,6 +18,7 @@ import { engineSetupDocs } from '../../shared/engine-setup.mjs';
 import { harnessesOf, runsOn, effortsOn } from '../../shared/connections.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { ROLE_DEFAULT_HARNESSES } from '../role-defaults.mjs';
+import { pickEngine, offEngines, refusalWords } from '../engines/pick.mjs';
 
 export const ENGINE_LABEL = Object.freeze(Object.fromEntries(ASK_ENGINES.map((e) => [e, engineLabel(e)])));
 /** The effort a chat on an engine with no effort vocabulary carries (none today: Gemini CLI and Qwen Code took one with
@@ -30,7 +31,9 @@ export function chatEngine(thread, { engineOf = realEngineOf } = {}) {
   const own = thread && typeof thread.model === 'string' ? engineOf(thread.model) : null;
   return ASK_ENGINES.includes(own) ? own : 'claude';
 }
-/** The user's Ask engine and each engine's Chat job pick (D17; model-jobs.mjs `chat`): the Ask slot, else the Everyday
+/** The user's Ask engine and each engine's Chat job pick (D17; model-jobs.mjs `chat`). `engine` is the one the resolver picks
+ *  for a chat: the user's Ask engine, else the default harness (`askEngine` unset follows it); when that pick is refused (off,
+ *  broker-locked) it is the engine asked for, and askCatalog says why. Each pick: the Ask slot, else the Everyday
  *  role, else Worca's default; an engine with no Worca default takes `floor`, its first catalog model of `models`.
  *  An engine whose pick is refused (Claude Code signed out, nothing set) has no slot and its refusal in `refusals`.
  *  A settings failure reads as today's defaults. */
@@ -43,8 +46,9 @@ export function defaultAskPrefs(models = []) {
       if (pick.refusal) refusals[e] = { code: pick.refusal.code, message: pick.refusal.message, role: pick.refusal.role };
       else slots[e] = { model: pick.model, effort: pick.effort ?? null, source: pick.source };
     }
-    return { engine: resolveSetting('askEngine').value, slots, refusals };
-  } catch { return { engine: 'claude', slots: {}, refusals: {} }; }
+    const picked = pickEngine(resolveSetting('askEngine').value ?? null, { purpose: 'chat' });
+    return { engine: picked.engine ?? picked.refusal.engine, slots, refusals };
+  } catch { return { engine: null, slots: {}, refusals: {} }; }
 }
 
 /** Whether a catalog id reaches OpenRouter: its entry is an OpenAI-compatible one whose effective base URL is on
@@ -161,6 +165,7 @@ export function createAskModels({
     const unavailable = [];
     const noEffort = effortless();
     let missing = null; // lazily built on the first plugin entry
+    const off = offEngines();
     for (const m of all) {
       if (!m || typeof m.id !== 'string') continue;
       // Legacy per-project models stay out: the chat is project-less (listModels('')
@@ -176,7 +181,8 @@ export function createAskModels({
       // runs on. An endpoint model Codex reaches too is offered in both groups.
       // A model its engine's chat descriptor rules out (a provider that is itself an agent CLI, OpenCode Zen's free
       // models) is not offered on that engine.
-      const runnable = (e) => e === 'claude' || available(e) && !brokerEngineRefusal(e);
+      // A harness that is off never runs, Claude included.
+      const runnable = (e) => !off.includes(e) && (e === 'claude' || available(e) && !brokerEngineRefusal(e));
       const problem = (e) => (e === 'claude' ? null : chatDescriptor(e).modelProblem(m.id));
       const chatHarnesses = harnessesOf(m).filter((e) => ASK_ENGINES.includes(e) && runnable(e));
       // Ruled out by the descriptor alone: the picker shows it greyed out with the reason (never a row a chat takes).
@@ -240,7 +246,7 @@ export function createAskModels({
     }
     // A definite Claude Code sign-in before the sync pick: a signed-out person is refused, not given a default that fails.
     try { await warmAuth(); } catch { /* 'unknown': Worca's default applies */ }
-    let prefs = { engine: 'claude', slots: {}, refusals: {} };
+    let prefs = { engine: null, slots: {}, refusals: {} };
     try { prefs = askPrefs(models) || prefs; } catch { /* today's defaults */ }
     const slots = prefs.slots || {};
     const refusals = prefs.refusals && typeof prefs.refusals === 'object' ? prefs.refusals : {};
@@ -255,11 +261,36 @@ export function createAskModels({
       notReady[e] = why;
       setupDocs[e] = engineSetupDocs(e);
     }
-    const want = ASK_ENGINES.includes(prefs.engine) ? prefs.engine : 'claude';
-    // A refused engine stays usable: the chat keeps it and the picker says what to set, never a silent engine flip.
-    const usable = (e) => (!!byEngine[e] || !!refusals[e]) && !notReady[e];
-    const askEngine = usable(want) ? want : ASK_ENGINES.find(usable) || (byEngine[want] ? want : 'claude');
-    return { models, efforts: [...EFFORTS], default: byEngine[askEngine], defaults: byEngine, askEngine,
+    // The resolver picks the Ask engine: the user's, else the default harness. A pick that is off, not installed, signed out of
+    // the models it needs or not ready is REFUSED in words, never swapped for another harness (I1): the chat keeps the engine
+    // and the picker says what to set.
+    const ready = (e) => (!!byEngine[e] || !!refusals[e]) && !notReady[e];
+    const picked = pickEngine(ASK_ENGINES.includes(prefs.engine) ? prefs.engine : null, { purpose: 'chat', ready });
+    // A broker-locked pick is the credential broker's, not the person's choice: new chats move to an engine that may run, as
+    // before (recorded in docs/chat.md). Only an engine that is off, not ready or not a chat harness is refused.
+    const refusal = picked.refusal && !brokerEngineRefusal(picked.refusal.engine) ? picked.refusal : null;
+    // "Not ready" in words a person can act on: the engine's own not-installed reason, else the missing chat model.
+    const askRefusalWords = (r) => {
+      if (r.code !== 'engine-cannot' || r.why !== 'not ready') return refusalWords(r);
+      if (notReady[r.engine]) return notReady[r.engine];
+      if (!byEngine[r.engine] && !refusals[r.engine]) return `${engineLabel(r.engine)} has no model for Chat yet. Add one with Models › Catalogue › Add model.`;
+      return refusalWords(r);
+    };
+    const on = (e) => !pickEngine(e, { purpose: 'chat' }).refusal;
+    const usable = (e) => on(e) && ready(e);
+    let askEngine;
+    if (refusal) askEngine = refusal.engine;
+    else if (picked.engine) askEngine = picked.engine;
+    else {
+      const inst = ASK_ENGINES.find(usable);
+      if (inst) askEngine = inst;
+      else {
+        const dflt = pickEngine(null, { purpose: 'chat' });
+        askEngine = dflt.engine ?? dflt.refusal.engine;
+      }
+    }
+    return { models, efforts: [...EFFORTS], default: refusal ? null : byEngine[askEngine], defaults: byEngine, askEngine,
+      ...(refusal ? { askEngineRefusal: { ...refusal, message: askRefusalWords(refusal) } } : {}),
       ...(Object.keys(refusals).length ? { refusals } : {}),
       ...(Object.keys(notReady).length ? { notReady, setupDocs } : {}),
       ...(unavailable.length ? { unavailable } : {}) };

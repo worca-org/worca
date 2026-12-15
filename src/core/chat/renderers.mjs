@@ -15,6 +15,7 @@ import { CHAT_PROJECTION_MAX } from '../ask-projection.mjs';
 import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, engineReportsCost, runCostLabel, runCostKnown } from '../../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../engines/ready-cache.mjs';
+import { offEngines } from '../engines/pick.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
@@ -81,7 +82,8 @@ export function renderDone(meta, payload = {}) {
     // A usage limit the engine hit: each other engine has its own allowance. Chat never sends the engine gate's
     // consent, and whether the gate refuses is known only at resume (the target engine's preflight, the guardrail set
     // and project rules it reads then), so the hint says the switch may need the UI.
-    for (const e of usageLimitSwitches(payload, readyEnginesCached())) {
+    const off = offEngines(meta.projectDir ? { projectDir: meta.projectDir } : null);
+    for (const e of usageLimitSwitches(payload, readyEnginesCached()).filter((x) => !off.includes(x))) {
       parts.push(`   Or continue now on ${engineLabel(e)}: /resume ${runRef(meta.runId)} ${e} (may need Allow unguarded in the Worca UI)`);
     }
     // Any usage limit (the sign-in's or a provider's): a model on another connection has its own allowance.

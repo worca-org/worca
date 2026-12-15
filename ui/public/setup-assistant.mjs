@@ -930,7 +930,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   function roleEngines() {
     const ready = ((S.detect?.checks || []).find((c) => c.id === 'harnesses')?.facts?.engines || []).filter((e) => e.ready).map((e) => e.name);
     const saved = Object.keys(S.answers.models.modelRoles || {}).filter((h) => Object.values(S.answers.models.modelRoles[h] || {}).some((v) => v && v.model));
-    return ['claude', ...ready, S.answers.work.runEngine || 'claude', ...saved];
+    // A harness that is Off never runs, so it gets no roles here (its saved roles stay stored).
+    const off = new Set(Array.isArray(S.saved.settings?.enginesOff) ? S.saved.settings.enginesOff : []);
+    return ['claude', ...ready, S.answers.work.runEngine || 'claude', ...saved].filter((e) => !off.has(e));
   }
   function paintModels() {
     const a = S.answers.access;

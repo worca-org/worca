@@ -80,7 +80,7 @@ assistant step:
   "models":  { "modelRoles": { "claude": { "everyday": { "model": "claude-sonnet-5-5" } } }, "askModels": { "claude": { "model": "claude-opus-5-5", "effort": "high" } }, "testRoles": true },
   "work":    { "uiLevel": "simple", "pipelineCostLimitUsd": 5, "totalCostLimitUsd": 50, "costLimitResetPeriod": "weekly",
                "autoGeneratePrDescription": true, "smartNaming": { "suggestTitle": true }, "runEngine": "claude",
-               "execEnv": "docker" },
+               "enginesOff": ["gemini"], "execEnv": "docker" },
   "fromStep": "copilot-signin"
 }
 ```
@@ -100,7 +100,7 @@ Every group and field is optional. The apply runs in three phases:
 
 `access.copilot.enterpriseHost` is the GHE.com tenant host, only with `accountType` `ghe-com` (sent or saved). It follows the rule of Models › Providers (see [models.md](models.md#providers)); a missing or invalid host is a 400 on `access.copilot.enterpriseHost`. A change that moves Copilot to another GitHub host signs it out in the same save, so the dialog never sends one for a saved sign-in or a saved tenant, and a change that would move a stored sign-in is a 400 on `access.copilot` with `code` `COPILOT_HOST_MOVE`.
 
-`models.askModels` is Chat's model per engine (the `askModels` setting): the dialog sends only Chat's saved engine (`askEngine`, Claude when unset), and `null` clears it so Chat follows the Everyday tasks role again. Like a role, it may name a model this apply imports; unlike a role it is not tested (`testRoles` tests roles only).
+`models.askModels` is Chat's model per engine (the `askModels` setting): the dialog sends only Chat's saved engine (`askEngine`; when unset, Chat follows the default harness), and `null` clears it so Chat follows the Everyday tasks role again. Like a role, it may name a model this apply imports; unlike a role it is not tested (`testRoles` tests roles only).
 
 The answer to a valid apply is 202 `{ id, written, steps: [{ id, label }] }`. Progress then arrives on the
 WebSocket, one frame per step:

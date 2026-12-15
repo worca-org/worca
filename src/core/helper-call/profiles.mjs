@@ -59,26 +59,23 @@ export function stepNotices({ engine, profile, files = [], estimated = false }) 
   return out;
 }
 
-/** Words for a harness that is not ready: option text, D13 sentence, D4 line. */
-export function notReadyWords(engine, reason, { broker = false } = {}) {
+/** Words for a harness that is not ready: option text and D13 sentence. `job` names what it cannot run (Requirements by default). */
+export function notReadyWords(engine, reason, { broker = false, job = 'Requirements' } = {}) {
   const H = engineLabel(engine);
   const text = String(reason || '');
   if (engine === 'cursor' || engine === 'gemini') {
-    return { short: 'Not available', sentence: `${H} can't run Requirements. Change the model.`,
-      startsOn: `Your default engine is ${H}, which can't run Requirements, so this starts on Claude.` };
+    return { short: 'Not available', sentence: `${H} can't run ${job}. Change the model.` };
   }
   if (broker || /\bbroker\b/i.test(text)) {
-    return { short: 'Off while the credential broker is on', sentence: `${H} is off while the credential broker is on. Change the model.`,
-      startsOn: `${H} is off while the credential broker is on, so this starts on Claude.` };
+    return { short: 'Off while the credential broker is on', sentence: `${H} is off while the credential broker is on. Change the model.` };
   }
   if (/not signed in/i.test(text)) {
-    return { short: 'Not signed in', sentence: `${H} isn't signed in. Sign in, or change the model.`, startsOn: `${H} isn't signed in, so this starts on Claude.` };
+    return { short: 'Not signed in', sentence: `${H} isn't signed in. Sign in, or change the model.` };
   }
   if (/cannot run|not installed|ENOENT/i.test(text)) {
-    return { short: 'Not installed', sentence: `${H} isn't installed. Install it, or change the model.`, startsOn: `${H} isn't installed, so this starts on Claude.` };
+    return { short: 'Not installed', sentence: `${H} isn't installed. Install it, or change the model.` };
   }
-  return { short: 'Not ready', sentence: `${H} can't run this step: ${text}. Change the model, or try again.`,
-    startsOn: `${H} can't run this step: ${text}, so this starts on Claude.` };
+  return { short: 'Not ready', sentence: `${H} can't run this step: ${text}. Change the model, or try again.` };
 }
 
 const COMPANIES = Object.freeze({ claude: 'Anthropic', codex: 'OpenAI', copilot: 'GitHub', gemini: 'Google', qwen: 'Alibaba Cloud' });
@@ -104,9 +101,4 @@ export function harnessLine(engine) {
   if (!engine || engine === 'claude') return null;
   const H = engineLabel(engine);
   return capabilities(engine).repo ? `${H} reads the repo read-only. Files go to it as text.` : `${H} can't read the repo. Files go to it as text.`;
-}
-
-/** D18: the Product brief box when the default engine can't read the repo. */
-export function noRepoStartsOn(engine) {
-  return `Your default engine is ${engineLabel(engine)}, which can't read the repo, so this brief is made on Claude.`;
 }

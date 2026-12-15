@@ -57,6 +57,7 @@ export function localSnapshot(projectDir = null) {
     'setup.autoPrDescription': { value: raw.autoGeneratePrDescription ?? null, set: typeof raw.autoGeneratePrDescription === 'boolean' },
     'setup.smartNaming': { value: raw.smartNaming ?? null, set: has('smartNaming') },
     'setup.runEngine': { value: raw.runEngine ?? null, set: has('runEngine') },
+    'setup.enginesOff': { value: Array.isArray(raw.enginesOff) ? raw.enginesOff : null, set: Array.isArray(raw.enginesOff) },
     'setup.sync': { value: raw.sync ?? null, set: has('sync') },
     'setup.networkWait': { value: raw.networkWait ?? null, set: has('networkWait') },
     'plugins.marketplaces': { value: Object.values(readMarketplaces().marketplaces).map((m) => m.url), set: true },

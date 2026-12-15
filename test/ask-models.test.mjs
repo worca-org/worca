@@ -214,14 +214,15 @@ const codexCatalog = (deps = {}) => createAskModels({
   ...deps,
 });
 
-test('askCatalog: Codex not installed — notReady names it, a new chat starts on Claude, the rows stay', async () => {
+test('askCatalog: Codex not installed — notReady names it, the Ask engine stays Codex and is refused with that reason (no fallback), the rows stay', async () => {
   const why = 'OpenAI Codex is not installed: codex was not found. Install it, or set WORCA_CODEX_BIN to its path.';
   const m = codexCatalog({ notInstalled: (e) => (e === 'codex' ? why : null) });
   const cat = await m.askCatalog();
   assert.deepEqual(cat.notReady, { codex: why });
   assert.deepEqual(cat.setupDocs, { codex: 'https://github.com/worca-org/worca/blob/dev/docs/models.md#codex' }, 'More harnesses links its setup section');
-  assert.equal(cat.askEngine, 'claude', 'the Ask engine falls back to Claude');
-  assert.deepEqual(cat.default, cat.defaults.claude);
+  assert.equal(cat.askEngine, 'codex', 'the Ask engine is not moved');
+  assert.equal(cat.askEngineRefusal.message, why, 'the refusal says why');
+  assert.equal(cat.default, null);
   assert.equal(cat.defaults.codex.model, 'gpt-5.5', "a chat already on Codex keeps its engine's default");
   assert.ok(cat.models.some((x) => x.id === 'gpt-5.5' && x.engine === 'codex'), 'the rows stay for a chat already on Codex');
   // A chat already on Codex is not refused by validation: its turn says why Codex cannot run (the chat engine gate).
@@ -248,14 +249,15 @@ test('askCatalog: an engine with no rows is checked too (the picker\'s More harn
   assert.ok(seen.includes('claude') && seen.includes('qwen') && seen.includes('goose'), 'every chat engine is checked, Claude too');
 });
 
-test('askCatalog: Claude Code not installed — notReady names it as any engine, and a new chat starts on one that is installed', async () => {
+test('askCatalog: Claude Code not installed — notReady names it as any engine, and the Ask engine stays Claude Code, refused (no fallback)', async () => {
   const why = 'Claude Code is not installed: claude was not found. Install it, or set WORCA_CLAUDE_BIN to its path.';
   const m = codexCatalog({ askPrefs: () => ({ engine: 'claude', slots: {} }), notInstalled: (e) => (e === 'claude' ? why : null) });
   const cat = await m.askCatalog();
   assert.deepEqual(cat.notReady, { claude: why });
   assert.deepEqual(cat.setupDocs, { claude: 'https://github.com/worca-org/worca/blob/dev/docs/models.md#claude-code' });
-  assert.equal(cat.askEngine, 'codex', 'the Ask engine falls back to the first installed engine');
-  assert.deepEqual(cat.default, cat.defaults.codex);
+  assert.equal(cat.askEngine, 'claude', 'the Ask engine is not moved to the first installed one');
+  assert.equal(cat.askEngineRefusal.message, why);
+  assert.equal(cat.default, null);
   assert.ok(cat.models.some((x) => !x.engine), 'the Claude rows stay for a chat already on Claude');
   assert.deepEqual(await m.validateModelEffort('claude-opus-5-5', 'high', { engine: 'claude' }), { ok: true, model: 'claude-opus-5-5', effort: 'high' });
 });
@@ -263,11 +265,13 @@ test('askCatalog: Claude Code not installed — notReady names it as any engine,
 test('askCatalog: no engine installed — every one in notReady; a new chat keeps the Ask engine (the pickers ask for a harness)', async () => {
   const cat = await codexCatalog({ notInstalled: (e) => `${e} is not installed` }).askCatalog();
   assert.equal(Object.keys(cat.notReady).length, 6, 'every chat engine');
-  assert.equal(cat.askEngine, 'codex', 'the Ask engine, which has a model');
-  assert.deepEqual(cat.default, cat.defaults.codex);
-  const onClaude = await createAskModels({ listModels: async () => FAKE, pluginModels: () => [], secretStatus: () => [],
+  assert.equal(cat.askEngine, 'codex', 'the Ask engine stays');
+  assert.equal(cat.askEngineRefusal.message, 'codex is not installed');
+  assert.equal(cat.default, null);
+  const onQwen = await createAskModels({ listModels: async () => FAKE, pluginModels: () => [], secretStatus: () => [],
     askPrefs: () => ({ engine: 'qwen', slots: {} }), notInstalled: (e) => `${e} is not installed` }).askCatalog();
-  assert.equal(onClaude.askEngine, 'claude', 'an Ask engine with no model: Claude, which always has built-ins');
+  assert.equal(onQwen.askEngine, 'qwen', 'an Ask engine with no model stays too: never Claude in its place');
+  assert.equal(onQwen.askEngineRefusal.engine, 'qwen');
 });
 
 test('askCatalog default notInstalled: Claude\'s configured binary decides (WORCA_CLAUDE_BIN), never in mock mode', async () => {

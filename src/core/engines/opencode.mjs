@@ -179,7 +179,7 @@ const OPENCODE_ENV_PREFIXES = ['OPENCODE_'];
 /** The opt-in that lets a spawn without a model run on OpenCode's own default (possibly a free OpenCode Zen model). */
 export const OPENCODE_DEFAULT_MODEL_OPT_IN = 'WORCA_OPENCODE_ALLOW_DEFAULT_MODEL';
 const defaultModelAllowed = () => envFlag(OPENCODE_DEFAULT_MODEL_OPT_IN);
-const DEFAULT_MODEL_RISK = `OpenCode would pick its own default model, which can be a free OpenCode Zen model that sends the code to opencode.ai; set a model, or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 in worca's environment to allow it`;
+const DEFAULT_MODEL_RISK = `OpenCode would pick its own default model, which can be a free OpenCode Zen model that sends the code to opencode.ai; set a model (OpenCode's roles on Models › Jobs, or a model for the run), or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 in worca's environment to allow it`;
 
 /** The OpenCode session in a stored session id, or null when the id is not OpenCode's. */
 export function opencodeSessionOf(sessionId) {

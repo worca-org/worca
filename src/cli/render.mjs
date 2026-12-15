@@ -19,6 +19,7 @@ import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from '../shared/graph/constants.mj
 import { awayAnswersSummary } from '../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, runCostLabel, engineReportsCost } from '../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../core/engines/ready-cache.mjs';
+import { offEngines } from '../core/engines/pick.mjs';
 import { shortHelp } from '../shared/forms/project.mjs';
 
 const nodesOf = (m) => ((m && m.graph && m.graph.nodes) || []).filter(Boolean);
@@ -129,9 +130,10 @@ export function formatResultLine(result) {
  * engine hit, the command that continues it now on each other engine.
  * @param {{reason?: string|null, limitEngine?: string|null}} result the paused run's done payload
  */
-export function formatResumeHints(result, pipelineId, { color = (n, s) => s } = {}) {
+export function formatResumeHints(result, pipelineId, { color = (n, s) => s, scope = null } = {}) {
   const lines = [`Resume with: ${color('bold', `worca resume ${pipelineId}`)}`];
-  for (const e of usageLimitSwitches(result || {}, readyEnginesCached())) {
+  const off = offEngines(scope);
+  for (const e of usageLimitSwitches(result || {}, readyEnginesCached()).filter((x) => !off.includes(x))) {
     lines.push(`Or continue now on ${engineLabel(e)}: ${color('bold', `worca resume ${pipelineId} --engine ${e}`)}`);
   }
   // Any usage limit — the harness's sign-in or a provider's: another model on another connection has its own.

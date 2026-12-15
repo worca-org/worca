@@ -102,7 +102,8 @@ test('askCatalog: Qwen rows with their engine\'s efforts, defaults, askEngine qw
   assert.equal(cat.askEngine, 'qwen');
   const off = await mk({ engine: 'qwen', slots: {} }, { qwenAvailable: () => false }).askCatalog();
   assert.equal(off.models.some((m) => m.engine === 'qwen'), false);
-  assert.equal(off.askEngine, 'claude');
+  assert.equal(off.askEngine, 'qwen', 'a Qwen that cannot run a chat is refused, never swapped for Claude');
+  assert.equal(off.askEngineRefusal.engine, 'qwen');
 });
 
 test('a Qwen chat takes only Qwen models', async () => {
@@ -113,7 +114,7 @@ test('a Qwen chat takes only Qwen models', async () => {
   assert.equal(chatEngine({ model: 'x', engine: 'gemini' }), 'claude', 'non-chat engines fall back to claude');
 });
 
-test('a leftover settings.json askEngine="gemini" from Gemini CLI falls back cleanly to Claude and surfaces askEngineUnavailable (#1941)', async () => {
+test('a leftover settings.json askEngine="gemini" from Gemini CLI is dropped cleanly (new chats follow the default harness) and surfaces askEngineUnavailable (#1941)', async () => {
   const { askEngineSetting, askEngineUnavailableSetting } = await import('../src/core/settings.mjs');
   const { resolveSetting } = await import('../src/core/settings-cascade.mjs');
   const file = join(scratchHome, '.worca-cc', 'settings.json');
@@ -122,7 +123,7 @@ test('a leftover settings.json askEngine="gemini" from Gemini CLI falls back cle
     writeFileSync(file, JSON.stringify({ askEngine: 'gemini' }));
     assert.equal(askEngineSetting(), undefined);
     assert.equal(askEngineUnavailableSetting(), 'gemini');
-    assert.equal(resolveSetting('askEngine').value, 'claude');
+    assert.equal(resolveSetting('askEngine').value, null, 'unset: Chat follows the default harness');
   } finally {
     rmSync(file, { force: true });
   }

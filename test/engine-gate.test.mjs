@@ -10,7 +10,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { runOpts } from '../src/core/phases.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
-import { addGlobalModel, setUtilityModels, setAskModels } from '../src/core/settings.mjs';
+import { addGlobalModel, setUtilityModels, setAskModels, setModelRoles } from '../src/core/settings.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
@@ -913,16 +913,36 @@ test('an opencode run with no model auto-names worca\'s default OpenCode model: 
     assert.equal(await viaAsk._ensureOpencodeDefaultModel(), null, 'already named: nothing left to resolve');
     assert.equal(viaAsk.claude.model, 'openai/gpt-5.5-mini');
     assert.equal(await viaAsk._opencodeOnDefaultModel(), false);
-    // A Zen model in the chat slot is not taken either; with two catalogue models left, nothing is named.
+    // A Zen model the person picked for the chat slot is their choice: it is taken, and the log says where the code goes.
     await setAskModels({ opencode: { model: 'opencode/zen-free' } });
     const zenSlot = mk();
-    assert.equal(await zenSlot._ensureOpencodeDefaultModel(), null);
-    assert.ok(!zenSlot.claude.model);
+    const zenLog = [];
+    zenSlot._log = (_who, level, text) => zenLog.push([level, text]);
+    assert.equal(await zenSlot._ensureOpencodeDefaultModel(), 'opencode/zen-free');
+    assert.equal(zenSlot.claude.model, 'opencode/zen-free');
+    assert.equal(await zenSlot._opencodeOnDefaultModel(), false, 'the run-start check finds every spawn named');
+    assert.ok(zenLog.some(([level, text]) => level === 'warn' && /OpenCode Zen/.test(text) && /opencode\.ai/.test(text)), JSON.stringify(zenLog));
     // An explicitly named model is never overridden.
     const named = mk();
     named.claude.model = 'anthropic/claude-sonnet-4-5';
     assert.equal(await named._ensureOpencodeDefaultModel(), null);
     assert.equal(named.claude.model, 'anthropic/claude-sonnet-4-5');
+  });
+});
+
+test('an opencode run whose only models are Zen ones the person picked for the OpenCode roles starts on the Everyday role', async () => {
+  await withCatalogHome(async () => {
+    await addGlobalModel({ id: 'opencode/zen-free', engine: 'opencode' });
+    const mk = () => createOrchestrator({ projectDir: '/tmp/gate-proj', guardrailsId: 'permissive', claude: { engine: 'opencode', mock: true } });
+    // The catalogue's only OpenCode model is Zen and nobody picked it: worca does not choose it on its own.
+    const unpicked = mk();
+    assert.equal(await unpicked._ensureOpencodeDefaultModel(), null, 'an auto-pick never lands on Zen');
+    // The person picked it for every OpenCode role (no chat slot of its own): the Everyday role names the run's model.
+    await setModelRoles({ opencode: { everyday: { model: 'opencode/zen-free' }, deep: { model: 'opencode/zen-free' }, quick: { model: 'opencode/zen-free' } } });
+    const picked = mk();
+    picked._log = () => {};
+    assert.equal(await picked._ensureOpencodeDefaultModel(), 'opencode/zen-free');
+    assert.equal(await picked._opencodeOnDefaultModel(), false);
   });
 });
 

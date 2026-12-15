@@ -141,3 +141,12 @@ test('"Let Claude Code decide": the summary runs with no model flag, at the help
   assert.equal(await sm.summarise('ls -la /tmp'), 'Listing the files');
   assert.deepEqual(s.calls.map((o) => [o.model, o.effort]), [[undefined, 'low']]);
 });
+
+test('the pick is asked for the default harness; on Claude the spawn names no engine', async () => {
+  const s = spy();
+  const asked = [];
+  const sm = createCommandSummariser({ pickModel: async (engine) => { asked.push(engine); return { model: 'claude-haiku-5-5', effort: 'low' }; }, run: s.run });
+  await sm.summarise('ls -la /tmp');
+  assert.deepEqual(asked, ['claude']);
+  assert.equal(s.calls[0].engine, undefined);
+});

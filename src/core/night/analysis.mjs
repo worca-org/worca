@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
 import { redactAskText } from '../ask/redact.mjs';
+import { CAN, refusalWords } from '../engines/pick.mjs';
 
 export const NIGHT_DECIDER_SYSTEM_PROMPT = `You are worca's nightDecider. The developer is away and a run is waiting on a question they would normally answer.
 Decide as THEY would. Their stated preferences (the "Worca memory" rules below) outrank everything else.
@@ -32,7 +33,7 @@ Reply with ONLY this JSON (no prose, no fences):
 /** The decider's system prompt on `engine`. On Codex the repository is read through worca's file tools
  *  (engines/codex-files-mcp.mjs), which take absolute paths. */
 export function nightDeciderSystemPrompt(engine = 'claude', cwd = '') {
-  // Never 'cursor': its helper jobs run on Claude (model-env.mjs helperEngineFor).
+  // Only the engines that read the repository (Claude, Codex, Copilot: CAN.repoHelper) get here; the run harness refuses the rest.
   if (!engine || engine === 'claude') return NIGHT_DECIDER_SYSTEM_PROMPT;
   return NIGHT_DECIDER_SYSTEM_PROMPT.replace('You may read the repository (Read, Grep, Glob) to check conventions and scope; never modify anything.',
     `You may read the repository at ${cwd} and the plan files with the read_file, grep and glob tools (absolute paths) to check conventions and scope; never modify anything.`);
@@ -136,7 +137,11 @@ export async function runNightAnalysis({ questions, cwd, task, planPaths, memory
   if (signal?.aborted) {
     throw Object.assign(new Error('aborted'), { name: 'AbortError', notStarted: true, costUsd: 0, priced: false, usage: {}, turnUsage: zeroTurnUsage(), turnModel: null, peakContextTokens: 0 });
   }
-  // Never 'cursor': its helper jobs run on Claude (model-env.mjs helperEngineFor).
+  // An engine that cannot read the repository (OpenCode, Cursor…) is refused, nothing spawned; the run harness refuses first.
+  if (engine && engine !== 'claude' && !CAN.repoHelper(engine)) {
+    throw Object.assign(new Error(refusalWords({ code: 'engine-cannot', engine, purpose: 'repoHelper', why: 'it does not run helper jobs' })),
+      { notStarted: true, code: 'engine-cannot', costUsd: 0, priced: false, usage: {}, turnUsage: zeroTurnUsage(), turnModel: null, peakContextTokens: 0 });
+  }
   const onClaude = !engine || engine === 'claude';
   // On Codex: a read-only spawn with its shell off, reading the checkout and the plan folders through worca's
   // file tools under the same deny rules (NIGHT_DENY_RULES); maxTurns caps its tool calls (codex.mjs).

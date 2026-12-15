@@ -205,6 +205,20 @@ test('N2: POST without a model is refused (503) when the default pick fails, nev
   assert.equal(calls.length, before, 'nothing ran');
 });
 
+test('POST without a model is refused 409 with the default\'s sentence when the default harness cannot run it, never stored as Claude', async () => {
+  const body = { scopeType: 'project', scopeKey: projKey, title: 'Refused default', description: 'd' };
+  const count = () => call('GET', P).then((r) => r.json.features.length);
+  const n0 = await count();
+  const before = calls.length;
+  state.engine = 'cursor';
+  try {
+    const r = await call('POST', P, body);
+    assert.deepEqual([r.status, r.json.error], [409, "Cursor can't run Requirements. Change the model."]);
+  } finally { state.engine = 'claude'; }
+  assert.equal(await count(), n0, 'nothing created');
+  assert.equal(calls.length, before, 'nothing ran');
+});
+
 test('the list: interview.default and fallbackReason; spend.unknownSteps', async () => {
   let r = (await call('GET', P)).json;
   assert.deepEqual(r.interview, { default: { engine: 'claude', model: 'claude-opus-x', label: 'Opus X', effort: 'medium' }, fallbackReason: null });
@@ -212,8 +226,7 @@ test('the list: interview.default and fallbackReason; spend.unknownSteps', async
   state.engine = 'cursor';
   try {
     r = (await call('GET', P)).json;
-    assert.equal(r.interview.default.engine, 'claude');
-    assert.equal(r.interview.fallbackReason, "Your default engine is Cursor, which can't run Requirements, so this starts on Claude.");
+    assert.deepEqual(r.interview, { default: null, fallbackReason: "Cursor can't run Requirements. Change the model." }, 'a refusal, no Claude pick');
   } finally { state.engine = 'claude'; }
 });
 

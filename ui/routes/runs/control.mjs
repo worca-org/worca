@@ -10,7 +10,7 @@ import { PLAN_ASK_KIND } from '../../../src/shared/ask-kinds.mjs';
 import { StopPausedError } from '../../../src/core/stop-paused.mjs';
 import { engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { rerunOfGuard } from './rerun.mjs';
-import { ResumeError, SETTLED_RUN, answerRun, badRequest, liveRunEntry, pauseRun, postDirection, resumeRun, runs, startRunHandler, stopPausedPipeline, stopRun } from '../../server.mjs';
+import { ResumeError, SETTLED_RUN, answerRun, badRequest, liveRunEntry, pauseRun, postDirection, resolveProjectDir, resumeRun, runs, startRunHandler, stopPausedPipeline, stopRun } from '../../server.mjs';
 
 export function register(app) {
 app.post('/api/run', rerunOfGuard, startRunHandler);
@@ -134,7 +134,13 @@ app.get('/api/night-decisions', (req, res) => {
 // The run engines and whether each is ready now (engines/readiness.mjs: the adapter's own preflight, cached 60 s).
 // ?recheck=1 forces a fresh check. Feeds the usage-limit "continue on…" offers and the engine cards.
 // Which engines this instance never starts (the credential broker is on): cheap, no preflight — every page asks once.
-app.get('/api/engine-locks', (req, res) => res.json({ engines: engineLocks() }));
+// ?projectDir= names the project whose own Off list applies (a project's list replaces the user's).
+app.get('/api/engine-locks', (req, res) => {
+  const raw = typeof req.query.projectDir === 'string' && req.query.projectDir ? req.query.projectDir : null;
+  const projectDir = raw ? resolveProjectDir(raw) : null;
+  if (raw && !projectDir) return badRequest(res, 'invalid projectDir');
+  res.json({ engines: engineLocks(process.env, projectDir ? { projectDir } : null) });
+});
 
 app.post('/api/pause', (req, res) => {
   const { runId } = req.body || {};

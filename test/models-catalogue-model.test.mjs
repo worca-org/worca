@@ -296,6 +296,18 @@ test('10: readiness and the default', () => {
   ]);
 });
 
+test('9b: an Off harness (a lock of kind off) reads "Off" on its head, cannot become the default, and is not "Locked"', () => {
+  const off = build(data({
+    engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: true }, { name: 'copilot', ready: false, broker: true }],
+    engineLocks: [{ name: 'codex', reason: 'OpenAI Codex is off. Turn it on in Models › Jobs.', kind: 'off' }, { name: 'copilot', reason: 'Broker', kind: 'broker' }],
+    uses: { 'gpt-6-luna': [{ label: 'Plan' }], 'copilot/claude-opus-5.5': [{ label: 'Review' }] },
+  }));
+  const [claude, codex, copilot] = off.groups;
+  assert.deepEqual(claude.state, { tone: 'ok', text: 'Ready' });
+  assert.deepEqual([codex.state, codex.canDefault, codex.defaultHint], [{ tone: 'off', text: 'Off' }, false, 'OpenAI Codex is off. Turn it on in Models › Jobs.']);
+  assert.deepEqual([copilot.state, copilot.canDefault], [{ tone: 'off', text: 'Locked' }, false], 'a broker lock still reads Locked');
+});
+
 test('10: a harness that is not ready is left out while it holds only unused built-ins', () => {
   const engines = [{ name: 'claude', ready: true }, { name: 'codex', ready: false }, { name: 'copilot', ready: false }];
   const engs = (d, v) => build(d, v).groups.map((g) => g.engine);

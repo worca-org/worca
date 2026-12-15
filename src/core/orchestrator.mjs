@@ -73,7 +73,6 @@ import { resolveAutoModel } from './auto/model.mjs';
 import { autoModelsFor } from './auto/runnable.mjs';
 import { probeClaudeAuth, isClaudeSignedOutError, CLAUDE_SIGNED_OUT_MESSAGE } from './preflight.mjs';
 import { configuredClaudeBin } from './cli-resolve.mjs';
-import { helperEngineFor } from './model-env.mjs';
 import {
   appendAudit, writeReview, reviewKindOf, writeDecomposition, updateTaskStatus,
   updatePhaseStatus, writeStepQuestions, readStepQuestions, forgetMissingArtifacts,
@@ -402,15 +401,14 @@ export class GraphOrchestrator extends RunHarness {
 
   async _decideTopologyInner() {
     const registry = this.registry;
-    // Node models stay on the run engine; the classifier call runs on the helper engine (Claude on a Cursor run).
+    // The classifier call runs on the run's own harness, locked down. One that cannot (Cursor: helperEngineFor is null)
+    // is refused by classifyTask before anything spawns; the call never moves to Claude.
     const engine = this.claude.engine || 'claude';
-    const helper = helperEngineFor(engine);
     let helperAuth = 'unknown';
-    if (helper === 'claude') {
-      // On a Claude run: the run's own sign-in. On a Cursor run: the helper's Claude (the seam probes with no bin).
+    if (engine === 'claude') {
       try { helperAuth = (await this._claudeAuth())?.state || 'unknown'; } catch { /* unknown narrows nothing */ }
       // #1450: Auto's resolve reads the sign-in for the Worca-default floor; on a Claude run it reuses this probe.
-      if (engine === 'claude') this._autoAuthState = helperAuth;
+      this._autoAuthState = helperAuth;
     }
     const catalog = (await listModels(this.projectDir)).filter((m) => runsOn(m, engine));
     const runnable = autoModelsFor(catalog, { auth: engine === 'claude' ? helperAuth : 'unknown', routed: modelHasBaseUrlRouting });
@@ -418,17 +416,10 @@ export class GraphOrchestrator extends RunHarness {
     const requireModel = runnable.requireModel;
     if (runnable.note) this._log('orchestrator', requireModel ? 'info' : 'warn', `auto: ${runnable.note}`);
     const pick = await this._jobModel('classifier', { withRunModel: true, claudeAuth: helperAuth });
-    // The classifier's own call runs on the helper engine: on a Cursor run that is Claude, picking from Claude's catalog.
-    let callPool = models;
-    if (helper !== engine) {
-      const pool = autoModelsFor((await listModels(this.projectDir)).filter((m) => runsOn(m, helper)), { auth: helperAuth, routed: modelHasBaseUrlRouting });
-      if (pool.note) this._log('orchestrator', 'warn', `auto: ${pool.note}`);   // e.g. Claude signed out on a Cursor run
-      callPool = pool.models;
-    }
-    let model = resolveAutoModel(callPool, { engine: helper, pick });
+    let model = resolveAutoModel(models, { engine, pick });
     // Signed out with routed models only: the classifier needs a concrete id the CLI can run, and the job's pick (a
     // first-party default, or a refusal) cannot — it runs on the first routed model, as its stages do (requireModel).
-    if (!model && requireModel && callPool.length) model = callPool[0].id;
+    if (!model && requireModel && models.length) model = models[0].id;
     // No model at all (the role empty, Claude Code signed out): refused like every job, never Claude Code's own default.
     if (!model && pick.refusal && !this.claude.mock) throw new JobModelRefusal(pick.refusal);
     // The pick's effort travels with its model only: not with WORCA_AUTO_MODEL or the first routed model above.
@@ -534,10 +525,10 @@ export class GraphOrchestrator extends RunHarness {
   /** One round: classifier call (one assembler-driven retry), match, proposal. */
   async _autoRound({ registry, models, requireModel = false, model, effort, fingerprint, extras, taskText, classify, round }) {
     const runEngine = this.claude.engine || 'claude';
-    const helper = helperEngineFor(runEngine);
     const input = {
       taskText, extras, fingerprint, models, requireModel, registry,
-      engine: helper,                                  // the classifier's own spawn: Claude on a Cursor run
+      engine: runEngine,                               // the classifier's own spawn (a harness that cannot run helper jobs is refused there, never Claude)
+      scope: this._offScope(),                         // where engines.off is read (a workspace run: user and team only, not member[0]'s list)
       domain: 'coding',                                // the domain the assembler stamps: coding + shared + general agents are offered
       humanInLoop: this.humanInLoop, feedback: [...this._auto.feedback], priorShape: this._auto.prior,
       // Plan 03 C6: a run given a plan answers Auto's own recipe in its first round; after Revise the classifier decides.
@@ -550,7 +541,7 @@ export class GraphOrchestrator extends RunHarness {
       // `workspace` (members + each checkout, ./repos/<key> under a detached run root) and,
       // under legacy mode, the non-primary worktrees as `addDirs`.)
       model, ...(effort ? { effort } : {}), cwd: this.runCwd || this.pipeline.dir, repoLook: !!this.runCwd, mock: this.claude.mock,
-      ...(helper === runEngine && this.claude.bin ? { bin: this.claude.bin } : {}),   // the run's bin is the run engine's
+      ...(this.claude.bin ? { bin: this.claude.bin } : {}),   // the run's bin is the run engine's
       ...this._autoWorkspaceInput(),
       // Stop OR pause ends the call (the same composition every node spawn uses).
       signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal]),
@@ -1593,6 +1584,7 @@ export class GraphOrchestrator extends RunHarness {
       // P5: a mixed workspace (a git run) checks its Folder members' copies too — fan-out agents work in them.
       if ((this.workMode === 'folder' || this.isWorkspace) && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${(this.isWorkspace && this._badFolderCopy) || this.runCwd}`);
       this._checkCostLimits();                  // budget gate at EVERY spawn (throws pauseErr)
+      this._engineOffGate(nc, ctx);             // I2: a harness turned Off since the start spawns nothing
       this._premiumGate(nc, ctx);               // #1450: a premium model nobody chose pauses before the spawn
       if (node.kind === 'script') {
         // A child process through the NODE site: every runner error carries

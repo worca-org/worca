@@ -122,14 +122,21 @@ function harnessFacts(data, engine) {
   const ready = !engines || !!row?.ready;
   const isDefault = (data.runEngine || 'claude') === engine;
   const lock = (Array.isArray(data.engineLocks) ? data.engineLocks : []).find((l) => l && l.name === engine);
+  // A lock of kind 'off' is a harness switched off in Models: it says "Off", not "Locked" (the broker's word). Any other lock is the broker's.
+  const isOff = lock?.kind === 'off';
   // Not ready says why in short (Not installed, Not signed in, Locked, …: harness-state.mjs).
-  const word = notReadyWord(row, { locked: !!lock });
+  const word = isOff ? 'Off' : notReadyWord(row, { locked: !!lock });
   return {
-    state: engines ? (ready ? { tone: 'ok', text: 'Ready' } : { tone: 'off', text: word }) : null,
+    state: engines || isOff ? (ready && !isOff ? { tone: 'ok', text: 'Ready' } : { tone: 'off', text: word }) : null,
     isDefault,
     canDefault: !isDefault && ready && !lock,
     // A broker-locked harness also reports not ready: the lock says why.
     defaultHint: isDefault ? '' : lock ? String(lock.reason || '') : !ready ? word : '',
+    // "Use only this harness…" makes it the default AND turns it on (every other harness goes off): being Off is no bar.
+    // The broker's lock is, and so is a harness that is not ready (not installed, signed out): with every other one off,
+    // nothing could run.
+    canUseOnly: (isDefault || ready) && (!lock || isOff),
+    useOnlyHint: lock && !isOff ? String(lock.reason || '') : !ready && !isDefault ? notReadyWord(row) : '',
   };
 }
 
@@ -140,7 +147,7 @@ function harnessFacts(data, engine) {
  * view = { query, filter: 'all'|'used'|'setup'|'imported', source: 'any'|'yours'|'plugin'|'team'|'project',
  *          fold: { [engine]: boolean }, open: string|null }
  * → { count, chips: { all, used, setup, imported (null when justImported is null) }, groups, noMatch }
- * Group = { engine, name, beta, state, isDefault, canDefault, defaultHint, nBuilt, customText, hiddenText, emptyText, open, subs }
+ * Group = { engine, name, beta, state, isDefault, canDefault, defaultHint, canUseOnly, useOnlyHint, nBuilt, customText, hiddenText, emptyText, open, subs }
  *         (emptyText: '' unless the harness has no models and is listed only because it is ready)
  * Sub   = { key, name, builtIn, count (a number, or 'N hidden'), state, fixRow, hide: { on, ariaLabel }|null, note, rows }
  * Row   = { id, name, source, chip, mark: { kind, key }, plugin, used, usedText, state, selected }

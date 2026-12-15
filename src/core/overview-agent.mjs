@@ -10,7 +10,9 @@ import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { safeParseJson } from './protocol.mjs';
-import { helperEngineFor, AUX_EFFORT } from './model-env.mjs';
+import { AUX_EFFORT } from './model-env.mjs';
+import { helperLaunch } from './helper-call/run-helper.mjs';
+import { helperFloor, withHelperModel } from './title.mjs';
 import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
@@ -87,16 +89,18 @@ export async function generateOverview(key, id, { model, signal, force = false, 
   const row = lookupPipelineRow(key, id);
   if (!row) throw new Error('pipeline not found');
   const dir = await runDirForRow(row);
-  const engine = helperEngineFor(runEngineOfRow(row));   // a Cursor run's overview runs on Claude
-  const onClaude = engine === 'claude';
   if (!force) {
     try { return JSON.parse(await readFile(join(dir, OVERVIEW_FILE), 'utf8')); } catch { /* none cached */ }
   }
   // The overview job (model-jobs.mjs `overview`): the caller's model, the engine's overview slot, the Quick role (the
   // project's team roles; none for a workspace run), Worca's Quick default.
-  const explicit = modelForEngine(model, engine) || '';
   const scope = String(key).startsWith('workspaces/') ? { workspace: true } : { projectKey: key, projectDir: projectDirOfRow(row) };
-  const pick = await pickModel('overview', { engine, scope, ...(explicit ? { explicit: { model: explicit } } : {}) });
+  // The run's own harness, or a HelperRefused (off, Cursor, locked by the broker): the overview is skipped, never moved to Claude.
+  const launch = helperLaunch(runEngineOfRow(row), { scope });
+  const engine = launch.engine || 'claude';
+  const onClaude = engine === 'claude';
+  const explicit = modelForEngine(model, engine) || '';
+  const pick = withHelperModel(await pickModel('overview', { engine, scope, floor: helperFloor(engine), ...(explicit ? { explicit: { model: explicit } } : {}) }), engine, 'overview');
   if (pick.refusal) throw new JobModelRefusal(pick.refusal);
   const runModel = pick.model || undefined;
 
@@ -119,7 +123,7 @@ export async function generateOverview(key, id, { model, signal, force = false, 
     model: runModel,
     effort: pick.effort ?? AUX_EFFORT,
     modelEnv: onClaude ? resolveModelEnv(runModel) : undefined,
-    ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
+    ...launch,
     signal,
     onEvent: normalizingOnEvent((e) => {
       if (e.type !== 'result' || e.costUsd == null) return;

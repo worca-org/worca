@@ -330,6 +330,18 @@ test('editor: a night.criteria row renders five weight inputs and reads back the
   assert.deepEqual(docFromEditor(root, { registry }).fields['night.criteria'].value, { matchesMemory: 4, reversible: 7, cost: 2 });
 });
 
+test('editor: an enum[] row (setup.enginesOff) is one checkbox per value and reads back the ticked ones; none ticked is omitted', () => {
+  const registry = [{ key: 'setup.enginesOff', group: 'setup', label: 'Harnesses that never run', type: 'enum[]', values: ['claude', 'codex', 'gemini'], kinds: ['default'] }];
+  const policy = { schema: 1, title: 't', fields: { 'setup.enginesOff': { kind: 'default', value: ['gemini', 'codex'] } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } };
+  const root = renderPolicyEditor(policy, { registry, doc });
+  const row = root.querySelector('.tp-edit-row[data-key="setup.enginesOff"][data-scope="fields"]');
+  const boxes = [...row.querySelectorAll('input.tp-enum-opt')];
+  assert.deepEqual(boxes.map((b) => [b.value, b.checked]), [['claude', false], ['codex', true], ['gemini', true]]);
+  assert.deepEqual(docFromEditor(root, { registry }).fields['setup.enginesOff'].value, ['codex', 'gemini'], 'in the registry order');
+  boxes[1].checked = false; boxes[2].checked = false;
+  assert.equal('setup.enginesOff' in docFromEditor(root, { registry }).fields, false);
+});
+
 test('Catalog tab and editor show a Codex model\'s engine', () => {
   const payload = { policy: { doc: { catalogs: { models: [{ id: 'acme-codex', label: 'Acme Codex', efforts: ['low'], engine: 'codex' }] } } } };
   const root = renderPolicyCatalogPanel(payload, { doc });

@@ -81,16 +81,11 @@ test('runCostLabel: a priced engine formats its total; Cursor reads "cost unknow
   assert.equal(runCostLabel('cursor', 0.42, fmt), "cost unknown (worca's own calls: $0.42)");
 });
 
-test('helper jobs run on the run engine when it runs them, else on Claude', () => {
-  assert.deepEqual(HELPER_ENGINES, ['claude', 'codex']);
-  assert.equal(helperEngineFor('claude'), 'claude');
-  assert.equal(helperEngineFor('codex'), 'codex');
-  assert.equal(helperEngineFor('cursor'), 'claude');
-  assert.equal(helperEngineFor('gemini'), 'claude', 'worca does not lock Gemini CLI down: helper jobs read untrusted text');
-  assert.equal(helperEngineFor('qwen'), 'claude');
-  assert.equal(helperEngineFor('opencode'), 'claude', 'OpenCode has no verified read-only mode either');
-  assert.equal(helperEngineFor('copilot'), 'copilot', 'Copilot runs its own helper jobs on its default model');
-  assert.equal(helperEngineFor(undefined), 'claude');
+test('helper jobs run on the run engine when a chat runs on it, else are refused (null), never moved to Claude', () => {
+  assert.deepEqual(HELPER_ENGINES, ['claude', 'codex', 'copilot', 'goose', 'opencode', 'qwen'], 'every Chat engine: helper jobs run locked down like the chat');
+  for (const e of HELPER_ENGINES) assert.equal(helperEngineFor(e), e);
+  assert.equal(helperEngineFor('cursor'), null, 'Cursor has no verified lockdown: a refusal, not Claude');
+  assert.equal(helperEngineFor(undefined), null);
   for (const e of HELPER_ENGINES) assert.ok(MODEL_ENGINES.includes(e));
   assert.deepEqual(ASK_ENGINES, ['claude', 'codex', 'copilot', 'goose', 'opencode', 'qwen'], 'Ask never runs on Cursor or Antigravity (no verified lockdown)');
   assert.deepEqual(effortsForEngine('copilot'), ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);

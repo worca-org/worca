@@ -1,5 +1,5 @@
 // ui/public/models/jobs-view.mjs — the Jobs tab drawn (models-menu P6, DESIGN JOB-1…JOB-10, VIS-4) from the view
-// model jobs-model.mjs buildJobs makes: the harness tiles with the harness line and "Default for new runs", the three
+// model jobs-model.mjs buildJobs makes: the harness tiles with the harness line and "Default harness", the three
 // role tiles, one card of divided rows per kind of job (Steps, Helper jobs, Design) with the line that says what the
 // rest do, and the one save bar. Pure DOM on the document it is given: nothing is fetched and no listener is bound
 // on the tab (app.js delegates its clicks on the root and reads data-setting / data-section). Also the "Override a
@@ -35,16 +35,67 @@ function block(doc, title, level) {
   return box;
 }
 
-/** The harness line: what the picked harness can do today (vm.reason, '' when it is ready with nothing to say) and
- *  the button that makes it the default for new runs, pressed while it is. */
-function harnessLine(doc, vm) {
+/** The lines under the tiles (vm.summary): which harness is the default, which are also on and which are off, then what
+ *  the default cannot run. p.mdl-jobs-summary each; a line with nothing to say is not drawn. */
+function summaryLines(doc, vm) {
+  const sum = vm.summary && typeof vm.summary === 'object' ? vm.summary : {};
+  return [str(sum.line), str(sum.cannot)].filter(Boolean).map((text) => make(doc, 'p', 'mdl-jobs-summary', text));
+}
+
+/** The harness line: what the picked harness can do today (vm.reason, '' when it is ready with nothing to say), then its
+ *  buttons. "Default harness" makes it the default for new runs (pressed while it is); "Turn off" / "Turn on" switches it
+ *  off or on; the ⋯ menu holds "Use only this harness" (it becomes the default and every other harness goes off). Nothing
+ *  is bound on the tab: each button carries data-action and data-engine for a delegating listener, and the callbacks the
+ *  caller passes run on click: onDefaultHarness(engine), onToggleOff(engine, nextOff), onUseOnly(engine). */
+function harnessLine(doc, vm, { onDefaultHarness, onToggleOff, onUseOnly } = {}) {
   const line = make(doc, 'div', 'mdl-jobs-line');
   line.dataset.minLevel = 'expert';
-  const def = button(doc, 'btn btn-sm mdl-default-btn', 'Default for new runs');
+  const act = (b, action, callback, ...args) => {
+    b.dataset.action = action;
+    b.dataset.engine = vm.engine;
+    b.addEventListener('click', () => { if (!b.disabled && typeof callback === 'function') callback(vm.engine, ...args); });
+    return b;
+  };
+  const def = act(button(doc, 'btn btn-sm mdl-default-btn', 'Default harness'), 'default-harness', onDefaultHarness);
   def.setAttribute('aria-pressed', String(!!vm.isDefault));
   def.disabled = !vm.canDefault;
   if (str(vm.defaultTitle)) def.title = vm.defaultTitle;
-  line.append(make(doc, 'span', 'mdl-jobs-reason', str(vm.reason)), def);
+  const off = act(button(doc, 'btn btn-sm mdl-off-btn', vm.isOff ? 'Turn on' : 'Turn off'), 'toggle-off', onToggleOff, !vm.isOff);
+  off.disabled = !vm.canToggleOff;
+  if (str(vm.toggleTitle)) off.title = vm.toggleTitle;
+
+  const more = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-harness-more');
+  more.setAttribute('aria-label', 'More about this harness');
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  more.append(icon(doc, 'more', 16));
+  more.disabled = !vm.canUseOnly;
+  if (more.disabled && str(vm.useOnlyTitle)) more.title = vm.useOnlyTitle;
+  const menu = make(doc, 'div', 'menu mdl-harness-menu');
+  menu.setAttribute('role', 'menu');
+  menu.hidden = true;
+  const only = act(button(doc, 'menu-item', 'Use only this harness'), 'use-only', onUseOnly);
+  only.setAttribute('role', 'menuitem');
+  menu.append(only);
+  const wrap = make(doc, 'span', 'mdl-harness-more-wrap');
+  wrap.append(more, menu);
+  const outside = (e) => { if (!wrap.contains(e.target)) close(false); };
+  function close(refocus) {
+    menu.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+    doc.removeEventListener('pointerdown', outside, true);
+    if (refocus) { try { more.focus(); } catch { /* detached */ } }
+  }
+  more.addEventListener('click', () => {
+    if (more.disabled) return;
+    if (!menu.hidden) { close(false); return; }
+    menu.hidden = false;
+    more.setAttribute('aria-expanded', 'true');
+    doc.addEventListener('pointerdown', outside, true);
+  });
+  only.addEventListener('click', () => close(true));
+  wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(true); } });
+  line.append(make(doc, 'span', 'mdl-jobs-reason', str(vm.reason)), def, off, wrap);
   return line;
 }
 
@@ -145,10 +196,16 @@ function jobCard(doc, s) {
 }
 
 /** → div.mdl-jobs:
- *   div[data-min-level=expert]: h2.mdl-sect "Harness" + renderHarnessTiles(doc, { engines, locks, picked: vm.engine,
- *     defaultEngine: vm.defaultEngine, showDefault: true })
+ *   div.mdl-hx-block[data-min-level=expert]: h2.mdl-sect "Harness" + renderHarnessTiles(doc, { engines, locks, picked:
+ *     vm.engine, defaultEngine: vm.defaultEngine, showDefault: true }) + p.mdl-jobs-summary: vm.summary.line ("Default:
+ *     OpenCode. Also on (pick by hand): Codex. Off: Claude Code.") and, when it has something, vm.summary.cannot
  *   div.mdl-jobs-line[data-min-level=expert]: span.mdl-jobs-reason (vm.reason), button.btn.btn-sm.mdl-default-btn
- *     "Default for new runs" (aria-pressed = isDefault; disabled unless canDefault; title = defaultTitle)
+ *     "Default harness" (aria-pressed = isDefault; disabled unless canDefault; title = defaultTitle),
+ *     button.btn.btn-sm.mdl-off-btn "Turn off" | "Turn on" (disabled unless canToggleOff; title = toggleTitle), and
+ *     span.mdl-harness-more-wrap: button.mdl-harness-more[aria-haspopup=menu] (⋯, aria-label "More about this harness")
+ *     + div.menu.mdl-harness-menu[role=menu][hidden] > button.menu-item[role=menuitem] "Use only this harness"; each
+ *     action button has data-action ("default-harness" | "toggle-off" | "use-only") and data-engine, and runs the
+ *     matching option on click: onDefaultHarness(engine), onToggleOff(engine, nextOff), onUseOnly(engine)
  *   div#jobs-roles[data-min-level=simple]: h2.mdl-sect "Roles" + div.mdl-tiles > button.mdl-tile[data-setting]
  *     [aria-haspopup=menu] (span.mdl-tile-role, span.mdl-tile-sub, span.mdl-tile-covers "Covers: …" when the role covers
  *     a job here, span.mdl-tile-model with the model's mark, name and a chevron icon, span.mdl-tile-eff)
@@ -164,16 +221,17 @@ function jobCard(doc, s) {
  *       "Show all"|"Show less" (when canFold); drawn only when moreText is not empty or canFold
  *   div.mdl-savebar[hidden unless vm.dirty]: span.note (dirtyText), button.btn.mdl-discard "Discard",
  *     button.btn.btn-primary.mdl-save "Save" */
-export function renderJobs(vm, { doc = globalThis.document, engines = null, locks = [] } = {}) {
+export function renderJobs(vm, { doc = globalThis.document, engines = null, locks = [], onDefaultHarness, onToggleOff, onUseOnly } = {}) {
   const root = make(doc, 'div', 'mdl-jobs');
   const harness = block(doc, 'Harness', 'expert');
-  harness.append(renderHarnessTiles(doc, { engines, locks, picked: vm.engine, defaultEngine: vm.defaultEngine, showDefault: true }));
+  harness.classList.add('mdl-hx-block');
+  harness.append(renderHarnessTiles(doc, { engines, locks, picked: vm.engine, defaultEngine: vm.defaultEngine, showDefault: true }), ...summaryLines(doc, vm));
   const roles = block(doc, 'Roles', 'simple');
   roles.id = 'jobs-roles';
   const tiles = make(doc, 'div', 'mdl-tiles');
   for (const r of vm.roles || []) tiles.append(roleTile(doc, r));
   roles.append(tiles);
-  root.append(harness, harnessLine(doc, vm), roles);
+  root.append(harness, harnessLine(doc, vm, { onDefaultHarness, onToggleOff, onUseOnly }), roles);
   for (const s of vm.sections || []) root.append(jobCard(doc, s));
   const bar = make(doc, 'div', 'mdl-savebar');
   bar.hidden = !vm.dirty;

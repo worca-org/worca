@@ -202,7 +202,7 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-hx-check{position:absolute;right:10px;bottom:10px;width:20px;height:20px;}
 .mdl-hx-check circle{fill:var(--ink);}
 .mdl-hx-check path{fill:none;stroke:var(--on-ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
-/* The picked tile's state line stops short of the disc and wraps there ("Ready · Default for new runs" ran under it). */
+/* The picked tile's state line stops short of the disc and wraps there ("Ready · Default harness" ran under it). */
 .mdl-hx-t.on .mdl-hx-state{padding-right:26px;white-space:normal;align-items:flex-start;}
 .mdl-hx-t.on .mdl-hx-state.mdl-st::before{margin-top:calc(.5lh - 3px);}
 .mdl-hx-t.best.on .mdl-hx-state{padding-right:32px;}
@@ -335,7 +335,7 @@ a.tab.mdl-tab{text-decoration:none;}
    shared @container drows rule, so Ask's column narrowing the page wraps them too. */
 .mdl-jobs{display:flex;flex-direction:column;gap:24px;min-width:0;}
 .mdl-jobs .mdl-sect{margin:0 0 8px;}
-/* Under the harness tiles: the harness's readiness sentence and "Default for new runs". The pressed button (this
+/* Under the harness tiles: the harness's readiness sentence and "Default harness". The pressed button (this
    harness is the default) is an ink edge on the field tone, never an ink fill, and does not fade while it is off. */
 .mdl-jobs > .mdl-jobs-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0;margin-top:-12px;}
 .mdl-jobs-reason{flex:1 1 240px;min-width:0;font-size:var(--fs-meta);line-height:var(--lh-body);color:var(--ink-2);}

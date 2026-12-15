@@ -178,7 +178,7 @@ test('buildTeamSetup: a cliDecides role is never exported (a team names upstream
 });
 
 test('SHARE_SETTING_KEYS lists only modelRoles and the work fields', () => {
-  assert.deepEqual([...SHARE_SETTING_KEYS].sort(), ['autoGeneratePrDescription', 'costLimitResetPeriod', 'hideBuiltinModels', 'modelRoles', 'networkWait',
+  assert.deepEqual([...SHARE_SETTING_KEYS].sort(), ['autoGeneratePrDescription', 'costLimitResetPeriod', 'enginesOff', 'hideBuiltinModels', 'modelRoles', 'networkWait',
     'pipelineCostLimitUsd', 'runEngine', 'smartNaming', 'sync', 'totalCostLimitUsd', 'uiLevel']);
 });
 

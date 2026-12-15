@@ -112,7 +112,7 @@ import {
   networkProxySettings, networkProxyEnabled, migrateCorporateProxyFlag, tightenSettingsFileMode,
   keepAwakeEnabled, setKeepAwake, assertKeepAwakeInput, migrateKeepAwakeFlag, migrateSecretVaultFlag,
   chatLinksInPanel, setChatLinksInPanel, assertChatLinksInPanelInput,
-  runEngineSetting, assertRunEngineInput, setRunEngineSetting,
+  runEngineSetting, assertRunEngineInput,
   assertExecEnvInput, setExecEnvSetting, EXEC_ENV_SETTING_KEYS, assertExecEnvSettingInput, setExecEnvSettingKey,
   stepModelsSetting, assertStepModelsInput, setStepModels, setDesignModels,
   modelRolesSetting, assertModelRolesInput, setModelRoles,
@@ -131,7 +131,7 @@ import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.m
 import { readNightDecisions, nightAnsweredSince } from '../src/core/night/store.mjs';
 import { createAwayHoursWatch } from '../src/core/night/hours-watch.mjs';
 import { resolveDefragModel, defragDefaultModel, defragWorkflowView, checkStartPair } from '../src/core/memory-defrag-model.mjs';
-import { modelForJob, requireJobModel, resolveJobModel, jobScanModels, roleAuthState } from '../src/core/model-roles.mjs';
+import { modelForJob, requireJobModel, resolveJobModel, jobScanModels, roleAuthState, JobModelRefusal } from '../src/core/model-roles.mjs';
 import { parseRunOverlay, checkRunOverlay, overlayWorkflowRefusal, OVERLAY_ERRORS } from '../src/core/run-overlay.mjs';
 import { listPresets, readPreset, createPreset, updatePreset, duplicatePreset, deletePreset, readRunSetup, createPresetFromRun } from '../src/core/run-presets-store.mjs';
 import { presetRefusals, completeSnapshot } from '../src/core/run-presets-check.mjs';
@@ -301,10 +301,13 @@ import {
   readNightModePrefs, writeNightModePrefs, readProjectDefaultTags, writeProjectDefaultTags,
   readProjectActions, writeProjectActions, readActionsMeta, writeActionsMeta, writeTeamRepo,
 } from '../src/core/config.mjs';
-import { listGlobalModels, addGlobalModel, updateGlobalModel, readSettings } from '../src/core/settings.mjs';
+import { listGlobalModels, addGlobalModel, updateGlobalModel, readSettings, enginesProblem, nextRunEngine, writeEngineSettings } from '../src/core/settings.mjs';
 import { modelEnvRef, maskModelEnvValue, SUBAGENT_MODEL_VALUES, subagentModelIssue, UPSTREAM_PROVIDERS, MODEL_ENGINES, HELPER_ENGINES, CURSOR_EFFORTS, COPILOT_EFFORTS, GOOSE_EFFORTS, OPENCODE_EFFORTS, helperEngineFor, ASK_ENGINES, lockedChatEngine } from '../src/core/model-env.mjs';
 import { engineLabel, ENGINE_NAMES, engineRefusalFor, ENGINES, chatAttachRefusal, chatSwitchChanges } from '../src/shared/engine-switch.mjs';
 import { engineReadiness, engineLocks } from '../src/core/engines/readiness.mjs';
+import { pickEngine as pickHarness, offEngines, refusalWords } from '../src/core/engines/pick.mjs';
+import { runHelper, HelperRefused } from '../src/core/helper-call/run-helper.mjs';
+import { CHAT_MODEL } from '../src/core/engines/chat-descriptor.mjs';
 import { chatDescriptor, chatEngineGate } from '../src/core/engines/chat.mjs';   // #943: the switch route runs the turn's gate
 import { chatModelRates } from '../src/core/ask/chat-price.mjs';
 import { providerReadiness } from '../src/core/bridge/registry.mjs';
@@ -2748,10 +2751,15 @@ async function _folderSizeProblem(dir, { name } = {}) {
 
 /** An engine refusal's message on a preset start names the preset (#712), with no second lead on `engine x (…): …`. */
 const presetEngineMessage = (presetRow, runEngine, msg) => (presetRow ? `Preset "${presetRow.name}" cannot start: ${/^engine /.test(msg) ? '' : `Engine ${runEngine.engine || 'claude'}: `}${msg}` : msg);
+/** The harnesses the credential broker bars on this instance (only `kind: 'broker'` locks: an off harness is not locked). */
+const brokerLockedEngines = () => engineLocks().filter((l) => l.kind === 'broker').map((l) => l.engine);
+/** The 409 code of an engine gate refusal: `engine-off` for a harness that is switched off (run-harness `_engineOffRefusal`, Claude
+ *  included), else `engine-refused`. */
+const engineRefusalCode = (refusal) => (refusal && refusal.code === 'engine-off' ? 'engine-off' : 'engine-refused');
 /** A scheduled run's early refusals (engine gate on every harness, then the exec-env preflight): the 409 body, or null. */
 async function scheduledStartRefusal(probe, runEngine, presetRow) {
   const refusal = await probe.engineStartRefusal();
-  if (refusal) return { error: presetEngineMessage(presetRow, runEngine, engineRefusalFor(refusal.error, 'ui')), code: 'engine-refused', overridable: refusal.overridable, engines: refusal.engines };
+  if (refusal) return { error: presetEngineMessage(presetRow, runEngine, engineRefusalFor(refusal.error, 'ui')), code: engineRefusalCode(refusal), overridable: refusal.overridable, engines: refusal.engines };
   const execRefusal = probe.execEnvStartRefusal();
   return execRefusal ? { error: execRefusal, code: 'exec-env-refused' } : null;
 }
@@ -3568,7 +3576,7 @@ const startRunHandler = async (req, res) => {
     // lifts them. run() checks them all again, with the node-level ones, which still
     // arrive as the run's error event. Every start, whatever the default harness: a step may be pinned to another one.
     const refusal = await orch.engineStartRefusal();
-    if (refusal) return res.status(409).json({ error: presetEngineMessage(presetRow, runEngine, engineRefusalFor(refusal.error, 'ui')), code: 'engine-refused', overridable: refusal.overridable, engines: refusal.engines });
+    if (refusal) return res.status(409).json({ error: presetEngineMessage(presetRow, runEngine, engineRefusalFor(refusal.error, 'ui')), code: engineRefusalCode(refusal), overridable: refusal.overridable, engines: refusal.engines });
     // The e2b preflight (single-project, a remote engine and its sign-in, …): refused here, before anything is announced.
     const execRefusal = orch.execEnvStartRefusal();
     if (execRefusal) return res.status(409).json({ error: execRefusal, code: 'exec-env-refused' });
@@ -5362,7 +5370,7 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
   // /api/run's: the run stays paused, and the UI can show why and offer the consent when
   // it lifts the refusal. resume() checks them all again.
   const refusal = await orch.engineResumeRefusal();   // every resume: a frozen step may be pinned to another harness
-  if (refusal) throw new ResumeError(409, { error: refusal.error, code: 'engine-refused', overridable: refusal.overridable, engine: orch.claude.engine, engines: refusal.engines });
+  if (refusal) throw new ResumeError(409, { error: refusal.error, code: engineRefusalCode(refusal), overridable: refusal.overridable, engine: orch.claude.engine, engines: refusal.engines });
   // The e2b preflight, also before the resume is committed (the kind comes back from the resume point;
   // a local run answers null).
   const execRefusal = orch.execEnvStartRefusal();
@@ -5824,7 +5832,7 @@ async function applyProjectSettingsPatch(project, patch) {
   const items = assertProjectSettingsPatch(patch, { roles });
   await assertSlotModels(items.filter(({ entry, value }) => entry.family && value).map(({ entry, value }) => ({ id: entry.id, engine: entry.engine, value })), { projectDir: project.path });
   const teamSwitch = items.find(({ entry }) => entry.id === 'memory.team');
-  const write = () => writeProjectSettings({ projectDir: project.path }, patch, { roles });
+  const write = () => writeProjectSettings({ projectDir: project.path }, patch, { roles, locked: brokerLockedEngines() });
   // `true` (load local and team notes) or "only" (team notes only) — team-memory-load-choice.md. Only a switch from
   // off is a switch-on; Team ↔ Both changes what loads, nothing else.
   const wasOn = teamSwitch ? isTeamMemoryOn(project.key) : false;
@@ -5832,6 +5840,7 @@ async function applyProjectSettingsPatch(project, patch) {
   if (turnsOn) await switchTeamMemoryOn(project.key, project.path, write);   // 400 NO_GIT / FOLDER_PROJECT / NO_ORIGIN first; baseline + switch under the team lock (D1)
   else write();
   if (teamSwitch && isTeamMemoryOn(project.key) !== wasOn) void teamMemorySettingChanged(project.key, project.path).catch(teamWarn);   // on: fetch now · off: drop the queue
+  cachedPicks.clear();   // a project's own harness or Off list changes the naming pick's engine
   emitChanged('settings-changed');
   readinessAfterSettingsPatch(project, patch);
   return projectSettingsState(project.path);
@@ -6335,16 +6344,43 @@ const automationHost = {
   },
 };
 const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });   // an issue's pictures, under the outbound policy
-/** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
- *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
+/** The model a helper job runs on `engine` when its role names none: the engine's own suggestion model (Codex, Copilot), else
+ *  the person's Chat pick on it (Gemini, Goose, OpenCode, Qwen); null when it has neither. */
+function helperFloor(engine) {
+  const d = engine === 'claude' ? null : chatDescriptor(engine)?.suggestionModel ?? null;
+  return d === CHAT_MODEL ? (askModelsSetting()?.[engine]?.model || null) : d;
+}
+/** The harness a moved text job (Run naming, command summaries, automation triage, Pinpoint) runs on, with its model:
+ *  `{engine, rows, picked}`. `rows` are that harness's own models. Never falls back: a harness that is off or cannot run
+ *  helper jobs is `picked.refusal` ({code, job, engine, why, message}, `message` in `refusalWords`) with nothing to spawn. */
+async function movedJobPick(job, { scope = null } = {}) {
+  const harness = pickHarness(null, { purpose: 'helper', scope });
+  if (harness.refusal) {
+    const { code, engine, why } = harness.refusal;
+    return { engine, rows: [], picked: { model: null, effort: null, source: 'default', stale: null, engine, refusal: { code, job, engine, why, message: refusalWords(harness.refusal) } } };
+  }
+  const engine = harness.engine;
+  const rows = modelsOfEngine(await listModels(''), engine);
+  const picked = resolveNamingModel(await modelForJob(job, { scope, engine, floor: helperFloor(engine) }), rows, modelCostConfig);
+  return { engine, rows, picked: { ...picked, engine } };
+}
+/** Triage's one cheap model call on the default harness (the Smart run naming model: the Models page's Run naming pick, else
+ *  that harness's quick-role default at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
  *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
-async function automationClassify(ev) {
+async function automationClassify(ev, { run } = {}) {
   if (mockEnabled({})) return mockTriage(ev);
   if (budgetStatus().blocked) return null;
-  const pick = resolveNamingModel(await modelForJob('automationTriage'), await listModels(''), modelCostConfig);
-  if (!namingRuns(pick)) return null;   // a refusal (nothing set, Claude Code signed out): the engine proposes a root-cause plan
-  const out = await auxTextCall({ systemPrompt: TRIAGE_SYSTEM, prompt: triagePrompt(ev), model: pick.model || undefined },
-    { effortOverride: pick.effort || undefined, onCost: (c) => { try { recordUtilityCost('triage', c); } catch { /* the ledger never fails triage */ } } });
+  const { engine, picked: pick } = await movedJobPick('automationTriage');
+  if (pick.refusal) { console.warn(`[worca] automation triage skipped: ${pick.refusal.message}`); return null; }   // off or unable: nothing spawns
+  if (!namingRuns(pick)) return null;   // nothing set, or the harness is signed out: the engine proposes a root-cause plan
+  let out;
+  try {
+    out = await runHelper(engine, { job: 'automationTriage', systemPrompt: TRIAGE_SYSTEM, prompt: triagePrompt(ev), model: pick.model || undefined,
+      effort: pick.effort || undefined, run, onCost: (c) => { try { recordUtilityCost('triage', c); } catch { /* the ledger never fails triage */ } } });
+  } catch (err) {
+    if (err instanceof HelperRefused) { console.warn(`[worca] automation triage skipped: ${err.message}`); return null; }
+    throw err;
+  }
   return parseTriage(out);
 }
 // Azure DevOps (automation-azure.mjs): the same contract in GitHub's shapes; a PR head is its source branch.
@@ -7818,7 +7854,7 @@ const askChatActions = createChatActionHost({
   // POST /api/resume's wording for an engine refusal (the run's own text names a CLI flag).
   resumeRun: async (pipelineId, opts) => {
     try { return await resumeRun(pipelineId, opts); } catch (err) {
-      if (err && err.body && err.body.code === 'engine-refused') err.body = { ...err.body, error: engineRefusalFor(err.body.error, 'ui') };
+      if (err && err.body && (err.body.code === 'engine-refused' || err.body.code === 'engine-off')) err.body = { ...err.body, error: engineRefusalFor(err.body.error, 'ui') };
       throw err;
     }
   },
@@ -8174,6 +8210,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
   const csModels = hasCommandSummaryModelKey ? (autoModels || defragModels || agentGenModels || namingModels || await listModels('')) : null; const secondOpinionModels = has('secondOpinionModel') ? (autoModels || defragModels || agentGenModels || namingModels || csModels || await listModels('')) : null;
   const hasWorkspaceScanKey = has('workspaceScan');
   const hasRunEngineKey = has('runEngine');
+  const hasEnginesOffKey = has('enginesOff');   // Models › Jobs: the harnesses that never run (null / [] clears)
   const hasExecEnvKey = has('execEnv');
   const e2bIntKeys = EXEC_ENV_SETTING_KEYS.filter((k) => has(k));   // the backends' limits and dockerSandbox
   const hasStepModelsKey = has('stepModels'); const hasDesignModelsKey = has('designModels');   // designModels: Models › Jobs › Design
@@ -8251,6 +8288,14 @@ async function applySettingsPatch(body, { person = null } = {}) {
     if (hasCommandSummaryModelKey) asSettingsField('commandSummaryModel', () => assertCommandSummaryModelInput(body.commandSummaryModel, csModels)); if (secondOpinionModels) asSettingsField('secondOpinionModel', () => assertSecondOpinionModelInput(body.secondOpinionModel, secondOpinionModels));
     if (hasWorkspaceScanKey) asSettingsField('workspaceScan', () => assertWorkspaceScanInput(body.workspaceScan, wsScanModels));
     if (hasRunEngineKey) asSettingsField('runEngine', () => assertRunEngineInput(body.runEngine));
+    // The harnesses that are off, checked as the union of what is stored and what this POST says (so "Use only X" and its Undo
+    // are one POST each): never the default harness, never a list that leaves nothing to run; nothing is written on a refusal.
+    if (hasEnginesOffKey || hasRunEngineKey) asSettingsField(hasEnginesOffKey ? 'enginesOff' : 'runEngine', () => {
+      const stored = readSettings();
+      const problem = enginesProblem({ runEngine: hasRunEngineKey ? nextRunEngine(body.runEngine) : stored.runEngine,
+        enginesOff: hasEnginesOffKey ? (body.enginesOff ?? []) : stored.enginesOff, locked: brokerLockedEngines() });
+      if (problem) throw new Error(problem);
+    });
     if (hasExecEnvKey) asSettingsField('execEnv', () => assertExecEnvInput(body.execEnv));
     for (const k of e2bIntKeys) asSettingsField(k, () => assertExecEnvSettingInput(k, body[k]));
     if (hasAskEngineKey) asSettingsField('askEngine', () => assertAskEngineInput(body.askEngine));
@@ -8345,8 +8390,10 @@ async function applySettingsPatch(body, { person = null } = {}) {
     if (hasNamingModelKey) await setNamingModel(body.namingModel, { models: namingModels });
     if (hasCommandSummaryModelKey) await setCommandSummaryModel(body.commandSummaryModel, { models: csModels }); if (secondOpinionModels) await setSecondOpinionModel(body.secondOpinionModel, { models: secondOpinionModels });
     if (hasWorkspaceScanKey) await setWorkspaceScanModels(body.workspaceScan, { models: wsScanModels });
-    if (hasRunEngineKey) await asSettingsField('runEngine', () => setRunEngineSetting(body.runEngine));
-    if (hasRunEngineKey) void reevaluateAllReadiness();   // which tool each project judges follows run.engine
+    // One write for both keys, its rule re-checked on the settings as they are now: the check above read before the awaits.
+    if (hasEnginesOffKey || hasRunEngineKey) await asSettingsField(hasEnginesOffKey ? 'enginesOff' : 'runEngine', () => writeEngineSettings({
+      hasRunEngine: hasRunEngineKey, runEngine: body.runEngine, hasEnginesOff: hasEnginesOffKey, enginesOff: body.enginesOff, locked: brokerLockedEngines() }));
+    if (hasRunEngineKey || hasEnginesOffKey) void reevaluateAllReadiness();   // which tool each project judges follows run.engine
     if (hasExecEnvKey) await asSettingsField('execEnv', () => setExecEnvSetting(body.execEnv));
     for (const k of e2bIntKeys) await asSettingsField(k, () => setExecEnvSettingKey(k, body[k]));
     if (hasStepModelsKey) await asSettingsField('stepModels', () => setStepModels(body.stepModels)); if (hasDesignModelsKey) await asSettingsField('designModels', () => setDesignModels(body.designModels));
@@ -8369,8 +8416,8 @@ async function applySettingsPatch(body, { person = null } = {}) {
     if (hasBudgetKey) emitChanged('budget-changed');
     // Other open tabs repaint their Settings cards (a stale tab could otherwise
     // "save" its old checkbox state over this one with no feedback to either).
-    if (hasSmartNaming || hasNamingModelKey || hasModelRolesKey) cachedPicks.clear();   // the pick follows the Quick role too
-    if (hasAskKey || hasAskWeb || hasChatLinksKey || hasSmartNaming || hasDebugSpawnKey || hasTitleModelKey || hasHideBuiltinKey || hasHideEnginesKey || hasThemeKey || hasScreensaverKey || hasUiLevelKey || hasAutoKey || hasPrDescKey || hasAutoPrDescKey || hasHumanRateKey || hasMemoryDefragKey || hasAgentGenKey || hasNamingModelKey || hasCommandSummaryModelKey || secondOpinionModels || hasWorkspaceScanKey || has('schedule') || has('sync') || has('tagDimensions') || has('enforceTags') || has('chat') || hasAskEngineKey || hasAskModelsKey || hasRequirementsInterviewKey || hasNetworkWaitKey || hasRunLimitsKey || hasActionsKey || hasNightKey || hasRunEngineKey || hasStepModelsKey || hasDesignModelsKey || hasModelRolesKey || hasUtilityModelsKey || hasUpdateCheckKey || hasKeepAwakeKey) emitChanged('settings-changed');
+    if (hasSmartNaming || hasNamingModelKey || hasModelRolesKey || hasRunEngineKey || hasEnginesOffKey) cachedPicks.clear();   // the pick follows the Quick role and the harness (its engine rides on it)
+    if (hasAskKey || hasAskWeb || hasChatLinksKey || hasSmartNaming || hasDebugSpawnKey || hasTitleModelKey || hasHideBuiltinKey || hasHideEnginesKey || hasThemeKey || hasScreensaverKey || hasUiLevelKey || hasAutoKey || hasPrDescKey || hasAutoPrDescKey || hasHumanRateKey || hasMemoryDefragKey || hasAgentGenKey || hasNamingModelKey || hasCommandSummaryModelKey || secondOpinionModels || hasWorkspaceScanKey || has('schedule') || has('sync') || has('tagDimensions') || has('enforceTags') || has('chat') || hasAskEngineKey || hasAskModelsKey || hasRequirementsInterviewKey || hasNetworkWaitKey || hasRunLimitsKey || hasActionsKey || hasNightKey || hasRunEngineKey || hasStepModelsKey || hasDesignModelsKey || hasModelRolesKey || hasUtilityModelsKey || hasUpdateCheckKey || hasKeepAwakeKey || hasEnginesOffKey) emitChanged('settings-changed');
     // Editor / Terminal: saved as typed; a program Worca cannot find comes back as a warning on its field.
     const actionsWarnings = hasActionsKey ? Object.fromEntries(['editor', 'terminal']
       .map((k) => [k, launcherWarning(actionsSettings()[k], { findOnPath: (n) => findOnPath(n) })]).filter(([, w]) => w)) : null;
@@ -8378,6 +8425,29 @@ async function applySettingsPatch(body, { person = null } = {}) {
   }
 }
 
+/**
+ * What turning `engines` off would strand: the saved picks that name them. Nothing is changed by it; the Models › Jobs
+ * confirm reads it. A pick with no harness named (a legacy scan pick) means Claude Code.
+ * @param {string[]} engines  harness names
+ * @returns {{engines: string[], userDefault: boolean, projects: number, stepPins: number, scan: number, askEngine: boolean, designs: number, total: number}}
+ */
+function offImpact(engines) {
+  const set = new Set(engines);
+  const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  const db = getDb();
+  const stored = readSettings();
+  const userDefault = set.has(stored.runEngine);
+  const askEngine = typeof stored.askEngine === 'string' && set.has(stored.askEngine);
+  const projects = db.prepare('SELECT extra FROM project_config').all().filter((row) => set.has(json(row.extra)?.settings?.runEngine)).length;
+  const marks = [...set].map(() => '?').join(',');
+  const stepPins = db.prepare(`SELECT roles, engine FROM config_workflow_nodes WHERE engine IN (${marks}) OR roles IS NOT NULL`).all(...set)
+    .reduce((n, row) => n + (set.has(row.engine) ? 1 : 0) + Object.values(json(row.roles) || {}).filter((r) => r && set.has(r.engine)).length, 0);
+  const picks = [stored.workspaceScan, ...db.prepare('SELECT scan_models_json FROM workspaces WHERE scan_models_json IS NOT NULL').all().map((row) => json(row.scan_models_json))];
+  const scan = picks.filter((pick) => pick && typeof pick === 'object' && set.has(pick.engine || 'claude')).length;
+  const designs = db.prepare(`SELECT COUNT(*) AS n FROM designs WHERE engine IN (${marks})`).get(...set).n;
+  return { engines: [...set], userDefault, projects, stepPins, scan, askEngine, designs,
+    total: projects + stepPins + scan + designs + (userDefault ? 1 : 0) + (askEngine ? 1 : 0) };
+}
 // Live connectivity check for a catalog model — the Models-view Test button.
 // Explicit user action only (one real, tiny API call against wherever the
 // model routes). Caller mistakes get an HTTP status; the test OUTCOME rides a
@@ -9161,10 +9231,16 @@ function askTurnEngine(threadId, thread, model) {
   const locked = threadId ? askChatEngine(threadId, thread) : null;
   if (locked) return locked;
   if (typeof model !== 'string' || !model) return null;
-  const harnesses = (enginesOfModel(model) || [engineOfModel(model) || 'claude']).filter((e) => ASK_ENGINES.includes(e));
-  if (!harnesses.length) return null;
+  const reach = (enginesOfModel(model) || [engineOfModel(model) || 'claude']).filter((e) => ASK_ENGINES.includes(e));
+  if (!reach.length) return null;
+  // A harness that is off is not the way to a model another reachable harness serves. When none is on, the first stays and
+  // the turn's gate refuses it (startAskTurn), so a pick is refused, never moved to a harness the model does not reach.
+  let off = [];
+  try { off = offEngines(); } catch { /* nothing off */ }
+  const harnesses = reach.some((e) => !off.includes(e)) ? reach.filter((e) => !off.includes(e)) : reach;
+  // The user's "Engine for new chats"; unset follows the default harness (askEngine's resolver default is null).
   let preferred = 'claude';
-  try { preferred = resolveSetting('askEngine').value || 'claude'; } catch { /* today's default */ }
+  try { preferred = resolveSetting('askEngine').value || resolveSetting('run.engine').value || 'claude'; } catch { /* today's default */ }
   return harnesses.includes(preferred) ? preferred : harnesses[0];
 }
 
@@ -9183,7 +9259,10 @@ async function askEventPick(threadId, thread) {
 function askChatEngineGate(id, thread) {
   const chatEngine = askChatEngine(id, thread);
   const refusal = brokerEngineRefusal(chatEngine);
-  return refusal ? { status: 409, error: `This chat runs on ${engineLabel(chatEngine)}: ${refusal}. Switch it to Claude from the Chat model picker.`, code: 'engine-broker' } : null;
+  if (refusal) return { status: 409, error: `This chat runs on ${engineLabel(chatEngine)}: ${refusal}. Switch it to Claude from the Chat model picker.`, code: 'engine-broker' };
+  // A chat locked to a harness that is now off stays there (never moved): its next turn is refused until it is on again or the chat is switched.
+  const off = chatEngine ? pickHarness(chatEngine, { purpose: 'chat' }).refusal : null;
+  return off && off.code === 'engine-off' ? { status: 409, error: `This chat runs on ${engineLabel(chatEngine)}, which is off. Turn it on in Models › Jobs, or switch the chat to another engine from the Chat model picker.`, code: 'engine-off' } : null;
 }
 
 /** Gate 2 of a user message: the sender's own provider key for `model` (multi-person broker), never in mock mode.
@@ -9257,6 +9336,10 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
   // (ask/models.mjs) already makes such a model unknown to validateModelEffort.
   const modelEngine = model ? askTurnEngine(id, thread, model) : null;
   if (model && !modelEngine && engineOfModel(model)) return { ok: false, status: 400, error: `Chat on ${engineLabel(engineOfModel(model))} is unavailable` };
+  // The harness this turn spawns on: the model's, else the default one. Off (or not a chat harness) is refused before anything is stored.
+  const turnPick = pickHarness(modelEngine || null, { purpose: 'chat' });
+  if (turnPick.refusal) return { ok: false, status: 409, error: refusalWords(turnPick.refusal), code: turnPick.refusal.code };
+  const turnEngine = turnPick.engine;
   const budget = budgetStatus();                                                    // P3: the event path needs the same gate the route head applies
   if (budget.blocked) return { ok: false, status: 403, error: 'total cost limit reached', budget };
   if (askRunningCount() >= ASK_LIMITS.turnsGlobal) {
@@ -9300,7 +9383,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // `ctx` (pin-merged) rather than cv.context: the stored row is what restores
     // the selector on reopen and what the MCP child reads for tool defaulting.
     // The engine is stored with the model (#635): a chat stays on it even if its model later leaves the catalog.
-    askUpdateThread(id, { context: ctx, model, effort, engine: modelEngine || 'claude', ...(mcpOff !== undefined ? { mcpOff } : {}), ...(agentMode !== undefined ? { agentMode } : {}) });
+    askUpdateThread(id, { context: ctx, model, effort, engine: turnEngine, ...(mcpOff !== undefined ? { mcpOff } : {}), ...(agentMode !== undefined ? { agentMode } : {}) });
     job.userMessageId = userMsg.id;
     // Freeform chat (M4): the caller records where this row came from BEFORE any listener can see it — the broadcast
     // below wakes the chat bridge's reconciler on another queue, and enqueueChatWork runs an idle queue on the next
@@ -9340,7 +9423,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
       ]);
     }
     broadcast({ type: 'ask-message', threadId: id, message: askGetMessage(userMsg.id), ...(sendId ? { sendId } : {}) }); if (superseded.length) broadcast({ type: 'ask-superseded', threadId: id, messageIds: superseded, by: userMsg.id });   // echo for other tabs, then the rows a voice merge hid (not replay-buffered)
-    asstMsg = askAppendMessage(id, { role: 'assistant', text: '', status: 'streaming', model, effort, engine: modelEngine || 'claude' });   // #943: per-reply engine
+    asstMsg = askAppendMessage(id, { role: 'assistant', text: '', status: 'streaming', model, effort, engine: turnEngine });   // #943: per-reply engine
     job.messageId = asstMsg.id;
 
     // Prompt assembly (§6.5) — the route owns it; the turn only spawns. The header context
@@ -9371,7 +9454,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // picker choices — resolved ONCE per turn, so the per-turn file, the spawn and the prompt section agree.
     // D12: the chat's engine is its (validated, engine-locked) model's. Every chat gets the registry copies its engine
     // can attach (ask/mcp.mjs mcpForEngine): a locked-down chat's lockdown allows them by name beside worca's own server.
-    const engine = ASK_ENGINES.includes(modelEngine) ? modelEngine : 'claude';
+    const engine = turnEngine;
     const lockedDown = engine !== 'claude';
     // Design P8 (L8.13): every turn claims each design of the chat for the turn's person's agent (else its maker's); a refused claim throws.
     for (const did of dChat ? designIdsForThread(id) : []) designBuilds.claim(did, { owner: currentOwner() ?? getDesign(did)?.createdBy ?? null });   // every design of the chat: a tool may target any
@@ -9552,8 +9635,10 @@ function askSwitchTranscript(id, { from, to, budget }) {
 // Command summaries (#911 slice 2, flag commandSummaries): a chat command the chat gave no summary gets one from
 // the Models page's Command summaries helper job — the redacted command alone, cached per process.
 // ---------------------------------------------------------------------------
+/** The command-summary pick: the default harness and its model (`engine` is on the pick); a refusal has no model. */
+const commandSummaryPick = async () => (await movedJobPick('commandSummary')).picked;
 const commandSummariser = createCommandSummariser({
-  pickModel: async () => resolveNamingModel(await modelForJob('commandSummary'), await listModels(''), modelCostConfig),   // a refusal: no model, no summary
+  pickModel: () => commandSummaryPick(),   // a refusal: no model, no summary
   onCost: (c) => { try { recordUtilityCost('commandSummary', c); } catch { /* a ledger write never fails a summary */ } },
 });
 /** Read before the call and after the answer: the Labs flag, the person's Settings › Chat switch, no mock, the cost limit not reached. */
@@ -9571,13 +9656,12 @@ const cachedPicks = new Map();   // scope (JSON) → { pick, at }: the Run namin
 const NAMING_PICK_TTL_MS = 60_000;
 const warnedStaleNaming = new Set();
 async function namingCatalog(scope = null) {
-  const rows = await listModels('');
-  const picked = resolveNamingModel(await modelForJob('naming', { scope }), rows, modelCostConfig);
+  const { engine, rows, picked } = await movedJobPick('naming', { scope });
   if (picked.stale && !warnedStaleNaming.has(picked.stale)) {
     warnedStaleNaming.add(picked.stale);
     console.warn(`[worca] namingModel ${JSON.stringify(picked.stale)} is no longer in the catalog; run naming uses ${picked.model || 'no model (its fallback name)'} until the setting is fixed`);
   }
-  return { rows, picked };
+  return { rows, picked, engine };
 }
 async function namingPick(scope = null) {
   const k = JSON.stringify(scope); const hit = cachedPicks.get(k);
@@ -9798,6 +9882,15 @@ function agentErrorStatus(code) {
   return 500;
 }
 
+/** A job refused before it started because its harness is off or cannot do it: a JobModelRefusal (the routes' 409) that
+ *  carries the pick's own code, `engine-off` or `engine-cannot`, and `refusalWords` as its message. */
+class EngineRefusal extends JobModelRefusal {
+  constructor(refusal, job) {
+    super({ message: refusalWords(refusal), job, engine: refusal.engine });
+    this.code = refusal.code;
+  }
+}
+
 /**
  * Fire-and-forget agent generation. Mints genId, registers
  * a kind:'agentgen' entry in the SAME runs Map, wires its agentgen-* events,
@@ -9806,15 +9899,19 @@ function agentErrorStatus(code) {
  * follow-up POST /api/agents.
  * @returns {string} genId
  */
+function agentGenEngine() { return pickHarness(null, { purpose: 'agentGen' }).engine ?? null; }   // null: refused (startAgentGen says why)
 async function startAgentGen(input) {
   // Agent generation (Models › Jobs): the stored model, else (unset or stale) the Everyday role, else Worca's default; none: 409.
-  const job = await requireJobModel('agentGen');   // a refusal throws JobModelRefusal: the route answers 409
-  const pick = resolveAgentGenModel({ model: job.model, effort: job.effort ?? null }, await listModels(''));
+  const harness = pickHarness(null, { purpose: 'agentGen' });   // a write run: only a harness with a sandbox; never swapped for another
+  if (harness.refusal) throw new EngineRefusal(harness.refusal, 'agentGen');   // the route answers 409
+  const engine = harness.engine;
+  const job = await requireJobModel('agentGen', { engine });   // a refusal throws JobModelRefusal: the route answers 409
+  const pick = resolveAgentGenModel({ model: job.model, effort: job.effort ?? null }, modelsOfEngine(await listModels(''), engine));
   const stale = job.stale || pick.stale; if (stale) console.warn(`[worca] agentGenModel ${JSON.stringify(stale)} is no longer in the catalog; agent generation uses ${pick.model || 'the CLI default'}`);
   const orch = createAgentGen({
     ...input,
     claude: {
-      permissionMode: 'acceptEdits', mock: serverMockMode(),
+      engine, permissionMode: 'acceptEdits', mock: serverMockMode(),
       ...(pick.model ? { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) } : {}),
     },
   });
@@ -10685,8 +10782,9 @@ if (isMain) {
 }
 
 export { app, server, runs };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, autoStarter, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, releaseAskCard, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { releaseAskCard, offImpact, agentGenEngine, AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, autoStarter, automationClassify, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commandSummaryPick, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
+  offImpact,
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,
   updateChecker,

@@ -22,13 +22,14 @@ import { resolveNightConfig } from '../../../src/core/night/config.mjs';
 import { syncPluginSlots } from '../../../src/core/plugin-broker-slots.mjs';
 import { resolvePrDescriptionModel } from '../../../src/core/pr-description.mjs';
 import { listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
+import { RUN_ENGINES } from '../../../src/core/model-env.mjs';
 import { DEFAULT_INTERVIEW_EFFORT } from '../../../src/core/requirements/interview.mjs';
 import { settingsErrorReply } from '../../../src/core/settings-errors.mjs';
-import { actionsSettings, agentGenModel as storedAgentGenModel, askEngineSetting, askEngineUnavailableSetting, askMaxBudgetUsd, askMaxTurns, askModelsSetting, askWeb, chatLinksInPanel, autoGeneratePrDescription, autoTestWorkers, autoWorkflowModel as storedAutoWorkflowModel, chatPrefs, commandSummaryModel as storedCommandSummaryModel, costLimitResetPeriod, debugSpawnEnabled as storedDebugSpawnEnabled, defaultProjectsRoot, designModelsSetting, defaultRoot, dockerSandboxSettingRaw, e2bIntSettingRaw, effectiveDebugSpawn, execEnvSetting, getWorcaRoot, hideBuiltinEngines, hideBuiltinModels, humanRateUsdPerHour, keepAwakeEnabled, memoryCaps, memoryDefragModel, modelRolesSetting, namingModel as storedNamingModel, networkWaitSettings, nightModeSettings, nightModeToggle, nightModeToggleFor, pipelineCostLimitUsd, prDescriptionModel as storedPrDescriptionModel, rawProjectsRoot, requirementsInterviewSetting, resumeAfterUsageLimit, runEngineSetting, runLimits, scheduleDefaults, screensaverSettings, secondOpinionModelSetting, smartNaming, stepModelsSetting, syncDefaults, theme as storedTheme, titleModel as storedTitleModel, totalCostLimitUsd, updateCheckEnabled, userEnforceTags, userTagDimensions, utilityModelsSetting, workspaceScanModels } from '../../../src/core/settings.mjs';
+import { actionsSettings, agentGenModel as storedAgentGenModel, askEngineSetting, askEngineUnavailableSetting, askMaxBudgetUsd, askMaxTurns, askModelsSetting, askWeb, chatLinksInPanel, autoGeneratePrDescription, autoTestWorkers, autoWorkflowModel as storedAutoWorkflowModel, chatPrefs, commandSummaryModel as storedCommandSummaryModel, costLimitResetPeriod, debugSpawnEnabled as storedDebugSpawnEnabled, defaultProjectsRoot, designModelsSetting, defaultRoot, dockerSandboxSettingRaw, e2bIntSettingRaw, effectiveDebugSpawn, execEnvSetting, getWorcaRoot, hideBuiltinEngines, hideBuiltinModels, humanRateUsdPerHour, keepAwakeEnabled, memoryCaps, memoryDefragModel, modelRolesSetting, namingModel as storedNamingModel, networkWaitSettings, nightModeSettings, nightModeToggle, nightModeToggleFor, pipelineCostLimitUsd, prDescriptionModel as storedPrDescriptionModel, rawProjectsRoot, requirementsInterviewSetting, resumeAfterUsageLimit, runEngineSetting, enginesOffSetting, runLimits, scheduleDefaults, screensaverSettings, secondOpinionModelSetting, smartNaming, stepModelsSetting, syncDefaults, theme as storedTheme, titleModel as storedTitleModel, totalCostLimitUsd, updateCheckEnabled, userEnforceTags, userTagDimensions, utilityModelsSetting, workspaceScanModels } from '../../../src/core/settings.mjs';
 import { describeTitleModel } from '../../../src/core/title.mjs';
 import process from 'node:process';
 import { whereWorcaRuns } from '../../../src/core/security-posture.mjs';
-import { APP_INFO, REMOTE_MODE, actionsEnabledHere, agentMayBeCaller, applySettingsPatch, autoDetectedBuiltins, awayPersonOf, effectiveUiLevel, emitMemoryChanged, liveDefragRun, memoryError, previewPortMode, refuseAgentCaller, requireFsAllowed, teamOriginOk, teamWarn } from '../../server.mjs';
+import { APP_INFO, REMOTE_MODE, actionsEnabledHere, badRequest, offImpact, agentMayBeCaller, applySettingsPatch, autoDetectedBuiltins, awayPersonOf, effectiveUiLevel, emitMemoryChanged, liveDefragRun, memoryError, previewPortMode, refuseAgentCaller, requireFsAllowed, teamOriginOk, teamWarn } from '../../server.mjs';
 
 export function register(app) {
 
@@ -146,6 +147,7 @@ const settingsState = () => ({
   workspaceScanDefault: jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, resolveJobModel('workspaceScan', { engine: 'claude', own: null })),
   workspaceScanFromRole: resolveJobModel('workspaceScan', { engine: 'claude', own: null }).source === 'role',   // the wizard stores no pick of its own then (re-scans follow the role)
   runEngine: runEngineSetting() ?? null,
+  enginesOff: enginesOffSetting(),                        // the user's own list of harnesses that never run ([] = none)
   // Raw values (unlike askMaxTurns): an unset field stays empty and Save never persists a default nobody typed.
   execEnv: execEnvSetting() ?? null,
   e2bMaxSandboxes: e2bIntSettingRaw('e2bMaxSandboxes'),
@@ -244,6 +246,15 @@ app.get('/api/credentials', async (req, res) => {
   } catch (err) {
     res.status(502).json({ enabled: true, error: err && err.message ? err.message : String(err) });
   }
+});
+
+// GET /api/engines/off-impact?engines=a,b: the saved picks that turning those harnesses off would strand (nothing changes).
+app.get('/api/engines/off-impact', (req, res) => {
+  const engines = String(req.query.engines || '').split(',').map((e) => e.trim()).filter(Boolean);
+  if (!engines.length) return badRequest(res, 'engines is required');
+  const unknown = engines.find((e) => !RUN_ENGINES.includes(e));
+  if (unknown) return badRequest(res, `unknown harness "${unknown}"`);
+  res.json(offImpact([...new Set(engines)]));
 });
 
 app.get('/api/settings', async (req, res) => {

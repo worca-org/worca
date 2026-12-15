@@ -14,6 +14,9 @@ import { brokerEngineRefusal } from '../broker-client.mjs';
 import { listExecBackends } from '../exec-env/registry.mjs';
 import { engineCredential } from '../exec-env/policy.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
+import { offEngines } from './pick.mjs';
+
+const OFF_REASON = 'Off: turn on in Models';
 
 /** Claude's readiness: its sign-in (claude auth status, cached; env keys and the broker count as signed in). Only a
  *  definite signed-out refuses — an unknown answer (an older CLI) reads as ready, as the run-start check treats it. */
@@ -50,12 +53,16 @@ function sandboxSignIn(name, { backends, env }) {
  * @returns {Promise<Array<{name:string, label:string, ready:boolean, reason:string|null, cause?:'missing'|'cli'|'signin', broker?:true,
  *   sandbox?:{titles:string[], ready:boolean, reason:string|null}}>>}
  */
-/** The engines this instance never starts, whatever their sign-in (the credential broker is on): no preflight, nothing
- *  spawned, so a page can ask on every load (GET /api/engine-locks). */
-export function engineLocks(env = process.env) {
-  return listEngines().filter((e) => e.name !== 'mock')
-    .map((e) => ({ name: e.name, reason: brokerEngineRefusal(e.name, env) }))
-    .filter((e) => e.reason).map((e) => ({ ...e, broker: true }));
+/** The engines this instance never starts, whatever their sign-in, with why: `kind: 'broker'` (the credential broker is on:
+ *  an instance setting, so a picker or tile is disabled) or `kind: 'off'` (switched off in Models: dimmed, still clickable,
+ *  so it can be turned on again). A broker lock wins for an engine that is both. No preflight, nothing spawned, so a page
+ *  can ask on every load (GET /api/engine-locks). `scope`: whose `engines.off` applies (a project dir or a run scope). */
+export function engineLocks(env = process.env, scope = null) {
+  const names = listEngines().filter((e) => e.name !== 'mock').map((e) => e.name);
+  const off = new Set(offEngines(scope));
+  return names.map((engine) => ({ engine, reason: brokerEngineRefusal(engine, env), kind: 'broker' }))
+    .map((lock) => (lock.reason ? lock : off.has(lock.engine) ? { engine: lock.engine, reason: OFF_REASON, kind: 'off' } : null))
+    .filter(Boolean);
 }
 
 export async function engineReadiness({ force = false, now = Date.now(), mock = envFlag('WORCA_MOCK', 'ORCH_MOCK'), preflights = {},

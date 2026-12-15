@@ -72,3 +72,13 @@ test('role empty, signed in: Worca\'s Everyday default at effort low', async () 
   assert.equal(r.status, 200);
   assert.deepEqual([calls[0].model, calls[0].effort], ['claude-sonnet-5-5', 'low']);
 });
+
+test('a non-Claude default harness: Pinpoint spawns on it with its own role model, never on claude', async () => {
+  writeUser({ runEngine: 'codex', modelRoles: { codex: { everyday: { model: 'gpt-5.6-luna', effort: 'low' } } } });
+  const r = await post();
+  assert.equal(r.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].engine, 'codex');
+  assert.equal(calls[0].model, 'gpt-5.6-luna');
+  assert.match(r.text, /"type":"delta"/);
+});

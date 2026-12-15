@@ -56,32 +56,31 @@ test('renderEngineSection: a row per role and job, each engine\'s models only', 
   assert.deepEqual(extra, {});
 });
 
-test('renderEngineSection: the Cursor card has step rows, no helper rows, its own default label and the Claude-helpers note', () => {
+test('renderEngineSection: the Cursor card has step rows, no helper table at all (no Claude-helpers note), its own default label', () => {
   const doc = new JSDOM('<!doctype html><div id="h"></div>').window.document;
   const host = doc.getElementById('h');
   renderEngineSection(host, { level: 'user', roles: STEPS, catalog: [...CATALOG, { id: 'my-cursor-m', label: 'my-cursor-m', engine: 'cursor', efforts: [], custom: 'global' }],
-    fields: {}, jobs: { claude: [], codex: ['title'], cursor: [] } });
+    fields: {}, jobs: { claude: [], codex: ['title'], copilot: ['title'], cursor: [] } });
   assert.deepEqual([...host.querySelectorAll('[data-setting="run.engine"] option')].map((o) => o.value).filter(Boolean), ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']);
   assert.deepEqual([...host.querySelectorAll('.engine-card')].map((c) => c.dataset.engine), ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']);
   const copilot = host.querySelector('.engine-card[data-engine="copilot"]');
   assert.ok(copilot.querySelector('[data-setting="models.copilot.steps.planner"]'), 'Copilot has step rows');
-  assert.match(copilot.querySelector('.engine-helpers .engine-slot-rest').textContent, /^Copilot runs its helper jobs .* on its own default model\.$/);
+  assert.ok(copilot.querySelector('.engine-helpers [data-setting="models.copilot.utility.title"]'), 'Copilot has a helper slot of its own');
   const card = host.querySelector('.engine-card[data-engine="cursor"]');
   assert.equal(card.querySelector('h3').firstChild.textContent, 'Cursor');
   assert.equal(card.querySelector('h3 .beta-badge')?.textContent, 'Beta');
   const plan = card.querySelector('[data-setting="models.cursor.steps.planner"] .inherit-model');
   assert.deepEqual([...plan.options].map((o) => o.value), ['', 'my-cursor-m']);
   assert.match(plan.options[0].textContent, /Cursor's default model/);
-  assert.equal(card.querySelector('.engine-helpers .engine-slot'), null, 'no helper rows');
-  assert.equal(card.querySelector('.engine-helpers h4').textContent, 'Helper jobs');
-  assert.match(card.querySelector('.engine-helpers .engine-slot-rest').textContent, /^Cursor runs its helper jobs \(Titles, Run overview, PR description, Auto workflow classifier, PR comment triage, Away mode's decider\) on Claude\. Pick them under Claude Code\.$/);
+  assert.equal(card.querySelector('.engine-helpers'), null, 'Cursor runs no helper jobs: no helper table, and no note sending them to Claude');
+  assert.doesNotMatch(card.textContent, /on Claude/);
   assert.ok(card.querySelector('.engine-card-status'), 'a status line app.js fills');
   assert.equal(host.querySelector('.engine-card[data-engine="claude"] .engine-card-status'), null);
   assert.deepEqual(enginePatchToSettingsBody({ 'models.cursor.steps.planner': { model: 'my-cursor-m' } }), { stepModels: { cursor: { planner: { model: 'my-cursor-m' } } } });
 });
 
 for (const [engine, label] of [['gemini', 'Antigravity (AGY)'], ['qwen', 'Qwen Code']]) {
-  test(`renderEngineSection: the ${label} card is Cursor's shape: steps only, its default label, the Claude-helpers note`, () => {
+  test(`renderEngineSection: the ${label} card is Cursor's shape without a jobs list: steps only, its default label, no helper table`, () => {
     const doc = new JSDOM('<!doctype html><div id="h"></div>').window.document;
     const host = doc.getElementById('h');
     renderEngineSection(host, { level: 'user', roles: STEPS, catalog: [...CATALOG, { id: 'm1', label: 'm1', engine, efforts: [], custom: 'global' }], fields: {} });
@@ -91,9 +90,7 @@ for (const [engine, label] of [['gemini', 'Antigravity (AGY)'], ['qwen', 'Qwen C
     const plan = card.querySelector(`[data-setting="models.${engine}.steps.planner"] .inherit-model`);
     assert.deepEqual([...plan.options].map((o) => o.value), ['', 'm1']);
     assert.match(plan.options[0].textContent, new RegExp(`${label.replace(/[()]/g, '\\$&')}'s default model`));
-    assert.equal(card.querySelector('.engine-helpers .engine-slot'), null, 'no helper rows');
-    assert.equal(card.querySelector('.engine-helpers .engine-slot-rest').textContent,
-      `${label} runs its helper jobs (Titles, Run overview, PR description, Auto workflow classifier, PR comment triage, Away mode's decider) on Claude. Pick them under Claude Code.`);
+    assert.equal(card.querySelector('.engine-helpers'), null, 'no jobs given: no helper table, and no note sending them to Claude');
     assert.deepEqual(enginePatchToSettingsBody({ [`models.${engine}.steps.planner`]: { model: 'm1' } }), { stepModels: { [engine]: { planner: { model: 'm1' } } } });
   });
 }

@@ -281,13 +281,21 @@ import { UI_LEVELS } from '../src/core/settings.mjs';
 import { ENGINES } from '../src/shared/engine-switch.mjs';
 import { fmtValue } from '../src/core/policy/effective.mjs';
 
-test('Setup group: seven fields in order, enums match the settings they govern', () => {
+test('Setup group: eight fields in order, enums match the settings they govern', () => {
   assert.ok(GROUP_ORDER.includes('setup'));
   const setup = FIELDS.filter((f) => f.group === 'setup').map((f) => f.key);
-  assert.deepEqual(setup, ['models.roles', 'setup.uiLevel', 'setup.autoPrDescription', 'setup.smartNaming', 'setup.runEngine', 'setup.sync', 'setup.networkWait']);
+  assert.deepEqual(setup, ['models.roles', 'setup.uiLevel', 'setup.autoPrDescription', 'setup.smartNaming', 'setup.runEngine', 'setup.enginesOff', 'setup.sync', 'setup.networkWait']);
   assert.deepEqual(fieldMeta('models.roles').kinds, ['default', 'soft']);
   assert.deepEqual(fieldMeta('setup.uiLevel').values, [...UI_LEVELS]);
   assert.deepEqual(fieldMeta('setup.runEngine').values, Object.keys(ENGINES));
+  assert.equal(fieldMeta('setup.enginesOff').type, 'enum[]');
+  assert.deepEqual(fieldMeta('setup.enginesOff').values, Object.keys(ENGINES));
+  assert.equal(fieldMeta('setup.enginesOff').local, 'enginesOff');
+  assert.equal(validateValue(fieldMeta('setup.enginesOff'), ['codex']), null);
+  assert.equal(validateValue(fieldMeta('setup.enginesOff'), []), null);
+  assert.match(validateValue(fieldMeta('setup.enginesOff'), ['nope']), /one of/);
+  assert.match(validateValue(fieldMeta('setup.enginesOff'), ['codex', 'codex']), /once/);
+  assert.match(validateValue(fieldMeta('setup.enginesOff'), 'codex'), /list/);
   for (const k of setup.slice(1)) assert.deepEqual(fieldMeta(k).kinds, ['default'], k);
   assert.equal(fieldMeta('setup.tags'), null);
   assert.equal(fieldMeta('setup.flags'), null);

@@ -6,13 +6,14 @@ import {
   readSettings, writeSettingsKeys, assertCostLimitInputs, assertModelRolesInput, assertAskModelsInput, assertTestSettingsAccess,
   nextUsdCap, nextCostLimitResetPeriod, nextUiLevel, nextAutoGeneratePrDescription, nextSmartNaming, nextRunEngine,
   nextModelRoles, nextAskModels, nextNetworkProxy, nextProviders,
-  nextSyncSettings, nextNetworkWait, assertHideBuiltinModelsInput, DEFAULT_HIDE_BUILTIN_MODELS, assertExecEnvInput, sealSecrets,
+  nextSyncSettings, nextNetworkWait, enginesProblem, assertHideBuiltinModelsInput, DEFAULT_HIDE_BUILTIN_MODELS, assertExecEnvInput, sealSecrets,
 } from '../settings.mjs';
 import { copilotBlockHost } from '../ghe-host.mjs';
 import { settingsErrorReply, userLine, INTERNAL_KEY } from '../settings-errors.mjs';
 import { assertProxyLoginInput, savedLoginRefusal, saveProxyLogin, ProxyLoginError } from '../proxy-credentials.mjs';
 import { brokerRefusal, testProviderConnection, importCopilotModels, importEndpointModels, endpointModelsForImport, pendingImportIds } from '../bridge/provider-ops.mjs';
 import { testModel } from '../model-test.mjs';
+import { engineLocks } from '../engines/readiness.mjs';
 import { ROLE_LABELS } from '../../shared/model-roles.mjs';
 import { ENGINES } from '../../shared/engine-switch.mjs';
 import { SAVED_TEXT, SAVED_OFF_TEXT, PORT_PENDING_TEXT } from '../../shared/network-proxy-text.mjs';
@@ -21,7 +22,7 @@ export const SETUP_GROUPS = Object.freeze({
   network: Object.freeze(['networkProxy', 'login']),
   access: Object.freeze(['copilot', 'openai', 'anthropic', 'vault']),
   models: Object.freeze(['modelRoles', 'askModels', 'testRoles']),
-  work: Object.freeze(['uiLevel', 'pipelineCostLimitUsd', 'totalCostLimitUsd', 'costLimitResetPeriod', 'autoGeneratePrDescription', 'smartNaming', 'runEngine',
+  work: Object.freeze(['uiLevel', 'pipelineCostLimitUsd', 'totalCostLimitUsd', 'costLimitResetPeriod', 'autoGeneratePrDescription', 'smartNaming', 'runEngine', 'enginesOff',
     'hideBuiltinModels', 'sync', 'networkWait', 'execEnv']),
 });
 const PROVIDER_FIELDS = Object.freeze({
@@ -41,7 +42,21 @@ const WORK_NEXT = Object.freeze({
   costLimitResetPeriod: (_cur, v) => nextCostLimitResetPeriod(v),
   autoGeneratePrDescription: (_cur, v) => nextAutoGeneratePrDescription(v),
   smartNaming: (cur, v) => nextSmartNaming(cur, v),
-  runEngine: (_cur, v) => nextRunEngine(v),
+  // The default harness: refused when it is off (this apply's list, else the stored one), as the Settings writers refuse it.
+  runEngine: (_cur, v, { current, work, locked }) => {
+    const next = nextRunEngine(v);
+    const off = own(work, 'enginesOff') ? (work.enginesOff ?? undefined) : current.enginesOff;
+    const problem = enginesProblem({ runEngine: next, enginesOff: off, locked });
+    if (problem) throw new Error(problem);
+    return next;
+  },
+  // The harnesses that never run: refused when the default harness (this apply's, else the stored one) is off, or nothing could run.
+  enginesOff: (_cur, v, { current, work, locked }) => {
+    const off = v === null || v === undefined ? undefined : v;
+    const problem = enginesProblem({ runEngine: own(work, 'runEngine') ? nextRunEngine(work.runEngine) : current.runEngine, enginesOff: off, locked });
+    if (problem) throw new Error(problem);
+    return off && off.length ? [...off] : undefined;
+  },
   hideBuiltinModels: (_cur, v) => { assertHideBuiltinModelsInput(v); return v === DEFAULT_HIDE_BUILTIN_MODELS ? undefined : v; },
   sync: (cur, v) => nextSyncSettings(cur, v),
   networkWait: (cur, v) => nextNetworkWait(cur, v),
@@ -139,7 +154,7 @@ export async function planSetupApply(body, deps = {}) {
   // checkProxy has no default on purpose: a caller that forgets it must not skip the UNTESTED gate (fail closed).
   const d = { readSettings, brokerRefusal, checkProxy: null, checkModelRoles: async (p) => p, checkAskModels: async (p) => p,
     endpointModels: (o) => endpointModelsForImport(o),
-    fixedPortNow: () => null, ...deps };
+    fixedPortNow: () => null, lockedEngines: () => engineLocks().filter((l) => l.kind === 'broker').map((l) => l.engine), ...deps };
   if (!isObj(body)) throw new SetupFieldError(null, 'Send the setup as one JSON object.');
   for (const k of Object.keys(body)) if (!own(SETUP_GROUPS, k) && k !== 'fromStep') throw new SetupFieldError(k, `Worca has no setup group “${k}”.`);
   for (const [g, keys] of Object.entries(SETUP_GROUPS)) {
@@ -160,7 +175,8 @@ export async function planSetupApply(body, deps = {}) {
     try { assertCostLimitInputs(Object.fromEntries(costs.map((k) => [k, work[k]]))); }
     catch (err) { throw settingsFieldError('work', costs.find((k) => String(err.message).startsWith(k)) || costs[0], err); }
   }
-  for (const [k, fn] of Object.entries(WORK_NEXT)) if (own(work, k)) next[k] = await check('work', k, () => fn(current[k], work[k]));
+  const lockedNow = d.lockedEngines();
+  for (const [k, fn] of Object.entries(WORK_NEXT)) if (own(work, k)) next[k] = await check('work', k, () => fn(current[k], work[k], { current, work, locked: lockedNow }));
   // The person (or their team setup) has now chosen, as setHideBuiltinModels records.
   if (own(work, 'hideBuiltinModels')) next.hideBuiltinModelsChosen = true;
 

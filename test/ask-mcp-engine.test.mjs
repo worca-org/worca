@@ -60,7 +60,7 @@ test('propose_workflow task mode: a Codex chat classifies on Codex with Codex mo
   const claudeSeen = [];
   const claudeDeps = defaultWorkflowDeps({ threadId: 'ask_00000001', classify: async (i) => { claudeSeen.push(i); throw new Error('stop'); }, env: {} });
   await claudeDeps.workflow.propose({ mode: 'task', task: 'Fix a typo', projectKey: p.key }).catch(() => {});
-  assert.equal('engine' in claudeSeen[0], false, 'a Claude chat\'s classifier input is unchanged');
+  assert.equal(claudeSeen[0].engine, 'claude', 'a chat with no engine of its own classifies on the engine the gate judged: Claude Code');
 });
 
 test('propose_workflow task mode: every locked-down chat classifies on its own engine, locked down, on the chat\'s model', async (t) => {

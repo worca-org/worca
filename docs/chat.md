@@ -5,6 +5,10 @@ card you confirm. To drive runs from Telegram, Slack, Discord or Teams, see [Plu
 
 ## Which engine answers
 
+A new chat follows the **default harness** (Settings › General › Harness) until you pick another. A harness that is **Off**
+(Models › Jobs) is left out of the model button; a chat already on one shows it as *Off* with **Turn on** beside it, and its
+next message is refused with the reason until you do. Nothing moves the chat to another harness.
+
 A chat runs on the model you pick. The composer's model button lists each engine that has models. An engine with
 none yet (Gemini CLI, Goose, OpenCode, Qwen Code) sits under **More harnesses** when it is installed on this machine:
 pick one to open `Add model` on it in [Models > Catalogue](models.md#the-catalogue-tab). Once it has a model it gets its

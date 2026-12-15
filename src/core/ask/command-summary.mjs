@@ -1,7 +1,9 @@
 // src/core/ask/command-summary.mjs — Command summaries (#911 slice 2, flag commandSummaries): the Models › Jobs › Helper jobs
 // job that writes a chat command's one-line summary when the chat gave none. It sees the command alone, secrets
 // redacted (redactAskText, the card's own redaction), never the output. Repeats are cached by the redacted command.
-import { auxTextCall, isRefusalTitle } from '../title.mjs';
+import { isRefusalTitle } from '../title.mjs';
+import { runHelperText } from '../naming.mjs';
+import { pickEngine } from '../engines/pick.mjs';
 import { redactAskText } from './redact.mjs';
 import { cleanCommandSummary } from './commands.mjs';
 import { ASK_LIMITS } from './limits.mjs';
@@ -41,22 +43,26 @@ export function commandSummariesWanted({ flag, summariseCommands, mock, blocked 
 
 /**
  * @param {object} o
- * @param {() => Promise<{model:string|null, effort:string|null}|null>} o.pickModel  resolveNamingModel over the catalog
+ * @param {(engine:string) => Promise<{model:string|null, effort:string|null}|null>} o.pickModel  the Command summaries job's pick on the default harness `engine`
+ * @param {object|(() => object|null)} [o.scope]  where the default harness and its Off are read (a project scope, or a getter)
  * @param {Function} [o.run]      the spawn (auxTextCall's opts.run; tests inject it)
  * @param {Function} [o.onCost]   the cost sink ({ costUsd, usage, model })
  * @returns {{ summarise(command:string, opts?:{signal?:AbortSignal}): Promise<string|null>, size(): number }}
  */
-export function createCommandSummariser({ pickModel, run, onCost, now = Date.now, cacheMax = CACHE_MAX, maxInFlight = MAX_IN_FLIGHT } = {}) {
+export function createCommandSummariser({ pickModel, run, onCost, scope = null, now = Date.now, cacheMax = CACHE_MAX, maxInFlight = MAX_IN_FLIGHT } = {}) {
   const cache = new Map();          // redacted command → string (answered) | Promise<string|null> (in flight)
-  let picked = null;
-  let pickedAt = -Infinity;
+  const picks = new Map();          // harness → { picked, at }: one pick per harness, so a changed default re-picks
+  const scopeNow = () => (typeof scope === 'function' ? scope() : scope) ?? null;
   let inFlight = 0;
   const remember = (key, value) => {
     cache.delete(key); cache.set(key, value);
     if (cache.size > cacheMax) cache.delete(cache.keys().next().value);
   };
-  async function pick() {
-    if (now() - pickedAt > PICK_TTL_MS) { picked = await pickModel(); pickedAt = now(); }
+  async function pick(engine) {
+    const hit = picks.get(engine);
+    if (hit && now() - hit.at <= PICK_TTL_MS) return hit.picked;
+    const picked = await pickModel(engine);
+    picks.set(engine, { picked, at: now() });
     return picked;
   }
   async function summarise(command, { signal } = {}) {
@@ -68,13 +74,16 @@ export function createCommandSummariser({ pickModel, run, onCost, now = Date.now
       return hit;
     }
     if (inFlight >= maxInFlight) return null;               // a burst beyond the cap keeps its raw commands
+    // The default harness (pickEngine): one that is off or cannot run helper jobs keeps the raw command, nothing spawned.
+    const where = pickEngine(null, { purpose: 'helper', scope: scopeNow() });
+    if (where.refusal) return null;
     inFlight += 1;
     const job = (async () => {
-      const chosen = await pick();
+      const chosen = await pick(where.engine);
       // Nothing that runs (a refusal, a stale id): the row keeps the raw command. "Let Claude Code decide": no model flag.
       if (!chosen || (!chosen.model && chosen.source !== 'cli-decides')) return null;
-      const out = await auxTextCall({ ...buildSummaryPrompt(key), model: chosen.model || undefined },
-        { run, onCost, signal, effortOverride: chosen.effort || undefined });
+      const out = await runHelperText(where.engine, { ...buildSummaryPrompt(key), job: 'commandSummary', model: chosen.model || undefined,
+        scope: scopeNow(), run, onCost, signal, effortOverride: chosen.effort || undefined });
       return parseSummary(out);
     })().catch(() => null).finally(() => { inFlight -= 1; });
     cache.set(key, job);

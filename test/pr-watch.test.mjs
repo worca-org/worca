@@ -226,6 +226,28 @@ test('the watcher asks deps.triageComment: a "no" is skipped once and logged, a 
   assert.doesNotMatch(io.calls.start[0].body.prompt, /Review skipped/);
 });
 
+test('a triage that is refused (a harness off, none for helper jobs, no model) is final for the comment: asked once, counted as a request, never retried every tick', async () => {
+  const origin = seedOrigin();
+  const on = setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  const since = Date.parse(on.retryState.commentsSince);
+  const c = { databaseId: 72, body: 'Please add a null check in parse()', createdAt: new Date(since + 10_000).toISOString(), author: { login: 'review-bot' }, authorAssociation: 'NONE' };
+  const clock = { t: since + 10_000 + COMMENT_SETTLE_MS };
+  const { io, deps } = harness({ clock, pr: openPr({ comments: [c] }) });
+  deps.trustedLogins = () => ['review-bot'];
+  const logs = []; deps.log = (t) => logs.push(t);
+  const asked = [];
+  deps.triageComment = async ({ comment }) => { asked.push(comment.databaseId); throw Object.assign(new Error('OpenCode has no model for this job.'), { name: 'JobModelRefusal' }); };
+  const watcher = createPrWatcher(deps);
+  await watcher.tick();
+  assert.deepEqual(asked, [72]);
+  assert.equal(getWatch(URL).status, 'fixing', 'the comment counts, as when no triage is wired');
+  assert.equal(io.calls.start.length, 1);
+  assert.ok(logs.some((t) => /not checked, it counts as a request: OpenCode has no model/.test(t)), JSON.stringify(logs));
+  clock.t += TRIAGE_RETRY_MS;
+  await watcher.tick();
+  assert.deepEqual(asked, [72], 'never asked again');
+});
+
 test('a watch from before commentsSince existed is marked at its first read; re-enabling resets the start', async () => {
   const origin = seedOrigin();
   setWatch({ prUrl: URL, pipelineId: origin, enabled: true });

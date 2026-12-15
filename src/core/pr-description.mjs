@@ -15,7 +15,9 @@ import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs';
 import { resolveJobModel, modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { runsOn } from '../shared/connections.mjs';
-import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
+import { AUX_EFFORT } from './model-env.mjs';
+import { helperLaunch } from './helper-call/run-helper.mjs';
+import { helperFloor, withHelperModel } from './title.mjs';
 import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
@@ -294,17 +296,19 @@ export async function generatePrDescription(key, id, {
   const row = lookupPipelineRow(key, id);
   if (!row) throw new Error('pipeline not found');
   const dir = await runDirForRow(row);
-  const engine = helperEngineFor(runEngineOfRow(row));   // a Cursor run's PR description runs on Claude
-  const onClaude = engine === 'claude';
 
   // The PR description job (model-jobs.mjs `prDescription`): an explicit pick, the slot (project > user), the Quick
   // role (the project's team roles too; none for a workspace run), Worca's Quick default. Never the run's own model.
-  const explicit = modelForEngine(typeof explicitModel === 'string' ? explicitModel.trim() : '', engine) || '';
   const scope = String(key).startsWith('workspaces/') ? { workspace: true } : { projectKey: key, projectDir: projectDirOfRow(row) };
-  const pick = await pickModel('prDescription', {
-    engine, scope, ...(explicit ? { explicit: { model: explicit } } : {}),
+  // The run's own harness, or a HelperRefused (off, Cursor, locked by the broker): no description, never moved to Claude.
+  const launch = helperLaunch(runEngineOfRow(row), { scope });
+  const engine = launch.engine || 'claude';
+  const onClaude = engine === 'claude';
+  const explicit = modelForEngine(typeof explicitModel === 'string' ? explicitModel.trim() : '', engine) || '';
+  const pick = withHelperModel(await pickModel('prDescription', {
+    engine, scope, floor: helperFloor(engine), ...(explicit ? { explicit: { model: explicit } } : {}),
     ...(setting !== undefined ? { own: typeof setting === 'string' && setting.trim() ? { model: setting.trim() } : null } : {}),
-  });
+  }), engine, 'prDescription');
   if (pick.refusal) throw new JobModelRefusal(pick.refusal);
   if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here; PR descriptions use ${pick.model || 'the CLI default'}`);
   const model = pick.model || '';
@@ -351,7 +355,7 @@ export async function generatePrDescription(key, id, {
     strictMcpConfig: true,
     model: model || undefined,
     modelEnv: onClaude ? resolveModelEnv(model) : undefined,
-    ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
+    ...launch,
     effort: pick.effort ?? AUX_EFFORT,
     spawnKind: 'aux',                 // credential broker: a short-lived token (broker-client.mjs)
     signal,

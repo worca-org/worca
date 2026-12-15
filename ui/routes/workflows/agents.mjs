@@ -3,7 +3,7 @@
 import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { AGENT_KEY_RE, createAgent, deleteAgent, listAgents, readAgent, updateAgent } from '../../../src/core/agent-store.mjs';
 import { MOCK_WRITER_ROLES } from '../../../src/core/claude-runner.mjs';
-import { agentErrorStatus, badRequest, isTruthy, refuseSignedOutClaude, runs, startAgentGen } from '../../server.mjs';
+import { agentErrorStatus, agentGenEngine, badRequest, isTruthy, refuseSignedOutClaude, runs, startAgentGen } from '../../server.mjs';
 
 export function register(app) {
 
@@ -56,7 +56,8 @@ app.post('/api/agents/generate', async (req, res) => {
     const allAgents = await listAgents();
     const byKey = Object.fromEntries(allAgents.map((m) => [m.key, m]));
     const pick = (keys) => (Array.isArray(keys) ? keys : []).map((k) => byKey[k]).filter(Boolean);
-    if (await refuseSignedOutClaude(res)) return;
+    // Only a generation that runs on Claude needs its sign-in; another harness (or a refusal) is startAgentGen's own answer.
+    if (agentGenEngine() === 'claude' && await refuseSignedOutClaude(res)) return;
     const genId = await startAgentGen({
       name, purpose: String(body.purpose || ''), details: String(body.details || ''),
       expectedBefore: pick(body.expectedBefore), expectedAfter: pick(body.expectedAfter),

@@ -48,32 +48,40 @@ test('defaultChoice: codex default takes the everyday role model, else the catal
   assert.notEqual(r3.choice.model, 'claude-opus-x');
 });
 
-test('defaultChoice: claude -> interviewModel pair; cursor -> Claude + the Cursor sentence', async () => {
+// A default that cannot do the job is REFUSED with its sentence: `choice: null`, never Claude in its place.
+const refused = (r, fallbackReason, code = 'engine-cannot') => {
+  assert.equal(r.choice, null);
+  assert.equal(r.fallbackReason, fallbackReason);
+  assert.equal(r.refusal.code, code);
+};
+
+test('defaultChoice: claude -> interviewModel pair; cursor -> refused with the Cursor sentence', async () => {
   assert.deepEqual(await defaultChoice({ projectKey: 'k' }, deps('claude')), { choice: claude, fallbackReason: null });
-  assert.deepEqual(await defaultChoice({ projectKey: 'k' }, deps('cursor')),
-    { choice: claude, fallbackReason: "Your default engine is Cursor, which can't run Requirements, so this starts on Claude." });
+  refused(await defaultChoice({ projectKey: 'k' }, deps('cursor')), "Cursor can't run Requirements. Change the model.");
 });
 
-test('defaultChoice: not signed in and broker fall back to Claude with the verbatim sentences', async () => {
+test('defaultChoice: not signed in and broker are refused with the verbatim sentences', async () => {
   const off = await defaultChoice({ projectKey: 'k' }, deps('codex', { readiness: async () => [{ name: 'codex', ready: false, reason: 'not signed in' }] }));
-  assert.deepEqual(off, { choice: claude, fallbackReason: "OpenAI Codex isn't signed in, so this starts on Claude." });
+  refused(off, "OpenAI Codex isn't signed in. Sign in, or change the model.");
   const br = await defaultChoice({ projectKey: 'k' }, deps('codex', { readiness: async () => [{ name: 'codex', ready: false, reason: 'broker', broker: true }] }));
-  assert.deepEqual(br, { choice: claude, fallbackReason: 'OpenAI Codex is off while the credential broker is on, so this starts on Claude.' });
+  assert.equal(br.choice, null);
+  assert.match(br.fallbackReason, /^OpenAI Codex is off while the credential broker is on/);
   const cop = await defaultChoice({ projectKey: 'k' }, deps('copilot', { readiness: async () => [{ name: 'copilot', ready: false, reason: 'not installed' }] }));
-  assert.equal(cop.fallbackReason, "GitHub Copilot isn't installed, so this starts on Claude.");
+  assert.equal(cop.choice, null);
+  assert.match(cop.fallbackReason, /^GitHub Copilot isn't installed/);
 });
 
-test('briefDefault (D18): a repo-reading engine stays; gemini-like (no repo) falls to Claude with the no-repo line', async () => {
+test('briefDefault (D18): a repo-reading engine stays; gemini-like (no repo) is refused with the no-repo line', async () => {
   const ok = await briefDefault({ projectKey: 'k' }, deps('codex'));
   assert.equal(ok.choice.engine, 'codex');
   assert.equal(ok.fallbackReason, null);
   const cap = deps('gemini', { engines: () => ['claude', 'codex', 'gemini'] });
   const no = await briefDefault({ projectKey: 'k' }, cap);
-  assert.deepEqual(no, { choice: claude, fallbackReason: "Your default engine is Antigravity (AGY), which can't read the repo, so this brief is made on Claude." });
-  assert.equal((await briefDefault({ projectKey: 'k' }, deps('cursor'))).fallbackReason,
-    "Your default engine is Cursor, which can't run Requirements, so this starts on Claude.");
+  refused(no, "Antigravity (AGY) can't run Requirements. Change the model.");
+  refused(await briefDefault({ projectKey: 'k' }, deps('cursor')), "Cursor can't run Requirements. Change the model.");
   const off = await briefDefault({ projectKey: 'k' }, deps('codex', { readiness: async () => [{ name: 'codex', ready: false, reason: 'not signed in' }] }));
-  assert.equal(off.fallbackReason, "OpenAI Codex isn't signed in, so this starts on Claude.");
+  assert.equal(off.choice, null);
+  assert.equal(off.fallbackReason, "OpenAI Codex isn't signed in. Sign in, or change the model.");
 });
 
 test('recommendedModel: the deep role model of the engine, or null', () => {
@@ -152,9 +160,8 @@ test('featureModel: a stored model of an unavailable engine is kept, no notice (
   assert.deepEqual(await featureModel(f, off), { engine: 'codex', model: 'gpt-everyday', effort: null, notice: null });
 });
 
-test('defaultChoice: an engine that is not offered (not Cursor) reads the can-not-run sentence', async () => {
-  const r = await defaultChoice({ projectKey: 'k' }, deps('opencode'));
-  assert.deepEqual(r, { choice: claude, fallbackReason: "OpenCode can't run Requirements, so this starts on Claude." });
+test('defaultChoice: an engine that is not offered (not Cursor) is refused with the can-not-run sentence', async () => {
+  refused(await defaultChoice({ projectKey: 'k' }, deps('opencode')), "OpenCode can't run Requirements. Change the model.");
 });
 
 test('the interview takes a project\'s team Everyday role (AC-3): defaultChoice, briefDefault and featureModel pass the feature\'s scope; a workspace reads none', async () => {

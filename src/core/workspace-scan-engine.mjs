@@ -4,21 +4,27 @@ import { assertWorkspaceScanInput } from './settings.mjs';
 import { resolveScanModels, pickEngine } from './workspace-scan-run.mjs';
 import { scanFallbackPicks } from './model-roles.mjs';
 import { selectRunEngine } from './engines/index.mjs';
+import { pickEngine as pickHarness, refusalWords } from './engines/pick.mjs';
 
 /**
  * The engine ONE scan runs on, first that is set: `body.engine`, `body.models.engine`, the workspace pick's engine
- * (re-scans), the Settings pick's engine, then the run-engine default. A legacy pick with no engine does not choose.
+ * (re-scans), the Settings pick's engine, then the run-engine default. A legacy pick with no engine does not choose,
+ * but it means Claude: the scan is refused while Claude is off. An engine that is off (or locked) is refused, never swapped.
  * @param {object} body
- * @param {{workspace?:object|null, settingsPick?:object|null, runEngineDefault:()=>string}} ctx
+ * @param {{workspace?:object|null, settingsPick?:object|null, runEngineDefault:()=>string, scope?:object|null}} ctx
  * @returns {{engine:string}|{error:string}}
  */
-export function scanEngineFor(body, { workspace = null, settingsPick = null, runEngineDefault } = {}) {
+export function scanEngineFor(body, { workspace = null, settingsPick = null, runEngineDefault, scope = null } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   if (b.engine !== undefined && b.engine !== null && typeof b.engine !== 'string') return { error: 'engine must be a string' };
   const named = (pick) => (pick && typeof pick.engine === 'string' && pick.engine.trim() ? pick.engine.trim() : '');
   const chosen = (typeof b.engine === 'string' && b.engine.trim())
     || named(b.models) || named(workspace && workspace.scanModels) || named(settingsPick);
-  try { return { engine: selectRunEngine(chosen || runEngineDefault()) }; } catch (err) { return { error: err.message }; }
+  let engine;
+  try { engine = selectRunEngine(chosen || runEngineDefault()); } catch (err) { return { error: err.message }; }
+  const refused = (want) => { const r = pickHarness(want, { purpose: 'scan', scope }).refusal; return r ? { error: refusalWords(r) } : null; };
+  const legacy = [b.models, workspace && workspace.scanModels, settingsPick].some((pick) => pick && typeof pick === 'object' && !named(pick));
+  return (legacy && !chosen ? refused('claude') : null) || refused(engine) || { engine };
 }
 
 /** A stored pick this scan can use: an object for THIS engine that the catalog still accepts. */
@@ -37,6 +43,9 @@ export function scanPickUsable(pick, models, engine, allowNullScan = false) {
  */
 export async function scanModelsForScan({ body, projectPaths, workspace = null, engine = 'claude' }, deps) {
   const models = await deps.listModels(deps.primaryMemberOf(projectPaths));
+  // Whatever chose `engine`, an off (or locked) one never scans (I2); the callers read `refusal.message`.
+  const barred = pickHarness(engine, { purpose: 'scan' }).refusal;
+  if (barred) return { refusal: { ...barred, message: refusalWords(barred) }, models };
   const settingsPick = deps.workspaceScanModels();
   const wsPick = workspace && workspace.scanModels ? workspace.scanModels : null;
   if (engine === 'claude') {

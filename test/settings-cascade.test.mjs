@@ -179,12 +179,15 @@ test('Cursor: step slots only, and no helper slot borrowed from Claude', () => {
   writeUser({});
 });
 
-test('Gemini CLI and Qwen Code: step slots only, like Cursor', () => {
+test('Qwen Code: step slots and the helper slots (it runs locked-down helper jobs); Cursor and Antigravity (AGY) keep step slots only', () => {
   const ids = settingIds({ roles: ['plan'] });
-  for (const e of ['gemini', 'qwen']) {
-    assert.deepEqual(ids.filter((id) => id.startsWith(`models.${e}.`)), [`models.${e}.steps.plan`]);
+  for (const e of ['qwen']) {
+    assert.deepEqual(ids.filter((id) => id.startsWith(`models.${e}.`)), [`models.${e}.steps.plan`, `models.${e}.utility.title`, `models.${e}.utility.classifier`,
+      `models.${e}.utility.overview`, `models.${e}.utility.prDescription`, `models.${e}.memoryDefrag`, `models.${e}.workspaceScan`, `models.${e}.secondOpinion`]);
     assert.deepEqual(utilityModelFor(e, 'title'), { model: null, effort: null, source: 'default' });
   }
+  assert.deepEqual(ids.filter((id) => id.startsWith('models.cursor.')), ['models.cursor.steps.plan'], 'Cursor runs no helper jobs');
+  assert.deepEqual(ids.filter((id) => id.startsWith('models.gemini.')), ['models.gemini.steps.plan'], 'Antigravity (AGY) has no locked-down Chat, so no helper jobs');
 });
 
 test('pr.open: project > team default > none; no user layer (settings.json is ignored)', () => {

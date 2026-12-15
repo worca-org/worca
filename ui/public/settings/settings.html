@@ -96,6 +96,14 @@
               </div>
             </section>
 
+            <!-- Harness: the default harness and "Use only…" (engine-settings-view.mjs renderHarnessRow). Each change
+                 saves at once (one POST), so the card has no Save. -->
+            <section class="card settings-card" id="harness-settings-card" data-min-level="simple">
+              <div class="card-head"><div class="label-row"><h2>Harness</h2></div></div>
+              <div id="harness-root" class="drows"></div>
+              <small class="hint" id="harnessMsg" aria-live="polite"></small>
+            </section>
+
             <!-- Alerts (ui/public/alerts.mjs): per browser, kept in this browser's localStorage. -->
             <section class="card settings-card" id="alerts-card" data-min-level="simple">
               <div class="card-head">

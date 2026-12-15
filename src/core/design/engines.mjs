@@ -12,6 +12,7 @@ import { bridgedModelInfo } from '../config.mjs';
 import { getEngine, selectRunEngine } from '../engines/index.mjs';
 import { OPENCODE_DEFAULT_MODEL_OPT_IN } from '../engines/opencode.mjs';
 import { resolveRunEngine } from '../settings-cascade.mjs';
+import { pickEngine, offEngines, refusalWords } from '../engines/pick.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { DesignRefusal } from './build.mjs';
 import { resolveDesignModel } from './spawn-options.mjs';
@@ -106,6 +107,10 @@ export function designEngineGate({
   if (row.gate === 'refused' || !adapter) return refuse(engine === 'goose' && adapter ? GOOSE_REFUSAL : unknownRefusal(engine));
   const brokered = broker(engine, env);
   if (brokered) return refuse(brokered);
+  // A harness switched off never runs, a stored engine and a person's consent included (I2).
+  if (offEngines(design?.projectKey ? { projectKey: design.projectKey } : null).includes(engine)) {
+    return refuse(refusalWords({ code: 'engine-off', engine, purpose: 'design', why: 'it is off' }));
+  }
   for (const m of models) {
     const info = bridged(m);
     if (info?.ready === false) return refuse(info.message || `${m} cannot be reached yet.`);
@@ -129,17 +134,23 @@ export function designEngineGate({
 
 /**
  * The engine a new design builds on: `explicit` when named, else the run-engine setting (project, then user), else
- * Claude. A name worca does not run (`mock` included: it is the offline stand-in, never chosen) is a 400.
+ * Claude. A name worca does not run (`mock` included: it is the offline stand-in, never chosen) is a 400; a harness that
+ * is off (`engines.off`) or locked by the broker is a 409 `engine-off`: the pick is refused, never moved to another.
  * @param {{ explicit?: string|null, projectKey?: string|null }} [opts]
  * @returns {string}
  * @throws {DesignRefusal}
  */
 export function resolveDesignEngine({ explicit = null, projectKey = null } = {}) {
+  let engine;
   try {
-    return selectRunEngine(resolveRunEngine({ explicit, projectKey }).engine);
+    engine = selectRunEngine(resolveRunEngine({ explicit, projectKey }).engine);
   } catch (err) {
     throw new DesignRefusal(400, messageOf(err));
   }
+  // Only the off part of the pick: what Design cannot build on (Goose, the gate's row) the gate refuses in its own words.
+  const { refusal } = pickEngine(engine, { purpose: 'design', scope: projectKey ? { projectKey } : null });
+  if (refusal?.code === 'engine-off') throw new DesignRefusal(409, refusalWords(refusal), 'engine-off');
+  return engine;
 }
 
 /**

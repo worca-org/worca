@@ -410,12 +410,13 @@ async function answer(seq, po, d, signal) {
     const brief = briefFor(f, files.documents);
     const prompt = buildHelperPrompt({ feature: f, context: getContext(f.scopeType, f.scopeKey).body, turns, brief: brief ? brief.text : null,
       attachments: files.attachments, pending, history, focus, message: po.text });
-    const fm = await featureModel(f, d);
-    engine = fm.engine;
-    model = fm.model || null;
-    if (fm.notice) notices.push(fm.notice);
     let lastErr = null;
     try {
+      // Inside the try: a harness that is off, or locked by the broker, throws a NOT_READY the error row records (D13).
+      const fm = await featureModel(f, d);
+      engine = fm.engine;
+      model = fm.model || null;
+      if (fm.notice) notices.push(fm.notice);
       for (let attempt = 1; attempt <= 2 && !reply && !signal.aborted; attempt += 1) {
         checkBudget(d);   // before every call; an earlier attempt is already in `cost`
         const r = await callModel(d, { kind: 'round', cwd: scratchDir(), prompt, model: model || undefined, engine, systemPrompt: HELPER_SYSTEM_PROMPT, tools: [],

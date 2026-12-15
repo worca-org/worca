@@ -24,6 +24,7 @@ import { OPENCODE_SIGNED_OUT_HINT } from './engines/opencode.mjs';
 import { COPILOT_SIGNED_OUT_HINT } from './engines/copilot.mjs';
 import { GEMINI_SIGNED_OUT_HINT } from './engines/gemini.mjs';
 import { QWEN_SIGNED_OUT_HINT } from './engines/qwen.mjs';
+import { pickEngine, refusalWords } from './engines/pick.mjs';
 
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -85,6 +86,9 @@ export function canTestModel(id) {
  * @returns {Promise<{ok:true, text:string}|{ok:false, errorClass:(string|null), message:string, hint?:string}>}
  */
 export async function testModel(id, { signal, bin, run = runClaude, signedOut = failedBecauseSignedOut, engine = engineOfModel(id) || 'claude' } = {}) {
+  // A harness that is off never runs, a test of one of its models included (I2).
+  const { refusal } = pickEngine(engine, { purpose: 'run' });
+  if (refusal?.code === 'engine-off') return { ok: false, errorClass: null, message: refusalWords(refusal) };
   const onClaude = engine === 'claude';
   const ctrl = new AbortController();
   const onOuterAbort = () => ctrl.abort();

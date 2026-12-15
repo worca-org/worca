@@ -192,7 +192,7 @@ const REVEAL_WAIT_MS = 5000;
 const HISTORY_KEY = 'worca-cc.chat.history';
 const HISTORY_OVERLAY_BELOW = 1100;
 
-export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null, chatWidgets = null }) {
+export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null, chatWidgets = null, enginesOff = () => [], turnOnEngine = null }) {
   const homePick = browserPick();         // hoisted declaration (defined below)
   const st = {
     open: false,
@@ -1139,6 +1139,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         updateSendStop();
         return true;
       }
+    }
+    // A new chat whose Ask engine is refused sends nothing until a model is picked by hand (no fallback to another engine).
+    const refusedNow = !queued && askRefusalNow();
+    if (refusedNow) {
+      setComposerMsg(typeof refusedNow.message === 'string' && refusedNow.message ? refusedNow.message : 'This chat cannot run: pick a model.');
+      updateSendStop();
+      return false;
     }
     // Attached Requirements features: a stale one (archived, deleted, not Ready, in another scope) blocks the send until
     // it is removed. The statuses are read fresh first; a failed read keeps what is known (the server decides at commit).
@@ -3241,6 +3248,24 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** The engine the next message will run on: the chat's, else the picked model's. */
   function pickerEngine() { return activeEngine() || engineOfEntry(catalogEntry(st.picker.model)); }
+  /** Whether `engine` is switched off (Settings `engines.off`, set in Models): the host's list, else the catalog's own refusal
+   *  for the Ask engine. An off harness never runs, so the picker leaves it out; a chat already on it says Off. */
+  function engineIsOff(engine) {
+    if (!engine) return false;
+    let list = [];
+    try { list = enginesOff() || []; } catch { /* a host without the list: the catalog alone */ }
+    if (Array.isArray(list) && list.includes(engine)) return true;
+    const r = st.catalog && st.catalog.askEngineRefusal;
+    return !!r && r.code === 'engine-off' && r.engine === engine;
+  }
+  /** The catalog's refusal of the Ask engine (askEngineRefusal: off, not installed, no model) while it decides this chat:
+   *  a new chat with no model picked by hand. Nothing falls back: the panel's cold-start pick (a Claude model) is never
+   *  shown or sent in its place. A model the person picks (pickerExplicit) or the chat's own (a thread) decides instead. */
+  function askRefusalNow() {
+    const r = st.catalog && st.catalog.askEngineRefusal;
+    if (!r || typeof r.engine !== 'string' || st.pickerExplicit || st.pickerFromThread || activeEngine()) return null;
+    return r;
+  }
   /** pickerGroups' options now: an engine whose CLI is not installed here is shown only to the chat already on it. */
   function groupOpts() { return { active: activeEngine(), notReady: st.catalog && st.catalog.notReady, current: st.picker.model }; }
 
@@ -3266,11 +3291,32 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (el.fitBar) el.fitBar();
       return;
     }
+    // A new chat whose Ask engine is refused: the button names that engine and why, never a model of another engine.
+    const refused = askRefusalNow();
+    if (refused) {
+      const label = pickerEngineLabel(refused.engine);
+      el.modelBtnLabel.textContent = `${label} ⚠`;
+      el.modelBtnEffort.textContent = '';
+      el.modelBtnEffort.hidden = true;
+      el.modelBtnEngine.textContent = '';
+      el.modelBtnEngine.hidden = true;
+      if (el.modelBtnMark) { el.modelBtnMark.remove(); el.modelBtnMark = null; }
+      if (btn) {
+        btn.dataset.engine = refused.engine;
+        delete btn.dataset.setup;
+        const name = `${label} · ${typeof refused.message === 'string' && refused.message ? refused.message : 'cannot run this chat'}`;
+        btn.setAttribute('aria-label', name);
+        setTip(btn, name);
+      }
+      if (el.fitBar) el.fitBar();
+      return;
+    }
     const entry = catalogEntry(st.picker.model);
     // A chat on an engine whose CLI is not installed here keeps its model, flagged: its next turn says why it cannot run.
     const notReady = engineNotReady(st.catalog, pickerEngine());
     // Same '⚠' marker the run-graph node label uses (ui/public/app.js:998).
-    const flagged = !!notReady || (!!entry && (entry.costUnreliable === true
+    const off = engineIsOff(pickerEngine());
+    const flagged = !!notReady || off || (!!entry && (entry.costUnreliable === true
       || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0)));
     el.modelBtnLabel.textContent = (entry ? entry.label : st.picker.model) + (flagged ? ' ⚠' : '');
     // A model that takes no reasoning effort shows none (the bridge leaves it out).
@@ -3304,7 +3350,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (btn) {
       btn.dataset.engine = eng;
       delete btn.dataset.setup;
-      const name = `${pickerEngineLabel(eng)} · ${el.modelBtnLabel.textContent}${effort}${via}${notReady ? ` · ${notReady}` : ''}`;
+      const name = `${pickerEngineLabel(eng)} · ${el.modelBtnLabel.textContent}${effort}${via}${notReady ? ` · ${notReady}` : ''}${off ? ' · Off' : ''}`;
       btn.setAttribute('aria-label', name);
       setTip(btn, name);
     }
@@ -3655,7 +3701,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const lead = active && g.engine !== active ? engineLead(g.models, readEnginePicks(storage)[g.engine], ((st.catalog && st.catalog.defaults) || {})[g.engine]) : null;
       return splitCatalog(lead ? [lead, ...g.models.filter((x) => x !== lead)] : g.models);
     };
-    const sectionsNow = () => pickerGroups(st.catalog ? st.catalog.models : [], groupOpts());
+    // An off harness has no section: not even a row to move the chat to. A chat already on one gets its Off block instead.
+    const sectionsNow = () => pickerGroups(st.catalog ? st.catalog.models : [], groupOpts()).filter((g) => !engineIsOff(g.engine));
     // The engine the main pane lists: the chat's, else the picked model's, else the first with models.
     const shownEngine = () => {
       const sections = sectionsNow();
@@ -3699,8 +3746,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Without a host that can open Add model (the extension, a bare panel) there is nowhere to lead, so no row. An engine
     // not installed here is not one (catalog.notReady): those are listed below them, each opening its setup, so a
     // machine with no other engine installed still has a way on. One a chat is already on has its own section instead.
-    const harnessesNow = () => (typeof openAddModel === 'function' ? moreHarnesses(st.catalog ? st.catalog.models : [], st.catalog && st.catalog.notReady) : []);
-    const missingNow = () => notInstalledHarnesses(st.catalog, sectionsNow().map((g) => g.engine));
+    const harnessesNow = () => (typeof openAddModel === 'function' ? moreHarnesses(st.catalog ? st.catalog.models : [], st.catalog && st.catalog.notReady).filter((h) => !engineIsOff(h.engine)) : []);
+    const missingNow = () => notInstalledHarnesses(st.catalog, sectionsNow().map((g) => g.engine)).filter((h) => !engineIsOff(h.engine));
     const anyHarnessNow = () => harnessesNow().length > 0 || missingNow().length > 0;
     // Each installed engine with no model yet leaves the chat for Models › Add model with that harness picked; below them,
     // the ones not installed here.
@@ -3784,14 +3831,38 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         let hasMore = false;
         // A new chat whose engine has no model (catalog.default null: Claude Code signed out, the Everyday role empty):
         // the line naming the role to set leads the menu. A chat with a reply keeps its own model.
-        const refused = activeEngine() ? null : engineRefusalText(st.catalog, shown || pickerEngine());
+        const askRefusal = st.catalog && st.catalog.askEngineRefusal;
+        const refused = activeEngine() ? null
+          : (askRefusal && typeof askRefusal.message === 'string' && askRefusal.message) || engineRefusalText(st.catalog, shown || pickerEngine());
         if (refused) {
           const line = make('div', 'ask-pop-empty', refused);
           line.setAttribute('data-ask-refusal', '');
           panel.appendChild(line);
         }
+        // A chat on a harness that is off: it cannot send until the harness is on again, so the menu leads with that.
+        const offNow = activeEngine();
+        if (engineIsOff(offNow)) {
+          const head = withMark(make('div', 'ask-pop-group', `${pickerEngineLabel(offNow)} · this chat`), offNow);
+          head.appendChild(tag('Off', 'is-warn', `${pickerEngineLabel(offNow)} is off, so this chat cannot run. Turn it on, or move the chat to another engine.`));
+          head.setAttribute('data-ask-engine-off', offNow);
+          panel.appendChild(head);
+          if (typeof turnOnEngine === 'function') {
+            const turnOn = menuItem('ask-turn-on-row', () => { void turnOnNow(offNow); });
+            turnOn.setAttribute('data-ask-turn-on', offNow);
+            turnOn.appendChild(make('span', null, `Turn on ${pickerEngineLabel(offNow)}`));
+            panel.appendChild(turnOn);
+          } else {
+            panel.appendChild(make('div', 'ask-pop-empty', 'Turn it on in Models › Jobs.'));
+          }
+          panel.appendChild(make('div', 'ask-pop-divider'));
+        }
         if (g) {
-          if (sections.length > 1) panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
+          // One engine goes unheaded, unless a refusal of another engine leads the menu: its models must not read as
+          // that engine's (Claude Code's under "OpenCode has no model for Chat yet").
+          const refusedOther = askRefusalNow();
+          if (sections.length > 1 || (refusedOther && refusedOther.engine !== g.engine)) {
+            panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
+          }
           leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(split.primary, g.engine);
@@ -3833,6 +3904,17 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (hasMore) panel.appendChild(moreModelsRow(shown));
       }
       focusFirst();
+    };
+    // The Turn on row: the host writes the setting; the catalog is fetched again (its rows for the engine come back) and
+    // the menu and the button repaint.
+    const turnOnNow = async (engine) => {
+      try { await turnOnEngine(engine); } catch (e) {
+        notify({ tone: 'err', title: `Could not turn on ${pickerEngineLabel(engine)}`, detail: (e && e.message) || 'network error', key: `ask-engine-on-${engine}` }, { doc });
+        return;
+      }
+      await loadCatalog({ fresh: true });
+      updatePickerButton();
+      if (st.popover && st.popover.panel === panel && shownPane === 'main') renderPane('main');
     };
     // What we have paints at once; the refetch repaints the main pane if it is still showing.
     const had = st.catalog;

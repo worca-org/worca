@@ -732,6 +732,16 @@ function valueControl(doc, meta, entry, row) {
       for (const val of meta.values || []) { const o = h(doc, 'option', null, val); o.value = val; if (v === val) o.selected = true; sel.append(o); }
       sw.append(sel); wrap.append(sw); break;
     }
+    case 'enum[]': {
+      // One checkbox per value (a subset of the registry's list), read back in the registry's order.
+      const have = new Set(Array.isArray(v) ? v : []);
+      const box = h(doc, 'div', 'tp-enum-set'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', meta.label);
+      for (const val of meta.values || []) {
+        const lab = h(doc, 'label', 'tp-enum-item'); const cb = h(doc, 'input', 'tp-enum-opt'); cb.type = 'checkbox'; cb.value = val; cb.checked = have.has(val);
+        lab.append(cb, h(doc, 'span', 'txt', val)); box.append(lab);
+      }
+      wrap.append(box); break;
+    }
     case 'string': case 'semver': {
       const inp = h(doc, 'input', 'input tp-val'); inp.type = 'text'; inp.value = v == null ? '' : String(v); inp.setAttribute('aria-label', meta.label);
       inp.placeholder = meta.type === 'semver' ? '1.4.0' : meta.key === 'workflows.default' ? 'wf_full or wfp_<plugin>_<slug>' : meta.key === 'guardrails.default' ? 'normal, gr_<slug> or gp:<name>' : '';
@@ -1254,6 +1264,7 @@ function rowValue(row, meta) {
     case 'enum': return row.querySelector('.tp-val').value;
     case 'string': case 'semver': { const s = row.querySelector('.tp-val').value.trim(); return s === '' ? undefined : s; }
     case 'string[]': return readItems(row);
+    case 'enum[]': return [...row.querySelectorAll('input.tp-enum-opt')].filter((cb) => cb.checked).map((cb) => cb.value);
     case 'plugins': case 'mcpServers': case 'skills': case 'tagDimensions': return readItems(row);
     case 'steps': { const out = {}; for (const it of readItems(row)) { const s = {}; if (it.model) s.model = it.model; if (it.effort) s.effort = it.effort; out[it.role] = s; } return out; }
     case 'roles': {
@@ -1290,7 +1301,7 @@ export function docFromEditor(root, { registry = [] } = {}) {
     const meta = metaOf(row.dataset.key);
     const value = rowValue(row, meta);
     if (value === undefined) continue;
-    if ((meta.type === 'string[]' || meta.type === 'plugins' || meta.type === 'mcpServers' || meta.type === 'skills' || meta.type === 'tagDimensions') && !value.length) continue;
+    if ((meta.type === 'string[]' || meta.type === 'enum[]' || meta.type === 'plugins' || meta.type === 'mcpServers' || meta.type === 'skills' || meta.type === 'tagDimensions') && !value.length) continue;
     if ((meta.type === 'steps' || meta.type === 'roles' || meta.type === 'record') && !Object.keys(value).length) continue;
     const entry = { kind, value };
     // An attribute at its default is written only when the document already carried it: a fresh

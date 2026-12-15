@@ -4,7 +4,8 @@ import { createAskModels } from '../ask/models.mjs';
 import { resolveRunEngine } from '../settings-cascade.mjs';
 import { modelForJob, resolveRoleModel } from '../model-roles.mjs';
 import { engineReadiness } from '../engines/readiness.mjs';
-import { requirementsEngines, notReadyWords, noRepoStartsOn, capabilities } from '../helper-call/profiles.mjs';
+import { requirementsEngines, notReadyWords } from '../helper-call/profiles.mjs';
+import { pickEngine, refusalWords } from '../engines/pick.mjs';
 import { runsOn, effortsOn } from '../../shared/connections.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { interviewModel } from './interview-model.mjs';
@@ -48,7 +49,10 @@ export async function engineDefault(engine, x) {
 /** D2/D13: a feature's choice as it runs today. NULL = from before 9c (Claude, the A1.1 pair); a model that left the
  *  catalog = the engine's default + a notice; an effort the model no longer takes = no effort, no notice. */
 export async function featureModel(f, d = {}) {
-  const x = withScope(f.scopeType && f.scopeKey ? scopeOf(f) : null, d);
+  const scope = f.scopeType && f.scopeKey ? scopeOf(f) : null;
+  const x = withScope(scope, d);
+  // Nothing runs on an off harness, a pin or a resume included; a feature with no model is Claude's, only while Claude is on.
+  assertEngineOn((f.model && f.model.engine) || 'claude', scope ?? x.scope ?? null);
   if (!f.model) return { ...(await claudePair(x)), notice: null };
   const { engine, model, effort = null } = f.model;
   const r = await x.validate(model, effort ?? 'medium', { engine });
@@ -85,62 +89,59 @@ export async function claudeReach(list, x, cat = undefined) {
   return only.length ? { ready: true, only, entry: r } : { ready: false, only: null, entry: r };
 }
 
-/** Claude's pick for the form: the interview pair, moved to the first model that can run when only some can (B4). */
-async function claudeChoice(x, reach) {
-  const pair = await claudePair(x);
-  if (reach && reach.only && !reach.only.some((id) => id.toLowerCase() === String(pair.model || '').toLowerCase())) {
-    return { engine: 'claude', model: reach.only[0], effort: null };
-  }
-  return pair;
-}
-
 /** The scope a feature's settings read at: a project key, or the workspace layer. */
 export function scopeOf(f) {
   return f.scopeType === 'workspace' ? { workspace: true } : { projectKey: f.scopeKey };
 }
 
-/** Why the default engine cannot start a feature (null when it can), as the D4 sentence. */
-async function unreadyReason(engine, x, list) {
-  if (!x.engines().includes(engine)) {
-    return (engine === 'cursor' || engine === 'gemini') ? notReadyWords(engine, '').startsOn : `${engineLabel(engine)} can't run Requirements, so this starts on Claude.`;
-  }
-  if (engine === 'claude') return null;
-  const r = (await list()).find((e) => e.name === engine);
-  if (r && (r.broker || !r.ready)) return notReadyWords(engine, r.reason, { broker: !!r.broker }).startsOn;
-  return null;
+/** A refusal as an error a step records: code NOT_READY, the sentence for its message, the refusal on `refusal`. */
+export const refusedError = (words, refusal) => Object.assign(new Error(words), { code: 'NOT_READY', engine: refusal?.engine, refusal });
+
+/** Throws the off refusal when the harness is off or locked by the broker at this scope (other refusals are the caller's own checks). */
+export function assertEngineOn(engine, scope = null) {
+  const { refusal } = pickEngine(engine, { purpose: 'requirements', scope });
+  if (refusal && refusal.code === 'engine-off') throw refusedError(refusalSentence(refusal, null), refusal);
 }
 
-/** The fallback to Claude (D4, B4): its pick, and the line. When Claude can't run either the line is Claude's own sign-in sentence
- *  ("Claude Code isn't signed in. Sign in, or change the model."), never "this starts on Claude". */
-async function onClaude(x, list, reason) {
-  const reach = await claudeReach(await list(), x);
-  const choice = await claudeChoice(x, reach);
-  if (reach.ready) return { choice, fallbackReason: reason };
-  const r = reach.entry || {};
-  return { choice, fallbackReason: notReadyWords('claude', r.reason, { broker: !!r.broker }).sentence };
+/** A refusal in the D4/D13 words: the harness's own sentence (off, credential broker, not signed in, not installed, cannot read the repo). */
+function refusalSentence(refusal, row) {
+  const { code, engine, purpose, why } = refusal;
+  if (code === 'engine-off') return /broker/i.test(why) ? notReadyWords(engine, why, { broker: true }).sentence : refusalWords(refusal);
+  if (purpose === 'repoHelper' && why !== 'not ready') return `${engineLabel(engine)} can't read the repo, so it can't make a Product brief.`;
+  if (why === 'not ready' && row) return notReadyWords(engine, row && row.reason, { broker: !!(row && row.broker) }).sentence;
+  return `${engineLabel(engine)} can't run Requirements. Change the model.`;
+}
+
+/** Why the default engine cannot start a feature, or null when it can: `{ refusal, words }` from pickEngine. Claude is not probed
+ *  (its sign-in is claudeReach's: the step stops with the sign-in sentence). */
+async function refusalOf(engine, purpose, x, list, scope) {
+  const rows = engine === 'claude' ? [] : await list();
+  const row = rows.find((e) => e && e.name === engine) || null;
+  const ready = (e) => (e === 'claude' ? undefined : x.engines().includes(e) && !(row && (row.broker || !row.ready)));
+  const { refusal } = pickEngine(engine, { purpose, scope, ready });
+  return refusal ? { refusal, words: refusalSentence(refusal, row) } : null;
 }
 
 /** The readiness list, read at most once per pick (only when a step of the pick needs it). */
 const lazyReadiness = (x) => { let p = null; return () => (p ||= readinessOf(x)); };
 
-/** D4: the New feature form's pick: the project's/workspace's Default engine, or Claude with the reason why. */
+/** D4: the New feature form's pick: the project's/workspace's Default engine, or a refusal (`choice: null`, `fallbackReason` its
+ *  sentence, `refusal` the pick's): nothing starts on another harness. */
 export async function defaultChoice(scope, d = {}) {
   const x = withScope(scope, d);
   const { engine } = x.resolveEngine(scope);
-  const list = lazyReadiness(x);
-  const reason = await unreadyReason(engine, x, list);
-  if (reason) return onClaude(x, list, reason);
+  const no = await refusalOf(engine, 'requirements', x, lazyReadiness(x), scope);
+  if (no) return { choice: null, fallbackReason: no.words, refusal: no.refusal };
   return { choice: await engineDefault(engine, x), fallbackReason: null };
 }
 
-/** D18: like defaultChoice, but only a harness that reads the repo makes a Product brief. */
+/** D18: like defaultChoice, but only a harness that reads the repo makes a Product brief (purpose repoHelper). */
 export async function briefDefault(scope, d = {}) {
   const x = withScope(scope, d);
   const { engine } = x.resolveEngine(scope);
   const list = lazyReadiness(x);
-  const reason = await unreadyReason(engine, x, list);
-  if (reason) return onClaude(x, list, reason);
-  if (!capabilities(engine).repo) return onClaude(x, list, noRepoStartsOn(engine));
+  const no = (await refusalOf(engine, 'requirements', x, list, scope)) || (await refusalOf(engine, 'repoHelper', x, list, scope));
+  if (no) return { choice: null, fallbackReason: no.words, refusal: no.refusal };
   return { choice: await engineDefault(engine, x), fallbackReason: null };
 }
 
@@ -152,6 +153,8 @@ export function recommendedModel(engine, d = {}) {
 /** D3: is this pick offerable? */
 export async function checkChoice({ engine, model, effort } = {}, d = {}) {
   const x = dd(d);
+  const off = typeof engine === 'string' && engine ? pickEngine(engine, { purpose: 'requirements', scope: x.scope ?? null }).refusal : null;
+  if (off && off.code === 'engine-off') return { ok: false, error: refusalSentence(off, null) };
   if (engine === 'cursor') return { ok: false, error: "Cursor can't run Requirements." };
   if (!x.engines().includes(engine)) return { ok: false, error: `${engine ? engineLabel(engine) : 'That harness'} can't run Requirements.` };
   const cat = await x.catalog();

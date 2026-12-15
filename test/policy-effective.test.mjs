@@ -141,6 +141,11 @@ test('deviationsFor: a missing required tag dimension warns with tag-missing:KEY
   assert.deepEqual(deviationsFor(f, {}), [], 'no ctx.tags (e.g. /api/policy/notes) → no tag finding');
 });
 
+test('fmtValue: an enum[] reads as its entries joined, (none) when empty (setup.enginesOff)', () => {
+  assert.equal(fmtValue({ type: 'enum[]', values: ['codex', 'gemini'] }, ['codex', 'gemini']), 'codex, gemini');
+  assert.equal(fmtValue({ type: 'enum[]', values: ['codex'] }, []), '(none)');
+});
+
 test('fmtValue: tagDimensions reads as labels, not [object Object]', () => {
   assert.equal(fmtValue({ type: 'tagDimensions' }, [{ key: 'cc', label: 'Cost centre', values: [], required: true }]), 'Cost centre (cc) required');
   assert.equal(fmtValue({ type: 'tagDimensions' }, []), '(none)');

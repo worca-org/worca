@@ -41,6 +41,22 @@ test('renderAskEngineSection: with no Codex model offered, Codex is marked unava
   assert.equal(own.querySelector('[data-setting="askEngine"] select option[value="claude"]').textContent, 'Claude Code', 'the picker names Claude Code like its other options');
 });
 
+test('renderAskEngineSection: the empty choice is "Follow the default harness" (the unset value) and saves as null', () => {
+  const dom = trackDom(new JSDOM('<div id="h"></div>'));
+  const host = dom.window.document.getElementById('h');
+  renderAskEngineSection(host, { catalog: CATALOG, askEngine: 'claude', defaultEngine: 'codex', defaults: {} });
+  const select = host.querySelector('[data-setting="askEngine"] select');
+  assert.equal(select.querySelector('option[value=""]').textContent, 'Follow the default harness · OpenAI Codex', 'names the harness it follows');
+  assert.equal(select.value, 'claude', 'a pinned engine stays pinned');
+  select.value = '';
+  select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.deepEqual(askPatchToSettingsBody(readAskEngineSection(host)), { askEngine: null }, 'unset: the null clears the key');
+  // Nothing set and no default named: Claude Code (I5).
+  const bare = trackDom(new JSDOM('<div id="h"></div>')).window.document.getElementById('h');
+  renderAskEngineSection(bare, { catalog: CATALOG, defaults: {} });
+  assert.equal(bare.querySelector('[data-setting="askEngine"] select option[value=""]').textContent, 'Follow the default harness · Claude Code');
+});
+
 function askHint(locked, catalog = CATALOG.filter((m) => m.engine === 'claude')) {
   setEngineLocks(locked.map((name) => ({ name, broker: true, reason: 'broker' })));
   const dom = trackDom(new JSDOM('<div id="h"></div>'));

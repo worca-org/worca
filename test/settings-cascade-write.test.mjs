@@ -108,3 +108,11 @@ test('chat.sourceBranch fixed stored with no branch: other settings still save, 
   writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': null, askMaxTurns: null });
   assert.equal('settings' in extraOf(), false);
 });
+
+test('engines.off: lands as enginesOff; the write rule refuses the default turned off (settings-enginesoff.test.mjs has the matrix)', () => {
+  writeProjectSettings({ projectDir: dir }, { 'engines.off': ['codex'] });
+  assert.deepEqual(extraOf().settings, { enginesOff: ['codex'] });
+  assert.throws(() => writeProjectSettings({ projectDir: dir }, { 'run.engine': 'codex' }), (e) => e.status === 400);
+  writeProjectSettings({ projectDir: dir }, { 'engines.off': null });
+  assert.equal('settings' in extraOf(), false);
+});

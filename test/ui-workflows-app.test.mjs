@@ -3276,7 +3276,7 @@ async function bootPicker(runEngine) {
   const { window: w } = await boot({ workflows: [DEFAULT_ROW, PICK_ROW], fetchHandler: (url) => {
     const p = url.split('?')[0];
     if (p.endsWith('/api/run-defaults')) return ok({ engine: { value: runEngine, source: 'user' } });
-    if (p.endsWith('/api/engines')) return ok({ engines: [{ name: 'claude', label: 'Claude Code', ready: true }, { name: 'codex', label: 'Codex', ready: false, reason: 'not signed in' }] });
+    if (p.endsWith('/api/engines')) return ok({ engines: [{ name: 'claude', label: 'Claude Code', ready: true }, { name: 'codex', label: 'Codex', ready: false, cause: 'missing', reason: 'not installed' }] });
     if (p.endsWith('/api/config')) return ok({ config: { steps: {}, customModels: [] }, models: PICK_CAT, efforts: ['medium', 'high', 'xhigh', 'max'] });
     return null;
   } });
@@ -3295,12 +3295,12 @@ test('in the real app the run\'s default harness decides an inherit step\'s effo
     assert.deepEqual([...doc.querySelectorAll('.wfv-menu .wfv-menu-item')].map((b) => b.textContent).slice(1).sort(), efforts, engine);
     doc.querySelector('.wfv-tb [data-tb="model"]').click(); await tick(4);
     assert.equal(pickerOpt(doc, 'harness', engine).querySelector('.badge')?.textContent, 'Default', engine);
-    // Codex is not ready: listed only where it is the run's default harness, with the reason on its sign-in.
+    // Codex is not installed here: listed only where it is the run's default harness, with the reason on its sign-in.
     if (engine === 'codex') {
       pickerOpt(doc, 'harness', 'codex').click(); await tick();
-      assert.deepEqual([...doc.querySelectorAll('.mdl-cols-pop .mdl-st')].map((e) => [e.textContent, e.title]), [['Not ready', 'not signed in']], engine);
+      assert.deepEqual([...doc.querySelectorAll('.mdl-cols-pop .mdl-st')].map((e) => [e.textContent, e.title]), [['Not installed', 'not installed']], engine);
     } else {
-      assert.equal(pickerOpt(doc, 'harness', 'codex'), undefined, 'a harness that is not ready is not listed');
+      assert.equal(pickerOpt(doc, 'harness', 'codex'), undefined, 'a harness that is not installed is not listed (harness-listing.mjs)');
       assert.ok(pickerOpt(doc, 'harness', 'copilot'), 'one with no readiness row is');
     }
   }

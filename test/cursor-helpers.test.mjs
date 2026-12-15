@@ -1,5 +1,5 @@
-// test/cursor-helpers.test.mjs — on a Cursor run worca's helper jobs (title, night decider, Auto classifier) run on
-// Claude (model-env.mjs helperEngineFor): Claude's engine, no cursor-agent bin, never the Cursor run's model. The
+// test/cursor-helpers.test.mjs — on a Cursor run worca's helper jobs (title, night decider, Auto classifier) are REFUSED
+// (model-env.mjs helperEngineFor is null: Cursor has no verified lockdown) and spawn nothing: never moved to Claude. The
 // memory defrag and the workspace scan are agent nodes of the run and stay on Cursor, with no Claude model.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,19 +32,15 @@ beforeEach(() => writeUser({}));
 const FAKE_BIN = '/nonexistent/cursor-agent-must-not-spawn';
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 
-test('title: Claude, no cursor-agent bin, no run model, no sandbox', async () => {
+test('title: refused for a Cursor run (engine-cannot), with no spawn options at all', async () => {
   const o = createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, engine: 'cursor', bin: FAKE_BIN, model: 'my-cursor-m' } });
-  const t = await o._titleGenOpts();
-  assert.equal(t.engine, 'claude');
-  assert.equal(t.bin, undefined);
-  assert.notEqual(t.pick.source, 'run-model');
-  assert.notEqual(t.pick.model, 'my-cursor-m');
-  assert.equal('sandbox' in t, false);
+  await assert.rejects(o._titleGenOpts(), (err) => err.code === 'engine-cannot' && /Cursor cannot run helper jobs/.test(err.message));
+  assert.ok(o._helperRefused('Run title'), 'the caller skips the job first');
   // A Claude run keeps its own bin.
   assert.equal((await createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, bin: '/x/claude' } })._titleGenOpts()).bin, '/x/claude');
 });
 
-test('a mock Cursor run: agent nodes on cursor, the title spawn on Claude with no bin', { timeout: 120000 }, async () => {
+test('a mock Cursor run: agent nodes on cursor, no title spawn at all (skipped, never Claude)', { timeout: 120000 }, async () => {
   const titles = [];
   mockSpawnLog.length = 0;
   const orch = createOrchestrator({
@@ -55,27 +51,22 @@ test('a mock Cursor run: agent nodes on cursor, the title spawn on Claude with n
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
   assert.ok(mockSpawnLog.some((s) => s.engine === 'cursor'), JSON.stringify(mockSpawnLog));
-  assert.ok(titles.length >= 1);
-  for (const t of titles) {
-    assert.ok(!t.engine || t.engine === 'claude', JSON.stringify(t.engine));
-    assert.equal(t.bin, undefined);
-    assert.equal('sandbox' in t, false);
-  }
+  assert.deepEqual(titles, [], 'the title job is skipped on a harness that cannot run helper jobs');
+  assert.ok(!mockSpawnLog.some((s) => s.engine === 'claude'), 'no Claude spawn: ' + JSON.stringify(mockSpawnLog));
 });
 
-test('night decider: Claude, no cursor-agent bin, never the Cursor run\'s model', async () => {
+test('night decider: refused on a Cursor run (engine-cannot), nothing spawned on Cursor or Claude', async () => {
   await addGlobalModel({ id: 'my-cursor-m', engine: 'cursor' });
   const seen = [];
   const o = createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: false, engine: 'cursor', bin: FAKE_BIN, model: 'my-cursor-m' },
     nightRunClaude: async (opts) => { seen.push(opts); return { text: '{"decisions":[]}' }; } });
   Object.assign(o, { state: { subAgents: [], steps: [] }, _upsertSubAgent: () => {}, _subAgentTransition: () => {},
     _recordCost: () => {}, _nightPlanPaths: async () => [], _runningStepKeys: () => [] });
-  await o._nightAnalyze([{ id: 'q1', question: '?', options: ['a', 'b'] }], { kind: 'clarify' });
-  assert.equal(seen.length, 1);
-  assert.ok(!seen[0].engine || seen[0].engine === 'claude', seen[0].engine);
-  assert.equal(seen[0].bin, undefined);
-  assert.notEqual(seen[0].model, 'my-cursor-m');
-  assert.equal('sandbox' in seen[0], false);
+  const into = {};
+  await assert.rejects(o._nightAnalyze([{ id: 'q1', question: '?', options: ['a', 'b'] }], { kind: 'clarify' }, into),
+    (err) => err.code === 'engine-cannot' && err.notStarted === true);
+  assert.equal(into.refused, true);
+  assert.deepEqual(seen, []);
 });
 
 test('workspace scan on Cursor: no Claude model reaches a scan node', () => {

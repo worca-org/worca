@@ -424,3 +424,28 @@ test('#1450: openModelPicker passes decideLabel through and reports the cli pick
   row.click();
   assert.deepEqual(picks.at(-1), { cliDecides: true });
 });
+
+test('toolLess (Quick jobs on OpenCode): an OpenCode Zen model is greyed with why, the current pick included; other models and harnesses are not', () => {
+  const cat = [
+    { id: 'opencode/zen-free', label: 'Zen Free', engine: 'opencode', harnesses: ['opencode'] },
+    { id: 'anthropic/claude-sonnet-4-5', label: 'Sonnet via OpenCode', engine: 'opencode', harnesses: ['opencode'] },
+  ];
+  const list = (opts) => pickerItems({ catalog: cat, engine: 'opencode', clearLabel: 'Each job\'s own default', ...opts });
+  const all = (opts) => [...list(opts), ...list({ ...opts, pane: 'more' })];
+  const zen = (opts) => all(opts).find((i) => i.kind === 'item' && i.model && i.model.id === 'opencode/zen-free');
+  const own = (opts) => all(opts).find((i) => i.kind === 'item' && i.model && i.model.id === 'anthropic/claude-sonnet-4-5');
+  assert.deepEqual([zen({ toolLess: true }).disabled, zen({ toolLess: true }).hint], [true, 'Needs a shell']);
+  assert.equal(own({ toolLess: true }).disabled, false);
+  assert.equal(zen({}).disabled, false, 'a step role (Everyday, Deep) takes a Zen model: steps have the shell');
+  // The current pick stays up front, greyed: the person sees it no longer fits.
+  const cur = zen({ toolLess: true, value: { model: 'opencode/zen-free' } });
+  assert.deepEqual([cur.tick, cur.disabled], [true, true]);
+  // The menu says why on hover (the current Zen pick, up front).
+  const doc = docOf();
+  const anchor = doc.createElement('button');
+  doc.body.append(anchor);
+  openModelPicker({ doc, win: doc.defaultView, anchor, catalog: cat, engine: 'opencode', value: { model: 'opencode/zen-free' }, clearLabel: 'x', toolLess: true, onPick: () => {} });
+  const row = [...doc.querySelectorAll('.menu-item')].find((b) => /Zen Free/.test(b.textContent));
+  assert.equal(row.disabled, true);
+  assert.match(row.title, /OpenCode Zen's free models refuse a request without the shell/);
+});

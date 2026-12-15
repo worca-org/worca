@@ -137,7 +137,7 @@ function levelOf(rows, ignoreSet) {
 export function evaluateEngines(facts, { ignore = [], env = process.env } = {}) {
   const ignoreSet = new Set(ignore);
   const engines = listEngines().map((e) => e.name).filter((n) => n !== 'mock');
-  const lockedBy = new Map(engineLocks(env).map((l) => [l.name, l.reason]));
+  const lockedBy = new Map(engineLocks(env).filter((l) => l.kind === 'broker').map((l) => [l.engine, l.reason]));
   const row = (check, result, engine) => ({
     id: check.id, title: check.title, scope: check.scope, severity: check.severity,
     ...(engine ? { engine } : {}),

@@ -300,6 +300,14 @@ function fail(msg) {
   process.exit(2);
 }
 
+/** A harness switched off (`engines.off`) refuses a start or a resume: the words on stderr and a non-zero exit code, before
+ *  anything is created or spawned. Null when the refusal is not an off one (the other gates answer through the run). */
+function engineOffExit(refusal) {
+  if (refusal?.code !== 'engine-off') return null;
+  process.stderr.write(`worca: ${refusal.message}\n`);
+  return 1;
+}
+
 /** Budget-refusal line: "$X of $Y spent this week; resets 2026-09-01 00:00 (in 24d 12h)". */
 function budgetRefusalDetail(b) {
   const p = (x) => String(x).padStart(2, '0');
@@ -1819,6 +1827,8 @@ async function cmdResume(argv) {
     resume: saved,
     ...(confirmModel ? { confirmModel } : {}),
   });
+  const offExit = engineOffExit(await orch.engineResumeRefusal());
+  if (offExit) return offExit;
   const code = await attachAndDrive(orch, { auto }, () => orch.resume());
   await drainTeamPushes();
   return code;
@@ -4184,6 +4194,8 @@ async function main() {
   let code;
   try {
     const orch = await buildOrch();
+    const offExit = engineOffExit(orch._engineOffRefusal());
+    if (offExit) return offExit;
 
     out(c('bold', `orchestrator, project: ${projectDir}`));
     if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));

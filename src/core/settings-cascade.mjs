@@ -3,7 +3,7 @@ import { projectKey as keyOfDir } from './store.mjs';
 import {
   readSettings, setProjectLayerReader, nightModeSettings, memoryDefragModel,
   runEngineSetting, execEnvSetting, stepModelsSetting, utilityModelsSetting, normalizeModelPair, SETTING_CHECKS,
-  askEngineSetting, askModelsSetting, requirementsInterviewSetting, secondOpinionModelSetting,
+  enginesProblem, askEngineSetting, askModelsSetting, requirementsInterviewSetting, secondOpinionModelSetting,
   namingModel, agentGenModel, commandSummaryModel,
   assertAskWebInput, askWebStoreShape, assertSmartNamingInput, SMART_NAMING_DEFAULTS, UTILITY_JOBS,
   DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL, DEFAULT_SKILL_MOUNT,
@@ -14,7 +14,8 @@ import {
 } from './settings.mjs';
 import { cachedPolicyForKey } from './policy/cache.mjs';
 import { fieldsForRun } from './policy/effective.mjs';
-import { MODEL_ENGINES, HELPER_ENGINES, ASK_ENGINES } from './model-env.mjs';
+import { MODEL_ENGINES, ASK_ENGINES } from './model-env.mjs';
+import { CHAT_ENGINE_NAMES as CHAT_ENGINES } from '../shared/engine-switch.mjs';  // equals engines/chat.mjs CHAT_ENGINES (chat.mjs refuses to load otherwise); this leaf avoids the adapter graph
 import { NIGHT_FIELDS, NIGHT_DEFAULTS, fieldError as nightFieldError } from './night/config.mjs';
 import { PR_OPEN } from '../shared/pr-auto.mjs';
 import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_SETTING, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch, isFixedBranchName } from '../shared/chat-source-branch.mjs';
@@ -55,6 +56,8 @@ function scalar({ id, path = [id], check, def, teamKey = null, hint, readUser = 
 }
 const SCALARS = [
   scalar({ id: 'run.engine', path: ['runEngine'], check: SETTING_CHECKS.runEngine, def: 'claude', hint: 'must be an engine', readUser: runEngineSetting }),
+  // Harnesses that never run: project > user, first defined layer, never merged (no team layer: a team's default is setup.enginesOff, offered at setup).
+  scalar({ id: 'engines.off', path: ['enginesOff'], check: SETTING_CHECKS.enginesOff, def: Object.freeze([]), hint: 'must be a list of harness names, each once' }),
   scalar({ id: 'run.execEnv', path: ['execEnv'], check: SETTING_CHECKS.execEnv, def: 'local', hint: `must be ${EXEC_ENVS.join(' or ')}`, readUser: execEnvSetting }),
   scalar({ id: 'pipelineCostLimitUsd', check: SETTING_CHECKS.usdCap, def: null, hint: 'must be a positive number of USD' }),
   scalar({ id: 'humanRateUsdPerHour', check: SETTING_CHECKS.usdCap, def: DEFAULT_HUMAN_RATE_USD, teamKey: 'cost.humanRateUsd', hint: 'must be a positive number of USD' }),
@@ -112,9 +115,9 @@ const NIGHT = NIGHT_FIELDS.map((field) => ({
   readUser: () => nightModeSettings()[field], readProject: (ctx) => ctx.nightProject()?.[field], team: (ctx) => ctx.teamValue(`night.${field}`),
 }));
 const STATIC = new Map([...SCALARS, ...NIGHT].map((entry) => [entry.id, entry]));
-// From the engine lists: step slots on every model engine, helper slots on the helper engines, Ask slots on the Ask engines.
+// From the engine lists: step slots on every model engine, helper slots on the Chat engines, Ask slots on the Ask engines.
 const STEP_RE = new RegExp(`^models\\.(${MODEL_ENGINES.join('|')})\\.steps\\.([A-Za-z0-9_-]{1,64})$`);
-const UTIL_RE = new RegExp(`^models\\.(${HELPER_ENGINES.join('|')})\\.(?:utility\\.(title|classifier|overview|prDescription)|(memoryDefrag|workspaceScan|secondOpinion))$`);
+const UTIL_RE = new RegExp(`^models\\.(${CHAT_ENGINES.join('|')})\\.(?:utility\\.(title|classifier|overview|prDescription)|(memoryDefrag|workspaceScan|secondOpinion))$`);
 const RUN_JOBS = new Set(['title', 'classifier', 'overview', 'prDescription']);
 const utilityId = (engine, job) => (RUN_JOBS.has(job) ? `models.${engine}.utility.${job}` : `models.${engine}.${job}`);
 
@@ -133,7 +136,7 @@ const CLAUDE_USER = {
   secondOpinion: () => pickPair(secondOpinionModelSetting()),
 };
 function utilEntry(engine, job) {
-  if (!HELPER_ENGINES.includes(engine)) return null;          // the own-sign-in engines: no utility ids (helper jobs run on Claude)
+  if (!CHAT_ENGINES.includes(engine)) return null;            // an engine with no Chat (Cursor): no utility ids
   if (engine === 'claude' && job === 'workspaceScan') return null;
   return { id: utilityId(engine, job), family: 'utility', engine, job, path: ['utilityModels', engine, job], store: 'settings',
     default: undefined, userOnly: job === 'workspaceScan' || job === 'secondOpinion', validate: pairCheck(engine),
@@ -142,7 +145,7 @@ function utilEntry(engine, job) {
 }
 // Ask Worca (D17): user-only, not cascadable — reachable by id so one resolver serves every caller, but never
 // listed by settingIds(), so the project Settings API and tab are unchanged.
-const ASK_ENGINE = Object.freeze({ id: 'askEngine', path: ['askEngine'], store: 'settings', default: 'claude', userOnly: true, hint: 'must be an engine',
+const ASK_ENGINE = Object.freeze({ id: 'askEngine', path: ['askEngine'], store: 'settings', default: null, userOnly: true, hint: 'must be an engine',
   validate: (value) => SETTING_CHECKS.engine(value), readUser: () => askEngineSetting(), readProject: () => undefined, team: null });
 const ASK_MODEL_RE = new RegExp(`^models\\.(${ASK_ENGINES.join('|')})\\.ask$`);
 function askModelEntry(engine) {
@@ -251,7 +254,8 @@ export function assertProjectSettingsPatch(patch, { roles = null } = {}) {
   }
   return out;
 }
-export function writeProjectSettings(scope, patch, { roles = null } = {}) {
+/** `locked`: the harnesses the credential broker bars on this instance (the caller reads them; this module stays off that graph). */
+export function writeProjectSettings(scope, patch, { roles = null, locked = [] } = {}) {
   const items = assertProjectSettingsPatch(patch, { roles });
   const key = makeCtx(scope).key;
   if (!key) throw badPatch('project settings need a project (workspace runs have no project layer)');
@@ -272,6 +276,14 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
       } else setPath(settings, entry.path, value);
     }
     const touchesSource = items.some(({ entry }) => entry.id === CHAT_SOURCE_BRANCH_ID || entry.id === CHAT_SOURCE_BRANCH_FIXED_ID);
+    if (items.some(({ entry }) => entry.id === 'engines.off' || entry.id === 'run.engine')) {
+      // The union of what is stored and this patch; a layer this write leaves unset reads from the user / team layer.
+      const below = resolveSetting('run.engine', scope).layers;
+      const offBelow = resolveSetting('engines.off', scope).layers;
+      const problem = enginesProblem({ runEngine: settings.runEngine ?? below.user ?? below.team ?? below.default,
+        enginesOff: settings.enginesOff ?? offBelow.user ?? offBelow.default, locked });
+      if (problem) throw badPatch(problem);
+    }
     if (touchesSource && settings.chat?.sourceBranch === 'fixed' && !settings.chat.sourceBranchFixed) throw badPatch(SOURCE_BRANCH_TEXT.fixedNeedsBranch);
     if (Object.keys(settings).length) extra.settings = settings; else delete extra.settings;
     if (Object.keys(night).length) extra.nightMode = night; else delete extra.nightMode;
@@ -360,7 +372,7 @@ export function scopeForRunKey(key) {
  *  memory defrag and the workspace scan run ON that engine, and a helper caller passes helperEngineFor(engine). */
 export function utilityModelFor(engine, job, scope = null) {
   const e = engine || 'claude';
-  const entry = HELPER_ENGINES.includes(e) ? settingEntry(utilityId(e, job)) : null;
+  const entry = CHAT_ENGINES.includes(e) ? settingEntry(utilityId(e, job)) : null;
   if (!entry) return { model: null, effort: null, source: 'default' };
   const result = resolveWith(entry, makeCtx(scope)); const value = result.value || {};
   return { model: value.model || null, effort: value.effort || null, source: result.source };

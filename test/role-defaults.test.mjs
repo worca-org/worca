@@ -70,3 +70,19 @@ test('noModelLines: Worca-default and cli-decides steps get one line each; a cho
     'Build: Claude Code decides the model (your Everyday tasks role).',
   ]);
 });
+
+test('helper slots exist on every Chat engine and on no other (settings-cascade, assertUtilityModelsInput)', async () => {
+  const { settingEntry } = await import('../src/core/settings-cascade.mjs');
+  const { assertUtilityModelsInput } = await import('../src/core/settings.mjs');
+  const { CHAT_ENGINES } = await import('../src/core/engines/chat.mjs');
+  const { MODEL_ENGINES } = await import('../src/core/model-env.mjs');
+  for (const e of CHAT_ENGINES) {
+    assert.ok(settingEntry(`models.${e}.utility.title`), `${e} title slot`);
+    assert.ok(settingEntry(`models.${e}.memoryDefrag`), `${e} memoryDefrag slot`);
+    if (e !== 'claude') assert.doesNotThrow(() => assertUtilityModelsInput({ [e]: {} }), `${e} utilityModels`);
+  }
+  for (const e of MODEL_ENGINES.filter((x) => !CHAT_ENGINES.includes(x))) {
+    assert.equal(settingEntry(`models.${e}.utility.title`), null, `${e} has no slot`);
+    assert.throws(() => assertUtilityModelsInput({ [e]: {} }), /no helper slots|runs no helper jobs/, `${e} utilityModels`);
+  }
+});

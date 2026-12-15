@@ -17,6 +17,7 @@ import { engineLabel } from '../../shared/engine-switch.mjs';
 import { pickEngine } from '../../shared/graph/role-slots.mjs';
 import { CLAUDE_AI_RE, plainName, serverName } from '../../shared/workflow-tests/connector-name.mjs';
 import { selectRunEngine } from '../engines/index.mjs';
+import { offEngines } from '../engines/pick.mjs';
 import { guardCall } from './guard-calls.mjs';
 import { createRedactor } from '../redact.mjs';
 import { pendingTryLogRedactor } from '../engines/try-log-redaction.mjs';
@@ -113,7 +114,8 @@ export const plainClaudeAiName = (name) => (plainName(name) ? serverName(name) :
 /**
  * The engines a workflow's agent steps run on, as engine ids, sorted. A run's steps run on its engine (`runEngine` — by
  * default what a run without a project resolves, settings `run.engine`) unless a step pins another: an agent node's
- * `config.engine` or a review role's `engine`, each beside its model. [] for scripts and flow cards only.
+ * `config.engine` or a review role's `engine`, each beside its model. [] for scripts and flow cards only. An engine that
+ * is off (`engines.off`) never runs, so it is left out.
  * @param {{nodes?: Array<{kind?: string}>}} graph
  * @param {{runEngine?: string|null}} [o]
  */
@@ -135,7 +137,8 @@ export function stepEngines(graph, { runEngine = null } = {}) {
     const roles = cfg.roleReview && typeof cfg.roleReview === 'object' && Array.isArray(cfg.roleReview.roles) ? cfg.roleReview.roles : [];
     for (const r of roles) { const e = pickEngine(r); if (e) out.add(e); }
   }
-  return [...out].sort();
+  const off = offEngines();
+  return [...out].filter((e) => !off.includes(e)).sort();
 }
 
 /**

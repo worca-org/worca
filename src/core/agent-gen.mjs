@@ -19,6 +19,7 @@ import { worcaHome } from './projects.mjs';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv } from './config.mjs';
+import { pickEngine, refusalWords } from './engines/pick.mjs';
 import { normalizeMeta } from './agent-registry.mjs';
 import { validateMetaV2 } from '../shared/graph/agent-meta.mjs';
 import { coerceDraftIcon } from '../shared/graph/agent-icon.mjs';
@@ -67,6 +68,7 @@ class AgentGen extends EventEmitter {
     this.expectedAfter = Array.isArray(opts.expectedAfter) ? opts.expectedAfter : [];
     this.userMarkdown = typeof opts.userMarkdown === 'string' && opts.userMarkdown.trim() ? opts.userMarkdown : '';
     this.claude = opts.claude || {};
+    this.scope = opts.scope ?? null; // the settings scope the harness resolves in (the server passes none: the user layer)
     this.genId = `agen_${randomUUID()}`;
     this.scratchDir = join(worcaHome(), 'tmp', 'agent-gen', this.genId.slice(5, 13));
     this.mdPath = join(this.scratchDir, 'agent.md');
@@ -151,9 +153,14 @@ class AgentGen extends EventEmitter {
     );
   }
 
-  /** The single claude call (seam: tests replace it to pin the read-back gate). */
+  /** The single harness call (seam: tests replace it to pin the read-back gate). It runs on the default harness, or
+   *  `claude.engine` when given, when that harness can write files (pickEngine 'agentGen'); a harness that is off or has
+   *  no write-capable run adapter is refused in words, never swapped for another. */
   async _runClaude(metaOnly) {
+    const picked = pickEngine(this.claude.engine || null, { purpose: 'agentGen', scope: this.scope });
+    if (picked.refusal) throw new Error(refusalWords(picked.refusal));
     await runClaudeImpl({
+      engine: picked.engine,
       cwd: this.scratchDir,
       systemPrompt: SYSTEM_PROMPT,
       prompt: metaOnly ? this._metaPrompt() : this._fullPrompt(),

@@ -9,6 +9,10 @@ import { withRecoveryRetry } from './recovery-backoff.mjs';
 import { bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
 import { asData } from './requirements/round.mjs';
+import { helperLaunch } from './helper-call/run-helper.mjs';
+import { chatDescriptor } from './engines/chat.mjs';
+import { CHAT_MODEL } from './engines/chat-descriptor.mjs';
+import { engineLabel } from '../shared/engine-switch.mjs';
 
 const CLI_DEFAULT_LABEL = 'the CLI default model';
 
@@ -201,14 +205,50 @@ export async function generateTitle(prompt, opts = {}, deps) {
 }
 
 /**
+ * The model an engine with no Worca role default takes for a helper job (the `floor` of resolveJobModel): its chat
+ * descriptor's own, when it names one (Copilot). A descriptor that says "the chat's own model" (Gemini, Goose, OpenCode,
+ * Qwen) takes the Chat pick on that engine: a helper job has no chat behind it, but the person named a model for that
+ * harness's chat, and the harness has no other. Null when there is none. Claude has none.
+ * @returns {string|null}
+ */
+export function helperFloor(engine) {
+  const d = engine === 'claude' ? null : chatDescriptor(engine)?.suggestionModel ?? null;
+  if (d !== CHAT_MODEL) return d;
+  try { return resolveJobModel('chat', { engine, floor: null }).model || null; } catch { return null; }
+}
+
+/** Whether `engine`'s adapter refuses a tool-less call that names no model. Only OpenCode does (opencode.mjs: "a chat on
+ *  OpenCode needs a model"); Gemini, Goose and Qwen run with "let the tool decide", as they always have. */
+export const helperNeedsModel = (engine) => engine === 'opencode';
+
+/** The refusal of a helper job on a harness that needs a model and has none (no role, no Chat pick): raised before a spawn, so the
+ *  routes answer 409 and the watcher stops retrying, instead of the adapter throwing "a chat needs a model". Null otherwise. */
+export function helperNoModelRefusal(engine, job) {
+  if (!helperNeedsModel(engine)) return null;
+  return { code: 'model-role-unset', job, role: null, engine,
+    message: `${engineLabel(engine)} has no model for this job. Pick a Chat model for ${engineLabel(engine)} in Models, or set the Quick role.` };
+}
+
+/** `pick` (a modelForJob answer), refused when it names no model on a harness that needs one. */
+export function withHelperModel(pick, engine, job) {
+  if (!pick || pick.refusal || pick.model) return pick;
+  const refusal = helperNoModelRefusal(engine, job);
+  return refusal ? { ...pick, refusal } : pick;
+}
+
+/**
  * One tool-less helper text call (a run/chat title, an Ask next-prompt suggestion) on `model`
  * (undefined → no --model flag). Resolves the model's raw text. Throws when the call itself fails
  * (an AbortError on a stop). Every priced result — a 429 retry spawns again — is booked through
  * opts.onCost; a bridged call cut before its `result` books its upstream's figure before rethrowing.
- * `engine`: null for Claude.
+ * `engine`: null for Claude. `opts.scope` (`{projectKey?, projectDir?, workspace?}`) is where an engine's Off is read.
+ * @throws {HelperRefused} the engine is off or cannot run helper jobs; nothing was spawned
  * @returns {Promise<string>}
  */
 export async function auxTextCall({ systemPrompt, prompt, model, engine = null }, opts = {}) {
+  // The harness's spawn options (helperLaunch): refuses an engine that is off or cannot run helper jobs, Claude included,
+  // before anything spawns (a HelperRefused); `{}` on Claude. Called outside the try: a refusal is not a bridged call's cut.
+  const launch = helperLaunch(engine || 'claude', { scope: opts.scope ?? null });
   try {
     // A provider 429 (a shared free pool) is retried with the recovery backoff;
     // nothing else is — a title is cosmetic, and an unspawnable CLI (stamped
@@ -224,7 +264,7 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
       modelEnv: engine ? undefined : resolveModelEnv(model, { tag: opts.bridgeTag || undefined }),   // tag: read a bridged model's upstream cost back
       // A chat's helper call (its title, its next-prompt suggestion) runs locked down exactly as the chat does, with no MCP
       // server at all (askLockdown, no --mcp-config): the engine's own tools are off, so it needs no read-only mode.
-      ...(engine ? { engine, sandbox: 'read-only', ...(opts.askLockdown ? { askLockdown: true, envScrub: true } : {}) } : {}),
+      ...(engine ? { ...launch, ...(opts.askLockdown ? { askLockdown: true, envScrub: true } : {}) } : {}),
       effort: opts.effortOverride || (engine && typeof opts.effort === 'string' && opts.effort) || AUX_EFFORT,
       permissionMode: opts.permissionMode || 'acceptEdits',
       allowedTools: [],            // empty → no --allowedTools flag → claude defaults; pure text gen
@@ -239,7 +279,7 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
       // WORCA_MOCK, and the 29 test files that only pass the option spawned the
       // developer's real binary 157x per `npm test` (2026-08-30).
       mock: opts.mock,
-      envScrub: opts.envScrub,
+      envScrub: opts.envScrub ?? (engine ? launch.envScrub : undefined),   // a locked-down harness: helperLaunch's scrubbed env
       envAllowlist: opts.envAllowlist,
       // Ask Worca (ask-worca-design.md §6.8): sandbox hardening pass-through for the
       // chat's background title call. All undefined for every existing caller, and

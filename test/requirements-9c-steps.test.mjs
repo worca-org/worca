@@ -300,14 +300,16 @@ test('a brief made with a Codex choice runs read-only with the files server and 
   const b = getBrief('project', KEY);
   assert.equal(b.engine, 'codex');
   assert.equal(b.model, 'gpt-x');
-  // no choice with Default engine gemini: made on Claude
+  // no choice with Default engine gemini (AGY, not a Requirements engine): the brief fails with its sentence, never made on Claude
   const KEY2 = 'brief-9c0002';
   setContext('project', KEY2, { lookAtCode: true });
   const r3 = fakeRunner([reply]);
   const m = await makeBrief('project', KEY2, { by: 'po' }, bd(r3, KEY2, { resolveEngine: () => ({ engine: 'gemini' }), readiness: async () => [{ name: 'gemini', ready: true }] }));
   await m.job; await briefSettled('project', KEY2);
-  assert.equal(r3.calls[0].engine, undefined);
-  assert.equal(getBrief('project', KEY2).engine, 'claude');
+  assert.equal(r3.calls.length, 0, 'nothing ran, on Gemini or on Claude');
+  const refused = getBrief('project', KEY2);
+  assert.equal(refused.error.code, 'NOT_READY');
+  assert.equal(refused.error.message, "Antigravity (AGY) can't run Requirements. Change the model.");
   assert.equal(briefSystemPrompt('claude'), BRIEF_SYSTEM_PROMPT);
 });
 
@@ -780,12 +782,10 @@ test('broker on: making a brief on Codex fails with the broker sentence, no call
     const d = deps(r, { listProjects: async () => [{ key: KEY, name: 'Shop', path: repo, exists: true }],
       openLook: async () => ({ cwd: repo, commit: 'abc', close: async () => {} }), budget: () => ({ blocked: false }),
       catalog: async () => ({ models: [{ id: 'gpt-x', harnesses: ['codex'], efforts: [] }] }) });
-    const { brief, job } = await makeBrief('project', KEY, { by: 'po', choice: { engine: 'codex', model: 'gpt-x', effort: null } }, d);
-    await job; await briefSettled('project', KEY);
+    // A harness the broker bars is refused up front with the broker sentence: no brief row, no call, nothing booked.
+    await assert.rejects(() => makeBrief('project', KEY, { by: 'po', choice: { engine: 'codex', model: 'gpt-x', effort: null } }, d),
+      (e) => e.code === 'BAD_REQUEST' && e.message === BROKER_OFF);
     assert.equal(r.calls.length, 0);
-    const b = getBrief('project', KEY);
-    assert.equal(b.error.code, 'NOT_READY');
-    assert.equal(b.error.message, BROKER_OFF);
-    assert.equal(prepare('SELECT count(*) AS n FROM req_cost_ledger WHERE brief_id = ?').get(brief.id).n, 0);
+    assert.equal(getBrief('project', KEY), null);
   });
 });

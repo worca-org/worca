@@ -5,7 +5,8 @@ import { judgeModelOfExample, followedJudge } from './judge-models.mjs';
 import { claudeAuthForRoles } from '../config.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
 import { recordTestJudgeCost, budgetStatus as realBudgetStatus } from '../cost-budget.mjs';
-import { judgeCriterion as realJudge, modelCall as realModelCall, firstLine } from './judge.mjs';
+import { judgeCriterion as realJudge, modelCall as realModelCall, firstLine, judgeModelRefusal } from './judge.mjs';
+import { pickEngine } from '../engines/pick.mjs';
 import { subjectOfTry } from './criteria-runner.mjs';
 import { mainResult, readTryPatch } from './result.mjs';
 import { exampleSourcesText } from './sources-text.mjs';
@@ -157,6 +158,9 @@ export function createChecker(deps = {}) {
     const good = await goodResultOf(ex, d);
     if (!good) throw store.testError(triedOnce(ex) ? NO_PASSED_TRY_TEXT : NO_SOURCE_TEXT, 'NOT_READY');
     if (!(d.mock() || good.mock === true)) {
+      // A judge saved on another harness is refused up front, never run on the default one (a mock round spawns nothing).
+      const wrongHarness = judgeModelRefusal(judgeModel, pickEngine(null, { purpose: 'helper' }).engine);
+      if (wrongHarness) throw store.testError(wrongHarness, 'NOT_READY');
       // User decision 2026-11-22 (review I4): a written text over the planting limit is refused before a round: no failed round in the
       // history, no call, $0; a mock round plants for free and still runs. Then the total spending limit, refused up front.
       if (splitChanges(good.text).text.length > PLANT_RESULT_MAX) throw store.testError(TOO_LONG_TEXT, 'NOT_READY');

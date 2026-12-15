@@ -1151,7 +1151,7 @@ harness, picked by sight, on the Jobs tab (Expert) and in Add model's sign-in st
 per row at 860px and below. A tile has 10px padding, a 1px `--line` border, an 8px corner and the `--panel` fill: its
 36px mark, the name (12px / 600, one line) and its State word at 11px with a 6px dot (`Ready`, or the short not-ready word
 of `ui/public/models/harness-state.mjs`: `Not installed`, `Can't run`, `Not signed in`, `Locked`, else `Not ready`; on
-the Jobs tab `Ready · Default for new runs`); a Beta chip sits in its top corner. `.best` (Claude Code) spans two columns and two
+the Jobs tab `Ready · Default harness`); a Beta chip sits in its top corner. `.best` (Claude Code) spans two columns and two
 rows, with 16px padding, a 72px mark, a 15px name over a 12px State word, a 24px tick disc and the `Best performance`
 chip (`.badge.mdl-best`, white on worca's blue gradient); at 860px and below it keeps the full row at one row's height.
 `.on` (the pick, `aria-pressed="true"`) is a 1px ink edge and a 20px ink tick disc in the bottom corner

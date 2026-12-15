@@ -10,6 +10,7 @@ import { usedEngines, HISTORY_DAYS } from './used.mjs';
 import { runEngineCounts } from '../artifacts.mjs';
 import { readinessTools } from '../settings.mjs';
 import { INTERACTIVE_TIMEOUT_MS } from '../git-sync.mjs';
+import { offEngines } from '../engines/pick.mjs';
 
 /** Emits `changed` ({projectKey}) when a read moves the project's result: its summary or any engine's level or failing set. */
 export const cache = new EventEmitter();
@@ -44,8 +45,11 @@ const signature = (r) => JSON.stringify([
 /** Build the final report from `base`; remember it on the entry and emit `changed` when the result moved. */
 function finish(projectKey, base, evaluatedAt, usage, previous) {
   const u = (usage || DEFAULT_USAGE)();
+  // A harness switched off never runs here: none is judged, whatever its history or tool files say.
+  let off = [];
+  try { off = offEngines({ projectKey }); } catch { off = []; }
   const report = {
-    ...buildReport(base, usedEngines({ engines: Object.keys(base.engines || {}), files: base.files || {}, ...u })),
+    ...buildReport(base, usedEngines({ engines: Object.keys(base.engines || {}).filter((n) => !off.includes(n)), files: base.files || {}, ...u })),
     checkedAt: new Date(evaluatedAt).toISOString(),
   };
   const entry = entries.get(projectKey);

@@ -8,6 +8,7 @@
 import { buildChatReceipt } from '../chat/question.mjs';
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
 import { kindWord } from './library.mjs';
+import { engineLock, engineOff } from '../engine-locks.mjs';
 
 const GATE_CODES = Object.freeze(['engine-gated', 'engine-refused']);
 const RECEIPTS = Object.freeze({ started: 'Design started', canceled: 'Not started', replaced: 'Replaced by a newer request' });
@@ -20,7 +21,8 @@ export const DESIGN_GATE_OFF_LINE = 'A design waiting for your OK';
 /**
  * @param {object} block  the card block: { id, state, card: { kind, engine, label, overridable, reasons, notes, ... } }
  * @param {{ doc: Document, postCard: (block: object, body: object) => Promise<object>, announce?: (text: string) => void,
- *   enabled?: () => boolean }} ctx
+ *   enabled?: () => boolean, claudeOff?: () => boolean }} ctx   claudeOff: whether Claude is switched off (Use Claude would be
+ *   refused, so the dialog leaves it out); without it, the engine locks the page loaded answer.
  * @returns {{ el: HTMLElement, handle: { blockChanged: (b: object) => void }, dispose: () => void }}
  */
 export function buildDesignGateCard(block, ctx) {
@@ -85,6 +87,8 @@ export function buildDesignGateCard(block, ctx) {
       }
     };
 
+    const claudeIsOff = () => (typeof ctx.claudeOff === 'function' ? !!ctx.claudeOff() : engineLock('claude') !== null || engineOff('claude') !== null);
+
     function open(gate = card) {
       closeDialog();
       const engine = typeof gate.engine === 'string' && gate.engine ? gate.engine : card.engine;
@@ -96,7 +100,7 @@ export function buildDesignGateCard(block, ctx) {
         reasons,
         notes: gate.notes,
         onAllow: () => { dialog = null; void post({ decision: 'allow', engine }); },
-        ...(engine !== 'claude' ? { onClaude: () => { dialog = null; void post({ decision: 'claude' }); } } : {}),
+        ...(engine !== 'claude' && !claudeIsOff() ? { onClaude: () => { dialog = null; void post({ decision: 'claude' }); } } : {}),
         onCancel: () => { dialog = null; },
       });
     }

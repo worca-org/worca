@@ -46,12 +46,13 @@ export function copilotWireModel(id) {
 export const MODEL_ENGINES = [...MODEL_ENGINE_NAMES];
 /** The engines a run's agent nodes can run on (engines/index.mjs). */
 export const RUN_ENGINES = [...ENGINE_NAMES];
-/** Engines with helper-model slots of their own (title, overview, PR description, Auto classifier, night decider). */
-export const HELPER_ENGINES = ['claude', 'codex'];
-/** The engine a run's helper jobs run on. A run on an own-sign-in engine (OWN_SIGNIN_ENGINES: Cursor, Gemini CLI, Goose,
- *  OpenCode, Qwen Code) hands them to Claude: they read untrusted text, and those engines' shells cannot be switched off (no verified read-only mode). Copilot runs its own on its default model (no helper slots). The memory defrag and
- *  the workspace scan are agent nodes of the run, not helper jobs. */
-export function helperEngineFor(engine) { return RUN_ENGINES.includes(engine) && ENGINES[engine].helpers ? engine : 'claude'; }
+/** Engines with helper-model slots of their own (title, overview, PR description, Auto classifier, night decider): every
+ *  engine a chat runs on, since a helper job runs locked down like the chat (engines/chat.mjs CHAT_ENGINES, which it equals). */
+export const HELPER_ENGINES = [...CHAT_ENGINE_NAMES];
+/** The engine a helper job runs on for `engine`: the engine itself when a chat runs on it (its helper jobs run locked down
+ *  like the chat, helper-call/run-helper.mjs), else null: a refusal (Cursor has no verified lockdown), never another harness.
+ *  The memory defrag and the workspace scan are agent nodes of the run, not helper jobs. */
+export function helperEngineFor(engine) { return HELPER_ENGINES.includes(engine) ? engine : null; }
 /** Engines whose models connect through the engine's own sign-in (engine-switch.mjs ENGINES `signin`): a catalog entry
  *  takes no routing env and no upstream, and worca ships none of theirs (cursor-agent's login; gemini's and qwen's own
  *  sign-in; Goose's providers, `goose configure`; OpenCode's providers, `opencode auth login`). Cursor, Gemini CLI and

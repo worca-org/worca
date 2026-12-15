@@ -32,37 +32,54 @@ function tickDisc(doc) {
   return svg;
 }
 
-/** span.mdl-hx-state: '' with no tone while the engine list is unknown (no dot), else a .mdl-st word; not ready says
- *  why in short (notReadyWord: Not installed, Can't run, Not signed in, Locked, else Not ready). */
-function stateLine(doc, { known, ready, isDefault, row, locked }) {
+/** span.mdl-hx-state: '' with no tone while the engine list is unknown (no dot), else a .mdl-st word: "Off" for a harness
+ *  switched off in Models (whatever its sign-in); not ready says why in short (notReadyWord: Not installed, Can't run,
+ *  Not signed in, Locked, else Not ready); else "Ready", with " · Default harness" on the default. */
+function stateLine(doc, { known, ready, isDefault, row, locked, off }) {
+  if (off) return el(doc, 'span', 'mdl-hx-state mdl-st off', 'Off');
   if (!known) return el(doc, 'span', 'mdl-hx-state', '');
-  if (!ready) return el(doc, 'span', 'mdl-hx-state mdl-st off', notReadyWord(row, { locked }));
-  return el(doc, 'span', 'mdl-hx-state mdl-st ok', isDefault ? 'Ready · Default for new runs' : 'Ready');
+  if (!ready || locked) return el(doc, 'span', 'mdl-hx-state mdl-st off', notReadyWord(row, { locked }));
+  return el(doc, 'span', 'mdl-hx-state mdl-st ok', isDefault ? 'Ready · Default harness' : 'Ready');
+}
+
+/** The lock rows by harness: `kind: 'off'` (switched off in Models) is a state, `kind: 'broker'` (the credential broker
+ *  bars it) disables; a row with no kind is a broker lock (the first shape of these rows). A broker lock wins. */
+function locksByEngine(locks) {
+  const byName = new Map();
+  for (const l of Array.isArray(locks) ? locks : []) {
+    if (!l || !l.name) continue;
+    const row = { name: l.name, reason: l.reason || '', kind: l.kind === 'off' ? 'off' : 'broker' };
+    if (!byName.has(l.name) || row.kind === 'broker') byName.set(l.name, row);
+  }
+  return byName;
 }
 
 /** engines: [{ name, ready, reason }] | null (the /api/engines rows: { name, label, ready, reason, broker? }).
- *  picked, defaultEngine: engine names. locks: [{ name, reason }]. showDefault: add " · Default for new runs".
+ *  picked, defaultEngine: engine names. locks: [{ name, reason, kind?: 'broker'|'off' }]. showDefault: add " · Default harness".
  *  → div.mdl-hx[role=group][aria-label=<label>] with one button.mdl-hx-t[data-engine][aria-pressed] per engine in
  *    MODEL_ENGINE_NAMES order: the mark (xl on Claude Code, lg elsewhere), span.mdl-hx-name (engineLabel),
- *    span.mdl-hx-state.mdl-st.ok|.off ("Ready" | the short not-ready word: "Not installed", "Can't run", "Not signed
+ *    span.mdl-hx-state.mdl-st.ok|.off ("Ready" | "Off" | the short not-ready word: "Not installed", "Can't run", "Not signed
  *    in", "Locked", else "Not ready"; empty, no tone, when engines is null; an engine missing from a non-null list is
  *    not ready), span.badge.blue "Beta" on beta engines, span.badge.mdl-best
  *    "Best performance" on Claude Code, svg.mdl-hx-check on the picked one. Classes: `best` on Claude Code, `on`
- *    when picked, `off` when not ready. A locked engine is disabled with the lock's reason as title (a lock wins);
+ *    when picked, `off` when not ready. A broker-locked engine is disabled with the lock's reason as title (a lock wins); an Off one (`kind: 'off'`) is dimmed
+ *    (`off`), says "Off", keeps the reason as title and stays clickable, so it can be turned on again;
  *    a not-ready engine stays pickable (L10) with its reason as title; a ready one with a warning has it as title. Clicking an enabled tile moves `on`,
  *    aria-pressed and the tick to it; a click on a locked tile does nothing (a synthetic click fires on a disabled
- *    button too). A locked `picked` is never pressed: the first unlocked tile is (Claude Code, which the broker never
- *    locks), so a caller reading aria-pressed never gets a harness this instance will not start. */
+ *    button too). A broker-locked `picked` is never pressed and nothing is pressed in its place (no fallback to Claude
+ *    Code): p.mdl-hx-refusal[role=status] says "<Harness> cannot run here: <reason>." until an open tile is clicked,
+ *    so a caller reading aria-pressed never gets a harness this instance will not start. */
 export function renderHarnessTiles(doc, { engines = null, picked = 'claude', defaultEngine = 'claude', locks = [], showDefault = false, label = 'Harness' } = {}) {
   const group = el(doc, 'div', 'mdl-hx');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', label);
   const known = Array.isArray(engines);
   const rows = new Map(known ? engines.filter((r) => r && r.name).map((r) => [r.name, r]) : []);
-  const lockOf = new Map((Array.isArray(locks) ? locks : []).filter((l) => l && l.name).map((l) => [l.name, l]));
+  const lockOf = locksByEngine(locks);
   const check = tickDisc(doc);
 
   const pick = (tile) => {
+    group.querySelector('.mdl-hx-refusal')?.remove();
     for (const t of group.querySelectorAll('.mdl-hx-t')) {
       const on = t === tile;
       t.classList.toggle('on', on);
@@ -80,17 +97,19 @@ export function renderHarnessTiles(doc, { engines = null, picked = 'claude', def
     tile.dataset.engine = name;
     tile.setAttribute('aria-pressed', 'false');
     if (best) tile.classList.add('best');
-    if (known && !ready) tile.classList.add('off');
+    const lock = lockOf.get(name);
+    const broker = lock?.kind === 'broker';
+    const off = lock?.kind === 'off';
+    if ((known && !ready) || off) tile.classList.add('off');
     tile.append(
       markTile(doc, { kind: 'harness', key: name, size: best ? 'xl' : 'lg' }),
       el(doc, 'span', 'mdl-hx-name', engineLabel(name)),
-      stateLine(doc, { known, ready, isDefault: showDefault && name === defaultEngine, row, locked: lockOf.has(name) }),
+      stateLine(doc, { known, ready, isDefault: showDefault && name === defaultEngine, row, locked: broker, off }),
     );
     if (isBetaEngine(name)) tile.append(el(doc, 'span', 'badge blue', 'Beta'));
     if (best) tile.append(el(doc, 'span', 'badge mdl-best', 'Best performance'));
-    const lock = lockOf.get(name);
     if (lock) {
-      tile.disabled = true;
+      tile.disabled = broker;
       if (lock.reason) tile.title = lock.reason;
     } else if (known && row?.reason) {
       // Not ready: why. Ready with a warning (a signed-out OpenCode runs only Zen's free models): the warning.
@@ -99,9 +118,13 @@ export function renderHarnessTiles(doc, { engines = null, picked = 'claude', def
     tile.addEventListener('click', () => { if (!tile.disabled) pick(tile); });
     group.append(tile);
   }
-  const all = [...group.children];
-  const want = all.find((t) => t.dataset.engine === picked);
-  const first = want && want.disabled ? all.find((t) => !t.disabled) : want;
-  if (first) pick(first);
+  const want = [...group.children].find((t) => t.dataset.engine === picked);
+  if (want && !want.disabled) pick(want);
+  else if (want) {
+    const lock = lockOf.get(picked);
+    const why = String(lock?.reason || 'it is locked').replace(/\.$/, '');
+    group.append(el(doc, 'p', 'mdl-hx-refusal', `${engineLabel(picked)} cannot run here: ${why}.`));
+    group.lastElementChild.setAttribute('role', 'status');
+  }
   return group;
 }

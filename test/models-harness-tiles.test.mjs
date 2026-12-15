@@ -33,7 +33,7 @@ test('eight tiles in engine order; Claude Code is the big one', () => {
   assert.ok(claude.querySelector('.mdl-mark.xl'));
   assert.equal(claude.querySelector('.badge.mdl-best').textContent, 'Best performance');
   assert.equal(claude.querySelector('.badge.blue'), null);
-  assert.equal(stateOf(claude), 'Ready · Default for new runs');
+  assert.equal(stateOf(claude), 'Ready · Default harness');
   assert.ok(claude.querySelector('.mdl-hx-state').matches('.mdl-st.ok'));
   assert.equal(claude.getAttribute('aria-pressed'), 'false');
   assert.ok(!claude.classList.contains('on'));
@@ -135,30 +135,67 @@ test("the default harness and the group's name are the caller's", () => {
   const doc = docOf();
   const root = renderHarnessTiles(doc, { engines: ALL_READY, showDefault: true, defaultEngine: 'codex', label: 'X' });
   assert.equal(root.getAttribute('aria-label'), 'X');
-  assert.equal(stateOf(tileOf(root, 'codex')), 'Ready · Default for new runs');
+  assert.equal(stateOf(tileOf(root, 'codex')), 'Ready · Default harness');
   assert.equal(stateOf(tileOf(root, 'claude')), 'Ready');
   assert.deepEqual(tiles(root).filter((t) => stateOf(t).includes('Default')).map((t) => t.dataset.engine), ['codex']);
 });
 
-test('a locked tile takes no click, and a locked pick goes to the first unlocked harness', () => {
+test('a broker-locked tile takes no click, and a locked pick moves to no other harness: the refusal is shown', () => {
   const doc = docOf();
   const view = doc.defaultView;
-  const lock = (name) => ({ name, reason: 'Off while the credential broker is on' });
+  const lock = (name) => ({ name, reason: 'Off while the credential broker is on', kind: 'broker' });
   const pressed = (root) => tiles(root).filter((t) => t.getAttribute('aria-pressed') === 'true').map((t) => t.dataset.engine);
   const root = renderHarnessTiles(doc, { engines: ALL_READY, picked: 'codex', locks: [lock('codex')] });
   doc.body.append(root);
-  assert.deepEqual(pressed(root), ['claude'], 'a locked harness is never the pick');
-  assert.ok(tileOf(root, 'claude').querySelector('.mdl-hx-check'));
+  assert.deepEqual(pressed(root), [], 'a locked harness is never the pick, and nothing else is picked in its place (no Claude fallback)');
+  assert.equal(root.querySelectorAll('.mdl-hx-check').length, 0);
+  const why = root.querySelector('.mdl-hx-refusal');
+  assert.ok(why, 'the refusal is said');
+  assert.equal(why.textContent, 'OpenAI Codex cannot run here: Off while the credential broker is on.');
+  assert.equal(tileOf(root, 'codex').disabled, true);
   // A synthetic click reaches a disabled button's listeners: the tile itself refuses it.
   tileOf(root, 'codex').dispatchEvent(new view.MouseEvent('click', { bubbles: true }));
-  assert.deepEqual(pressed(root), ['claude']);
-  assert.equal(tileOf(root, 'codex').querySelector('.mdl-hx-check'), null);
+  assert.deepEqual(pressed(root), []);
   tileOf(root, 'gemini').dispatchEvent(new view.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(pressed(root), ['gemini'], 'an open tile still takes the click');
+  assert.equal(root.querySelector('.mdl-hx-refusal'), null, 'a pick the instance will start clears the refusal');
 
-  const two = renderHarnessTiles(doc, { engines: ALL_READY, picked: 'codex', locks: [lock('claude'), lock('codex')] });
-  assert.deepEqual(pressed(two), ['copilot'], 'the first unlocked one in engine order');
+  assert.deepEqual(pressed(renderHarnessTiles(doc, { engines: ALL_READY, picked: 'codex', locks: [lock('claude'), lock('codex')] })), [], 'nothing moves to the next unlocked one');
   assert.deepEqual(pressed(renderHarnessTiles(doc, { engines: ALL_READY, picked: 'nope' })), [], 'an unknown pick presses none');
   const every = renderHarnessTiles(doc, { picked: 'claude', locks: MODEL_ENGINE_NAMES.map(lock) });
   assert.deepEqual(pressed(every), [], 'every harness locked: none pressed');
+  assert.equal(every.querySelector('.mdl-hx-refusal').textContent, 'Claude Code cannot run here: Off while the credential broker is on.');
+  assert.deepEqual(pressed(renderHarnessTiles(doc, { engines: ALL_READY, picked: 'codex', locks: [{ name: 'codex', reason: 'broker' }] })), [], 'a lock with no kind is a broker lock');
+});
+
+test('an Off tile says Off, is dimmed and still clickable; only a broker lock disables', () => {
+  const doc = docOf();
+  const OFF = 'Off: turn on in Models';
+  const root = renderHarnessTiles(doc, {
+    engines: ALL_READY, picked: 'codex', defaultEngine: 'opencode', showDefault: true,
+    locks: [{ name: 'claude', reason: OFF, kind: 'off' }, { name: 'codex', reason: OFF, kind: 'off' }, { name: 'gemini', reason: 'broker is on', kind: 'broker' }],
+  });
+  doc.body.append(root);
+  const claude = tileOf(root, 'claude');
+  assert.equal(stateOf(claude), 'Off');
+  assert.ok(claude.querySelector('.mdl-hx-state').matches('.mdl-st.off'));
+  assert.ok(claude.classList.contains('off'), 'dimmed');
+  assert.equal(claude.disabled, false, 'an Off tile is clickable: that is how it is turned on again');
+  assert.equal(claude.title, OFF);
+  assert.equal(tileOf(root, 'codex').getAttribute('aria-pressed'), 'true', 'an Off harness can be the pick: nothing moves it');
+  assert.equal(root.querySelector('.mdl-hx-refusal'), null);
+  assert.equal(stateOf(tileOf(root, 'opencode')), 'Ready · Default harness');
+  assert.equal(stateOf(tileOf(root, 'copilot')), 'Ready');
+  assert.equal(tileOf(root, 'gemini').disabled, true);
+  assert.equal(stateOf(tileOf(root, 'gemini')), 'Locked');
+  claude.click();
+  assert.equal(claude.getAttribute('aria-pressed'), 'true');
+  assert.equal(tileOf(root, 'codex').getAttribute('aria-pressed'), 'false');
+  // Off says so whatever the sign-in: the reason of a harness that is not ready stays the title's when it is not off.
+  const down = renderHarnessTiles(doc, { engines: [{ name: 'goose', ready: false, cause: 'missing', reason: 'install it' }], locks: [{ name: 'goose', reason: OFF, kind: 'off' }] });
+  assert.equal(stateOf(tileOf(down, 'goose')), 'Off');
+  assert.equal(tileOf(down, 'goose').disabled, false);
+  // A broker lock wins over off for one harness.
+  const both = renderHarnessTiles(doc, { engines: ALL_READY, locks: [{ name: 'codex', reason: OFF, kind: 'off' }, { name: 'codex', reason: 'broker is on', kind: 'broker' }] });
+  assert.equal(tileOf(both, 'codex').disabled, true);
 });

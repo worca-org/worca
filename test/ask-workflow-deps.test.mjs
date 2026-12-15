@@ -13,6 +13,7 @@ import { REG, MODELS, WEB_TASK, proposalFor } from './helpers/auto-proposal-fixt
 import {
   defaultWorkflowDeps, revalidateWorkflowProposal, proposalSummary, applyTunables, workflowEventPrompt, workflowNoticeText,
 } from '../src/core/ask/workflow-deps.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -57,6 +58,30 @@ test('propose (task mode): unknown project throws; a known one runs fingerprint 
       assert.equal(out.shape.taskKind, 'prompt');
     } },
   ]);
+});
+
+test('propose (task mode): a project-level Off list refuses the classifier\'s harness before anything is borrowed or spawned (I2)', async () => {
+  const deps = defaultWorkflowDeps({ threadId: null });
+  const p = await project('wfoff');
+  writeProjectSettings({ projectDir: p.path }, { 'run.engine': 'codex', 'engines.off': ['claude'] });
+  await assert.rejects(() => deps.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key }), /Claude Code is off/);
+  const other = await project('wfon');
+  assert.equal((await deps.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: other.key })).ok, true, 'another project is unaffected');
+});
+
+test('propose (task mode): the classifier input names the gated harness and the target\'s Off scope, so a Claude chat never spawns on the default harness (I1)', async () => {
+  delete process.env.WORCA_MOCK;
+  try {
+    const seen = [];
+    const classify = async (input) => { seen.push(input); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; };
+    const p = await project('wfscope');
+    await defaultWorkflowDeps({ classify, env: {} }).workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
+    assert.equal(seen[0].engine, 'claude');
+    assert.deepEqual(seen[0].scope, { projectDir: p.path });
+    await defaultWorkflowDeps({ classify, env: { WORCA_ASK_ENGINE: 'codex' } }).workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
+    assert.equal(seen[1].engine, 'codex');
+    assert.deepEqual(seen[1].scope, { projectDir: p.path });
+  } finally { process.env.WORCA_MOCK = '1'; }
 });
 
 test('propose (task mode) checkouts: none under mock; off mock the classifier runs in a throwaway auto-look checkout removed after', async () => {

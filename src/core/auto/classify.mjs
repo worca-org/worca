@@ -18,6 +18,8 @@ import { rmSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
+import { helperLaunch } from '../helper-call/run-helper.mjs';
+import { CAN } from '../engines/pick.mjs';
 
 export const CLASSIFIER_TIMEOUT_MS = 90_000;
 // The bounded repo look (spec D6 amendment, 2026-09-07): the classifier may Read/Grep/Glob
@@ -297,14 +299,8 @@ export async function classifyTask(input, deps = {}) {
   const {
     taskText = '', extras = [], fingerprint = '', models = [], humanInLoop = true, feedback = [], priorShape = null, registry = {}, domain = null, requireModel = false,
     model, modelEnv, engine, cwd = process.cwd(), bin, mock = false, signal, envScrub, envAllowlist, maxAttempts = 2, repoLook: lookAsked = false, timeoutMs, bridgeTag = null,
-    workspace = null, addDirs = [], askLockdown = false, rates = null, effort = null, givenPlan = false,
+    workspace = null, addDirs = [], askLockdown: chatLockdown = false, rates = null, effort = null, givenPlan = false, scope = null,
   } = input || {};
-  // The repo look is Claude's Read/Grep/Glob. On codex the classifier is a read-only spawn with its shell off
-  // (codex.mjs CODEX_SHELL_OFF): it looks through worca's own read_file/grep/glob over the checkout instead
-  // (engines/codex-files-mcp.mjs), behind the same secret-path denies.
-  const repoLook = !!lookAsked;
-  const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
-  const run = deps.run || runClaude;
   const usage = { input_tokens: 0, output_tokens: 0 };
   // The vocabulary is pure and offline, and BOTH arms stamp its size into the signals (A9).
   const agents = agentVocabulary(registry, { domain });
@@ -315,9 +311,18 @@ export async function classifyTask(input, deps = {}) {
   if (mockEnabled({ mock })) {
     return { shape: withCardsSignal(normalizeShape(mockShapeFor(taskText, { humanInLoop })), agents.length), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
   }
+  // The spawn options come from the one helper resolver: a harness that is off or cannot run helper jobs throws
+  // HelperRefused here, before anything spawns (nothing falls back). `launch` is `{}` on Claude.
+  const launch = helperLaunch(engine, { scope });
+  const onClaude = !launch.engine;
+  const askLockdown = chatLockdown === true || launch.askLockdown === true;
+  // The repo look is Claude's Read/Grep/Glob. On codex the classifier is a read-only spawn with its shell off
+  // (codex.mjs CODEX_SHELL_OFF): it looks through worca's own read_file/grep/glob over the checkout instead
+  // (engines/codex-files-mcp.mjs), behind the same secret-path denies. A harness that does not run repo helpers gets no look.
+  const repoLook = !!lookAsked && CAN.repoHelper(launch.engine || 'claude');
+  const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
+  const run = deps.run || runClaude;
   const known = new Set(agents.map((a) => a.key));
-  // Never 'cursor': its helper jobs run on Claude (model-env.mjs helperEngineFor).
-  const onClaude = !engine || engine === 'claude';
   const systemPrompt = buildClassifierSystemPrompt({ agents, models, humanInLoop, repoLook, requireModel, repoRoot: repoLook && !onClaude ? cwd : null, workspace });
   const nudge = repoLook ? ' Do not spend more tool calls: reply with the shape now.' : '';
   let fb = [...feedback];
@@ -344,9 +349,10 @@ export async function classifyTask(input, deps = {}) {
     try {
       const res = await run({
         cwd, systemPrompt, prompt, model, modelEnv: onClaude ? (modelEnv ?? resolveModelEnv(model, { tag: bridgeTag || undefined })) : undefined,
+        // helperLaunch: goose/opencode/qwen run locked down like their chat, codex/copilot keep the read-only spawn.
         // A locked-down chat's classifier (ask/workflow-deps.mjs) runs on that chat's engine through the chat's own
         // lockdown with no MCP server (askLockdown): text only, no read-only helper mode needed.
-        ...(onClaude ? {} : { engine, sandbox: 'read-only', ...(askLockdown ? { askLockdown: true } : {}), ...(mcpConfigPath ? { mcpConfigPath } : {}) }),
+        ...(onClaude ? {} : { ...launch, ...(askLockdown ? { askLockdown: true } : {}), ...(mcpConfigPath ? { mcpConfigPath } : {}) }),
         effort: effort || 'medium', permissionMode: 'acceptEdits',
         // Text-only: no built-in tools at all. Repo look: the three read-only tools, hard-capped
         // by --max-turns (the prompt budget is smaller, so a normal reply lands first).

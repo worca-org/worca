@@ -908,3 +908,79 @@ test('pickAddedModel: the first added model the engine runs becomes a new chat\'
   assert.match(modelBtn(ctx).textContent, /Sonnet \(OpenCode\)/);
   assert.equal(await ctx.panel.pickAddedModel([], 'opencode'), false);
 });
+
+// ---- a harness that is off (engines.off): left out of the picker; a chat on one says Off and offers Turn on ----------------------
+test('an off harness is left out of the picker: no row for it, even when the catalog still lists its models', async () => {
+  const ctx = makePanel({ fetchHandler: handler(), deps: { enginesOff: () => ['codex'] } });
+  ctx.panel.open(); await ctx.tick(); await ctx.tick();
+  modelBtn(ctx).click(); await ctx.tick();
+  assert.deepEqual(names(ctx), ['Opus 5.5']);
+  assert.deepEqual(engineRows(ctx), [], 'no Codex row to move to');
+  assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-turn-on]'), null, 'a chat not on it has nothing to turn on');
+});
+
+test('a chat on an off harness: its button says Off and the menu leads with a Turn on row that turns it on and repaints', async () => {
+  let off = ['codex'];
+  const turned = [];
+  const ctx = await openCodexChat({ fetchHandler: handler(CODEX_CHAT), deps: { enginesOff: () => off, turnOnEngine: async (e) => { turned.push(e); off = []; } } });
+  assert.match(modelBtn(ctx).getAttribute('aria-label'), /· Off$/);
+  modelBtn(ctx).click(); await ctx.tick();
+  const row = ctx.doc.querySelector('.ask-pop-model [data-ask-turn-on="codex"]');
+  assert.ok(row, 'the Turn on row');
+  assert.match(row.textContent, /Turn on OpenAI Codex/);
+  assert.match(ctx.doc.querySelector('.ask-pop-model [data-ask-engine-off]').textContent, /Off/);
+  row.click(); await ctx.tick(); await ctx.tick();
+  assert.deepEqual(turned, ['codex']);
+  assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-turn-on]'), null, 'on again: the row goes');
+  assert.doesNotMatch(modelBtn(ctx).getAttribute('aria-label'), /Off$/);
+});
+
+test('a new chat whose Ask engine is off shows the catalog\'s refusal line (askEngineRefusal) in the menu', async () => {
+  const message = 'OpenAI Codex is off. Turn it on in Models › Jobs.';
+  const catalog = { ...CATALOG, askEngine: 'codex', default: null, askEngineRefusal: { code: 'engine-off', engine: 'codex', purpose: 'chat', why: 'it is off', message } };
+  const ctx = makePanel({ fetchHandler: handler({ catalog }) });
+  ctx.panel.open(); await ctx.tick(); await ctx.tick();
+  modelBtn(ctx).click(); await ctx.tick();
+  assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-refusal]').textContent, message);
+});
+
+test('a new chat whose default engine is refused (OpenCode with no model) shows the refusal, never a Claude model, and does not send', async () => {
+  const message = 'OpenCode has no model for Chat yet. Add one with Models › Catalogue › Add model.';
+  const catalog = { ...CATALOG_X, askEngine: 'opencode', default: null,
+    askEngineRefusal: { code: 'engine-cannot', engine: 'opencode', purpose: 'chat', why: 'not ready', message } };
+  const sent = [];
+  const ctx = makePanel({ fetchHandler: freshHandler({ catalog, sent }) });
+  await openPanel(ctx);
+  const btn = modelBtn(ctx);
+  assert.doesNotMatch(btn.textContent, /Opus/, 'no silent move to Claude Code');
+  assert.equal(btn.dataset.engine, 'opencode');
+  assert.match(btn.getAttribute('aria-label'), /OpenCode has no model for Chat yet/);
+  ctx.doc.querySelector('textarea.ask-input').value = 'hello';
+  ctx.doc.querySelector('[data-ask-send]').click();
+  for (let i = 0; i < 4; i++) await ctx.tick();
+  assert.equal(sent.length, 0, 'nothing is sent while the engine is refused');
+  assert.equal(ctx.doc.querySelector('.ask-composer-msg').textContent, message);
+  // A model picked by hand on a harness that is on is the person's choice: it runs.
+  await openSelector(ctx);
+  assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-refusal]').textContent, message, 'the menu leads with why');
+  if (ctx.doc.querySelector('.ask-pop-model [data-ask-engine-group="claude"]')) await openEngine(ctx, 'claude');
+  pickItem(ctx, 'Opus 5.5');
+  ctx.doc.querySelector('textarea.ask-input').value = 'hello';
+  ctx.doc.querySelector('[data-ask-send]').click();
+  for (let i = 0; i < 4; i++) await ctx.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].model, 'claude-opus-5-5');
+});
+
+test('a refused Ask engine: the models listed under the refusal are headed by their own harness, even when it is the only one', async () => {
+  const message = 'OpenCode has no model for Chat yet. Add one with Models › Catalogue › Add model.';
+  // Only Claude Code has models (every other harness off or without one): one section, which would otherwise go unheaded.
+  const catalog = { ...CATALOG, models: [CATALOG.models[0]], askEngine: 'opencode', default: null,
+    askEngineRefusal: { code: 'engine-cannot', engine: 'opencode', purpose: 'chat', why: 'not ready', message } };
+  const ctx = makePanel({ fetchHandler: freshHandler({ catalog }) });
+  await openPanel(ctx);
+  await openSelector(ctx);
+  assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-refusal]').textContent, message);
+  assert.deepEqual(groups(ctx), ['Claude Code'], 'Opus 5.5 is not presented as an OpenCode model');
+  assert.deepEqual(names(ctx), ['Opus 5.5']);
+});

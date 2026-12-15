@@ -169,6 +169,22 @@ test('AC-3.2: an invalid field in any group writes nothing and names the field',
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
 });
 
+test('the default harness is checked against the harnesses that are off, as the Settings writers do (M8)', async () => {
+  seed({ runEngine: 'claude', enginesOff: ['opencode'] });
+  const before = readFileSync(settingsPath(), 'utf8');
+  for (const [work, field] of [
+    [{ runEngine: 'opencode' }, 'work.runEngine'],                                          // an off default, from the stored list
+    [{ runEngine: 'codex', enginesOff: ['codex'] }, 'work.runEngine'],                       // the same apply turns the new default off
+  ]) {
+    const { deps, writes } = fakeDeps();
+    await assert.rejects(planSetupApply({ work }, deps), (e) => e instanceof SetupFieldError && e.field === field && /default harness/.test(e.message), JSON.stringify(work));
+    assert.deepEqual(writes, []);
+  }
+  const { deps } = fakeDeps();
+  await planSetupApply({ work: { runEngine: 'opencode', enginesOff: [] } }, deps);        // the same apply turns it on: allowed
+  assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
 test('AC-3.2 labels: the 400 text names the visible label', async () => {
   seed({});
   const { deps } = fakeDeps();

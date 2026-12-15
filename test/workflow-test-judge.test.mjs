@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
-import { judgeCriterion, modelCall } from '../src/core/workflow-tests/judge.mjs';
+import { judgeCriterion, modelCall, judgeModelRefusal } from '../src/core/workflow-tests/judge.mjs';
 import { JUDGE_SYSTEM_PROMPT, judgeSystemPrompt, fenceTag, parseJudgeReply, proofFound, mockJudgement, clipText, judgePrompt, fenced, CHANGES_HEADING } from '../src/core/workflow-tests/judge-prompt.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -127,6 +127,17 @@ test('the call: no tools, Worca\'s system prompt replaces Claude Code\'s, no tra
   const g = fake(['{}']);
   await modelCall({ model: 'm', system: 'S', prompt: 'P' }, { ...g.d, userSignIn: () => true });
   assert.equal(g.calls[0].claudeOptions.settingSources, undefined, 'the user settings carry the sign-in: kept, as the interview does');
+});
+
+test('a saved judge model that runs on another harness is refused, never run on the default one (M6)', async () => {
+  assert.equal(judgeModelRefusal('claude-haiku-4-5', 'claude'), null);
+  assert.equal(judgeModelRefusal('some-unknown-id', 'opencode'), null, 'an id the catalog does not know is not judged here');
+  const words = judgeModelRefusal('claude-haiku-4-5', 'opencode');
+  assert.match(words, /claude-haiku-4-5\) runs on Claude Code, but checks run on OpenCode\. Pick a model for OpenCode\./);
+  const f = fake(['{}']);
+  await assert.rejects(modelCall({ model: 'claude-haiku-4-5', system: 'S', prompt: 'P' }, { ...f.d, pick: () => ({ engine: 'opencode' }) }),
+    (err) => err.code === 'engine-cannot' && /runs on Claude Code/.test(err.message));
+  assert.equal(f.calls.length, 0, 'nothing spawned');
 });
 
 test('judgeCriterion: met with proof, booked once', async () => {

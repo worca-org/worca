@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { buildDesignGateCard, DESIGN_GATE_OFF_LINE } from '../ui/public/design/gate-card.mjs';
+import { setEngineLocks } from '../ui/public/engine-locks.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const flush = () => new Promise((r) => setImmediate(r));
@@ -56,6 +57,19 @@ test('Use Claude is absent on a claude card; a card that cannot be allowed offer
   const n = rig({ overridable: false });
   n.q('[data-ds-gate-review]').click();
   assert.equal(n.btn('Allow unguarded'), undefined);
+});
+
+test('Use Claude is absent while Claude is Off (an Off row of the locks), present again once it is on', () => {
+  try {
+    setEngineLocks([{ engine: 'claude', reason: 'Off', kind: 'off' }]);
+    const off = rig();
+    off.q('[data-ds-gate-review]').click();
+    assert.equal(off.btn('Use Claude'), undefined, 'a refused Claude is never offered as the way out');
+    setEngineLocks([]);
+    const on = rig();
+    on.q('[data-ds-gate-review]').click();
+    assert.ok(on.btn('Use Claude'));
+  } finally { setEngineLocks([]); }
 });
 
 test('a 409 gate reopens the dialog with that body; another error lands in the card\'s error line and is announced', async () => {

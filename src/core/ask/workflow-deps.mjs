@@ -25,6 +25,7 @@ import { ASK_LIMITS } from './limits.mjs';
 import { modelForJob, JobModelRefusal } from '../model-roles.mjs';
 import { runsOn } from '../../shared/connections.mjs';
 import { lockedChatEngine } from '../model-env.mjs';
+import { pickEngine, refusalWords } from '../engines/pick.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { chatModelRates } from './chat-price.mjs';
 
@@ -201,6 +202,13 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
         if (workspaceId && !ws) throw new Error(`unknown workspace "${flat(workspaceId, 120)}" — list_projects names the workspaces`);
         const project = ws ? null : await projectByKey(projectKey);
         if (!ws && !project) throw new Error(`unknown projectKey "${flat(projectKey, 120)}" — call list_projects`);
+        // The classifier spawns on the chat's engine (no engine in the env is a Claude chat: only a locked-down chat names its
+        // own). That engine being off, at the scope of the target it classifies for (the project's list, or the workspace's:
+        // user and team only), is refused with its reason: nothing falls back to another harness. Judged before anything is
+        // opened or borrowed.
+        const offScope = ws ? { workspace: true } : project?.path ? { projectDir: project.path } : null;
+        const gate = mode === 'task' ? pickEngine(chatEngine || 'claude', { purpose: 'chat', scope: offScope }) : null;
+        if (gate?.refusal) throw new Error(refusalWords(gate.refusal));
         const target = ws
           ? { workspaceId: ws.id, workspaceName: flat(ws.name, 120), projectKey: null, projectName: null }
           : { projectKey: project.key, projectName: flat(project.name, 120), workspaceId: null, workspaceName: null };
@@ -219,8 +227,8 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
           await mkdir(cwd, { recursive: true });
           // The classifier job (model-jobs.mjs `classifier`) on the chat's engine: its slot, its role (the project's team
           // roles too), the chat's model, Worca's default. Read before the look is borrowed: a refusal borrows nothing.
-          const pick = await modelForJob('classifier', { engine: chatEngine || 'claude',
-            scope: ws ? { workspace: true } : project?.path ? { projectDir: project.path } : null, runModel: chatModel || null });
+          const pick = await modelForJob('classifier', { engine: gate.engine,
+            scope: offScope, runModel: chatModel || null });
           const classifierModel = chatEngine ? (pick.model || undefined) : resolveAutoModel(models, { pick });
           if (!classifierModel && pick.refusal && !mockEnabled({})) throw new JobModelRefusal(pick.refusal);
           // The pick's effort travels with its model only (not with WORCA_AUTO_MODEL).
@@ -237,6 +245,8 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
           const input = {
             taskText: String(task).slice(0, ASK_LIMITS.workflowTaskMaxChars), extras: [], fingerprint, models, registry, domain: 'coding',
             humanInLoop: true, feedback: [], priorShape: null, model: classifierModel,
+            engine: gate.engine,                                 // the harness the gate judged: the classifier spawns there, never on the default
+            scope: offScope,                                     // and reads engines.off at the target's scope, as the gate did
             ...(classifierEffort ? { effort: classifierEffort } : {}),
             ...(chatEngine ? { engine: chatEngine, askLockdown: true, rates: chatModelRates(chatDescriptor(chatEngine), pick.model) } : {}),
             cwd: look ? look.cwd : cwd, repoLook: !!look,

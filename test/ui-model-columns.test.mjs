@@ -16,7 +16,7 @@ const CAT = [
   { id: 'gh-gpt', label: 'GPT-5 (Copilot)', custom: 'global', bridged: 'copilot', needsSignIn: true, signInReason: 'signed_out', connection: prov('copilot', null), harnesses: ['claude'] },
   { id: 'copilot/claude-sonnet-5-5', label: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], engine: 'copilot', builtin: true, connection: sign('copilot'), harnesses: ['copilot'] },
 ];
-const ENGINES = [{ name: 'claude', label: 'Claude Code', ready: true, reason: null }, { name: 'codex', label: 'OpenAI Codex', ready: false, reason: 'Codex is not signed in.' },
+const ENGINES = [{ name: 'claude', label: 'Claude Code', ready: true, reason: null }, { name: 'codex', label: 'OpenAI Codex', ready: false, cause: 'missing', reason: 'Codex is not installed.' },
   { name: 'cursor', label: 'Cursor', ready: false, reason: 'cursor is off while the credential broker is on', broker: true }];
 const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); });
@@ -51,7 +51,7 @@ test('the panel: a non-modal dialog on <body> with inherit and the host\'s hint,
   const heads = [...p.querySelectorAll('.mdl-col-h')].map((h) => h.textContent);
   assert.deepEqual(heads, ['Harness', 'Provider', 'Model · 1']);
   ['harness', 'provider', 'model'].forEach((c, i) => assert.equal(r.doc.getElementById(r.col(c).querySelector('[role="listbox"]').getAttribute('aria-labelledby')).textContent, heads[i]));
-  assert.deepEqual(r.names('harness'), ['Claude Code', 'GitHub Copilot', 'Antigravity (AGY)', 'Goose', 'OpenCode', 'Qwen Code'], 'Codex (signed out) and Cursor (behind the broker) are not listed');
+  assert.deepEqual(r.names('harness'), ['Claude Code', 'GitHub Copilot', 'Antigravity (AGY)', 'Goose', 'OpenCode', 'Qwen Code'], 'Codex (not installed here) and Cursor (behind the broker) are not listed (harness-listing.mjs)');
   assert.deepEqual(r.rows('harness').filter((x) => x.querySelector('.badge')).map((x) => [x.dataset.key, x.querySelector('.badge').textContent]), [['claude', 'Default']]);
   assert.ok(r.row('harness', 'claude').querySelector('.mdl-mark.sm img'));
   assert.deepEqual(r.rows('provider').map((x) => { const s = x.querySelector('.mdl-st'); return `${s.className}:${s.textContent}`; }),
@@ -115,11 +115,11 @@ test('a model that needs a key is disabled with its reason and does not pick', (
   kimi.dispatchEvent(new r.win.MouseEvent('click', { bubbles: true }));
   assert.deepEqual([r.picks, !!r.pop()], [[], true]);
 });
-test('a harness that is not ready is listed only as the default harness or the pick\'s own: Not ready with its reason; a broker-locked one is disabled and the keys pass it by', () => {
+test('a harness that is not installed is listed only as the default harness or the pick\'s own: Not installed with its reason; a broker-locked one is disabled and the keys pass it by', () => {
   const pinned = rig({ value: { model: 'gpt-6.1-sol', engine: 'codex' } }); pinned.open();
   assert.deepEqual(pinned.names('harness'), ['Claude Code', 'OpenAI Codex', 'GitHub Copilot', 'Antigravity (AGY)', 'Goose', 'OpenCode', 'Qwen Code']);
   const s = pinned.row('provider', 'ChatGPT sign-in').querySelector('.mdl-st');
-  assert.deepEqual([s.className, s.textContent, s.title], ['mdl-st off', 'Not ready', 'Codex is not signed in.']);
+  assert.deepEqual([s.className, s.textContent, s.title], ['mdl-st off', 'Not installed', 'Codex is not installed.']);
   const dflt = rig(); dflt.open({ defaultEngine: 'codex' });
   assert.deepEqual([dflt.names('harness').includes('OpenAI Codex'), dflt.row('harness', 'codex').querySelector('.badge').textContent, dflt.row('harness', 'cursor')], [true, 'Default', undefined]);
   const r = rig({ value: { model: 'gone-1', engine: 'cursor' } }); r.open();
@@ -131,7 +131,7 @@ test('a harness that is not ready is listed only as the default harness or the p
   r.row('harness', 'copilot').click(); r.key('ArrowDown');
   assert.deepEqual([r.doc.activeElement, r.picks], [r.row('harness', 'gemini'), []]);
 });
-test('readiness that lands after the open fills the words, drops the harnesses that are not ready and keeps the focus; rows that land after the close draw nothing', () => {
+test('readiness that lands after the open fills the words, drops the harnesses that are not installed and keeps the focus; rows that land after the close draw nothing', () => {
   const late = lateRows(); const r = rig({ engines: late.get }); r.open();
   assert.equal(r.row('provider', 'Claude sign-in').querySelector('.mdl-st'), null);
   assert.equal(r.rows('harness').length, 8, 'nothing known yet: every harness');
@@ -143,7 +143,7 @@ test('readiness that lands after the open fills the words, drops the harnesses t
   g.key('Escape'); gone.land();
   assert.equal(g.pop(), null);
 });
-test('the shown harness turns out not ready when readiness lands: the first listed harness is shown and takes the focus', () => {
+test('the shown harness turns out not installed when readiness lands: the first listed harness is shown and takes the focus', () => {
   const late = lateRows(); const r = rig({ engines: late.get }); r.open();
   r.key('ArrowDown'); r.key('ArrowDown');
   assert.equal(r.doc.activeElement, r.row('harness', 'codex'));

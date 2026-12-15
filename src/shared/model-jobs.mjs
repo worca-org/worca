@@ -4,7 +4,7 @@
 // Models › Jobs' "Covers: …" line (coversOf) are derived from it. Served as-is to the browser (/src/shared/model-jobs.mjs).
 // HELPER_JOBS / DESIGN_JOBS copy engine-settings-view.mjs (JOB_LABELS, utilityId, DESIGN_ROW_LABELS), which still
 // serves Project settings and the setup assistant; codex keys are settings.mjs UTILITY_JOBS.
-import { CHAT_ENGINE_NAMES } from './engine-switch.mjs';
+import { CHAT_ENGINE_NAMES, ENGINES } from './engine-switch.mjs';
 import { DESIGN_ENGINE_NAMES } from './design-names.mjs';
 
 const row = (r) => Object.freeze({ ...r, ...(r.roleOn ? { roleOn: Object.freeze({ ...r.roleOn }) } : {}) });
@@ -13,13 +13,13 @@ const row = (r) => Object.freeze({ ...r, ...(r.roleOn ? { roleOn: Object.freeze(
  *  { id, label, role: 'deep'|'everyday'|'quick'|null, roleOn?: {[engine]: role}, slot?: jobSlotPair key,
  *    borrowed?: true (the slot belongs to another row: its model only, never its effort), settingsKey?: the SLOT_ROLES
  *    key the row owns, designKey?: 'lead'|'builder', helperKey?: HELPER_JOBS key (the id when unset),
- *    engines: 'all'|'helpers'|'claude'|'design'|'ask', effort?: the job's own default effort (passed verbatim),
+ *    engines: 'all'|'helpers'|'repoHelpers'|'claude'|'design'|'ask', effort?: the job's own default effort (passed verbatim),
  *    kind: 'step'|'job', why?: why a role-less row has no role } */
 export const MODEL_JOBS = Object.freeze([
   row({ id: 'steps.judgement', label: 'the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps', role: 'deep', engines: 'all', kind: 'step' }),
   row({ id: 'steps.other', label: 'every other step', role: 'everyday', engines: 'all', kind: 'step' }),
   row({ id: 'chat', label: 'Chat', role: 'everyday', slot: 'ask', settingsKey: 'askModels', engines: 'ask', kind: 'job' }),
-  row({ id: 'pinpoint', label: 'Pinpoint', role: 'everyday', slot: 'ask', borrowed: true, engines: 'claude', effort: 'low', kind: 'job' }),
+  row({ id: 'pinpoint', label: 'Pinpoint', role: 'everyday', slot: 'ask', borrowed: true, engines: 'helpers', effort: 'low', kind: 'job' }),
   row({ id: 'chatSuggestion', label: "Chat's next-message suggestions", role: 'quick', engines: 'ask', effort: 'low', kind: 'job' }),
   row({ id: 'title', label: 'Titles', role: 'quick', slot: 'title', settingsKey: 'titleModel', engines: 'helpers', effort: 'low', kind: 'job' }),
   row({ id: 'classifier', label: 'Auto workflow classifier', role: 'quick', roleOn: { claude: 'everyday' }, slot: 'classifier', settingsKey: 'autoWorkflowModel', engines: 'helpers', effort: 'medium', kind: 'job' }),
@@ -28,26 +28,23 @@ export const MODEL_JOBS = Object.freeze([
   row({ id: 'overview', label: 'Run overview', role: 'quick', slot: 'overview', engines: 'helpers', effort: 'low', kind: 'job' }),
   row({ id: 'memoryDefrag', label: 'Memory defragment', role: 'quick', slot: 'memoryDefrag', settingsKey: 'memoryDefrag', engines: 'helpers', kind: 'job' }),
   row({ id: 'workspaceScan', label: 'Workspace scan', role: 'everyday', slot: 'workspaceScan', settingsKey: 'workspaceScan', engines: 'helpers', kind: 'job' }),
-  row({ id: 'agentGen', label: 'Agent generation', role: 'everyday', slot: 'agentGen', settingsKey: 'agentGenModel', engines: 'claude', kind: 'job' }),
-  row({ id: 'naming', label: 'Run naming', role: 'quick', slot: 'naming', settingsKey: 'namingModel', engines: 'claude', effort: 'low', kind: 'job' }),
-  row({ id: 'automationTriage', label: 'Automation triage', role: 'quick', slot: 'naming', borrowed: true, engines: 'claude', effort: 'low', kind: 'job' }),
-  row({ id: 'commandSummary', label: 'Command summaries', role: 'quick', slot: 'commandSummary', settingsKey: 'commandSummaryModel', engines: 'claude', effort: 'low', kind: 'job' }),
+  row({ id: 'agentGen', label: 'Agent generation', role: 'everyday', slot: 'agentGen', settingsKey: 'agentGenModel', engines: 'repoHelpers', kind: 'job' }),
+  row({ id: 'naming', label: 'Run naming', role: 'quick', slot: 'naming', settingsKey: 'namingModel', engines: 'helpers', effort: 'low', kind: 'job' }),
+  row({ id: 'automationTriage', label: 'Automation triage', role: 'quick', slot: 'naming', borrowed: true, engines: 'helpers', effort: 'low', kind: 'job' }),
+  row({ id: 'commandSummary', label: 'Command summaries', role: 'quick', slot: 'commandSummary', settingsKey: 'commandSummaryModel', engines: 'helpers', effort: 'low', kind: 'job' }),
   row({ id: 'requirementsInterview', label: 'Requirements interview', role: 'everyday', slot: 'requirementsInterview', settingsKey: 'requirementsInterview', engines: 'claude', effort: 'medium', kind: 'job' }),
   // The caller passes the night config's decider pick as `own`.
-  row({ id: 'awayDecider', label: "Away mode's decider", role: 'deep', settingsKey: 'nightMode.deciderModel', engines: 'all', effort: 'medium', kind: 'job' }),
+  row({ id: 'awayDecider', label: "Away mode's decider", role: 'deep', settingsKey: 'nightMode.deciderModel', engines: 'repoHelpers', effort: 'medium', kind: 'job' }),
   // The caller passes the Models-page Design pick as `own` and the design's own pick as `explicit`.
   row({ id: 'designLead', label: 'Design lead', role: 'deep', settingsKey: 'designLead', designKey: 'lead', engines: 'design', effort: 'high', kind: 'job' }),
   row({ id: 'designBuilder', label: 'Design builders', role: 'everyday', settingsKey: 'designBuilder', designKey: 'builder', engines: 'design', effort: 'medium', kind: 'job' }),
   // The example's own `judge` is the explicit pick.
-  row({ id: 'workflowTestJudge', label: 'Workflow-test judge', role: 'deep', engines: 'claude', kind: 'job' }),
+  row({ id: 'workflowTestJudge', label: 'Workflow-test judge', role: 'deep', engines: 'helpers', kind: 'job' }),
   row({ id: 'secondOpinion', label: 'Second-opinion reviewer', role: null, slot: 'secondOpinion', engines: 'helpers', kind: 'job',
     why: 'from a role it would run on its step\'s model and undo the second opinion' }),
   row({ id: 'subagentAlias', label: 'Sub-agent aliases', role: null, engines: 'claude', kind: 'job',
     why: "an alias always names one Claude model (Opus, Sonnet, Fable); sub-agents don't follow your roles" }),
 ]);
-
-/** Why a Cursor, Gemini, Goose, OpenCode or Qwen run's helper jobs follow Claude's roles (model-env.mjs helperEngineFor). */
-export const HELPER_ENGINE_NOTE = 'Cursor, Gemini, Goose, OpenCode and Qwen runs: helpers run on Claude Code and follow Claude\'s roles.';
 
 const BY_ID = new Map(MODEL_JOBS.map((r) => [r.id, r]));
 /** The table row of `id`, or null. */
@@ -59,11 +56,11 @@ export function jobRole(engine, id) {
   return r.roleOn && Object.hasOwn(r.roleOn, engine) ? r.roleOn[engine] : r.role;
 }
 
-const HELPER_ENGINES = Object.freeze(['claude', 'codex', 'copilot']);
 const runsOnEngine = (r, engine, lists) => {
   switch (r.engines) {
     case 'all': return true;
-    case 'helpers': return HELPER_ENGINES.includes(engine);
+    case 'helpers': return CHAT_ENGINE_NAMES.includes(engine);          // a helper job runs on any Chat engine (locked down)
+    case 'repoHelpers': return ENGINES[engine]?.helpers === true;         // a job that reads the checkout: Claude, Codex, Copilot
     case 'claude': return engine === 'claude';
     case 'design': return (lists.design || []).includes(engine);
     case 'ask': return (lists.ask || []).includes(engine);

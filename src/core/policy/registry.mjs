@@ -70,6 +70,7 @@ export const FIELDS = Object.freeze([
   { key: 'setup.autoPrDescription', group: 'setup', label: 'AI-written PR descriptions', help: 'Offered in the setup assistant.', type: 'bool', kinds: ['default'], local: 'autoGeneratePrDescription' },
   { key: 'setup.smartNaming', group: 'setup', label: 'Smart run names', help: 'Title and branch suggestions, the branch pattern and its types.', type: 'record', shape: { suggestTitle: 'bool', suggestBranch: 'bool', pattern: 'string', types: 'string[]', trigger: ['debounce', 'manual'], addRunId: 'bool' }, kinds: ['default'], local: 'smartNaming' },
   { key: 'setup.runEngine', group: 'setup', label: 'Coding agent', help: 'The harness new runs start on.', type: 'enum', values: Object.freeze(Object.keys(ENGINES)), kinds: ['default'], local: 'runEngine' },
+  { key: 'setup.enginesOff', group: 'setup', label: 'Harnesses that never run', help: 'Harnesses a team keeps off; never the default harness. A developer can still turn one on.', type: 'enum[]', values: Object.freeze(Object.keys(ENGINES)), kinds: ['default'], local: 'enginesOff' },
   { key: 'setup.sync', group: 'setup', label: 'Sync before run', help: 'The instance defaults each project inherits.', type: 'record', shape: { beforeRun: 'bool', remote: 'string', refreshMinutes: 'int', onDiverged: ['ask', 'origin', 'fail'] }, kinds: ['default'], local: 'sync' },
   { key: 'setup.networkWait', group: 'setup', label: 'Wait for the network', help: 'A step that loses the network waits and retries.', type: 'record', shape: { enabled: 'bool', maxWaitMin: 'int' }, kinds: ['default'], local: 'networkWait' },
   { key: 'plugins.marketplaces', group: 'plugins', label: 'Marketplaces', help: 'Added to every teammate once; a local removal is remembered.', type: 'string[]', kinds: ['default'] },
@@ -275,6 +276,10 @@ function baseError(meta, value) {
       if (typeof value !== 'boolean') return 'must be true or false';
       return meta.offOnly && value !== false ? 'a team policy can only switch web access off; turning it on is each developer\'s own choice' : null;
     case 'enum': return meta.values.includes(value) ? null : `must be one of ${meta.values.join(' | ')}`;
+    case 'enum[]':
+      if (!Array.isArray(value)) return 'must be a list';
+      if (!value.every((x) => meta.values.includes(x))) return `every entry must be one of ${meta.values.join(' | ')}`;
+      return new Set(value).size === value.length ? null : 'every entry must be listed once';
     case 'string': return typeof value === 'string' && value.trim() && value.length <= TEXT_MAX ? null : 'must be a non-empty string';
     case 'semver': return typeof value === 'string' && SEMVER_RE.test(value) ? null : 'must be a version like 1.4.0';
     case 'string[]':

@@ -1,6 +1,6 @@
-// test/opencode-helpers.test.mjs — on an OpenCode run worca's helper jobs (title, night decider) run on Claude
-// (model-env.mjs helperEngineFor): Claude's engine, no opencode bin, never the OpenCode run's model. The memory defrag
-// is an agent node of the run and stays on OpenCode. The node prompt: OpenCode's fan-out directive and skills hint.
+// test/opencode-helpers.test.mjs — on an OpenCode run worca's helper jobs (title, night decider) run on OpenCode itself
+// (model-env.mjs helperEngineFor, helper-call/run-helper.mjs): its own bin and the run's model, locked down (askLockdown),
+// never moved to Claude. The memory defrag is an agent node of the run and stays on OpenCode. The node prompt: OpenCode's fan-out directive and skills hint.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -30,26 +30,28 @@ beforeEach(() => writeUser({}));
 const FAKE_BIN = '/nonexistent/opencode-must-not-spawn';
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 
-test('title: Claude, no opencode bin, no run model', async () => {
+test('title: OpenCode itself, its bin, the run model, locked down', async () => {
   const o = createOrchestrator({ projectDir: '/tmp/opencode-helpers', claude: { mock: true, engine: 'opencode', bin: FAKE_BIN, model: 'anthropic/x' } });
   const t = await o._titleGenOpts();
-  assert.equal(t.engine, 'claude');
-  assert.equal(t.bin, undefined);
-  assert.notEqual(t.pick.source, 'run-model');
+  assert.equal(t.engine, 'opencode');
+  assert.equal(t.bin, FAKE_BIN);
+  assert.equal(t.askLockdown, true);
+  assert.equal(t.pick.source, 'run-model');
+  assert.equal(t.model, 'anthropic/x');
 });
 
-test('night decider: Claude, no opencode bin, never the OpenCode run\'s model', async () => {
+test('night decider: reads the repository, OpenCode does not run such helpers: refused (engine-cannot), spawns nothing, never Claude', async () => {
   await addGlobalModel({ id: 'anthropic/oc-m', engine: 'opencode' });
   const seen = [];
   const o = createOrchestrator({ projectDir: '/tmp/opencode-helpers', claude: { mock: false, engine: 'opencode', bin: FAKE_BIN, model: 'anthropic/oc-m' },
     nightRunClaude: async (opts) => { seen.push(opts); return { text: '{"decisions":[]}' }; } });
   Object.assign(o, { state: { subAgents: [], steps: [] }, _upsertSubAgent: () => {}, _subAgentTransition: () => {},
     _recordCost: () => {}, _nightPlanPaths: async () => [], _runningStepKeys: () => [] });
-  await o._nightAnalyze([{ id: 'q1', question: '?', options: ['a', 'b'] }], { kind: 'clarify' });
-  assert.equal(seen.length, 1);
-  assert.ok(!seen[0].engine || seen[0].engine === 'claude', seen[0].engine);
-  assert.equal(seen[0].bin, undefined);
-  assert.notEqual(seen[0].model, 'anthropic/oc-m');
+  const into = {};
+  await assert.rejects(o._nightAnalyze([{ id: 'q1', question: '?', options: ['a', 'b'] }], { kind: 'clarify' }, into),
+    (err) => err.code === 'engine-cannot' && err.notStarted === true && /OpenCode cannot run helper jobs/.test(err.message));
+  assert.equal(into.refused, true);
+  assert.deepEqual(seen, [], 'nothing spawned, on OpenCode or on Claude');
 });
 
 test('memory defrag on OpenCode: OpenCode\'s default unless a model is named at start', async () => {

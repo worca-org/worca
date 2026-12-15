@@ -1,14 +1,35 @@
 // test/ask-catalog.test.mjs
 // P1/T9: the static catalog behind the system prompt and list_projects /
 // list_workflows (ask-worca-design.md §6.1 catalog.mjs, D9).
-import { test, after } from 'node:test';
+import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { createAskModels, defaultAskPrefs } from '../src/core/ask/models.mjs';
+import { settingsFile } from '../src/core/settings.mjs';
+import { suggestionModel } from '../src/core/ask/suggest.mjs';
+import { defaultWorkflowDeps } from '../src/core/ask/workflow-deps.mjs';
 import { createCatalog, shapeWorkflow, buildCatalog, shapeAgents, planningPair, catalogPlanning } from '../src/core/ask/catalog.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/workflows.mjs';
+import { addProject } from '../src/core/projects.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
+// settings.json lives under $HOME/.worca-cc: askEngine / runEngine / enginesOff are user keys, so HOME is a scratch dir too.
+const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, BROKER: process.env.WORCA_BROKER_URL };
+const scratchHome = tmpDir('worca-ask-catalog-home-');
+process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+delete process.env.WORCA_BROKER_URL;
+after(() => {
+  for (const [k, v] of [['HOME', prevHome.HOME], ['USERPROFILE', prevHome.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevHome.ALLOW], ['WORCA_BROKER_URL', prevHome.BROKER]]) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  rmSync(scratchHome, { recursive: true, force: true });
+});
+const writeUser = (settings) => { mkdirSync(dirname(settingsFile()), { recursive: true }); writeFileSync(settingsFile(), JSON.stringify(settings)); };
+beforeEach(() => writeUser({}));
 
 const REGISTRY = {
   planner: { key: 'planner', displayName: 'Planner', description: 'Writes the plan' },
@@ -226,4 +247,114 @@ test('catalogPlanning: leaves reads the registry\'s ports; possible asks the cat
   assert.equal(await catalogPlanning({ buildCatalog: async () => { throw new Error('db gone'); } }).possible(), false, 'never throws');
   // On a temp home the seeded workflows hold both: plans first is possible.
   assert.equal(await catalogPlanning().possible(), true);
+});
+
+// ---- the Ask model catalog follows the default harness and never falls back past an off one ------------------------------
+const ROWS = [
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high'], custom: false, hasEnv: false },
+  { id: 'gpt-5.5', label: 'GPT-5.5', efforts: ['low', 'high'], custom: false, hasEnv: false, engine: 'codex' },
+];
+// The real defaultAskPrefs (it reads the settings above); every engine "installed" and lockable.
+const mkModels = (extra = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [], secretStatus: () => [], effortless: () => new Set(),
+  askPrefs: defaultAskPrefs, warmAuth: async () => 'ok', codexAvailable: () => true, notInstalled: () => null, ...extra });
+
+test('askCatalog: askEngine unset follows the default harness (I5: Claude when nothing is set)', async () => {
+  let cat = await mkModels().askCatalog();
+  assert.equal(cat.askEngine, 'claude');
+  assert.equal('askEngineRefusal' in cat, false);
+  writeUser({ runEngine: 'codex' });
+  cat = await mkModels().askCatalog();
+  assert.equal(cat.askEngine, 'codex', 'unset askEngine = the default harness');
+  assert.deepEqual(cat.default, cat.defaults.codex);
+  writeUser({ runEngine: 'codex', askEngine: 'claude' });
+  assert.equal((await mkModels().askCatalog()).askEngine, 'claude', 'a set askEngine wins');
+  assert.equal(defaultAskPrefs([]).engine, 'claude');
+  writeUser({ runEngine: 'codex' });
+  assert.equal(defaultAskPrefs([]).engine, 'codex');
+});
+
+test('askCatalog: a harness that is off is not runnable, Claude included — no rows, no default', async () => {
+  writeUser({ runEngine: 'codex', enginesOff: ['claude'], askEngine: 'codex' });
+  const cat = await mkModels().askCatalog();
+  assert.ok(!cat.models.some((m) => !m.engine), 'no Claude rows while Claude is off');
+  assert.ok(cat.models.some((m) => m.engine === 'codex'));
+  assert.equal(cat.defaults.claude, null);
+  assert.equal(cat.askEngine, 'codex');
+  writeUser({ enginesOff: ['codex'] });
+  const off = await mkModels().askCatalog();
+  assert.ok(!off.models.some((m) => m.engine === 'codex'), 'no Codex rows while Codex is off');
+  assert.ok(off.models.some((m) => !m.engine));
+});
+
+test('askCatalog: an Ask engine that is not installed or has no model is refused "not ready", never moved to another engine (I1)', async () => {
+  writeUser({ runEngine: 'codex' });
+  const cat = await mkModels({ notInstalled: (e) => (e === 'codex' ? 'Codex CLI not found' : null) }).askCatalog();
+  assert.equal(cat.askEngine, 'codex', 'the default harness stays named');
+  assert.equal(cat.askEngineRefusal.code, 'engine-cannot');
+  assert.equal(cat.askEngineRefusal.engine, 'codex');
+  assert.equal(cat.askEngineRefusal.message, 'Codex CLI not found', 'the engine\'s own not-installed reason');
+  assert.equal(cat.default, null);
+  writeUser({ askEngine: 'codex' });
+  const picked = await mkModels({ notInstalled: (e) => (e === 'codex' ? 'Codex CLI not found' : null) }).askCatalog();
+  assert.equal(picked.askEngine, 'codex', 'a hand-picked engine is not swapped either');
+  assert.equal(picked.askEngineRefusal.code, 'engine-cannot');
+  writeUser({});
+  assert.equal('askEngineRefusal' in await mkModels({ notInstalled: (e) => (e === 'codex' ? 'x' : null) }).askCatalog(), false, 'an unused engine that is not installed says nothing');
+});
+
+test('askCatalog: a refusal says why: the engine is not installed, or it has no model for Chat yet', async () => {
+  writeUser({ runEngine: 'opencode' });
+  const none = await mkModels({ notInstalled: () => null }).askCatalog();
+  assert.equal(none.askEngine, 'opencode');
+  assert.equal(none.askEngineRefusal.engine, 'opencode');
+  assert.match(none.askEngineRefusal.message, /OpenCode has no model for Chat yet\. Add one/);
+  const missing = await mkModels({ notInstalled: (e) => (e === 'opencode' ? 'OpenCode is not installed: opencode was not found.' : null) }).askCatalog();
+  assert.equal(missing.askEngineRefusal.message, 'OpenCode is not installed: opencode was not found.');
+});
+
+test('askCatalog: an Ask engine that is off gives askEngineRefusal and no fallback (I1, I2)', async () => {
+  writeUser({ askEngine: 'codex', enginesOff: ['codex'] });
+  const cat = await mkModels().askCatalog();
+  assert.equal(cat.askEngineRefusal.code, 'engine-off');
+  assert.equal(cat.askEngineRefusal.engine, 'codex');
+  assert.match(cat.askEngineRefusal.message, /OpenAI Codex is off\. Turn it on in Models/);
+  assert.equal(cat.askEngine, 'codex', 'the engine asked for stays named; nothing else is picked');
+  assert.equal(cat.default, null);
+  // a resolved default that is off (mixed layers) is refused, never moved to another harness (I3)
+  writeUser({ runEngine: 'codex', enginesOff: ['codex'] });
+  const mixed = await mkModels().askCatalog();
+  assert.equal(mixed.askEngineRefusal.engine, 'codex');
+  assert.equal(mixed.default, null);
+});
+
+// ---- the suggestion and classifier calls drop their `|| 'claude'` default ---------------------------------------------------
+const OWNERS = (id) => (/^claude-/.test(id) ? ['claude'] : /^gpt-/.test(id) ? ['codex'] : null);
+const SUG = { owners: OWNERS, claudeAuth: 'signed-in', roles: {}, ready: () => true };
+
+test('suggestionModel: no engine follows the default harness; an off engine gives no suggestion (I2)', () => {
+  assert.equal(suggestionModel(undefined, SUG), 'claude-haiku-5-5', 'unset = Claude');
+  writeUser({ runEngine: 'codex' });
+  assert.match(suggestionModel(undefined, SUG), /^gpt-/, 'the default harness, not Claude');
+  assert.match(suggestionModel('codex', SUG), /^gpt-/);
+  writeUser({ runEngine: 'codex', enginesOff: ['claude'] });
+  assert.equal(suggestionModel('claude', SUG), null, 'Claude is off: no call');
+  writeUser({ enginesOff: ['codex'] });
+  assert.equal(suggestionModel(undefined, SUG), 'claude-haiku-5-5');
+  assert.equal(suggestionModel('codex', SUG), null, 'a thread already on an off engine gets none');
+  writeUser({ runEngine: 'codex', enginesOff: ['codex'] });
+  assert.equal(suggestionModel(undefined, SUG), null, 'an off default is refused, never moved to Claude (I3)');
+});
+
+test('workflow propose (task mode): an off chat engine is refused with its reason before any classifier call', async () => {
+  const seen = [];
+  const pk = (await addProject({ name: 'offchat', path: tmpDir('worca-offchat-') })).find((p) => p.name === 'offchat').key;
+  const classify = async (input) => { seen.push(input); throw new Error('stop'); };
+  writeUser({ runEngine: 'codex', enginesOff: ['claude'] });
+  // env {} is a Claude chat (only a locked-down chat names its engine)
+  await assert.rejects(defaultWorkflowDeps({ classify, env: {} }).workflow.propose({ mode: 'task', task: 'Fix a typo', projectKey: pk }), /Claude Code is off\. Turn it on in Models/);
+  writeUser({ enginesOff: ['codex'] });
+  await assert.rejects(defaultWorkflowDeps({ classify, env: { WORCA_ASK_ENGINE: 'codex' } }).workflow.propose({ mode: 'task', task: 'Fix a typo', projectKey: pk }), /OpenAI Codex is off/);
+  assert.equal(seen.length, 0, 'no classifier ran');
+  writeUser({});
+  await assert.rejects(defaultWorkflowDeps({ classify, env: {} }).workflow.propose({ mode: 'task', task: 'x', projectKey: 'nope' }), /unknown projectKey/, 'engines on: the usual path');
 });

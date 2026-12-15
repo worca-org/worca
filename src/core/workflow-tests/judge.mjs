@@ -5,6 +5,9 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { helperCall as realHelperCall } from '../helper-call/index.mjs';
+import { pickEngine, refusalWords } from '../engines/pick.mjs';
+import { modelRunsOn, engineOfModel } from '../config.mjs';
+import { engineLabel } from '../../shared/engine-switch.mjs';
 import { interviewCallOptions } from '../requirements/interview.mjs';
 import { userClaudeSignIn } from '../claude-user-settings.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
@@ -29,6 +32,7 @@ const failedCost = (e, signal) => ({ usd: Number(e && e.costUsd) || 0, kind: (e 
 
 export const JUDGE_DEFAULTS = Object.freeze({
   helperCall: (args) => realHelperCall(args),
+  pick: () => pickEngine(null, { purpose: 'helper' }),
   userSignIn: () => userClaudeSignIn(),
   mock: () => mockEnabled({}),
   budget: () => budgetStatus(),
@@ -36,13 +40,36 @@ export const JUDGE_DEFAULTS = Object.freeze({
   timeoutMs: JUDGE_TIMEOUT_MS,
 });
 
-/** D88: one call. Resolves `{ text, costUsd, costKind }`; a failed call rejects with what it spent on the error (helperCall's rule). */
+/** What the "can't run" words call a check: "Cursor can't run workflow-test checks." */
+export const JUDGE_JOB_LABEL = 'workflow-test checks';
+
+/** The words refusing a saved judge model that does not run on the harness the check runs on (`engine`, the default harness), or
+ *  null. A judge saved while another harness was the default is flagged and refused, never run on this one. */
+export function judgeModelRefusal(model, engine) {
+  if (!model || !engine || modelRunsOn(model, engine) !== false) return null;
+  const own = engineOfModel(model);
+  return `The AI model that checks your criteria (${model}) runs on ${own ? engineLabel(own) : 'another harness'}, but checks run on ${engineLabel(engine)}. Pick a model for ${engineLabel(engine)}.`;
+}
+
+/** D88: one call, on the default harness (`pickEngine`; nothing falls back). Resolves `{ text, costUsd, costKind }`; a failed
+ *  call rejects with what it spent on the error (helperCall's rule). A default that is off, or cannot run helper jobs, rejects
+ *  with the refusal words before anything spawns. Claude keeps interviewCallOptions; any other harness gets profile `none`. */
 export async function modelCall({ model, system, prompt, signal = null }, d = {}) {
   const x = { ...JUDGE_DEFAULTS, ...d };
+  const picked = x.pick();
+  if (picked.refusal) throw Object.assign(new Error(refusalWords(picked.refusal)), { code: picked.refusal.code, refusal: picked.refusal });
+  const mismatch = judgeModelRefusal(model, picked.engine);
+  if (mismatch) throw Object.assign(new Error(mismatch), { code: 'engine-cannot' });
   const cwd = x.scratch();
-  const claudeOptions = interviewCallOptions('round', { cwd, prompt, model, systemPrompt: system, noSessionPersistence: true },
-    { keepUserSettings: !!x.userSignIn() });
-  const r = await x.helperCall({ engine: 'claude', model, cwd, prompt, timeoutMs: x.timeoutMs, signal, claudeOptions });
+  let call;
+  if (picked.engine === 'claude') {
+    const claudeOptions = interviewCallOptions('round', { cwd, prompt, model, systemPrompt: system, noSessionPersistence: true },
+      { keepUserSettings: !!x.userSignIn() });
+    call = { engine: 'claude', model, cwd, prompt, timeoutMs: x.timeoutMs, signal, claudeOptions };
+  } else {
+    call = { engine: picked.engine, model, cwd, systemPrompt: system, prompt, profile: 'none', job: JUDGE_JOB_LABEL, timeoutMs: x.timeoutMs, signal };
+  }
+  const r = await x.helperCall(call);
   return { text: r.text || '', costUsd: Number(r.costUsd) || 0, costKind: r.costKind || 'billed' };
 }
 

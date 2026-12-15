@@ -110,23 +110,24 @@ test('GET /models: the user\'s Claude settings sign it in: every model; no compa
   } finally { settings(COMPANY); state.readiness = [SIGNED_OUT]; }
 });
 
-test('D4 with B4: a fallback to Claude names a model that runs; when Claude cannot run either, the line never says "starts on Claude"', async () => {
+test('D4 with B4: a default that cannot run is refused with its own sentence, never Claude in its place', async () => {
   state.engine = 'codex';
   const codexOff = { name: 'codex', ready: false, reason: 'not signed in' };
   try {
     state.readiness = [SIGNED_OUT, codexOff];
     const ok = await defaultChoice({ projectKey: 'k' }, deps);
-    assert.deepEqual(ok, { choice: { engine: 'claude', model: 'claude-opus-5-5', effort: null }, fallbackReason: "OpenAI Codex isn't signed in, so this starts on Claude." });
+    assert.equal(ok.choice, null);
+    assert.equal(ok.fallbackReason, "OpenAI Codex isn't signed in. Sign in, or change the model.");
     settings([]);
     const no = await defaultChoice({ projectKey: 'k' }, deps);
-    assert.equal(no.fallbackReason, "Claude Code isn't signed in. Sign in, or change the model.");
-    assert.doesNotMatch(no.fallbackReason, /starts on Claude/);
+    assert.equal(no.choice, null);
+    assert.equal(no.fallbackReason, "OpenAI Codex isn't signed in. Sign in, or change the model.");
     const brief = await briefDefault({ projectKey: 'k' }, deps);
+    assert.equal(brief.choice, null);
     assert.doesNotMatch(brief.fallbackReason, /starts on Claude|made on Claude/);
-    // Claude signed in: today's sentence and pick
+    // Claude signed in: still no Claude pick for a Codex default
     state.readiness = [{ name: 'claude', ready: true }, codexOff];
-    assert.deepEqual(await defaultChoice({ projectKey: 'k' }, deps),
-      { choice: { engine: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallbackReason: "OpenAI Codex isn't signed in, so this starts on Claude." });
+    assert.equal((await defaultChoice({ projectKey: 'k' }, deps)).choice, null);
   } finally { settings(COMPANY); state.engine = 'claude'; state.readiness = [SIGNED_OUT]; }
 });
 

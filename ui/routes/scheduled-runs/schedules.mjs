@@ -122,7 +122,9 @@ app.post('/api/schedules/resume', async (req, res) => {
         projectDir: dirs.projectDir, ...(dirs.workspace ? { workspace: dirs.workspace } : {}), agentsDir: AGENTS_DIR,
         claude: { permissionMode: 'acceptEdits', mock: serverMockMode(), engine }, resume: saved,
       });
-      const refusal = (probe.claude?.engine || 'claude') !== 'claude' ? await probe.engineResumeRefusal() : null;
+      // Judged on Claude too: an off harness (engines.off) refuses the resume whichever harness it names.
+      const refusal = await probe.engineResumeRefusal();
+      if (refusal?.code === 'engine-off') return res.status(409).json({ error: refusal.message, code: 'engine-off', engine: refusal.engine, purpose: refusal.purpose, why: refusal.why });
       if (refusal) return res.status(409).json({ error: engineRefusalFor(refusal.error, 'ui'), code: 'engine-refused', overridable: refusal.overridable, engine });
     }
     const afterName = afterRef ? `‘${afterRef.title || afterRef.id.slice(0, 8)}’` : '';

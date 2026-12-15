@@ -1,6 +1,6 @@
 // src/core/workflow-tests/judge-models.mjs — Part 4 (plans/workflow-tests-part4-plan.md D87, D105, P4-Q2): the models that can check
-// criteria (the Claude models of Worca's catalog) and the one Worca suggests: one the workflow's latest tries did not write with, so it
-// does not mark its own work (board 2's hint).
+// criteria (the models of the default harness: Claude's by default) and the one Worca suggests: one the workflow's latest tries did
+// not write with, so it does not mark its own work (board 2's hint). The harness is `pickEngine`'s; an off default has no models.
 import { listModels, listModelsNow, claudeAuthForRoles } from '../config.mjs';
 import { resolveJobModel, roleUnsetMessage, roleAuthState } from '../model-roles.mjs';
 import { runsOn, connectionLabel } from '../../shared/connections.mjs';
@@ -12,6 +12,8 @@ import { carryOverModelEnv } from '../engines/claude.mjs';
 import { manifestModels } from '../broker-routing.mjs';
 import { findPipelineRowById } from '../artifacts.mjs';
 import { getDb, prepare } from '../db.mjs';
+import { pickEngine, refusalWords } from '../engines/pick.mjs';
+import { modelsOfEngine } from '../ask/workflow-deps.mjs';
 import { testError } from './store.mjs';
 import { lastJudgeModel } from './criteria-store.mjs';
 
@@ -78,6 +80,18 @@ export function claudeModels(catalog, { envOf = safeModelEnv, processEnv = proce
     });
 }
 
+/** The default harness the judge runs on (`pickEngine`, helper jobs): `{engine}` or `{refusal}`. */
+const judgeHarness = () => pickEngine(null, { purpose: 'helper' });
+const refusalOf = (r) => ({ code: r.code, engine: r.engine, message: refusalWords(r) });
+
+/** The models that can check on `engine`, as `{ id, label, pays, ready }`. Claude: `claudeModels` (the routing readout of who
+ *  pays). Another harness: its catalog rows, `pays` being the model's own connection (the Claude routing does not apply). */
+export function judgeModels(catalog, engine = 'claude', opts = {}) {
+  if (!engine || engine === 'claude') return claudeModels(catalog, opts);
+  return modelsOfEngine(catalog, engine).filter((m) => typeof m.id === 'string' && !m.hidden)
+    .map((m) => ({ id: m.id, label: m.label || m.id, pays: connectionLabel(m), ready: !m.needsSignIn }));
+}
+
 export function suggestJudgeModel(models, writers = new Set(), { deep = null } = {}) {
   const used = new Set([...writers].map(plainId));
   const ready = models.filter((m) => m && m.ready !== false);
@@ -111,7 +125,7 @@ export function writerModelsOf(workflowId, { limit = 10 } = {}) {
 }
 
 const FOLLOWED_TTL_MS = 10_000;
-const followedMemo = new Map();   // `${workflowId}|${auth}` → { at, value }
+const followedMemo = new Map();   // `${workflowId}|${engine}|${auth}` → { at, value }
 /** Test seam: forget the memoised followed judges. */
 export function _resetFollowedJudgeForTests() { followedMemo.clear(); }
 
@@ -122,24 +136,30 @@ export function _resetFollowedJudgeForTests() { followedMemo.clear(); }
  * workflow and sign-in state; `fresh` reads again. The judge runs in judgeScratch(), not a project: the person's roles.
  * @returns {{model:string|null, suggested:object|null, refusal:object|null}}
  */
-export function followedJudge(workflowId, { catalog, writers, fresh = false } = {}) {
-  const key = `${workflowId}|${roleAuthState()}`;
+export function followedJudge(workflowId, { catalog, writers, fresh = false, engine = null } = {}) {
+  let e = engine;
+  if (!e) {
+    const picked = judgeHarness();
+    if (picked.refusal) return { model: null, suggested: null, refusal: refusalOf(picked.refusal), readyIds: new Set() };
+    e = picked.engine;
+  }
+  const key = `${workflowId}|${e}|${roleAuthState()}`;
   const hit = followedMemo.get(key);
   if (!fresh && hit && Date.now() - hit.at < FOLLOWED_TTL_MS) return hit.value;
   const rows = catalog ?? listModelsNow();
-  const pick = resolveJobModel('workflowTestJudge', { engine: 'claude' });
+  const pick = resolveJobModel('workflowTestJudge', { engine: e });
   const deep = pick.source === 'role' || pick.source === 'worca-default' ? pick.model : null;
-  const models = claudeModels(rows);
+  const models = judgeModels(rows, e);
   let w = writers;
   if (w === undefined) { try { w = writerModelsOf(workflowId); } catch { w = new Set(); } }
   // A Deep role on a hidden built-in still resolves (hidden only keeps it out of the pickers).
   const hidden = deep && !models.some((m) => plainId(m.id) === plainId(deep))
-    ? claudeModels((Array.isArray(rows) ? rows : []).filter((m) => m && plainId(m.id) === plainId(deep)).map((m) => ({ ...m, hidden: false }))) : [];
+    ? judgeModels((Array.isArray(rows) ? rows : []).filter((m) => m && plainId(m.id) === plainId(deep)).map((m) => ({ ...m, hidden: false })), e) : [];
   const suggested = suggestJudgeModel([...hidden, ...models], w, { deep });
   let refusal = null;
   if (!suggested) {
-    const reason = pick.refusal ? (roleAuthState() === 'signed-out' ? 'signed-out' : 'no-default-here') : deep ? 'not-ready' : 'no-default-here';
-    refusal = { code: 'model-role-unset', role: 'deep', message: roleUnsetMessage({ job: 'workflowTestJudge', role: 'deep', engine: 'claude', reason, model: deep }) };
+    const reason = pick.refusal ? (e === 'claude' && roleAuthState() === 'signed-out' ? 'signed-out' : 'no-default-here') : deep ? 'not-ready' : 'no-default-here';
+    refusal = { code: 'model-role-unset', role: 'deep', message: roleUnsetMessage({ job: 'workflowTestJudge', role: 'deep', engine: e, reason, model: deep }) };
   }
   // The ids a kept judge may still use (judgeModelOfExample): listed (a hidden Deep model too) and ready.
   const readyIds = new Set([...hidden, ...models].filter((m) => m.ready !== false).map((m) => plainId(m.id)));
@@ -167,15 +187,19 @@ export function judgeModelOfExample(ex, { last = lastJudgeModel } = {}) {
 export async function judgeModelsView(workflowId, { catalog = () => listModels() } = {}) {
   try { await claudeAuthForRoles(); } catch { /* unknown */ }
   const rows = await catalog();
-  const models = claudeModels(rows);
-  const f = followedJudge(workflowId, { fresh: true, catalog: rows });
+  const picked = judgeHarness();
+  if (picked.refusal) return { models: [], suggested: null, refusal: refusalOf(picked.refusal) };
+  const models = judgeModels(rows, picked.engine);
+  const f = followedJudge(workflowId, { fresh: true, catalog: rows, engine: picked.engine });
   return { models, suggested: f.suggested, refusal: f.refusal };
 }
 
 export async function checkJudgeModel(model, { catalog = () => listModels() } = {}) {
+  const picked = judgeHarness();
+  if (picked.refusal) throw testError(refusalWords(picked.refusal), 'NOT_READY');
   // Validators ignore `hidden` (config.mjs: pickers skip it): a model saved before built-ins were hidden still validates.
   const rows = await catalog();
-  if (!(Array.isArray(rows) ? rows : []).some((m) => m && m.id === model && typeof m.id === 'string' && runsOn(m, 'claude'))) {
+  if (!(Array.isArray(rows) ? rows : []).some((m) => m && m.id === model && typeof m.id === 'string' && runsOn(m, picked.engine))) {
     throw testError('pick one of the AI models in the list to check your criteria', 'BAD_REQUEST');
   }
 }

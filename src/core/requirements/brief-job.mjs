@@ -20,7 +20,7 @@ import { commitsAhead, commitFilesSince } from '../git-info.mjs';
 import { capabilities } from '../helper-call/profiles.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { RequirementsError } from './spec.mjs';
-import { briefDefault, checkChoice, scopeOf } from './feature-model.mjs';
+import { briefDefault, checkChoice, scopeOf, refusedError } from './feature-model.mjs';
 import { RoundError } from './round.mjs';
 import { REQUIREMENTS_READ_DENY_RULES } from '../ask/deny-rules.mjs';
 import { callModel, interviewModel, foldCall, bookable, ledgerExtra } from './interview.mjs';
@@ -86,11 +86,12 @@ function notify(d, scopeType, scopeKey) {
 // ---------------------------------------------------------------- the model and the call: A1.1's (design §9)
 
 /** The brief's harness, model and effort. Without a scope (the estimate) it is the interview's Claude pair, `interviewModel(d)`
- *  (A1.1 D2). With a scope: the picked `choice`, else 9c D18's `briefDefault` (a repo-reading harness, else Claude). */
+ *  (A1.1 D2). With a scope: the picked `choice`, else 9c D18's `briefDefault` (a repo-reading harness that is on, else a refusal). */
 export async function briefModel(d, { scopeType, scopeKey, choice } = {}) {
   if (choice) return { engine: choice.engine, model: choice.model ?? null, effort: choice.effort ?? null };
   if (!scopeType) return { engine: 'claude', ...(await interviewModel(d)) };
-  const { choice: c } = await briefDefault(scopeOf({ scopeType, scopeKey }), d);
+  const { choice: c, fallbackReason, refusal } = await briefDefault(scopeOf({ scopeType, scopeKey }), d);
+  if (!c) throw refusedError(fallbackReason, refusal);   // the default cannot make a brief: nothing starts on another harness
   return { engine: c.engine, model: c.model ?? null, effort: c.effort ?? null };
 }
 
@@ -297,7 +298,7 @@ export async function makeBrief(scopeType, scopeKey, { by = null, choice = null 
   let picked = null;
   if (choice) {
     if (!capabilities(choice.engine).repo) throw new RequirementsError('BAD_REQUEST', `${engineLabel(choice.engine)} can't read the repo, so it can't make a Product brief.`);
-    const ok = await checkChoice(choice, d);
+    const ok = await checkChoice(choice, { ...d, scope: scopeOf({ scopeType, scopeKey }) });
     if (!ok.ok) throw new RequirementsError('BAD_REQUEST', ok.error);
     picked = ok.choice;
   }

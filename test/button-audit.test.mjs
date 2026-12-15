@@ -94,11 +94,13 @@ test('a .tab button is a control, not a stray button (D4)', () => {
   assert.deepEqual(run('<div class="tabs"><button class="tab on">General</button></div>'), []);
 });
 
-test('long-label: more than 3 words of visible text fail; "Approve with N open issue(s)", "Browse these N plugins", "N notes from the manifest", "Enter an id instead", "Default for new runs", "Override a helper job" and long aria-labels pass (A14)', () => {
+test('long-label: more than 3 words of visible text fail; "Approve with N open issue(s)", "Browse these N plugins", "N notes from the manifest", "Enter an id instead", "Default for new runs", "Override a helper job", "Use only this harness" / "Use only this one" and long aria-labels pass (A14)', () => {
   assert.deepEqual(run('<button class="btn">Continue with what you have</button>').map((v) => [v.rule, v.got]),
     [['long-label', 'Continue with what you have']]);
   assert.deepEqual(run('<button class="btn">Approve with 1 open issue</button><button class="btn">Approve with 3 open issues</button><button class="btn">Browse these 3 plugins</button><button class="btn btn-sm btn-quiet" data-h="28">1 note from the manifest</button><button class="btn btn-sm btn-quiet" data-h="28">2 notes from the manifest</button><button class="btn btn-quiet">Enter an id instead</button>'), []);
   assert.deepEqual(run('<button class="btn btn-sm" data-h="28">Default for new runs</button><button class="btn btn-sm" data-h="28"><span class="ic" aria-hidden="true"></span>Override a helper job</button>'), []);
+  assert.deepEqual(run('<button class="btn btn-sm" data-h="28">Use only this harness</button><button class="btn btn-sm" data-h="28">Use only this one</button><button class="btn btn-sm" data-h="28">Turn off harness</button>'), []);
+  assert.deepEqual(run('<button class="btn btn-sm" data-h="28">Use only the best one</button>').map((v) => v.rule), ['long-label'], 'only the decided words');
   assert.deepEqual(run('<button class="btn btn-quiet">Enter a model id instead</button>').map((v) => v.rule), ['long-label'], 'only the decided words');
   assert.deepEqual(run('<button class="btn btn-sm" data-h="28">Default for all new runs</button><button class="btn btn-sm" data-h="28">Override another helper job</button>').map((v) => v.rule),
     ['long-label', 'long-label'], 'only the decided words');

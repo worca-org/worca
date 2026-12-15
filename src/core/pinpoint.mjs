@@ -10,6 +10,10 @@ import { resolveModelEnv } from './config.mjs';
 import { safeParseJson } from './protocol.mjs';
 import { AUX_EFFORT } from './model-env.mjs';
 import { requireJobModel } from './model-roles.mjs';
+import { pickEngine } from './engines/pick.mjs';
+import { HelperRefused } from './helper-call/run-helper.mjs';
+import { helperFloor } from './title.mjs';
+import { runHelperText } from './naming.mjs';
 
 export const PINPOINT_QUOTE_MAX = 4000;
 export const PINPOINT_CONTEXT_MAX = 12000;
@@ -113,9 +117,13 @@ export function parseAlternatives(text) {
  * @param {{action:string, quote:string, context?:string, surface?:string, source?:string}} input  validated
  * @param {{cwd:string, model?:string, effort?:string, signal?:AbortSignal, onDelta?:(t:string)=>void, run?:Function}} opts
  */
-export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, signal, onDelta = () => {}, run = runClaude } = {}) {
+export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, signal, onDelta = () => {}, run = runClaude, scope = null } = {}) {
   await mkdir(cwd, { recursive: true });
   const explain = input.action === 'explain';
+  // The default harness (pickEngine, helper jobs): off or unable is a HelperRefused before anything spawns, never Claude.
+  const picked = pickEngine(null, { purpose: 'helper', scope });
+  if (picked.refusal) throw new HelperRefused(picked.refusal);
+  if (picked.engine !== 'claude') return pinpointOnEngine(picked.engine, input, { cwd, model, effort, signal, onDelta, run: run === runClaude ? undefined : run, scope });
   let streamed = '';
   const { text } = await run({
     cwd,
@@ -154,10 +162,36 @@ export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, sign
   return { alternatives };
 }
 
-/** Pinpoint's model (model-jobs.mjs `pinpoint`): the Chat slot's model (borrowed: not its effort), else the Everyday
- *  role, else Worca's default. Throws a JobModelRefusal (409 model-role-unset) when nothing can run. */
+/** Another harness answers the same prompts as one text call (runHelper): no partial messages there, so an Explain
+ *  answer arrives as one delta. */
+async function pinpointOnEngine(engine, input, { cwd, model, effort, signal, onDelta, run, scope }) {
+  const explain = input.action === 'explain';
+  const full = String(await runHelperText(engine, {
+    job: 'pinpoint',
+    systemPrompt: explain ? EXPLAIN_SYSTEM_PROMPT : ALTERNATIVES_SYSTEM_PROMPT,
+    prompt: explain ? buildExplainPrompt(input) : buildAlternativesPrompt(input),
+    model: model || undefined, effort, cwd, signal, run, scope,
+  }) ?? '').trim();
+  if (explain) {
+    if (!full) throw new Error('no answer');
+    onDelta(full);
+    return { text: full };
+  }
+  const alternatives = parseAlternatives(full);
+  if (!alternatives.length) throw new Error('no alternatives');
+  return { alternatives };
+}
+
+/** Pinpoint's model (model-jobs.mjs `pinpoint`) on the default harness: the Chat slot's model (borrowed: not its effort),
+ *  else the Everyday role, else Worca's default (a harness with no role default takes its own helper model). Resolves
+ *  `{...pick, engine}`. Throws a JobModelRefusal (409 model-role-unset) when nothing can run, a HelperRefused when the
+ *  default harness is off or cannot run helper jobs. */
 export async function pinpointModel(ctx = {}) {
-  return requireJobModel('pinpoint', { engine: 'claude', ...ctx });
+  const picked = pickEngine(null, { purpose: 'helper', scope: ctx.scope ?? null });
+  if (picked.refusal) throw new HelperRefused(picked.refusal);
+  const { engine } = picked;
+  const pick = await requireJobModel('pinpoint', { ...(engine === 'claude' ? {} : { floor: helperFloor(engine) }), ...ctx, engine });
+  return { ...pick, engine };
 }
 
 /** Where the calls run: an empty scratch dir under WORCA_HOME, never a project. */

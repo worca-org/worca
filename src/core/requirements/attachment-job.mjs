@@ -24,7 +24,7 @@ import { guardDecisionsCover, toolCalls } from '../file-read-guard.mjs';
 import { downloadFilename } from '../download-filename.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { RequirementsError, clip } from './spec.mjs';
-import { featureModel, briefDefault, scopeOf, engineDefault, dd } from './feature-model.mjs';
+import { featureModel, briefDefault, scopeOf, engineDefault, dd, refusedError, assertEngineOn } from './feature-model.mjs';
 import { RoundError } from './round.mjs';
 import {
   REQ_ATT_ID_RE, REQ_ATTACH_LIMITS, ATTACHMENT_SYSTEM_PROMPT, buildReadPrompt, buildAskPrompt, normalizeSummary, mockSummary, checkNewFiles,
@@ -243,6 +243,7 @@ async function readerOf(e, d) {
   if (o.type === 'feature') return featureModel(getFeature(o.id) || { model: null }, d);
   const b = getBriefById(o.id);
   if (b && b.madeAt) {
+    assertEngineOn(b.engine || 'claude', scopeOf({ scopeType: b.scopeType, scopeKey: b.scopeKey }));   // an off harness reads nothing, even its own brief's
     // The brief's own harness and model, as stored (NULL engine = Claude). A harness without a stored model takes its own default,
     // never Claude's: a document is not silently read on another harness.
     // A brief made before 9c (engine NULL) reads exactly as before: the interview pair. A Claude brief made in 9c keeps its stored model
@@ -260,7 +261,9 @@ async function readerOf(e, d) {
 
 async function briefScopeDefault(o, b, d) {
   const scope = scopeOf({ scopeType: o.scopeType || (b && b.scopeType), scopeKey: o.scopeKey || (b && b.scopeKey) });
-  return { ...(await briefDefault(scope, d)).choice, notice: null };
+  const { choice, fallbackReason, refusal } = await briefDefault(scope, d);
+  if (!choice) throw refusedError(fallbackReason, refusal);   // the scope's default cannot read a document: refused, never moved to Claude
+  return { ...choice, notice: null };
 }
 
 /** The harness a file will be read on, decided as readerOf decides it but without the catalog lookup of a model. */

@@ -159,7 +159,7 @@ test('6. helper jobs follow flags and today\'s default words', () => {
   const cursor = helpersOf(SETTINGS, {}, 'cursor');
   assert.equal(cursor.rows.length, 0);
   assert.equal(cursor.count, 0);
-  assert.match(cursor.note, /^Cursor runs its helper jobs/);
+  assert.equal(cursor.note, '', 'no note: Cursor runs no helper jobs and none move to Claude');
   assert.equal(cursor.overrideLabel, '');
 
   // A job that keeps a model only (no effort of its own) still runs at its role's effort when the role wins: shown.

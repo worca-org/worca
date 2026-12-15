@@ -2617,6 +2617,18 @@ test('Models step: roles for Claude and every engine the check found ready, with
   } finally { h.close(); }
 });
 
+test('Models step: a harness that is Off (the saved enginesOff) gets no roles step, even when it is ready', async () => {
+  const engines = check('harnesses', 'ok', { label: 'Engines', line: '3 of 3 engines are ready.', facts: { engines: [
+    { name: 'claude', label: 'Claude', ready: true, line: 'Ready.' },
+    { name: 'copilot', label: 'Copilot', ready: true, line: 'Ready.' },
+    { name: 'goose', label: 'Goose', ready: true, line: 'Ready.' }] } });
+  const h = await open({ entry: 'rerun', settings: { ...SETTINGS, enginesOff: ['goose'] }, detect: { checks: [check('claude', 'ok'), engines, check('git', 'ok')] } });
+  try {
+    await h.goTo('models');
+    assert.deepEqual(h.$$('.sa-roles .engine-switch button').map((b) => b.dataset.engine), ['claude', 'copilot'], 'Goose is off: nothing to set for it');
+  } finally { h.close(); }
+});
+
 test('a signed-out Claude: the first start never says the setup works, and Review names it', () => {
   const s0 = saved(); const a = initialAnswers({ saved: s0, entry: 'first' });
   a.access.claude = true;

@@ -2,7 +2,7 @@
 // own credentials, which the broker can neither bill per person nor keep from the agent. One refusal
 // (broker-client.mjs brokerEngineRefusal) serves runs, GET /api/engines, Ask chats and the pickers (engine-locks.mjs);
 // the boot guard also finds Codex/Cursor keys in the env and Codex's stored sign-in.
-import { test, afterEach } from 'node:test';
+import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { brokerEngineRefusal } from '../src/core/broker-client.mjs';
@@ -10,8 +10,13 @@ import { engineReadiness, engineLocks } from '../src/core/engines/readiness.mjs'
 import { resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import { findLocalCredentials, credentialFiles, MODEL_CREDENTIAL_ENV_KEYS } from '../src/core/broker-guard.mjs';
 import { createAskModels } from '../src/core/ask/models.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { setEngineLocks, engineLock, lockEngineOptions } from '../ui/public/engine-locks.mjs';
 
+useTempHome(after);
+const lockDir = tmpDir('worca-locks-');
 const BROKER = { WORCA_BROKER_URL: 'http://broker.internal:8080' };
 const prevUrl = process.env.WORCA_BROKER_URL;
 afterEach(() => { if (prevUrl === undefined) delete process.env.WORCA_BROKER_URL; else process.env.WORCA_BROKER_URL = prevUrl; setEngineLocks(null); });
@@ -41,11 +46,24 @@ test('readiness: with the broker on, every engine but Claude is not ready (broke
   resetEngineReadiness();
 });
 
-test('engineLocks (GET /api/engine-locks): empty without the broker; every engine but Claude with it, no preflight', () => {
+test('engineLocks (GET /api/engine-locks): empty without the broker; every engine but Claude with it (kind broker), no preflight', () => {
   assert.deepEqual(engineLocks({}), []);
   const locks = engineLocks(BROKER);
-  assert.deepEqual(locks.map((e) => e.name), ['codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']);
-  assert.ok(locks.every((e) => e.broker === true && /credential broker is on/.test(e.reason)));
+  assert.deepEqual(locks.map((e) => e.engine), ['codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']);
+  assert.ok(locks.every((e) => e.kind === 'broker' && /credential broker is on/.test(e.reason)));
+});
+
+test('engineLocks: an off harness is listed with kind off and its reason; the broker wins for a locked one', () => {
+  const scope = { projectDir: lockDir };
+  writeProjectSettings(scope, { 'engines.off': ['codex', 'qwen'] });
+  assert.deepEqual(engineLocks({}, scope), [
+    { engine: 'codex', reason: 'Off: turn on in Models', kind: 'off' },
+    { engine: 'qwen', reason: 'Off: turn on in Models', kind: 'off' },
+  ]);
+  const both = engineLocks(BROKER, scope);
+  assert.equal(both.find((e) => e.engine === 'codex').kind, 'broker', 'one row per engine; a broker lock is the stronger');
+  assert.equal(both.filter((e) => e.engine === 'codex').length, 1);
+  assert.equal(both.find((e) => e.engine === 'goose').kind, 'broker');
 });
 
 test('guard: Codex and Cursor keys in the env are credentials', () => {

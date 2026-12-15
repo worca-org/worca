@@ -77,18 +77,16 @@ test('PR description: Codex takes its slot; Claude takes a project override in p
   assert.equal(seen[2].model, 'claude-opus-5-5');
 });
 
-test('overview and PR description of a Cursor run run on Claude, with Claude\'s slot', async () => {
+test('overview and PR description of a Cursor run are refused (Cursor runs no helper jobs), never run on Claude', async () => {
   const ov = await seedPipeline(join(whome, 'p-ov-cu'), { engine: 2, runEngine: 'cursor', status: 'done' });
   mkdirSync(ov.dir, { recursive: true });
   writeUser({ prDescriptionModel: 'claude-sonnet-5' });
   const seen = [];
-  await generateOverview(ov.key, ov.id, { force: true, runClaudeImpl: spy(seen) });
-  assert.equal('engine' in seen[0], false, 'no engine: Claude');
-  assert.equal('sandbox' in seen[0], false);
+  const refused = (err) => err.code === 'engine-cannot' && /Cursor cannot run helper jobs/.test(err.message);
+  await assert.rejects(generateOverview(ov.key, ov.id, { force: true, runClaudeImpl: spy(seen) }), refused);
   const pr = await seedPipeline(join(whome, 'p-pr-cu'), { engine: 2, runEngine: 'cursor', status: 'done', title: 't' });
-  await generatePrDescription(pr.key, pr.id, { runClaudeImpl: spy(seen, '## Summary\nx') });
-  assert.equal('engine' in seen[1], false, 'no engine: Claude');
-  assert.equal(seen[1].model, 'claude-sonnet-5', 'Claude\'s Settings pick');
+  await assert.rejects(generatePrDescription(pr.key, pr.id, { runClaudeImpl: spy(seen, '## Summary\nx') }), refused);
+  assert.deepEqual(seen, [], 'nothing spawned, on Cursor or on Claude');
 });
 
 test('classifier: off Claude the slot names a catalog model of the run engine, else no -m', async () => {

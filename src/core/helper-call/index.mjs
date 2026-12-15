@@ -30,11 +30,12 @@ const defaultScratch = () => join(worcaHome(), 'tmp', 'requirements');
 const CODEX_KEEPS_COPY = `${engineLabel('codex')} keeps its own copy of this step in its history on this computer.`;
 
 /**
- * One helper call. `claudeOptions` (interviewCallOptions) is required for engine 'claude'.
+ * One helper call. `claudeOptions` (interviewCallOptions) is required for engine 'claude'. `job`: what the call is for, in the
+ * "can't run <job>" words (Requirements by default).
  * @returns {Promise<{text:string, engine:string, model:string, costUsd:number, costKind:string, inputTokens:number|null, outputTokens:number|null, notices:string[], events:object[], readGuardDecisions?:object[]}>}
  */
 export async function helperCall(args, deps = {}) {
-  const { model, effort, profile, cwd, systemPrompt, prompt, timeoutMs, signal = null, claudeOptions = null, files = [], roots = null, maxTurns = null } = args;
+  const { model, effort, profile, job = 'Requirements', cwd, systemPrompt, prompt, timeoutMs, signal = null, claudeOptions = null, files = [], roots = null, maxTurns = null } = args;
   const engine = args.engine || 'claude';
   if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) throw new TypeError('helperCall: timeoutMs must be a positive number');
   const run = deps.run || runClaude;
@@ -50,15 +51,15 @@ export async function helperCall(args, deps = {}) {
   } else {
     const descriptor = engine === 'cursor' ? null : chatDescriptor(engine);
     if (!descriptor || !(deps.engines || requirementsEngines()).includes(engine)) {
-      throw new HelperCallError(`${engineLabel(engine)} can't run Requirements. Change the model.`, { code: 'NOT_OFFERED' });
+      throw new HelperCallError(`${engineLabel(engine)} can't run ${job}. Change the model.`, { code: 'NOT_OFFERED' });
     }
     // §4, D13, §9: with the credential broker on only Claude spends; another harness would sign in with its own
     // credentials, which the broker cannot bill or revoke. Refused before the readiness check, nothing spawned or booked.
     const broker = (deps.brokerRefusal || brokerEngineRefusal)(engine);
-    if (broker) throw new HelperCallError(notReadyWords(engine, broker, { broker: true }).sentence, { code: 'NOT_READY' });
+    if (broker) throw new HelperCallError(notReadyWords(engine, broker, { broker: true, job }).sentence, { code: 'NOT_READY' });
     const refusal = await gate(descriptor, { model, mock: mock() });
     if (refusal) {
-      throw new HelperCallError(notReadyWords(engine, refusal.message).sentence, { code: 'NOT_READY', docsUrl: descriptor.notReady?.docsUrl ?? null });
+      throw new HelperCallError(notReadyWords(engine, refusal.message, { job }).sentence, { code: 'NOT_READY', docsUrl: descriptor.notReady?.docsUrl ?? null });
     }
     if (profile === 'repo' && !capabilities(engine).repo) throw new TypeError(`helperCall: ${engine} cannot read the repo`);
     if (profile === 'repo') {

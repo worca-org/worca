@@ -32,6 +32,7 @@ import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { addNotification, resolveNotifications } from './notifications.mjs';
 import { usageLimitSwitches, engineList } from '../shared/engine-switch.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
+import { offEngines } from './engines/pick.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import {
   normalizeRule, nextOccurrence, countOccurrences, isSubDaily, describeRule, OVERLAP_POLICIES, MISSED_POLICIES,
@@ -1395,7 +1396,9 @@ export function recordOutcome(ticketId, { status, pipelineId = null, reason = nu
     if (t.scheduleId) { setLastResult(t.scheduleId, 'error', now); bumpFailure(t.scheduleId, now); }
   } else if (status === 'paused') {
     // A usage limit the engine hit says how to continue now: on another engine.
-    const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached());
+    // An off harness is never offered (engines.off at the ticket's project).
+    const off = offEngines(t.projectDir ? { projectDir: t.projectDir } : null);
+    const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached()).filter((e) => !off.includes(e));
     const hint = others.length ? `${detail ? ';' : ''} resume on ${engineList(others)} to continue now.` : '';
     if (reason) addNotification({ ...base, kind: 'run_paused', message: `paused (${String(reason).replace(/_/g, ' ')})${detail ? `: ${detail}` : '.'}${hint}` });
     setLastResult(t.scheduleId, 'paused', now);

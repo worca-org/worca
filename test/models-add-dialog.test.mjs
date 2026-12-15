@@ -185,9 +185,12 @@ test("step 1's harness tiles take the app's locks", () => {
   assert.ok(root.querySelector('.mdl-hx-t[data-engine="claude"][aria-pressed="true"]'));
 
   const held = renderAddStep1({ where: 'provider', engine: 'codex' }, { doc, engines: ALL_READY, locks });
-  assert.equal(collectAddStep1(held).engine, 'claude', 'a harness the flow held, locked since, is not kept');
+  assert.equal(collectAddStep1(held).engine, '', 'a harness the flow held, locked since, is not kept, and Claude Code is not put in its place');
   click(optOf(held, 'signin'));
-  assert.ok(held.querySelector('.mdl-hx-t[data-engine="claude"][aria-pressed="true"]'));
+  assert.equal(held.querySelector('.mdl-hx-t[aria-pressed="true"]'), null, 'nothing is pressed in its place');
+  assert.match(held.querySelector('.mdl-hx-refusal').textContent, /OpenAI Codex cannot run here/);
+  click(held.querySelector('.mdl-hx-t[data-engine="claude"]'));
+  assert.equal(collectAddStep1(held).engine, 'claude', 'an open tile clicked by hand is the pick');
 });
 
 test('"Change where it runs" offers a harness only the providers it can use', () => {

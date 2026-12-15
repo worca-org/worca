@@ -62,25 +62,25 @@ test('Ask never runs on Cursor; a run may', async () => {
 
 test('Cursor: step models without effort; no helper slots', async () => {
   const { assertUtilityModelsInput, assertStepModelsInput } = await import('../src/core/settings.mjs');
-  assert.throws(() => assertUtilityModelsInput({ cursor: { title: { model: 'x' } } }), /Cursor runs no helper jobs/);
+  assert.throws(() => assertUtilityModelsInput({ cursor: { title: { model: 'x' } } }), /Cursor has no helper slots \(it has no locked-down Chat to run them on\)/);
   assert.deepEqual(assertStepModelsInput({ cursor: { plan: { model: 'x' } } }), { cursor: { plan: { model: 'x' } } });
   assert.throws(() => assertStepModelsInput({ cursor: { plan: { model: 'x', effort: 'high' } } }), /^Error: stepModels\.cursor\.plan: Cursor takes no effort$/);
 });
 
-test('Goose: step models with its efforts; no helper slots; Ask', async () => {
+test('Goose: step models with its efforts; helper slots (it runs locked-down helper jobs); Ask', async () => {
   const { assertUtilityModelsInput, assertStepModelsInput, assertAskEngineInput, assertRunEngineInput } = await import('../src/core/settings.mjs');
   assert.equal(assertRunEngineInput('goose'), 'goose');
   assert.equal(assertAskEngineInput('goose'), 'goose', 'Chat runs on it, locked down (plans/ask-on-qwen-gemini-spike.md)');
-  assert.throws(() => assertUtilityModelsInput({ goose: { title: { model: 'x/y' } } }), /Goose runs no helper jobs/);
+  assert.deepEqual(assertUtilityModelsInput({ goose: { title: { model: 'x/y' } } }), { goose: { title: { model: 'x/y' } } });
   assert.deepEqual(assertStepModelsInput({ goose: { plan: { model: 'x/y', effort: 'max' } } }), { goose: { plan: { model: 'x/y', effort: 'max' } } });
   assert.throws(() => assertStepModelsInput({ goose: { plan: { model: 'x/y', effort: 'xhigh' } } }), /effort must be one of low \| medium \| high \| max/);
 });
 
-test('OpenCode: step models with its variants; no helper slots; Ask', async () => {
+test('OpenCode: step models with its variants; helper slots (it runs locked-down helper jobs); Ask', async () => {
   const { assertUtilityModelsInput, assertStepModelsInput, assertAskEngineInput, assertRunEngineInput } = await import('../src/core/settings.mjs');
   assert.equal(assertRunEngineInput('opencode'), 'opencode');
   assert.equal(assertAskEngineInput('opencode'), 'opencode', 'Chat runs on it, locked down (plans/ask-on-qwen-gemini-spike.md)');
-  assert.throws(() => assertUtilityModelsInput({ opencode: { title: { model: 'x/y' } } }), /OpenCode runs no helper jobs/);
+  assert.deepEqual(assertUtilityModelsInput({ opencode: { title: { model: 'x/y' } } }), { opencode: { title: { model: 'x/y' } } });
   assert.deepEqual(assertStepModelsInput({ opencode: { plan: { model: 'x/y', effort: 'max' } } }), { opencode: { plan: { model: 'x/y', effort: 'max' } } });
   assert.throws(() => assertStepModelsInput({ opencode: { plan: { model: 'x/y', effort: 'xhigh' } } }), /effort must be one of minimal \| low \| medium \| high \| max/);
 });

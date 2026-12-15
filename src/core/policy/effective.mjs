@@ -72,7 +72,7 @@ export function fmtValue(meta, v) {
   switch (meta.type) {
     case 'usd': case 'usd-or-null': return fmtUsd(v);
     case 'bool': return v ? 'on' : 'off';
-    case 'string[]': return v.length ? v.join(', ') : '(none)';
+    case 'string[]': case 'enum[]': return v.length ? v.join(', ') : '(none)';
     case 'plugins': return v.length ? v.map((p) => `${p.name}${p.minVersion ? ` ≥ ${p.minVersion}` : ''}`).join(', ') : '(none)';
     case 'mcpServers': return v.length ? v.map(mcpLine).join(', ') : '(none)';
     case 'skills': return v.length ? v.map((e) => `${e.skill} (${e.plugin})`).join(', ') : '(none)';

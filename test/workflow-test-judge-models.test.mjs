@@ -232,3 +232,98 @@ test('lastJudgeModel: the latest answered check of the example, failed calls ski
   assert.equal(cs.lastJudgeModel('wf_l', 3), 'claude-haiku-4-5');
   assert.equal(cs.lastJudgeModel('wf_l', 4), null, 'another example has none');
 });
+
+// ── Default harness: the judge runs on the default harness, never a hard-wired Claude ───────────────
+const OC = [
+  { id: 'oc-big', label: 'OC Big', harnesses: ['opencode'] },
+  { id: 'oc-small', label: 'OC Small', harnesses: ['opencode'] },
+];
+const MIXED = [...CATALOG, ...OC];
+const homeEnv = { HOME: process.env.HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
+after(() => { for (const [k, v] of [['HOME', homeEnv.HOME], ['WORCA_TEST_ALLOW_HOME_FALLBACK', homeEnv.ALLOW]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+async function defaultHarness(runEngine, enginesOff = []) {
+  // settings live under HOME: a throwaway one, so the person's own settings file is never written
+  process.env.HOME = tmpDir('worca-cc-wftjm-home-'); process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  const { writeSettingsKeys } = await import('../src/core/settings.mjs');
+  const { _resetFollowedJudgeForTests } = await import('../src/core/workflow-tests/judge-models.mjs');
+  await writeSettingsKeys({ runEngine, enginesOff });
+  _resetFollowedJudgeForTests();
+}
+const call = { model: 'm', system: 'sys', prompt: 'p' };
+const spyHelper = () => { const calls = []; return { calls, helperCall: async (a) => { calls.push(a); return { text: 'ok', costUsd: 0.01, costKind: 'billed' }; } }; };
+const deps = (extra) => ({ scratch: () => '/w', userSignIn: () => false, timeoutMs: 5000, ...extra });
+
+test('modelCall: the default is Claude (I5): engine claude with the interview options', async () => {
+  const { modelCall } = await import('../src/core/workflow-tests/judge.mjs');
+  const s = spyHelper();
+  await modelCall(call, deps({ helperCall: s.helperCall }));
+  assert.equal(s.calls[0].engine, 'claude');
+  assert.ok(s.calls[0].claudeOptions, 'Claude keeps interviewCallOptions');
+});
+
+test('modelCall: a non-Claude default gets engine = that harness, profile none and the system prompt; never "claude"', async () => {
+  const { modelCall } = await import('../src/core/workflow-tests/judge.mjs');
+  await defaultHarness('opencode');
+  const s = spyHelper();
+  const r = await modelCall(call, deps({ helperCall: s.helperCall }));
+  assert.equal(r.text, 'ok');
+  const a = s.calls[0];
+  assert.equal(a.engine, 'opencode');
+  assert.notEqual(a.engine, 'claude');
+  assert.equal(a.profile, 'none');
+  assert.equal(a.systemPrompt, 'sys');
+  assert.equal(a.claudeOptions, undefined);
+  assert.equal(a.job, 'workflow-test checks');
+});
+
+test('modelCall: an off default is refused with the refusal words, nothing spawned; judgeCriterion reports it as a failed check', async () => {
+  const { modelCall, judgeCriterion } = await import('../src/core/workflow-tests/judge.mjs');
+  await defaultHarness('opencode', ['opencode']);   // mixed layers: refused, never moved to Claude (I2, I3)
+  const s = spyHelper();
+  await assert.rejects(modelCall(call, deps({ helperCall: s.helperCall })), { message: 'OpenCode is off. Turn it on in Models › Jobs.' });
+  const j = await judgeCriterion({ criterion: 'c', subject: 'a result', model: 'm' }, deps({ helperCall: s.helperCall, mock: () => false, budget: () => ({ blocked: false }) }));
+  assert.deepEqual([j.error, j.detail], ['failed', 'OpenCode is off. Turn it on in Models › Jobs.']);
+  assert.equal(s.calls.length, 0);
+});
+
+test('helperCall: the "can\'t run" words take a job label (Requirements by default)', async () => {
+  const { helperCall } = await import('../src/core/helper-call/index.mjs');
+  const { notReadyWords } = await import('../src/core/helper-call/profiles.mjs');
+  const base = { model: 'm', cwd: '/w', prompt: 'p', timeoutMs: 5000, profile: 'none' };
+  const d = { run: async () => ({ text: '' }), gate: async () => null };
+  await assert.rejects(helperCall({ ...base, engine: 'cursor', job: 'workflow-test checks' }, d), { message: "Cursor can't run workflow-test checks. Change the model." });
+  await assert.rejects(helperCall({ ...base, engine: 'cursor' }, d), { message: "Cursor can't run Requirements. Change the model." });
+  assert.equal(notReadyWords('cursor', '', { job: 'workflow-test checks' }).sentence, "Cursor can't run workflow-test checks. Change the model.");
+  assert.equal(notReadyWords('cursor', '').sentence, "Cursor can't run Requirements. Change the model.");
+});
+
+test('judge models on a non-Claude default: that harness\' models, each with its connection, not the Claude routing readout', async () => {
+  const { followedJudge, judgeModelsView, checkJudgeModel } = await import('../src/core/workflow-tests/judge-models.mjs');
+  await defaultHarness('opencode');
+  const f = followedJudge('wf_oc', { catalog: MIXED, writers: new Set(), fresh: true });
+  assert.equal(f.model, 'oc-big');
+  assert.deepEqual([...f.readyIds].sort(), ['oc-big', 'oc-small']);
+  const v = await judgeModelsView('wf_oc', { catalog: async () => MIXED });
+  assert.deepEqual(v.models.map((m) => [m.id, m.pays]), OC.map((m) => [m.id, connectionLabel(m)]));
+  assert.ok(v.models.every((m) => m.pays !== 'Claude sign-in' || connectionLabel(m) === 'Claude sign-in'));
+  await checkJudgeModel('oc-small', { catalog: async () => MIXED });
+  await assert.rejects(checkJudgeModel('claude-opus-5-5', { catalog: async () => MIXED }), { code: 'BAD_REQUEST' });
+});
+
+test('judge models: an off default gives no model and the refusal words (never Claude\'s models)', async () => {
+  const { followedJudge, judgeModelsView, checkJudgeModel } = await import('../src/core/workflow-tests/judge-models.mjs');
+  await defaultHarness('opencode', ['opencode']);
+  const f = followedJudge('wf_off', { catalog: MIXED, writers: new Set(), fresh: true });
+  assert.deepEqual([f.model, f.suggested, f.refusal.message], [null, null, 'OpenCode is off. Turn it on in Models › Jobs.']);
+  const v = await judgeModelsView('wf_off', { catalog: async () => MIXED });
+  assert.deepEqual([v.models, v.refusal.message], [[], 'OpenCode is off. Turn it on in Models › Jobs.']);
+  await assert.rejects(checkJudgeModel('oc-big', { catalog: async () => MIXED }), { message: 'OpenCode is off. Turn it on in Models › Jobs.' });
+});
+
+test('followedJudge memo: a change of the default harness is not answered from the old harness\' memo', async () => {
+  const { followedJudge } = await import('../src/core/workflow-tests/judge-models.mjs');
+  await defaultHarness('claude');
+  assert.match(followedJudge('wf_k', { catalog: MIXED, writers: new Set() }).model, /^claude-/);
+  await defaultHarness('opencode');   // resets the memo; the key must also carry the harness
+  assert.equal(followedJudge('wf_k', { catalog: MIXED, writers: new Set() }).model, 'oc-big');
+});

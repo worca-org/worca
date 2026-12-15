@@ -91,7 +91,8 @@ async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, leve
     ['GET', '/api/settings', () => ok(read())],
     ['GET', '/api/config', () => ok(clone(config))],
     ['GET', '/api/engines', () => ok(clone(engines))],
-    ['GET', '/api/engine-locks', ok({ engines: [] })],
+    // The lock rows the server gives: the broker's, as the readiness read carries them (an Off row comes from an arm).
+    ['GET', '/api/engine-locks', () => ok({ engines: (engines.engines || []).filter((e) => e.broker).map((e) => ({ engine: e.name, reason: e.reason, kind: 'broker' })) })],
     ['GET', '/api/projects', ok({ projects })],
   ];
   window.fetch = (url, opts = {}) => {
@@ -306,6 +307,92 @@ test('5: Default for new runs saves at once, and New run then starts on it', asy
   assert.equal(doc.getElementById('engineSelect').value, 'codex');
 });
 
+test('5b: a new default harness replaces an engine picked earlier on New run in the same page', async () => {
+  let runEngine = null;
+  const { window, doc } = await boot({ settings: () => ({ ...SETTINGS, runEngine }), arms: [
+    ['POST', '/api/settings', (body) => { if (body?.runEngine) runEngine = body.runEngine; return ok({ ...SETTINGS, runEngine, ...body }); }],
+    ['GET', '/api/run-defaults', () => ok({ engine: { value: runEngine || 'claude', source: runEngine ? 'user' : 'default' } })],
+  ] });
+  // The person picks Claude Code by hand on New run first: that pick holds against a late defaults read...
+  await go(window, 'new');
+  const select = doc.getElementById('engineSelect');
+  select.value = 'claude';
+  select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  // ...but making another harness the default on Models › Jobs is a newer choice: New run follows it.
+  await go(window, 'models/jobs');
+  press(window, hx(doc, 'codex'));
+  await settle(2);
+  press(window, doc.querySelector('#jobs-root .mdl-default-btn'));
+  await settle();
+  await go(window, 'new');
+  assert.equal(doc.getElementById('engineSelect').value, 'codex');
+});
+
+test('5c: New run lists harnesses by Chat\'s rules: Off hidden, not installed under "Not installed" (setup), the run\'s own always', async () => {
+  const missing = (name) => ({ name, label: engineLabel(name), ready: false, cause: 'missing', reason: `cannot run ${name} (ENOENT)` });
+  const rows = ENGINE_NAMES.map((name) => (['codex', 'goose'].includes(name) ? missing(name)
+    : name === 'copilot' ? { name, label: engineLabel(name), ready: false, cause: 'signin', reason: 'not signed in' }
+      : { name, label: engineLabel(name), ready: true }));
+  let runEngine = 'claude';
+  let off = ['qwen'];
+  const { window, doc } = await boot({ hash: 'new', engines: { engines: rows }, settings: () => ({ ...SETTINGS, runEngine, enginesOff: off }), arms: [
+    ['POST', '/api/settings', (body) => { if (body?.runEngine) runEngine = body.runEngine; return ok({ ...SETTINGS, runEngine, enginesOff: off, ...body }); }],
+    ['GET', '/api/run-defaults', () => ok({ engine: { value: runEngine, source: 'user' } })],
+    ['GET', '/api/engine-locks', () => ok({ engines: off.map((engine) => ({ engine, reason: 'Off: turn on in Models', kind: 'off' })) })],
+  ] });
+  await settle(2);
+  const select = () => doc.getElementById('engineSelect');
+  const main = () => [...select().children].filter((n) => n.tagName === 'OPTION').map((o) => o.value);
+  const setupGroup = () => select().querySelector('optgroup');
+  assert.deepEqual(main(), ENGINE_NAMES.filter((e) => !['codex', 'goose', 'qwen'].includes(e)),
+    'installed and on: listed (Copilot signed out included); Off (Qwen): hidden; not installed: not in the main list');
+  assert.equal(setupGroup().label, 'Not installed');
+  assert.deepEqual([...setupGroup().children].map((o) => o.textContent), [`${engineLabel('codex')}: set up…`, `${engineLabel('goose')}: set up…`]);
+  // Picking one opens its setup and leaves the run's harness as it was.
+  const setupOpt = [...setupGroup().children][0];
+  select().value = setupOpt.value;
+  select().dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(select().value, 'claude', 'the run keeps its harness');
+  assert.equal(doc.getElementById('engine-setup-modal').hidden, false, 'the setup dialog for that harness is open');
+  // A run on a harness that is not installed (a saved default, a rerun) shows it, picked, in the main list.
+  await go(window, 'models/jobs');
+  press(window, hx(doc, 'codex'));
+  await settle(2);
+  press(window, doc.querySelector('#jobs-root .mdl-default-btn'));
+  await settle();
+  await go(window, 'new');
+  await settle(2);
+  assert.equal(select().value, 'codex');
+  assert.ok(main().includes('codex'));
+  assert.deepEqual([...setupGroup().children].map((o) => o.textContent), [`${engineLabel('goose')}: set up…`]);
+});
+
+test('5d: a harness turned back on comes back to New run pickable, without its Off mark', async () => {
+  let off = ['copilot'];
+  const { window, doc } = await boot({ hash: 'new', settings: () => ({ ...SETTINGS, runEngine: 'claude', enginesOff: off }), arms: [
+    ['POST', '/api/settings', (body) => { if (Array.isArray(body?.enginesOff)) off = body.enginesOff; return ok({ ...SETTINGS, runEngine: 'claude', enginesOff: off, ...body }); }],
+    ['GET', '/api/run-defaults', () => ok({ engine: { value: 'claude', source: 'user' } })],
+    ['GET', '/api/engine-locks', () => ok({ engines: off.map((engine) => ({ engine, reason: 'Off: turn on in Models', kind: 'off' })) })],
+  ] });
+  await settle(2);
+  const copilot = () => [...doc.getElementById('engineSelect').options].find((o) => o.value === 'copilot');
+  assert.equal(copilot(), undefined, 'Off: not listed');
+  await go(window, 'models/jobs');
+  press(window, hx(doc, 'copilot'));
+  await settle(2);
+  const turnOn = [...doc.querySelectorAll('#jobs-root button')].find((b) => b.textContent.trim() === 'Turn on');
+  press(window, turnOn);
+  await settle(3);
+  assert.deepEqual(off, [], 'saved: nothing off');
+  await go(window, 'new');
+  await settle(2);
+  assert.ok(copilot(), 'on again: listed');
+  assert.equal(copilot().disabled, false, 'and pickable');
+  assert.doesNotMatch(copilot().textContent, /Off/, 'with no Off mark');
+});
+
 test('6: levels: Simple shows the roles of the default harness only; Expert shows the harness tiles', async () => {
   const { doc } = await boot({ level: 'simple' });
   assert.equal(visible(doc, doc.getElementById('jobs-roles')), true);
@@ -494,11 +581,51 @@ test('13: the harness line says whether the picked harness can start runs (GET /
   // The tab's own read brings the broker's locks, also when the Catalogue never drew (its read failed).
   const noCatalogue = await boot({ engines, arms: [['GET', '/api/models', { status: 500, body: { error: 'boom' } }]] });
   assert.equal(hx(noCatalogue.doc, 'gemini').disabled, true);
-  // A locked default harness gives way to Claude Code.
+  // A locked default harness stays the one the tab shows: nothing moves it to Claude Code (the tile says why it cannot start).
   const locked = await boot({ engines, settings: { ...SETTINGS, runEngine: 'gemini' } });
-  assert.equal(pressed(locked.doc), 'claude');
-  assert.ok(tile(locked.doc, 'claude', 'deep'), 'the roles drawn are Claude Code\'s');
-  assert.equal(tile(locked.doc, 'gemini', 'deep'), null);
+  assert.equal(tile(locked.doc, 'claude', 'deep'), null, 'the roles drawn are not Claude Code\'s');
+});
+
+test('13b: a run already on an off harness (its saved default) stays on it, with the refusal words under the form; an off one is not offered and a broker-locked one is disabled; nothing moves it to Claude', async () => {
+  // As the server answers: a broker lock is in both reads (GET /api/engines carries `broker`, GET /api/engine-locks the row).
+  const engines = { engines: ALL_READY.map((r) => (r.name === 'gemini' ? { ...r, ready: false, broker: true, reason: 'Off while the credential broker is on' } : r)) };
+  const { window, doc } = await boot({ hash: 'new', engines, arms: [
+    ['GET', '/api/engine-locks', ok({ engines: [
+      { engine: 'codex', reason: 'Off: turn on in Models', kind: 'off' },
+      { engine: 'gemini', reason: 'Off while the credential broker is on', kind: 'broker' },
+    ] })],
+    ['GET', '/api/run-defaults', ok({ engine: { value: 'codex', source: 'user' } })],
+  ] });
+  await settle(2);
+  const sel = doc.getElementById('engineSelect');
+  const opt = (v) => [...sel.options].find((o) => o.value === v);
+  const refusal = () => doc.getElementById('engineRefusalText').textContent;
+  assert.equal(sel.value, 'codex', 'the run is on its saved default, off or not');
+  assert.equal(opt('codex').disabled, true, 'shown (the run is on it), greyed: it cannot be picked again');
+  assert.equal(doc.getElementById('engineRefusal').hidden, false);
+  assert.match(refusal(), /OpenAI Codex is off\. Turn it on in Models › Jobs\./);
+  assert.equal(doc.getElementById('engineAllowRow').hidden, true, 'no consent lifts an off harness');
+  assert.equal(opt('gemini').disabled, true, 'broker-locked: listed, not pickable');
+  sel.value = 'claude';
+  sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle(2);
+  assert.equal(doc.getElementById('engineRefusal').hidden, true, 'a harness that can run clears the refusal');
+  assert.equal(opt('codex'), undefined, 'once the run is off it, the off harness is no longer offered');
+});
+
+test('13c: a settings read that turns a harness off repaints the refusal under the form for the pick', async () => {
+  let off = [];
+  const { window, doc } = await boot({ hash: 'new', settings: () => ({ ...SETTINGS, enginesOff: off }) });
+  const sel = doc.getElementById('engineSelect');
+  sel.value = 'codex';
+  sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle(2);
+  assert.equal(doc.getElementById('engineRefusal').hidden, true);
+  off = ['codex'];
+  await broadcast();
+  await go(window, 'models/jobs');
+  assert.equal(doc.getElementById('engineRefusal').hidden, false);
+  assert.match(doc.getElementById('engineRefusalText').textContent, /Codex is off/);
 });
 
 test('14: Command summaries sits under Helper jobs while its flag is on, with its default model', async () => {

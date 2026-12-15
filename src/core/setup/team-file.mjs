@@ -24,7 +24,7 @@ const DOC_KEYS = new Set(['schema', 'title', 'notes', 'updatedAt', 'updatedBy', 
 // policy key → apply body field (src/core/setup/apply.mjs SETUP_GROUPS.work); models.roles is mapped separately.
 const WORK_OF = Object.freeze({
   'setup.uiLevel': 'uiLevel', 'setup.autoPrDescription': 'autoGeneratePrDescription', 'setup.smartNaming': 'smartNaming',
-  'setup.runEngine': 'runEngine', 'setup.sync': 'sync', 'setup.networkWait': 'networkWait',
+  'setup.runEngine': 'runEngine', 'setup.enginesOff': 'enginesOff', 'setup.sync': 'sync', 'setup.networkWait': 'networkWait',
   'cost.pipelineLimitUsd': 'pipelineCostLimitUsd', 'cost.totalLimitUsd': 'totalCostLimitUsd', 'cost.resetPeriod': 'costLimitResetPeriod',
   'models.hideBuiltins': 'hideBuiltinModels',
 });

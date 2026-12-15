@@ -45,20 +45,29 @@ export function modelName(m) {
   return displayName(withUpstream(m));
 }
 
+// A tool-less job (the Quick jobs role and the helper jobs that follow it: titles, the Auto workflow classifier, …) runs
+// with no shell. OpenCode Zen's free models (`opencode/…`) refuse a request without one (engines/opencode.mjs
+// modelProblem), so a tool-less picker greys them, with why.
+const NO_SHELL_HINT = 'Needs a shell';
+const NO_SHELL_WHY = "OpenCode Zen's free models refuse a request without the shell, and quick jobs run without one. Pick a model of another provider.";
+const noShellModel = (m, engine) => engine === 'opencode' && typeof m?.id === 'string' && /^opencode\//i.test(m.id);
+
 /** The short list and the rest, for one harness (runsOn). Order of checks: the current id → primary (even hidden or
  *  blocked, even from another harness) and its family counts as seen; not on the harness → dropped; hidden → dropped;
  *  needsSignIn → rest, { blocked: true, hint } where hint = signInReason 'no_key' ? "Needs key" : "Needs sign-in";
  *  custom === 'global' → primary; first of its family → primary; else rest. Families are met in catalogue order, as
  *  the Chat picker's: one met before the current id keeps its place. Entries are { ...row, blocked?, hint? } copies in
  *  catalogue order. */
-export function splitForPicker(catalog, engine, current = '') {
+export function splitForPicker(catalog, engine, current = '', { toolLess = false } = {}) {
   const primary = [];
   const rest = [];
   const seen = new Set();
+  const noShell = (m) => toolLess && noShellModel(m, engine);
   for (const m of rowsOf(catalog)) {
-    if (current && m.id === current) { primary.push({ ...m }); seen.add(familyKey(m)); continue; }
+    if (current && m.id === current) { primary.push(noShell(m) ? { ...m, blocked: true, hint: NO_SHELL_HINT, why: NO_SHELL_WHY } : { ...m }); seen.add(familyKey(m)); continue; }
     if (!runsOn(m, engine)) continue;
     if (m.hidden) continue;
+    if (noShell(m)) { rest.push({ ...m, blocked: true, hint: NO_SHELL_HINT, why: NO_SHELL_WHY }); continue; }
     if (m.needsSignIn) { rest.push({ ...m, blocked: true, hint: m.signInReason === 'no_key' ? 'Needs key' : 'Needs sign-in' }); continue; }
     if (m.custom === 'global') { primary.push({ ...m }); continue; }
     const fam = familyKey(m);
@@ -82,7 +91,7 @@ export function splitForPicker(catalog, engine, current = '') {
  *    (effortsOn), or HARNESS_EFFORTS[engine] when no model is picked or the id is not in the catalogue.
  *  more: back row "Models", a separator, the rest (grouped the same way; blocked ones disabled with their hint).
  *  A current id the catalogue does not have is listed first among the primary as "<id> (not in the catalog)". */
-export function pickerItems({ catalog, engine, value = null, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, pane = 'main' }) {
+export function pickerItems({ catalog, engine, value = null, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, toolLess = false, pane = 'main' }) {
   const rows = rowsOf(catalog);
   const model = modelOf(value);
   const effort = effortOf(value);
@@ -109,7 +118,7 @@ export function pickerItems({ catalog, engine, value = null, clearLabel, decideL
       ...efforts.map((e) => item(e, { tick: e === effort, act: { type: 'effort', effort: e } })),
     ];
   }
-  const split = splitForPicker(rows, engine, model);
+  const split = splitForPicker(rows, engine, model, { toolLess });
   if (pane === 'more') return [back('Models'), sep(), ...byConnection(split.rest)];
   const decides = isCliDecides(value);
   const out = [item(str(clearLabel), { tick: !decides && !model && !effort, act: { type: 'clear' } })];
@@ -182,6 +191,7 @@ function checkMark(doc) {
 
 /** Why a disabled item is off, for its title. */
 function offTitle(item, { model, modelOnly }) {
+  if (item.model && item.model.why) return item.model.why;
   if (item.model) return str(item.model.signInMessage) || 'Its provider is not set up yet. Set it up on the Providers tab.';
   if (item.hint === 'not supported') {
     if (modelOnly) return 'This job takes a model only, with no effort.';
@@ -236,9 +246,9 @@ function itemNode(doc, item, ctx, onAct) {
  *  enabled item. Escape (open-picker.mjs: a window capture listener, stopImmediatePropagation) removes it and focuses the anchor; a
  *  pointerdown outside it and the anchor, or focus moving outside both, removes it without moving focus. The anchor's
  *  aria-expanded follows. → { close() } (a no-op once closed) */
-export function openModelPicker({ doc, win, anchor, catalog, engine, value, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, onPick }) {
+export function openModelPicker({ doc, win, anchor, catalog, engine, value, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, toolLess = false, onPick }) {
   const view = win || doc.defaultView;
-  const opts = { catalog, engine, value: value ?? null, clearLabel, decideLabel, modelOnly: !!modelOnly, allowEffortOnly: !!allowEffortOnly };
+  const opts = { catalog, engine, value: value ?? null, clearLabel, decideLabel, modelOnly: !!modelOnly, allowEffortOnly: !!allowEffortOnly, toolLess: !!toolLess };
   const ctx = { model: modelOf(value), modelOnly: !!modelOnly };
   const root = make(doc, 'div', 'menu ask-pop ask-pop-model mdl-pick-pop');
   root.setAttribute('role', 'menu');

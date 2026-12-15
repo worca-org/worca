@@ -29,12 +29,13 @@ const ROWS = [
 // Codex. These tests inject codexAvailable to cover the catalog a lockable codex gets.
 const mk = (prefs = { engine: 'claude', slots: {} }, { codexAvailable = () => true } = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [], secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, codexAvailable, notInstalled: () => null });   // every engine installed: CI has no codex
 
-test('askCatalog: no Codex rows while this codex cannot be locked down; askEngine codex falls back to claude', async () => {
+test('askCatalog: no Codex rows while this codex cannot be locked down; askEngine codex stays and is refused, never moved to Claude (no fallback)', async () => {
   const cat = await mk({ engine: 'codex', slots: {} }, { codexAvailable: () => false }).askCatalog();
   assert.deepEqual(cat.models.map((m) => m.id), ['claude-opus-5-5', 'claude-haiku-4-5']);
   assert.equal(cat.defaults.codex, null);
-  assert.equal(cat.askEngine, 'claude');
-  assert.deepEqual(cat.default, cat.defaults.claude);
+  assert.equal(cat.askEngine, 'codex');
+  assert.equal(cat.askEngineRefusal.engine, 'codex');
+  assert.equal(cat.default, null, 'no model of another engine stands in');
 });
 
 

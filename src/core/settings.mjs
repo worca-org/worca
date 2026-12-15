@@ -65,7 +65,7 @@ import { join, resolve, dirname } from 'node:path';
 import { homedir, availableParallelism } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import {
-  EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
+  EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
   assertModelUpstream, upstreamEnvConflict, modelEnvRef, codexUpstreamProblem,
   UPSTREAM_PROVIDERS, COPILOT_ACCOUNT_TYPES, DEFAULT_PROVIDER_CONCURRENCY, MAX_PROVIDER_CONCURRENCY,
@@ -77,7 +77,7 @@ import { MODEL_ROLES } from '../shared/model-roles.mjs';
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from './ghe-host.mjs';
 import { listPriceFor } from './list-prices.mjs';
 import { isCodexBuiltinId } from './codex-catalog.mjs';
-import { engineLabel, ENGINE_NAMES, pinsSubagentModel } from '../shared/engine-switch.mjs';
+import { engineLabel, ENGINE_NAMES, CHAT_ENGINE_NAMES, pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { validateNightPatch, NIGHT_TOGGLES } from './night/config.mjs';
 import { normalizeDomainList, normalizeDomainPattern, domainError, DOMAIN_LIST_MAX, RESERVED_KEY_VAR } from './web-allowlist.mjs';
 import { normaliseDimensions } from '../shared/tag-dimensions.mjs';
@@ -1467,6 +1467,7 @@ export const SETTINGS_POST_KEYS = Object.freeze([
   'requirementsInterview',                  // Models › Jobs › Helper jobs: the requirements interview { model, effort }
   'execEnv', 'e2bMaxSandboxes', 'e2bMaxWaitMin', // the execution environment (docs/e2b.md)
   'dockerMaxSandboxes', 'dockerMaxWaitMin', 'dockerSandbox', // the Local sandbox (Docker) backend (docs/local-sandbox.md)
+  'enginesOff',                              // Models › Jobs: the harnesses that never run (null / [] clears)
   'askEngine', 'askModels',                  // Chat's engine for new chats and its model per engine (user-only, D17)
   'designModels',                            // Models › Jobs › Design: { <engine>: { lead|builder: { model, effort } } }
   'tagDimensions',                           // Settings › Tags › Tag dimensions [{ key, label, values, required, default? }]
@@ -1493,6 +1494,12 @@ export function runEngineSetting() {
   const value = readSettings().runEngine;
   return value === null ? undefined : value;
 }
+/** The user's own list of harnesses that never run (`enginesOff`); [] when unset. The cascade (project layer too) is `engines.off`. */
+export function enginesOffSetting() {
+  if (homeGuarded()) return [];
+  const value = readSettings().enginesOff;
+  return Array.isArray(value) ? value : [];
+}
 export function stepModelsSetting() {
   if (homeGuarded()) return {};
   const value = readSettings().stepModels;
@@ -1504,7 +1511,7 @@ export function utilityModelsSetting() {
   return isObj(value) ? value : {};
 }
 /** Ask Worca's engine for NEW chats (cascading-settings-design.md D17): user-only; a chat can move to another engine later (#943, POST /api/ask/threads/:id/engine).
- *  Drops any stored engine that is no longer a Chat engine (e.g. a leftover `gemini` from Gemini CLI) so new chats fall back cleanly to Claude. */
+ *  Drops any stored engine that is no longer a Chat engine (e.g. a leftover `gemini` from Gemini CLI) so new chats follow the default harness. */
 export function askEngineSetting() {
   if (homeGuarded()) return undefined;
   const value = readSettings().askEngine;
@@ -1539,6 +1546,21 @@ export async function setRequirementsInterview(input) {
   if (value === null) delete settings.requirementsInterview; else settings.requirementsInterview = value;
   await persistSettings(settings);
   return { requirementsInterview: requirementsInterviewSetting() ?? null };
+}
+/** The refusal for a harness on/off setup, or null: `enginesOff` must be a duplicate-free list of run engines, must not hold the
+ *  default harness (`runEngine`, unset = claude: it is refused, never moved), and with `locked` (the broker's) must leave one
+ *  harness to run. Pure: the caller passes every layer's value in (the write routes, setup apply, Ask change_setting). */
+export function enginesProblem({ runEngine, enginesOff, locked } = {}) {
+  const off = enginesOff ?? [];
+  if (!Array.isArray(off)) return 'The harnesses that are off must be a list.';
+  const unknown = off.find((e) => !RUN_ENGINES.includes(e));
+  if (unknown !== undefined) return `${typeof unknown === 'string' && unknown ? `"${unknown}"` : 'An entry'} is not a harness Worca can turn off.`;
+  if (new Set(off).size !== off.length) return 'A harness is listed more than once as off.';
+  const def = runEngine ?? 'claude';
+  if (off.includes(def)) return `${engineLabel(def)} is the default harness, so it cannot be turned off. Pick another default first.`;
+  const stuck = new Set([...off, ...(Array.isArray(locked) ? locked : [])]);
+  if (RUN_ENGINES.every((e) => stuck.has(e))) return 'Every harness would be off or locked, so nothing could run. Leave at least one on.';
+  return null;
 }
 export function assertAskEngineInput(input) {
   if (input === null || input === undefined || input === '') return null;
@@ -1632,6 +1654,25 @@ export async function setRunEngineSetting(input) {
   const value = nextRunEngine(input);
   const settings = readSettings();
   if (value === undefined) delete settings.runEngine; else settings.runEngine = value;
+  await persistSettings(settings);
+  return { runEngine: runEngineSetting() ?? null };
+}
+
+/**
+ * The default harness and the harnesses that are off, written TOGETHER: both keys in one read and one persist, after the
+ * write rule (`enginesProblem`) is checked against the settings as they are NOW. The route's own early check reads before
+ * its slower checks await, so a second POST can land in between; this one reads and writes with nothing awaited between, so
+ * no stored state ever has an off default. Each key is written only when its `has*` flag says the POST carried it.
+ * @throws {Error} the `enginesProblem` text; nothing is written
+ */
+export async function writeEngineSettings({ hasRunEngine = false, runEngine, hasEnginesOff = false, enginesOff, locked } = {}) {
+  const settings = readSettings();
+  const nextOff = hasEnginesOff ? (Array.isArray(enginesOff) && enginesOff.length ? [...enginesOff] : undefined) : settings.enginesOff;
+  const nextRun = hasRunEngine ? nextRunEngine(runEngine) : settings.runEngine;
+  const problem = enginesProblem({ runEngine: nextRun, enginesOff: nextOff, locked });
+  if (problem) throw new Error(problem);
+  if (hasEnginesOff) { if (nextOff === undefined) delete settings.enginesOff; else settings.enginesOff = nextOff; }
+  if (hasRunEngine) { if (nextRun === undefined) delete settings.runEngine; else settings.runEngine = nextRun; }
   await persistSettings(settings);
   return { runEngine: runEngineSetting() ?? null };
 }
@@ -1825,7 +1866,7 @@ export function assertUtilityModelsInput(input) {
   const out = {};
   for (const [engine, jobs] of Object.entries(input)) {
     if (engine === 'claude') throw new Error("utilityModels.claude: Claude's helper models are the titleModel, autoWorkflowModel, prDescriptionModel and memoryDefrag settings");
-    if (MODEL_ENGINES.includes(engine) && !HELPER_ENGINES.includes(engine)) throw new Error(`utilityModels.${engine}: ${engineLabel(engine)} runs no helper jobs; on a ${engineLabel(engine)} run they run on Claude (titleModel, autoWorkflowModel, prDescriptionModel)`);
+    if (MODEL_ENGINES.includes(engine) && !CHAT_ENGINE_NAMES.includes(engine)) throw new Error(`utilityModels.${engine}: ${engineLabel(engine)} has no helper slots (it has no locked-down Chat to run them on)`);
     if (!MODEL_ENGINES.includes(engine)) throw new Error(`utilityModels: unknown engine "${engine}"`);
     if (!isObj(jobs)) throw new Error(`utilityModels.${engine} must be an object of job → { model, effort } | null`);
     out[engine] = {};
@@ -1873,6 +1914,7 @@ export const SETTING_CHECKS = Object.freeze({
   pct: (value) => isByteCap(value) && value <= 100,
   askMaxTurns: (value) => isAskMaxTurns(value), askMaxBudgetUsd: (value) => value === null || isAskMaxBudget(value),
   skillMount: (value) => SKILL_MOUNTS.includes(value), engine: (value) => MODEL_ENGINES.includes(value), runEngine: (value) => RUN_ENGINES.includes(value),
+  enginesOff: (value) => Array.isArray(value) && value.every((e) => RUN_ENGINES.includes(e)) && new Set(value).size === value.length,
   stringArray: (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
   toolMap: (value) => !!value && typeof value === 'object' && !Array.isArray(value)
     && Object.values(value).every((v) => v === 'used' || v === 'unused'),
@@ -2154,9 +2196,9 @@ export async function setPrDescriptionModel(input, { models = null } = {}) {
 
 // ── Agent generation model (Workflows › Agents › + › Generate) ───────────────
 // `agentGenModel`: the { model, effort } pair of the agent wizard's one claude call
-// (agent-gen.mjs). User-level and Claude-only: agent generation always runs on Claude and has
-// no project, so there is no project override and no other engine's slot. Unset = the CLI's
-// default model. Read when Generate is clicked (server.mjs startAgentGen).
+// (agent-gen.mjs). User-level, with no project override: a model slot of Claude's. Agent generation runs on the default
+// harness (engines/pick.mjs, never moved to another); a pair another harness does not own is not used there, its roles
+// are. Unset = the CLI's default model. Read when Generate is clicked (server.mjs startAgentGen).
 const warnedAgentGenModel = new Set();
 
 /** The STORED pair: `{ model, effort }`, both null when unset. Sync and never throws: a bad hand
@@ -2205,8 +2247,8 @@ export async function setAgentGenModel(input, { models = null } = {}) {
 
 // ── Run naming model (Models › Jobs › Helper jobs › Run naming) ───
 // `namingModel`: the { model, effort } pair of Smart run naming's one cheap call (naming.mjs suggestNames).
-// User-level and Claude-only like agentGenModel: naming always runs on Claude (auxTextCall) and the New run
-// form's suggestion is not a run, so there is no project override and no other engine's slot. Unset = the
+// User-level like agentGenModel: naming runs on the default harness (auxTextCall; never moved to another) and the New run
+// form's suggestion is not a run, so there is no project override; this pair is Claude's slot. Unset = the
 // cheapest ready Claude model at its lowest effort (naming.mjs#resolveNamingModel).
 const warnedNamingModel = new Set();
 

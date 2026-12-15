@@ -8,7 +8,9 @@ import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv, resolveModelCost } from './config.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
-import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
+import { AUX_EFFORT } from './model-env.mjs';
+import { helperLaunch } from './helper-call/run-helper.mjs';
+import { helperFloor, withHelperModel } from './title.mjs';
 import { upsertSubAgent } from './artifacts.mjs';
 import { worcaHome } from './projects.mjs';
 import { mkdirSync } from 'node:fs';
@@ -82,7 +84,7 @@ export function parseTriageVerdict(text) {
 
 const refusalWarned = new Set();
 /**
- * One check. `engine` is the origin run's engine (helper jobs run on Claude for engines without helpers);
+ * One check. `engine` is the origin run's engine (a helper job never moves to another harness: one that is off or cannot run it throws a HelperRefused);
  * the model is the PR comment triage job's (model-jobs.mjs `prTriage`): the project's classifier slot (its model only),
  * else the Quick jobs role (the project's team roles too), else Worca's Quick default. No model at all (Claude Code
  * signed out, nothing set): a JobModelRefusal after one console warning per project, so the watcher leaves the comment
@@ -92,9 +94,13 @@ const refusalWarned = new Set();
  */
 export async function triagePrComment({ body, author, projectKey = null, engine = 'claude', pipelineId = null, cwd = scratchDir(), signal,
   runClaudeImpl = _runClaude, pickModel = modelForJob } = {}) {
-  const helper = helperEngineFor(engine);
+  const scope = projectKey ? { projectKey } : null;
+  // The origin run's harness, or a HelperRefused (off, Cursor, locked by the broker): the watcher leaves the comment
+  // unhandled and checks it again later; the check never moves to Claude.
+  const launch = helperLaunch(engine, { scope });
+  const helper = launch.engine || 'claude';
   const onClaude = helper === 'claude';
-  const pick = await pickModel('prTriage', { engine: helper, scope: projectKey ? { projectKey } : null });
+  const pick = withHelperModel(await pickModel('prTriage', { engine: helper, scope, floor: helperFloor(helper) }), helper, 'prTriage');
   if (pick.refusal) {
     const k = projectKey || '';
     if (!refusalWarned.has(k)) { refusalWarned.add(k); console.warn(`[worca] PR comment triage has no model${projectKey ? ` for ${projectKey}` : ''}: ${pick.refusal.message}`); }
@@ -123,7 +129,7 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
       ...(onClaude ? { settingSources: ['project'] } : {}),
       model: model || undefined,
       modelEnv: onClaude ? resolveModelEnv(model) : undefined,
-      ...(onClaude ? {} : { engine: helper, sandbox: 'read-only' }),
+      ...launch,
       effort: pick.effort ?? AUX_EFFORT,
       spawnKind: 'aux',
       signal: ctrl.signal,

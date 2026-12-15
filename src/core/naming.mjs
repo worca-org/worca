@@ -2,7 +2,9 @@
 // entry point for starts that got no explicit name, and the single cheap model call behind the New run form.
 import { flagEnabled } from './flags.mjs';
 import { smartNaming } from './settings.mjs';
-import { auxTextCall, sanitizeTitle, isRefusalTitle, capTitleWords } from './title.mjs';
+import { auxTextCall, sanitizeTitle, isRefusalTitle, capTitleWords, helperFloor, helperNeedsModel } from './title.mjs';
+import { pickEngine, refusalWords } from './engines/pick.mjs';
+import { runHelper, helperLaunch, HelperRefused } from './helper-call/run-helper.mjs';
 import { sanitizeBranchName, suggestBranchName, deriveBranchSlug, listLocalBranches } from './worktree.mjs';
 import { renderBranch, normalizeType } from '../shared/naming/pattern.mjs';
 import { modelFacts } from './model-tiers.mjs';
@@ -26,9 +28,48 @@ export async function uniqueBranch(projectDir, name, pipelineId, list = listLoca
   return have.has(name) ? sanitizeBranchName(`${name}-${shortOf(pipelineId)}`) : name;
 }
 
-/** The Run naming job's pick over the project-less catalog: what a suggestion runs on when the caller passes none. */
-async function defaultNamingPick() {
-  try { return resolveNamingModel(await modelForJob('naming', { engine: 'claude' }), await listModels('')); } catch { return null; }
+/** The scope a naming-class helper reads its harness (default, Off) at: the caller's, else the project's. */
+const helperScope = (deps, projectDir) => deps.scope ?? (projectDir ? { projectDir } : null);
+
+/** The default harness for a helper job, or the sentence saying why none may run (nothing falls back to Claude). */
+function pickHelperEngine(scope) {
+  const picked = pickEngine(null, { purpose: 'helper', scope });
+  return picked.refusal ? { error: refusalWords(picked.refusal) } : { engine: picked.engine };
+}
+
+/** The Run naming job's pick when the caller passes none. Claude: over the project-less catalog. Any other default
+ *  harness: the job's pick on that engine (its role, else its own model), no catalog check; no model there means the
+ *  tool decides (no model flag). */
+async function defaultNamingPick(engine = 'claude', scope = null) {
+  try {
+    if (engine === 'claude') return resolveNamingModel(await modelForJob('naming', { engine }), await listModels(''));
+    const pick = await modelForJob('naming', { engine, scope: scope ?? undefined, floor: helperFloor(engine) });
+    if (pick.refusal) return { model: null, effort: null, source: 'default', stale: null, refusal: pick.refusal };
+    if (!pick.model) return { model: null, effort: pick.effort || null, source: 'cli-decides', stale: null, refusal: null };
+    return { model: pick.model, effort: pick.effort || null, source: 'role', stale: null, refusal: null };
+  } catch { return null; }
+}
+
+/** The caller's cached pick for `engine`, or null. A pick names the harness it was resolved on (`engine`): one resolved on another
+ *  (the default harness changed since) holds that harness's model id, which means nothing here, so it is dropped and the
+ *  job's own pick for this harness stands in. */
+async function callerPick(deps, engine) {
+  const pick = await deps.pickModel?.(engine);
+  return pick && pick.engine && pick.engine !== engine ? null : pick ?? null;
+}
+
+/**
+ * A helper text call on `engine` (the default harness, picked by pickEngine): runHelper when the job has a model. "Let the
+ * tool decide" (no model) spawns with no model flag through auxTextCall, which applies the same helperLaunch. Rejects with
+ * HelperRefused before anything spawns when the engine is off or cannot run helper jobs.
+ * @returns {Promise<string>}
+ */
+export async function runHelperText(engine, { model, systemPrompt, prompt, scope = null, ...rest } = {}) {
+  if (model) return runHelper(engine, { model, systemPrompt, prompt, scope, ...rest });
+  helperLaunch(engine, { scope });
+  // A harness that runs a job only on a model it is told has none here: refused, never spawned to fail in its adapter.
+  if (helperNeedsModel(engine)) throw new HelperRefused({ code: 'engine-cannot', engine, purpose: 'helper', why: 'it has no model for this job' });
+  return auxTextCall({ systemPrompt, prompt, engine: engine === 'claude' ? null : engine }, { ...rest, scope });
 }
 
 /**
@@ -97,15 +138,20 @@ export async function suggestNames({ prompt, title = '', projectDir, signal, moc
   if (!text) return { source: 'fallback', error: 'empty task' };
   // The server resolves the pair per suggestion (resolveNamingModel over the Run naming job). Nothing that runs (a
   // refusal, a stale id): the fallback name, nothing spawned. "Let Claude Code decide" runs with no model flag.
-  const chosen = (await deps.pickModel?.()) ?? (await defaultNamingPick());   // the caller's pick, else the Run naming job's
+  // The harness is the default one (pickEngine); an Off or unable one skips the suggestion with its reason, nothing spawned.
+  const scope = helperScope(deps, projectDir);
+  const where = pickHelperEngine(scope);
+  if (where.error) return { source: 'fallback', error: where.error };
+  const chosen = (await callerPick(deps, where.engine)) ?? (await defaultNamingPick(where.engine, scope));   // the caller's pick, else the Run naming job's
   if (!namingRuns(chosen)) return { source: 'fallback', error: chosen?.refusal?.message || 'no model for run naming' };
   const model = chosen.model || undefined;
   try {
-    const out = await auxTextCall({
+    const out = await runHelperText(where.engine, {
+      job: 'naming',
       systemPrompt: SYSTEM(cfg.types),
       prompt: `Task:\n${text.slice(0, 2000)}${title ? `\n\nTitle the person wrote: ${title}` : ''}`,
-      model,
-    }, { cwd: projectDir, signal, mock, run: deps.run, onCost: deps.onCost, effortOverride: chosen?.effort || undefined });
+      model, scope, cwd: projectDir, signal, mock, run: deps.run, onCost: deps.onCost, effortOverride: chosen?.effort || undefined,
+    });
     const s = parseSuggestion(out, cfg.types);
     if (!s) return { source: 'fallback', error: 'the model did not return a usable name' };
     const slug = s.slug || deriveBranchSlug({ prompt: text, title: s.title }) || 'feature';
@@ -150,12 +196,15 @@ export function parseGroupName(raw) {
 /** One model call -> { source: 'model', name, model } or { source: 'fallback', error }. Never throws. */
 export async function suggestGroupName({ chats, of = 'chats', signal }, deps = {}) {
   if (!Array.isArray(chats) || !chats.length) return { source: 'fallback', error: 'no chats' };
-  const chosen = (await deps.pickModel?.()) ?? (await defaultNamingPick());   // the caller's pick, else the Run naming job's
+  const scope = helperScope(deps, null);
+  const where = pickHelperEngine(scope);
+  if (where.error) return { source: 'fallback', error: where.error };
+  const chosen = (await callerPick(deps, where.engine)) ?? (await defaultNamingPick(where.engine, scope));   // the caller's pick, else the Run naming job's
   if (!namingRuns(chosen)) return { source: 'fallback', error: chosen?.refusal?.message || 'no model for naming' };
   const model = chosen.model || undefined;
   try {
-    const out = await auxTextCall({ systemPrompt: groupSystem(of), prompt: groupNamePrompt(chats, { of }), model },
-      { signal, run: deps.run, onCost: deps.onCost, effortOverride: chosen?.effort || undefined });
+    const out = await runHelperText(where.engine, { job: 'naming', systemPrompt: groupSystem(of), prompt: groupNamePrompt(chats, { of }), model, scope,
+      signal, run: deps.run, onCost: deps.onCost, effortOverride: chosen?.effort || undefined });
     const name = parseGroupName(out);
     return name ? { source: 'model', name, model: model || null } : { source: 'fallback', error: 'the model did not return a usable name' };
   } catch (err) {

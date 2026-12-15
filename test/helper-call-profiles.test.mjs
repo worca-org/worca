@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PROFILES, requirementsEngines, capabilities, launchOptions, stepNotices, notReadyWords, companyOf, sameCompany, harnessLine, noRepoStartsOn,
+  PROFILES, requirementsEngines, capabilities, launchOptions, stepNotices, notReadyWords, companyOf, sameCompany, harnessLine,
 } from '../src/core/helper-call/profiles.mjs';
 import { REPO_LOOK_TOOLS } from '../src/core/auto/classify.mjs';
 
@@ -81,21 +81,16 @@ test('stepNotices: verbatim, in order', () => {
 
 test('notReadyWords: four shapes and Cursor', () => {
   assert.deepEqual(notReadyWords('codex', 'codex is not signed in - run codex login'), {
-    short: 'Not signed in', sentence: "OpenAI Codex isn't signed in. Sign in, or change the model.", startsOn: "OpenAI Codex isn't signed in, so this starts on Claude." });
+    short: 'Not signed in', sentence: "OpenAI Codex isn't signed in. Sign in, or change the model." });
   assert.deepEqual(notReadyWords('copilot', 'cannot run copilot (ENOENT) - x'), {
-    short: 'Not installed', sentence: "GitHub Copilot isn't installed. Install it, or change the model.", startsOn: "GitHub Copilot isn't installed, so this starts on Claude." });
+    short: 'Not installed', sentence: "GitHub Copilot isn't installed. Install it, or change the model." });
   const b = notReadyWords('codex', 'whatever', { broker: true });
   assert.equal(b.sentence, 'OpenAI Codex is off while the credential broker is on. Change the model.');
-  assert.equal(b.startsOn, 'OpenAI Codex is off while the credential broker is on, so this starts on Claude.');
   const o = notReadyWords('qwen', 'boom');
   assert.equal(o.short, 'Not ready');
   assert.equal(o.sentence, "Qwen Code can't run this step: boom. Change the model, or try again.");
-  assert.equal(notReadyWords('cursor', '').startsOn, "Your default engine is Cursor, which can't run Requirements, so this starts on Claude.");
-  assert.deepEqual(notReadyWords('gemini', ''), {
-    short: 'Not available',
-    sentence: "Antigravity (AGY) can't run Requirements. Change the model.",
-    startsOn: "Your default engine is Antigravity (AGY), which can't run Requirements, so this starts on Claude.",
-  });
+  assert.deepEqual(notReadyWords('gemini', ''), { short: 'Not available', sentence: "Antigravity (AGY) can't run Requirements. Change the model." });
+  assert.deepEqual(notReadyWords('cursor', ''), { short: 'Not available', sentence: "Cursor can't run Requirements. Change the model." }, 'a refusal, never "starts on Claude"');
 });
 
 test('companyOf and sameCompany', () => {
@@ -114,9 +109,8 @@ test('companyOf and sameCompany', () => {
   assert.ok(!sameCompany(companyOf('goose', { id: 'g' }), companyOf('goose', { id: 'g' })));
 });
 
-test('harnessLine and noRepoStartsOn', () => {
+test('harnessLine', () => {
   assert.equal(harnessLine('claude'), null);
   assert.equal(harnessLine('codex'), 'OpenAI Codex reads the repo read-only. Files go to it as text.');
   assert.equal(harnessLine('gemini'), "Antigravity (AGY) can't read the repo. Files go to it as text.");
-  assert.equal(noRepoStartsOn('gemini'), "Your default engine is Antigravity (AGY), which can't read the repo, so this brief is made on Claude.");
 });

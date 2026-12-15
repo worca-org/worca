@@ -360,6 +360,8 @@ async function interviewInfo(resolve, list) {
 async function interviewDefault(scope, d, list) {
   try {
     const { choice, fallbackReason } = await defaultChoice(scope, d);
+    // A refused default (off, signed out...) is told with its sentence and no pick: nothing starts on another harness.
+    if (!choice && fallbackReason) return { default: null, fallbackReason };
     if (!choice || !choice.model) return null;
     return { default: { engine: choice.engine, model: choice.model, label: await modelLabelOf(list, choice.model), effort: choice.effort ?? null },
       fallbackReason: fallbackReason || null };
@@ -461,9 +463,9 @@ function estimatesView(q, d) {
 }
 
 /** A pick from a body (9c D3): checked, else BAD_REQUEST with the sentence the page shows. */
-async function pickOf(raw, d) {
+async function pickOf(raw, d, scope = null) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new RequirementsError('BAD_REQUEST', 'choose a harness and a model');
-  const ok = await checkChoice(raw, d);
+  const ok = await checkChoice(raw, scope ? { ...d, scope } : d);
   if (!ok.ok) throw new RequirementsError('BAD_REQUEST', ok.error);
   return ok.choice;
 }
@@ -525,6 +527,8 @@ async function briefChoiceInfo(scopeType, scopeKey, d) {
   try {
     const bd = await briefDefault(scopeOf({ scopeType, scopeKey }), d);
     const c = bd.choice;
+    // A refused default carries its sentence to the form (no pick, no Claude estimate stands in for it).
+    if (!c) return { briefDefault: bd, estimate: await briefEstimate(d) };
     const usd = c.model ? stepEstimate({ engine: c.engine, model: c.model, step: 'brief' }).usd : null;
     return { briefDefault: bd, estimate: { costUsd: usd ?? null, engine: c.engine,
       model: c.model ? { id: c.model, label: await modelLabelOf(d.listModels || listModels, c.model) } : null } };
@@ -762,7 +766,7 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
       try { spend = (d.requirementsSpend || requirementsSpend)(); } catch (err) {
         console.error('requirements: the spend for the list could not be read:', err && err.message ? err.message : err);
       }
-      res.json({ features, interview, lookCostUsd: lookCostUsd(interview && interview.default.model, interview && interview.default.engine), spend, briefs,
+      res.json({ features, interview, lookCostUsd: lookCostUsd(interview?.default?.model, interview?.default?.engine), spend, briefs,
         readEstimates: readEstimates() });   // the New feature line's "about $X a file" (board 15)
     },
     [`POST ${P}`]: fileRoute(async (req, res) => {
@@ -773,15 +777,19 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
       // (= Claude): that would start a feature on Claude when the Default engine is another harness, and nobody told.
       // A Claude default without a model keeps NULL, which is that same Claude pair (interviewModel) as before 9c.
       let model = null;
-      if (b.model !== undefined && b.model !== null) model = await pickOf(b.model, d);
+      const newScope = scopeOf({ scopeType: b.scopeType, scopeKey: b.scopeKey });
+      if (b.model !== undefined && b.model !== null) model = await pickOf(b.model, d, newScope);
       else {
         let choice = null;
-        try { ({ choice } = await defaultChoice(scopeOf({ scopeType: b.scopeType, scopeKey: b.scopeKey }), d)); } catch (err) {
+        let fallbackReason = null;
+        try { ({ choice, fallbackReason } = await defaultChoice(newScope, d)); } catch (err) {
           console.error('requirements: the default model for a new feature could not be told:', err && err.message ? err.message : err);
           throw new RequirementsError('UNAVAILABLE', MODELS_NOT_LOADED);
         }
-        if (choice && choice.model) model = choice;
-        else if (choice && choice.engine && choice.engine !== 'claude') throw new RequirementsError('UNAVAILABLE', MODELS_NOT_LOADED);
+        // A default the harness rules refuse (off, signed out, cannot read here) is told, never stored as NULL (= Claude).
+        if (!choice) throw new RequirementsError('NOT_READY', fallbackReason || MODELS_NOT_LOADED);
+        if (choice.model) model = choice;
+        else if (choice.engine && choice.engine !== 'claude') throw new RequirementsError('UNAVAILABLE', MODELS_NOT_LOADED);
       }
       const uploads = b.attachments === undefined ? [] : uploadsOf(b.attachments, { owner: 'feature', create: true });
       if (b.fromTicket !== undefined) {
@@ -957,8 +965,8 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
     },
     [`PUT ${P}/:seq/model`]: async (req, res) => {
       const seq = seqOf(req);
-      requireFeature(seq);
-      const choice = await pickOf(req.body, d);
+      const feature = requireFeature(seq);
+      const choice = await pickOf(req.body, d, scopeOf(feature));
       // D3, D7: the skipped files of the old harness are read again when the new one takes them
       await setFeatureModel(seq, choice, { by: by(req) }, { ...d, afterSwitch: (s, e) => queueSkippedReads(s, e, d) });
       await changed(res, seq);

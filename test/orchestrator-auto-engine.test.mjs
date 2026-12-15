@@ -47,7 +47,7 @@ test('Auto on Claude is unchanged: the sign-in is probed and only Claude models 
   assert.ok(inputs[0].models.length > 0 && inputs[0].models.every((m) => m.engine === 'claude'));
 });
 
-test('Auto on cursor: Claude classifies (Claude\'s sign-in, no cursor-agent bin); the nodes pick from Cursor\'s catalog', { timeout: 120000 }, async () => {
+test('Auto on cursor: the classifier is asked as a Cursor job (never Claude: no Claude sign-in probe), picking from Cursor\'s catalog; classifyTask refuses it', { timeout: 120000 }, async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -75,11 +75,10 @@ test('Auto on cursor: Claude classifies (Claude\'s sign-in, no cursor-agent bin)
     };
     const a = await run('signed-in');
     assert.equal(a.res.status, 'done', a.res.error);
-    assert.equal(a.probed, 1);
-    assert.equal(a.inputs[0].engine, 'claude');
-    assert.equal('bin' in a.inputs[0], false, 'cursor-agent\'s bin never reaches the Claude classifier');
+    assert.equal(a.probed, 0, 'Claude\'s sign-in is not probed for a Cursor run');
+    assert.equal(a.inputs[0].engine, 'cursor');
+    assert.deepEqual(a.inputs[0].scope, { projectDir: a.inputs[0].scope.projectDir });
     assert.deepEqual(a.inputs[0].models.map((m) => m.id), ['my-cursor-m'], 'node models: the Cursor catalog only');
-    assert.notEqual(a.inputs[0].model, 'my-cursor-m');
     const b = await run('signed-out');
     assert.equal(b.res.status, 'done', b.res.error);
     assert.ok(b.logs.some((t) => /^auto: /.test(t)), b.logs.join('\n'));

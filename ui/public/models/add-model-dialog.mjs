@@ -116,7 +116,8 @@ function harnessPart(doc, root, { engines, engine, locks }) {
   const field = el(doc, 'div', 'mv-field mdl-add-hfield');
   const tiles = renderHarnessTiles(doc, { engines, picked: engine, locks, label: 'Harness' });
   const pressed = tiles.querySelector('.mdl-hx-t[aria-pressed="true"]');
-  if (pressed) root.dataset.engine = pressed.dataset.engine;
+  // A held harness that is locked since presses nothing: the screen keeps no engine (Next refuses), never Claude Code.
+  root.dataset.engine = pressed ? pressed.dataset.engine : '';
   tiles.addEventListener('click', (e) => {
     const tile = e.target.closest && e.target.closest('.mdl-hx-t');
     if (tile && !tile.disabled) root.dataset.engine = tile.dataset.engine;
@@ -238,7 +239,7 @@ export function collectAddStep1(root) {
   return {
     where: (card && card.dataset.where) || d.where || 'signin',
     provider: (sel && sel.value) || d.provider || ADD_PROVIDERS[0],
-    engine: (tile && tile.dataset.engine) || d.engine || 'claude',
+    engine: tile ? tile.dataset.engine : (d.engine ?? 'claude'),
   };
 }
 

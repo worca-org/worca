@@ -1,8 +1,13 @@
 // test/agent-gen.test.mjs — mock-driven agent-builder engine (Mode A full draft,
 // Mode B metadata-only over pasted markdown, exactly-one terminal event, stop()).
-import { test, after } from 'node:test';
+import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { getDb, prepare } from '../src/core/db.mjs';
+import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { createAgentGen, resolveAgentGenModel, _testing } from '../src/core/agent-gen.mjs';
 import { sanitizeIcon } from '../src/shared/graph/manifest.mjs';
@@ -163,6 +168,82 @@ test('resolveAgentGenModel: the stored pair while the catalog carries it, else t
     { name: 'resolveAgentGenModel: a model gone from the catalog → the CLI default, stale named; an unoffered effort is dropped', run: () => {
       assert.deepEqual(resolveAgentGenModel({ model: 'gone-model', effort: 'high' }, MODELS), { model: null, effort: null, source: 'default', stale: 'gone-model' });
       assert.deepEqual(resolveAgentGenModel({ model: 'claude-haiku-4-5', effort: 'max' }, MODELS), { model: 'claude-haiku-4-5', effort: null, source: 'settings', stale: null });
+    } },
+  ]);
+});
+
+// The harness: pickEngine('agentGen') — the default harness (or the one asked for) when it has a write-capable run adapter
+// (sandbox), a refusal in words otherwise. Never a silent swap to claude (I1, I2, I3).
+const dir = tmpDir('worca-agentgen-');
+after(() => rmSync(dir, { recursive: true, force: true }));
+const scope = { projectDir: dir };
+beforeEach(() => { getDb(); try { prepare('DELETE FROM project_config WHERE project_key = ?').run(projectKey(dir)); } catch { /* none yet */ } });
+const spawned = async (claude, settings) => {
+  if (settings) writeProjectSettings(scope, settings);
+  const seen = [];
+  _testing.setRunClaude(async (opts) => { seen.push(opts); throw new Error('captured'); });
+  try {
+    const out = await createAgentGen({ name: 'X', purpose: 'p', scope, claude }).run();
+    return { seen, out };
+  } finally { _testing.reset(); }
+};
+
+test('the harness: unset is the claude default; a non-Claude default (codex) runs codex, never claude', async () => {
+  await checkRows([
+    { name: 'unset: engine is claude (I5), Read+Write in acceptEdits in the scratch dir', run: async () => {
+      const { seen } = await spawned({});
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].engine, 'claude');
+      assert.deepEqual(seen[0].allowedTools, ['Read', 'Write']);
+      assert.equal(seen[0].permissionMode, 'acceptEdits');
+    } },
+    { name: 'default harness codex: the one spawn is codex, never claude', run: async () => {
+      const { seen } = await spawned({}, { 'run.engine': 'codex' });
+      assert.deepEqual(seen.map((o) => o.engine), ['codex']);
+      assert.deepEqual(seen[0].allowedTools, ['Read', 'Write']);
+      assert.equal(seen[0].permissionMode, 'acceptEdits');
+    } },
+    { name: 'default harness codex, mock mode: runs end to end (read-back gate unchanged)', run: async () => {
+      writeProjectSettings(scope, { 'run.engine': 'codex' });
+      const out = await createAgentGen({ name: 'Docs Writer', purpose: 'p', scope, claude: { mock: true } }).run();
+      assert.equal(out.status, 'done');
+      assert.equal(out.draft.meta.key, 'docsWriter');
+    } },
+  ]);
+});
+
+test('the harness: a default without a write-capable run adapter, or one that is off, is refused in words and never spawns', async () => {
+  await checkRows([
+    { name: 'default opencode: refused, the sentence says so, nothing spawns (no fallback to claude)', run: async () => {
+      const { seen, out } = await spawned({}, { 'run.engine': 'opencode' });
+      assert.equal(seen.length, 0);
+      assert.equal(out.status, 'error');
+      assert.equal(out.message, 'OpenCode cannot run agent generation: it has no write-capable run adapter.');
+    } },
+    { name: 'every harness without a sandbox is refused the same way', run: async () => {
+      for (const e of ['cursor', 'gemini', 'goose', 'qwen']) {
+        writeProjectSettings(scope, { 'run.engine': e });
+        const { seen, out } = await spawned({});
+        assert.equal(seen.length, 0, e);
+        assert.match(out.message, /cannot run agent generation: it has no write-capable run adapter\.$/, e);
+      }
+    } },
+    { name: 'an explicit claude.engine is honoured when on, refused when off (I2: claude included)', run: async () => {
+      writeProjectSettings(scope, { 'run.engine': 'codex', 'engines.off': ['claude'] });
+      const off = await spawned({ engine: 'claude' });
+      assert.equal(off.seen.length, 0);
+      assert.equal(off.out.message, 'Claude Code is off. Turn it on in Models › Jobs.');
+      const on = await spawned({ engine: 'copilot' });
+      assert.deepEqual(on.seen.map((o) => o.engine), ['copilot']);
+    } },
+    { name: 'a refusal is one terminal agentgen-error and the scratch dir is still cleaned', run: async () => {
+      writeProjectSettings(scope, { 'run.engine': 'opencode' });
+      const gen = createAgentGen({ name: 'X', purpose: 'p', scope, claude: { mock: true } });
+      const events = collect(gen);
+      const out = await gen.run();
+      assert.equal(out.status, 'error');
+      assert.equal(events.filter((e) => e.type === 'agentgen-error').length, 1);
+      assert.equal(events.filter((e) => e.type === 'agentgen-done').length, 0);
     } },
   ]);
 });

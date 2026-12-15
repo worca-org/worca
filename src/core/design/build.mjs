@@ -335,16 +335,11 @@ function clearUnbuiltAdds(designId, records) {
 /**
  * The engine a build of `design` spawns on (P8): its stored engine, else the resolved one. A stored `mock` builds as
  * Claude did before P8 (its table row is the hook row, and `runClaude` refuses a write guard off `claude`; the runner
- * runs the mock under `WORCA_MOCK` anyway). A resolve that throws falls back to Claude, so a rehydrate for Stop or a
- * paused build's restore never fails on it; the registry's engine gate still refuses a Continue properly.
+ * runs the mock under `WORCA_MOCK` anyway). A resolve that refuses (an off default or pick, a name worca does not run)
+ * throws its `DesignRefusal`: never a fallback to Claude, which may be off.
  */
 function buildEngine(design) {
-  let engine;
-  try {
-    engine = designEngineFor(design).engine;
-  } catch {
-    engine = 'claude';
-  }
+  const { engine } = designEngineFor(design);   // throws a DesignRefusal
   return engine === 'mock' ? 'claude' : engine;
 }
 

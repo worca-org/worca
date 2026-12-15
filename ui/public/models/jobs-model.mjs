@@ -8,9 +8,10 @@
 import { HELPER_JOBS, DESIGN_JOBS, coversOf } from '../../../src/shared/model-jobs.mjs';
 import { MODEL_ROLES, ROLE_LABELS, ROLE_SUBS, roleOfSettingId, jobSlot, isCliDecides, CLI_DECIDES, decidesLabel, toolDecidesText } from '../../../src/shared/model-roles.mjs';
 import { DESIGN_ENGINE_NAMES } from '../../../src/shared/design-names.mjs';
-import { engineLabel, SIGN_IN_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
-import { rolesPatchToSettingsBody, enginePatchToSettingsBody, helpersNote } from '../engine-settings-view.mjs';
+import { engineLabel, SIGN_IN_ENGINE_NAMES, MODEL_ENGINE_NAMES, ENGINES, CHAT_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
+import { rolesPatchToSettingsBody, enginePatchToSettingsBody } from '../engine-settings-view.mjs';
 import { pickLabel, modelName } from './model-picker.mjs';
+import { notReadyWord } from './harness-state.mjs';
 
 const str = (v) => (typeof v === 'string' && v ? v : '');
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
@@ -113,13 +114,41 @@ export function jobDefaultText(id, { engine, settings, catalog } = {}) {
   return words(DEFAULT_MODEL);
 }
 
+/** What a harness needs for each kind of job it may be asked to run, in the words of "<Harness> cannot run …" (the browser's
+ *  copy of src/core/engines/pick.mjs CAN, which loads the server: the same tables, shared/engine-switch.mjs and
+ *  shared/design-names.mjs). Run and workspace scan jobs are left out: every listed harness runs them. */
+const CANNOT = Object.freeze([
+  ['chat', (e) => CHAT_ENGINE_NAMES.includes(e)],
+  ['helper jobs', (e) => ENGINES[e].helpers === true],
+  ['Design', (e) => DESIGN_ENGINE_NAMES.includes(e)],
+  ['Requirements', (e) => CHAT_ENGINE_NAMES.includes(e)],
+  ['agent generation', (e) => ENGINES[e].sandbox === true],
+]);
+const sentenceList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+/** The two lines under the harness tiles: which harness is the default, which are also on (picked by hand) and which are
+ *  off; then what the default cannot run (nothing: ''). `off`/`broker`: harness names. A broker-locked harness is neither on
+ *  nor off here (the tiles say Locked). */
+export function harnessSummary(defaultEngine, { off = [], broker = [] } = {}) {
+  const names = MODEL_ENGINE_NAMES;
+  const offList = names.filter((e) => off.includes(e));
+  const on = names.filter((e) => e !== defaultEngine && !off.includes(e) && !broker.includes(e));
+  const label = (list) => list.map(engineLabel).join(', ');
+  const line = [`Default: ${engineLabel(defaultEngine)}${off.includes(defaultEngine) ? ' (off)' : ''}.`,
+    on.length ? `Also on (pick by hand): ${label(on)}.` : '', offList.length ? `Off: ${label(offList)}.` : ''].filter(Boolean).join(' ');
+  const cannot = Object.hasOwn(ENGINES, defaultEngine) ? CANNOT.filter(([, can]) => !can(defaultEngine)).map(([what]) => what) : [];
+  return { line, cannot: cannot.length ? `${engineLabel(defaultEngine)} cannot run ${sentenceList(cannot)}.` : '' };
+}
+
 const countText = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 /** data = { settings, steps: [{ key, label }], catalog, engines: [{ name, label, ready, reason }] | null,
  *    locks: [{ name, reason }], flags: { requirements, design, smartRunNaming, commandSummaries } (resolved booleans;
  *    a missing flag is off), testable: Set<string> }
  *  view = { engine, showAll: { steps: false, helpers: false }, revealed: Set<string> }
- *  → { engine, engineLabel, defaultEngine, isDefault, canDefault, defaultTitle, reason,
+ *    (locks also carry `kind: 'broker'|'off'`; none means broker; settings.enginesOff is the stored off list)
+ *  → { engine, engineLabel, defaultEngine, isDefault, isOff, canDefault, defaultTitle, canToggleOff, toggleTitle, canUseOnly, useOnlyTitle,
+ *      summary: { line, cannot } (harnessSummary), reason,
  *      roles: [{ id, role, name, sub, value, text, effortText, model, clearLabel }],
  *      sections: [{ key: 'steps'|'helpers'|'design', title, count, overrideLabel, note, rows: Row[], moreText, canFold, showingAll, choices: Choice[] }],
  *      dirty: number, dirtyText }
@@ -246,7 +275,7 @@ export function buildJobs(data, draft, view) {
       .map((j) => ({ id: j.settingId, name: j.label, role: j.role, modelOnly: !!j.modelOnly }));
     sections.push(section({ key: 'helpers', title: 'Helper jobs', jobs, overrideLabel: 'Override a helper job', showingAll: !!showAll.helpers }));
   } else {
-    sections.push({ key: 'helpers', title: 'Helper jobs', count: 0, overrideLabel: '', note: helpersNote(engine), rows: [], moreText: '',
+    sections.push({ key: 'helpers', title: 'Helper jobs', count: 0, overrideLabel: '', note: '', rows: [], moreText: '',
       canFold: false, showingAll: !!showAll.helpers, choices: [] });
   }
 
@@ -268,11 +297,30 @@ export function buildJobs(data, draft, view) {
     ? `Remote sandbox (${ready.sandbox.titles.join(', ')}): ${ready.sandbox.ready ? 'Worca can sign its model calls from the sandbox.'
       : `${String(ready.sandbox.reason || 'Worca cannot sign its model calls').replace(/\.$/, '')}.`}` : '';
   const reason = [local, box].filter(Boolean).join(' ');
-  const lock = (Array.isArray(d.locks) ? d.locks : []).find((l) => l && l.name === engine) || null;
+  // Locks by kind: a broker lock bars the harness here; an off one (the locks' `kind`, or settings.enginesOff) is a state.
+  const lockRows = (Array.isArray(d.locks) ? d.locks : []).filter((l) => l && str(l.name));
+  const lock = lockRows.find((l) => l.name === engine && l.kind !== 'off') || null;
+  const offList = [...new Set([...lockRows.filter((l) => l.kind === 'off').map((l) => l.name), ...(Array.isArray(settings.enginesOff) ? settings.enginesOff : [])])];
+  const broker = lockRows.filter((l) => l.kind !== 'off').map((l) => l.name);
+  const isOff = !lock && offList.includes(engine);
   const isDefault = defaultEngine === engine;
   const dirty = jobsDirty(draft, saved).length;
+  // Turn off, as on Catalogue: the default may go off too (the click asks for the new default first), as long as another
+  // harness stays on and unlocked; with none, nothing could run.
+  const othersOn = Object.keys(ENGINES).some((e) => e !== engine && !offList.includes(e) && !broker.includes(e));
+  const canToggleOff = !lock && (isOff || othersOn);
+  // "Use only this harness": it becomes the default and is turned on, every other harness off. Off is no bar; the broker's
+  // lock is, and so is a harness that is not ready (with every other one off, nothing could run). The Catalogue's group
+  // menu follows the same rule (catalogue-model.mjs canUseOnly). Readiness unknown (no rows yet): not barred.
+  const notReady = !isDefault && ready && !ready.ready ? notReadyWord(ready) : '';
+  const canUseOnly = !lock && !notReady;
+  const useOnlyTitle = lock ? str(lock.reason) : notReady;
   return {
-    engine, engineLabel: engineLabel(engine), defaultEngine, isDefault, canDefault: !isDefault && !lock, defaultTitle: lock ? str(lock.reason) : '',
+    engine, engineLabel: engineLabel(engine), defaultEngine, isDefault, isOff, canDefault: !isDefault && !lock && !isOff,
+    defaultTitle: lock ? str(lock.reason) : isOff && !isDefault ? 'Turn it on first' : '',
+    canToggleOff, toggleTitle: lock ? str(lock.reason) : !canToggleOff ? 'Every harness would be off or locked, so nothing could run. Leave at least one on.'
+      : isDefault && !isOff ? 'Pick a new default first' : '',
+    canUseOnly, useOnlyTitle, summary: harnessSummary(defaultEngine, { off: offList, broker }),
     reason, roles, sections, dirty, dirtyText: `${dirty} unsaved change${dirty === 1 ? '' : 's'}`,
   };
 }

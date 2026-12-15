@@ -328,6 +328,7 @@ test('every SETTINGS_POST_KEYS key is exempt from the legacy "no known key clear
       networkWait: null,
       runLimits: null,
       actions: {},
+      enginesOff: null,                                      // Models › Jobs: the harnesses that never run (null clears)
       runEngine: null, stepModels: {}, utilityModels: {},   // cascading settings (Plan 2a): null / {} change nothing
       designModels: {},                                      // Models › Engines › Design: {} changes nothing
       modelRoles: {},                                        // Models › Roles: {} changes nothing

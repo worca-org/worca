@@ -26,6 +26,7 @@ export const CARDS = Object.freeze([
   card('general', 'alerts-card', 'Alerts', { alts: ['notifications', 'sound', 'desktop notifications', 'notify'] }),
   card('general', 'extension-settings-card', 'Browser extension', { alts: ['chrome', 'browser', 'pinpoint'] }),
   card('general', 'mode-settings-card', 'Interface mode', { alts: ['mode', 'simple', 'advanced', 'expert', 'level', 'complexity'] }),
+  card('general', 'harness-settings-card', 'Harness', { alts: ['engine', 'default harness', 'default engine', 'claude', 'codex', 'opencode', 'use only', 'turn off', 'off'] }),
   card('general', 'root-settings-card', 'Worca root folder', { min: 'advanced', alts: ['data folder', 'storage', 'directory', 'history store', 'path'] }),
   card('general', 'debug-spawn-settings-card', 'Spawn diagnostics', { min: 'expert', alts: ['debug', 'diagnostics', 'process', 'logging'] }),
   card('general', 'getting-started-card', 'Getting started', { alts: ['tour', 'onboarding', 'guide', 'tutorial', 'welcome'] }),

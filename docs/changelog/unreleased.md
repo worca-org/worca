@@ -3,6 +3,36 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Each harness is Default, On or Off, and nothing falls back
+
+**Every harness is now Default, On or Off, and worca never swaps in another one: a pick that cannot run is refused, or the job is skipped, with the reason.**
+
+The **Default** harness is where a run goes when nothing else is named. **On** runs only when you pick it by hand. **Off** never runs, Claude Code included, whether it is a run's harness, a step's pin, a resume, a helper job, a scan, a chat or a design. Turn a harness Off on its tile on Models › Jobs (**Turn off**), in Settings › General › Harness, or with `enginesOff` in your settings or a team file. **Use only this harness** makes one harness the default and turns the others Off in one click. With only OpenCode on, no `claude` starts. A default that is Off in one project is refused there, not moved. An Off harness is dimmed but still opens, so you can turn it back On; only a harness the credential broker locks cannot be picked. A run on an Off harness is refused with `engine-off` (HTTP 409).
+
+Helper jobs now follow the run's harness. A Goose, OpenCode or Qwen Code run's titles, summaries, PR description and Auto workflow classifier run on that harness, locked down to worca's read-only tools, on the model of its Quick jobs role (the model floor). Its Away mode decider is refused ("The question waits for you"), and its classifier skips the repo. A Cursor or Antigravity (AGY) run's helper jobs are refused, because neither has a verified lockdown. Agent generation needs a write-capable run adapter, so it is refused on a harness without one (OpenCode, for one).
+
+Chips: Models · Harness · Settings
+
+Read it: [Engines](../models.md#engines)
+
+Pull requests (add each number when it opens):
+
+- Default, On and Off harnesses, one resolver, no fallback (#1954)
+
+## New chats follow your default harness
+
+**With Chat engine unset, a new chat now runs on your default harness.**
+
+Before, a new chat started on Claude Code unless **Chat engine** (`askEngine`) named another harness. Now an unset Chat engine follows the default harness (`runEngine`). Set Chat engine to keep Chat on a harness of its own. A harness that is Off is never offered for a chat.
+
+Chips: Chat · Models
+
+Read it: [Chat](../models.md#chat)
+
+Pull requests (add each number when it opens):
+
+- New chats follow the default harness (#1954)
+
 ## Schedule a memory defragment
 
 **A memory defragment can now run on a schedule, once or on repeat.**
