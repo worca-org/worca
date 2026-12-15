@@ -434,7 +434,7 @@ import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../s
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
-  createAutomationEngine, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
+  createAutomationEngine, graduateAutomations, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
   autoHandleState, setAutoHandle, AUTO_HANDLE, verifyGithubSignature, recordDelivery, normalizeFilter as normalizeAutomationFilter,
   normalizeLimits as normalizeAutomationLimits, forgeOfRepo, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage,
@@ -1859,15 +1859,16 @@ app.post('/api/ingress/teams/:plugin/:channelId/:token',
 
 // ---------------------------------------------------------------------------
 // GitHub webhook ingress (#711, docs/git-automations.md): the second exemption from the loopback guard, mounted
-// here for the same reason as Teams'. It answers 404 to everything unless the gitAutomations flag is on, a secret is
+// here for the same reason as Teams'. It answers 404 to everything unless a secret is
 // set (WORCA_GH_WEBHOOK_SECRET) and the body's HMAC-SHA256 matches X-Hub-Signature-256 — so a probe cannot tell it
 // exists. Bodies are never logged. A repeated X-GitHub-Delivery is acknowledged and dropped. The event is handled
 // after the answer: GitHub waits 10 s at most.
 // ---------------------------------------------------------------------------
+let automationsHeld = false;   // true after a failed graduateAutomations step: runner stopped, webhooks shut (this process)
 const githubIngressBucket = new TokenBucket(120);
 app.post('/api/ingress/github', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
   const notFound = () => res.status(404).json({ error: 'not found' });
-  if (!flagEnabled('gitAutomations')) return notFound();
+  if (automationsHeld) return notFound();
   const secret = String(process.env.WORCA_GH_WEBHOOK_SECRET || '').trim();
   if (!secret) return notFound();
   if (!githubIngressBucket.tryConsume()) return res.status(429).json({ error: 'rate limited' });
@@ -1892,7 +1893,7 @@ app.post('/api/ingress/github', express.raw({ type: '*/*', limit: '1mb' }), (req
 // constant time; anything else is 404. A repeated notification (its `id`) is acknowledged and dropped.
 app.post('/api/ingress/azure', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
   const notFound = () => res.status(404).json({ error: 'not found' });
-  if (!flagEnabled('gitAutomations')) return notFound();
+  if (automationsHeld) return notFound();
   const secret = String(process.env.WORCA_ADO_WEBHOOK_SECRET || '').trim();
   if (!secret) return notFound();
   if (!githubIngressBucket.tryConsume()) return res.status(429).json({ error: 'rate limited' });
@@ -4213,7 +4214,7 @@ const ranMergeBack = (st) => !!st && [st.branch, ...Object.values(st.branches ||
 function afterRunSettled(orch) {
   let card;
   // Git event automations (#711): a finished event run writes back now, not at the next tick.
-  if (automationsOn()) kickAutomations();
+  kickAutomations();
   try {
     const st = orch.getState?.();
     // PR when the run finishes; never throws.
@@ -6185,13 +6186,12 @@ onPrRecorded((pipelineId, memberKey) => broadcast({ type: 'run-pr-changed', pipe
 const kickPrWatch = () => { void prWatcher.runner.kick(); };
 
 // ---------------------------------------------------------------------------
-// Git event automations and Auto-handle (#711, docs/git-automations.md; flag gitAutomations). A rule starts a run
+// Git event automations and Auto-handle (#711, docs/git-automations.md). A rule starts a run
 // when an issue or PR is opened in its project. src/core/automations.mjs owns the decisions; everything below is IO:
 // GitHub through `gh api` with worca's own credential (agents never get one), runs through invokeStartRun, the
 // Activity feed and chat through addNotification. Delivery: the poll below, plus the signed webhook route above the
 // loopback guard when WORCA_GH_WEBHOOK_SECRET is set.
 // ---------------------------------------------------------------------------
-const automationsOn = () => flagEnabled('gitAutomations');
 const webhookSecret = () => String(process.env.WORCA_GH_WEBHOOK_SECRET || '').trim();
 const adoWebhookSecret = () => String(process.env.WORCA_ADO_WEBHOOK_SECRET || '').trim();
 // Worca's own identities on a GitHub repository (src/core/automation-identity.mjs): each role's token login, or the App's
@@ -6409,7 +6409,6 @@ const automations = createAutomationEngine({
   runUrl: () => null,
   notify: automationNotify,
   onChange: () => broadcast({ type: 'automations-changed' }),
-  enabled: automationsOn,
   // Runs are followed every minute (the cost cap); with webhooks the hosts are polled only as a 5-minute catch-up.
   intervalMs: 60_000,
   pollEveryMs: () => (webhookSecret() || adoWebhookSecret() ? 300_000 : 60_000),
@@ -6419,9 +6418,7 @@ const kickAutomations = () => { void automations.runner.kick(); };
 // PR when a run finishes (src/core/pr-auto-finish.mjs): the server's PR paths and notices, plugged in once.
 setPrAutoFinisher(createPrAutoFinisher({ openRunPrs: automationDraftPr, openMemberPr, openSequencePr, noteSequenceStates: noteSequenceStatesNow, changed: emitChanged,
   pushRemoteUrls: async (dirs) => (await Promise.all(dirs.map((dir) => pickPrRemotes({}, dir).catch(() => ({}))))).map((p) => p.pushR?.pushUrl || p.pushR?.fetchUrl).filter(Boolean) }));
-for (const mod of ROUTE_SEGMENTS[0]) mod.register(app);   // feature routes (#919), segment 0 of 5: before app.use('/api/automations', requireFlag('gitAutomations')); …
-
-app.use('/api/automations', requireFlag('gitAutomations'));
+for (const mod of ROUTE_SEGMENTS[0]) mod.register(app);   // feature routes (#919), segment 0 of 5: before the Git event automations routes …
 
 // ---------------------------------------------------------------------------
 // Terminal (issue #573): worca-owned shells in the right-side pane. Sessions live in a TerminalManager;
@@ -10456,6 +10453,8 @@ if (isMain) {
   tightenSettingsFileMode(); await migrateCorporateProxyFlag();   // settings.json 0600 first, never fatal
   await migrateKeepAwakeFlag();   // the graduated flag becomes the keepAwake setting
   await migrateSecretVaultFlag();   // the graduated flag becomes secretVault.enabled, before the secret migration reads it
+  try { graduateAutomations({ settings: readSettings() }); }   // the graduated gitAutomations flag: an install that had it off keeps its rules, turned off
+  catch (err) { automationsHeld = true; console.warn(`[worca-ui] automations upgrade: ${err?.message || err}`); }
   // The vault's start under one deadline (never rejects): the key's prime, since the proxy login, channels, the notifier, plugin models and the
   // proxy host read vaulted secrets once at start, then the one-time move of file-stored secrets (local install). Settings shows a failed OS-store check.
   noteStoreCheck(await startSecretVault({ reason: 'start', deployment: DEPLOYMENT }));
@@ -10642,8 +10641,8 @@ if (isMain) {
     // Watch PR (#619): its stop is awaited by shutdown's settleShutdownSteps.
     try { prWatcher.runner.start(); }
     catch (err) { console.warn(`[worca-ui] PR watch: ${err?.message || err}`); }
-    // Git event automations (#711): ticks only while the gitAutomations flag is on; a project with no rule polls nothing.
-    try { automations.runner.start(); }
+    // Git event automations (#711): a project with no enabled rule polls nothing; held after a failed upgrade step.
+    try { if (!automationsHeld) automations.runner.start(); }
     catch (err) { console.warn(`[worca-ui] automations: ${err?.message || err}`); }
     // Model bridge (model-bridge-design.md §4.1): up before the first bridged
     // spawn so resolveModelEnv's synchronous start is the exception, not the rule.

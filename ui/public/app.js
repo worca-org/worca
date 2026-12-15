@@ -1865,7 +1865,6 @@ function handleServerMessage(msg) {
   }
 
   if (msg.type === 'automations-changed') {
-    if (!flagOn('gitAutomations')) return;
     if (currentView() === 'settings' && currentSettingsTab === 'automations') void loadAutomationsView();
     const sec = projDetail && projDetail.screen.querySelector('.pd-sec-automations');
     if (sec && sec.isConnected) void buildPdAutomations(sec, projDetail.key);
@@ -9994,8 +9993,8 @@ const WD_TABS = [
   { key: 'map', label: 'Map', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdMap(sec, id) },
   { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, id) => buildWdTeam(sec, id) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdActions(sec, id) },
-  // Workspace Git event automations: every member's repository, shown while the gitAutomations flag is on.
-  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => flagOn('gitAutomations'), build: (sec, id) => buildWdAutomations(sec, id) },
+  // Workspace Git event automations: every member's repository, always shown (Advanced level, needs Git).
+  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdAutomations(sec, id) },
 ];
 function initWdTabs(screen, w) {
   initDetailTabs(screen, WD_TABS.map((t) => ({ ...t, icon: PD_TAB_ICONS[t.key] })), w, {
@@ -14510,8 +14509,8 @@ const PD_TABS = [
   { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
   { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
-  // Git event automations (#711): shown while the gitAutomations flag is on (read when the page opens).
-  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => flagOn('gitAutomations'), build: (sec, key) => buildPdAutomations(sec, key) },
+  // Git event automations (#711): shown at the Advanced level, needs Git.
+  { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdAutomations(sec, key) },
 ];
 function initPdTabs(screen, p) {
   initDetailTabs(screen, PD_TABS.map((t) => ({ ...t, icon: PD_TAB_ICONS[t.key] })), p, {
@@ -42177,7 +42176,6 @@ function parseSettingsParam(param = '') {
   const i = param.indexOf('/');
   const tab = i === -1 ? param : param.slice(0, i);
   const sub = i === -1 ? '' : param.slice(i + 1);
-  if (tab === 'automations' && !flagOn('gitAutomations')) return ['general', ''];
   return SETTINGS_TABS.includes(tab) ? [tab, sub] : ['general', ''];
 }
 // The canonical param for a tab: General is plain '#settings', never '#settings/general'; a link to one of its
@@ -44180,7 +44178,7 @@ let pdAutomationsSeq = 0;
 async function buildPdAutomations(sec, key) {
   sec.classList.add('pd-sec-automations');
   const proj = projectByKey(key);
-  if (!proj || !flagOn('gitAutomations')) return;
+  if (!proj) return;
   const seq = ++pdAutomationsSeq;
   await buildAutomationsTab(sec, { target: { projectDir: proj.path }, where: 'this project', stale: () => seq !== pdAutomationsSeq,
     reload: () => buildPdAutomations(sec, key), openRun: (ev) => openAutomationRun(ev, key) });
@@ -44189,7 +44187,6 @@ async function buildPdAutomations(sec, key) {
 let wdAutomationsSeq = 0;
 async function buildWdAutomations(sec, id) {
   sec.classList.add('pd-sec-automations');
-  if (!flagOn('gitAutomations')) return;
   const seq = ++wdAutomationsSeq;
   await buildAutomationsTab(sec, { target: { workspaceId: id }, where: 'this workspace', stale: () => seq !== wdAutomationsSeq,
     reload: () => buildWdAutomations(sec, id),
@@ -44283,7 +44280,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
 let automationsOverviewSeq = 0;
 async function loadAutomationsView() {
   const host = document.getElementById('automations-body');
-  if (!host || !flagOn('gitAutomations')) return;
+  if (!host) return;
   const seq = ++automationsOverviewSeq;
   if (!(state.projects || []).length) await loadProjects();
   const r = await mcpApi('GET', '/api/automations');

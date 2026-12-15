@@ -3,6 +3,23 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Git event automations are out of Labs
+
+**Git event automations are now always on.**
+
+A project's and a workspace's Automations tab and Settings › Automations are there at the Advanced level, and the
+webhooks answer to a signed delivery with no switch to flip. If you had them off, nothing changes by itself: your rules
+and Auto-handle switches stay stored and show as off, nothing polls GitHub or Azure DevOps, and open items are settled
+as skipped. Turn a rule on in the Automations tab when you want it.
+
+Chips: Automations · Labs
+
+Read it: [Git event automations](../git-automations.md)
+
+Pull requests (add each number when it opens):
+
+- Git event automations are out of Labs
+
 ## Schedule a memory defragment
 
 **A memory defragment can now run on a schedule, once or on repeat.**
