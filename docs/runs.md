@@ -295,6 +295,11 @@ A finished run's page offers **Create PR**. In the dialog you can edit the title
 **Generate** it, open the PR as a draft and turn on watching. Settings › Runs › **Pull requests** can draft the
 description as soon as the dialog opens.
 
+A run's PR is found by its branch. A branch published under another name (pushed with `git push origin HEAD:feat/x`,
+then `git branch --set-upstream-to`) is found through its upstream: the run page looks for the PR from `feat/x` on that
+remote's repository. An upstream on a local branch, on the remote's default branch, on `dev`, `main` or `master`, or on
+the run's base is ignored, and so is a branch with no upstream: the run's own branch name is searched.
+
 The generated description covers what the PR will show: the run's branch against the branch picked in **Into**, read
 fresh from that remote, with the messages of the commits it carries. So a run started from a feature branch and shipped
 into `main` describes the earlier work on that branch too, each run and each commit of yours. A change too large to

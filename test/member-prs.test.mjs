@@ -110,3 +110,18 @@ test('archive refresh: a branch dropped as unchanged (07-3 C14) is never looked 
     assert.deepEqual(Object.keys(readMemberPrStates(id)), ['api-00000001']);
   } finally { gitInfo.reset(); }
 });
+
+test('archive refresh: an upstream on the run\'s base is not trusted, the run branch is searched (base passed from the run state)', async () => {
+  const heads = [];
+  gitInfo.setRunner((cmd, args) => {
+    const ok = (stdout) => Promise.resolve({ ok: true, stdout, stderr: '', code: 0 });
+    if (cmd === 'gh' && args[0] === '--version') return ok('gh 2');
+    if (cmd === 'git' && args[0] === 'for-each-ref' && args[1].includes('upstream:remotename')) return ok('origin\0refs/heads/feature/foo\n');
+    if (cmd === 'gh' && args[1] === 'list') { heads.push(args[args.indexOf('--head') + 1]); return ok('[]'); }
+    return ok('');
+  });
+  try {
+    await refreshFinalPrs({ id: 'basecheck01', pr_url: null }, { id: 'basecheck01', target: 'project', projectDir: '/r/api', branch: { source: 'feature/foo', feature: 'f-run' } });
+    assert.deepEqual(heads, ['f-run']);
+  } finally { gitInfo.reset(); }
+});

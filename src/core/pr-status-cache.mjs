@@ -79,16 +79,18 @@ function loadEntries(path) {
   return entries;
 }
 
-// A key is `{dir}#{head}#{prUrl}`; a PR URL holds no '#', so the last one splits it off.
+// A key is `{dir}#{head}#{prUrl}`; a PR URL holds no '#', so the last one splits it off. A head published under another
+// name (its upstream's) is `{dir}#{head}\0{name}#{prUrl}`: its answers are another key, yet forgetting the head drops them.
 const urlOf = (key) => key.slice(key.lastIndexOf('#') + 1);
-const branchPartOf = (key) => key.slice(0, key.lastIndexOf('#'));
+const branchPartOf = (key) => { const b = key.slice(0, key.lastIndexOf('#')); const i = b.indexOf('\0'); return i < 0 ? b : b.slice(0, i); };
 const branchPart = (projectDir, head) => `${resolve(projectDir)}#${head}`;
 const dated = (e) => e.checkedAt ?? e.unreadSince;
 
-/** `{resolved project dir}#{head}#{prUrl or ''}`; null without a project dir or a head. No git call. */
-export function prStatusKey({ projectDir, head, prUrl = null } = {}) {
+/** `{resolved project dir}#{head}#{prUrl or ''}`; null without a project dir or a head. No git call. `published` is the
+ *  name the head was published under (publishedHead): another name is another key, the head's own name changes nothing. */
+export function prStatusKey({ projectDir, head, prUrl = null, published = null } = {}) {
   if (!projectDir || !head) return null;
-  return `${branchPart(projectDir, head)}#${prUrl || ''}`;
+  return `${branchPart(projectDir, head)}${published && published !== head ? `\0${published}` : ''}#${prUrl || ''}`;
 }
 
 /** The stored entry for `key` (answered or only marked unread), or null. Sync. */
@@ -97,6 +99,20 @@ export function readPrStatus(key) {
   if (!path) return null;
   const e = loadEntries(path)[key];
   return isMap(e) && Number.isFinite(dated(e)) ? e : null;
+}
+
+/** The newest stored entry of branch `head` with no recorded PR, under whatever name it was published as (the key's
+ *  `\0name` part). For sync readers that cannot ask git which name that is now. Null when there is none. */
+export function readPrStatusOfHead({ projectDir, head } = {}) {
+  const path = projectDir && head ? activePath() : null;
+  if (!path) return null;
+  const branch = branchPart(projectDir, head);
+  let best = null;
+  for (const [key, e] of Object.entries(loadEntries(path))) {
+    if (!isMap(e) || !Number.isFinite(dated(e)) || urlOf(key) !== '' || branchPartOf(key) !== branch) continue;
+    if (!best || dated(e) > dated(best)) best = e;
+  }
+  return best;
 }
 
 /** Run `fn(file, path)` under the lock, after this process's earlier writes. A busy lock or an I/O error skips it;

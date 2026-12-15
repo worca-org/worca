@@ -1010,7 +1010,7 @@ async function ghPrVerdict(projectDir, url) {
  * with no live PR in the list, is a failure; a limit is `rate-limited` with `retryAt`. A failed verdict is not (the
  * PR comes back without `verdict`).
  */
-async function ghFindPrForBranch({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false }) {
+async function ghFindPrForBranch({ projectDir, target, prUrl = null, withVerdict = false, includeClosed = false }) {
   const done = async (pr) => ({ ok: true, pr: withVerdict && pr.state === 'OPEN' ? { ...pr, verdict: await ghPrVerdict(projectDir, pr.url) } : pr });
   const limited = (r) => ({ ok: false, reason: 'rate-limited', retryAt: r.rateLimited.until });
   let closedAtUrl = null;
@@ -1033,9 +1033,10 @@ async function ghFindPrForBranch({ projectDir, head, prUrl = null, withVerdict =
       if (pr.state === 'CLOSED') closedAtUrl = pr;
     } else viewFailed = true;
   }
+  const { head, owner } = await target();   // asked here: a recorded PR that answers needs no upstream read
   const r = await ghRead(
     'graphql',
-    ['pr', 'list', '--head', head, '--state', 'all', '--json', PR_FIELDS, '--limit', '30'],
+    ['pr', 'list', '--head', head, '--state', 'all', '--json', owner ? `${PR_FIELDS},headRepositoryOwner` : PR_FIELDS, '--limit', '30'],
     { cwd: projectDir, env: (await githubEnv('read', { repo: null })).env },
   );
   if (r.rateLimited) return limited(r);
@@ -1043,7 +1044,9 @@ async function ghFindPrForBranch({ projectDir, head, prUrl = null, withVerdict =
   let arr;
   try { arr = JSON.parse(r.stdout || '[]'); } catch { arr = null; }
   if (!Array.isArray(arr)) return { ok: false, reason: 'gh-bad-output' };
-  const norm = arr.map(normalizePr);
+  // A head on the upstream remote's repository only: the same name on someone else's fork is another PR.
+  const mine = owner ? arr.filter((p) => String(p?.headRepositoryOwner?.login || '').toLowerCase() === owner.toLowerCase()) : arr;
+  const norm = mine.map(normalizePr);
   // Requirement is binary: hide the button if any OPEN or MERGED PR exists.
   const live = norm.find((p) => p.state === 'OPEN') || norm.find((p) => p.state === 'MERGED');
   if (live) return done(live);
@@ -1427,11 +1430,12 @@ const restFailure = (e) => ({ ok: false,
   ...(Number.isFinite(e?.retryAt) ? { retryAt: e.retryAt } : {}) });
 
 /** The Azure DevOps / Bitbucket half of lookupPrForBranch. Throws on any failure but a 404 (strict). */
-async function restLookup(rest, { head, prUrl, baseRepo, includeClosed }) {
+async function restLookup(rest, { published, prUrl, baseRepo, includeClosed }) {   // `published`: async () => the branch's publishedHead
   const strip = (pr) => (pr ? { state: pr.state, url: pr.url, number: pr.number, isDraft: pr.isDraft === true, mergeable: pr.mergeable || 'UNKNOWN' } : null);
   const pr = prUrl ? await rest.pr.viewPr({ prUrl, withMergeable: true, strict: true }) : null;
   if (pr && (pr.state === 'OPEN' || pr.state === 'MERGED')) return strip(pr);
   // CLOSED: search the branch; the closed PR behind the URL stays the last resort.
+  const head = (await published()).name;
   const found = await rest.pr.findPrForBranch({ head, baseRepo, includeClosed, withMergeable: !prUrl, strict: true });
   if (!prUrl || (found && found.state !== 'CLOSED')) return strip(found);
   if (!includeClosed) return null;
@@ -1444,18 +1448,28 @@ async function restLookup(rest, { head, prUrl, baseRepo, includeClosed }) {
  * 'gh-failed' | 'gh-bad-output' | 'gh-unavailable' on the gh path, 'network' | 'auth' | 'failed' on Azure DevOps
  * and Bitbucket. This is the uncached host read: list and run reads go through pr-status-read.mjs.
  */
-export async function lookupPrForBranch({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false } = {}) {
+export async function lookupPrForBranch({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false, base = null, published = null } = {}) {
   if (!projectDir || !head) return { ok: true, pr: null };
+  // The branch is searched under the name it was published as (its upstream's), when that is trusted; `published` is a
+  // caller's own read of it.
+  let pubP = published ? Promise.resolve(published) : null;
+  const pub = () => (pubP ||= publishedHead(projectDir, head, { base }));   // only a branch search needs it
   const byUrl = restFor(forgeOfPrUrl(prUrl));
   const remote = byUrl || prUrl ? null : await restBaseRemote(projectDir);
   const rest = byUrl || (remote ? restFor(forgeOf(remote)) : null);
   if (rest) {
     try {
-      return { ok: true, pr: await restLookup(rest, { head, prUrl: byUrl ? prUrl : null, baseRepo: byUrl ? byUrl.parse(prUrl) : remote, includeClosed }) };
+      return { ok: true, pr: await restLookup(rest, { published: pub, prUrl: byUrl ? prUrl : null, baseRepo: byUrl ? byUrl.parse(prUrl) : remote, includeClosed }) };
     } catch (e) { return restFailure(e); }
   }
   if (!(await ghUsable())) return { ok: false, reason: 'gh-unavailable' };
-  return ghFindPrForBranch({ projectDir, head, prUrl, withVerdict, includeClosed });
+  const target = async () => {
+    const { name, remote: via } = await pub();
+    // Only a branch published under another name is owner-filtered: a same-named upstream keeps today's unfiltered answer.
+    const owner = via && name !== head ? (await listRemotes(projectDir)).remotes.find((r) => r.name === via)?.owner || null : null;
+    return { head: name, owner };
+  };
+  return ghFindPrForBranch({ projectDir, target, prUrl, withVerdict, includeClosed });
 }
 
 /** OPEN | MERGED | CLOSED | null for a persisted PR URL, by its forge (see ghPrLifecycleState). */
@@ -1513,8 +1527,9 @@ export async function createDraftRelease({ projectDir = null, prUrl, tag, target
 }
 
 /** The remote whose tracking ref holds `branch` ({ remote }), preferring origin; null = not pushed. No network.
+ *  `remote` limits the answer to that remote (a branch published under its upstream's name: see publishedHead).
  *  Inside a withRefSnapshot scope it answers from the scope's one read of every ref, not a git process per branch. */
-export async function branchPushedTo(projectDir, branch) {
+export async function branchPushedTo(projectDir, branch, { remote: only = null } = {}) {
   const snap = await scopedRefTips(projectDir);   // null outside a scope, or when that read failed
   let refs;
   if (snap) {
@@ -1527,9 +1542,69 @@ export async function branchPushedTo(projectDir, branch) {
     if (!r.ok) return null;
     refs = (r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   }
-  const remotes = refs.map((ref) => ref.slice('refs/remotes/'.length, ref.length - branch.length - 1));
+  const remotes = refs.map((ref) => ref.slice('refs/remotes/'.length, ref.length - branch.length - 1)).filter((n) => !only || n === only);
   if (!remotes.length) return null;
   return { remote: remotes.includes('origin') ? 'origin' : remotes[0] };
+}
+
+// An upstream Worca never trusts for finding a PR: a search for PRs from these would attach unrelated ones to the run.
+const UNTRUSTED_UPSTREAMS = new Set(['dev', 'main', 'master']);
+
+/** branch -> [remote, remoteref] of every local branch with an upstream, one `for-each-ref`; null when git failed. */
+async function readUpstreams(projectDir) {
+  try {
+    const r = await _run('git', ['for-each-ref', '--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads'], { cwd: projectDir });
+    if (!r.ok) return null;
+    const map = new Map();
+    for (const line of String(r.stdout || '').split(/\r?\n/)) {
+      const [ref, remote, remoteRef] = line.split('\0');
+      if (ref?.startsWith('refs/heads/') && remote && remoteRef) map.set(ref.slice('refs/heads/'.length), [remote, remoteRef]);
+    }
+    return map;
+  } catch { return null; }
+}
+
+/** The branch `refs/remotes/<remote>/HEAD` points at (the remote's default branch), or null when it is not set. */
+async function remoteDefaultBranch(projectDir, remote) {
+  const read = async () => {
+    try {
+      const r = await _run('git', ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`], { cwd: projectDir });
+      const out = r.ok ? String(r.stdout || '').trim() : '';
+      return out.startsWith(`${remote}/`) ? out.slice(remote.length + 1) : null;
+    } catch { return null; }
+  };
+  return refScopeOnce(`remote-head\0${refKey(projectDir)}\0${remote}`, read) || read();
+}
+
+/**
+ * Where `branch` was published, from git's own record: its upstream, `{ remote, name }`, or null (no upstream, a local
+ * one, one on the remote's default branch, `dev`/`main`/`master` or `base`, or git failing). One read-only call per
+ * branch; inside a withRefSnapshot scope one for every branch of the repository (a list read spawns no git process per
+ * run), and the remote's default branch once per remote. Never throws.
+ */
+export async function branchUpstream(projectDir, branch, { base = null } = {}) {
+  if (!projectDir || !branch) return null;
+  try {
+    const all = await refScopeOnce(`upstreams\0${refKey(projectDir)}`, () => readUpstreams(projectDir));   // null: no scope, or git failed
+    let remote;
+    let ref;
+    if (all) [remote, ref] = all.get(branch) || [];
+    else {
+      const r = await _run('git', ['for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', `refs/heads/${branch}`], { cwd: projectDir });
+      if (!r.ok) return null;
+      [remote, ref] = String(r.stdout || '').split(/\r?\n/)[0].split('\0');
+    }
+    const name = remote && remote !== '.' && ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
+    if (!name || UNTRUSTED_UPSTREAMS.has(name) || name === base) return null;
+    return name === await remoteDefaultBranch(projectDir, remote) ? null : { remote, name };
+  } catch { return null; }
+}
+
+/** The branch name a run's PR is searched by, and the remote it is on: the upstream when trusted, else the run's own
+ *  branch with no remote. The one place the rule lives. */
+export async function publishedHead(projectDir, branch, opts = {}) {
+  const up = await branchUpstream(projectDir, branch, opts);
+  return up ? { name: up.name, remote: up.remote } : { name: branch, remote: null };
 }
 
 /**

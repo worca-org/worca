@@ -54,6 +54,14 @@ test('the store path and key', async () => {
       assert.equal(prStatusKey({ projectDir: '/r/x/..', head: 'feat/X' }), `${resolve('/r')}#feat/X#`);
       assert.equal(prStatusKey({ projectDir: '/r', head: 'b', prUrl: OPEN.url }), `${resolve('/r')}#b#${OPEN.url}`);
     } },
+    { name: 'a head published under another name keys by that name too; the same name changes nothing', run: () => {
+      const plain = prStatusKey({ projectDir: '/r', head: 'b' });
+      assert.equal(prStatusKey({ projectDir: '/r', head: 'b', published: 'b' }), plain);
+      assert.equal(prStatusKey({ projectDir: '/r', head: 'b', published: null }), plain);
+      const x = prStatusKey({ projectDir: '/r', head: 'b', published: 'feat/x' });
+      assert.notEqual(x, plain);
+      assert.notEqual(x, prStatusKey({ projectDir: '/r', head: 'b', published: 'feat/y' }));
+    } },
     { name: 'no key without a project dir or a head', run: () => {
       assert.equal(prStatusKey({ projectDir: null, head: 'b' }), null);
       assert.equal(prStatusKey({ projectDir: '/r', head: '' }), null);
@@ -233,6 +241,17 @@ test('forgetPrStatus drops by URL or by project and head', async () => {
       await seed();
       await forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
       assert.deepEqual(keys(), [other, byUrl, elsewhere].sort());
+    } },
+    { name: 'by project and head: every published name of that branch goes too', run: async () => {
+      await seed();
+      const moved = prStatusKey({ projectDir: '/r', head: 'feat/a', published: 'feat/x' });
+      await writePrStatus(moved, entry());
+      await forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
+      assert.deepEqual(keys(), [other, byUrl, elsewhere].sort());
+      const startedAt = stamp();
+      await forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
+      await writePrStatus(moved, entry(), { startedAt });
+      assert.equal(readPrStatus(moved), null, 'a lookup in flight under the published name is stale too');
     } },
     { name: 'C1: a lookup that started before the forget does not store its answer', run: async () => {
       await seed();

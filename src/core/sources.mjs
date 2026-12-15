@@ -402,6 +402,11 @@ function featureBranchOf(row) {
   try { return row.branch ? liveFeature(JSON.parse(row.branch)) : null; } catch { return null; }   // 07-3 C14: never a dropped name
 }
 
+/** The row's source (base) branch, or null. */
+function sourceBranchOf(row) {
+  try { const b = row.branch ? JSON.parse(row.branch) : null; return b && typeof b.source === 'string' && b.source ? b.source : null; } catch { return null; }
+}
+
 /** The bundle a terminal or pause report carries: results.json, the feature branch and its PR (best-effort). */
 async function terminalBundle(row) {
   const dir = await runDirForRow(row);
@@ -417,7 +422,7 @@ async function terminalBundle(row) {
         // The persisted pr_url (SELECT * above) resolves a cross-repo PR by URL; the
         // branch search stays the fallback for rows that never recorded one.
         const persisted = row.pr_url || null;
-        prUrl = (await findPrForBranch({ projectDir: meta.path, head: branch, prUrl: persisted }))?.url || null;
+        prUrl = (await findPrForBranch({ projectDir: meta.path, head: branch, base: sourceBranchOf(row), prUrl: persisted }))?.url || null;
       }
     } catch { prUrl = null; }
   }

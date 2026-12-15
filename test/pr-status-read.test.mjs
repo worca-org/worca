@@ -40,8 +40,8 @@ afterEach(reset);
  * result); `pushed` says whether the branch has a remote-tracking ref; `logins` are the hosts gh holds a login for
  * besides github.com. Every gh call but --version lands in `gh`.
  */
-function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = true, list = [], view = null, delay = 0, logins = [] } = {}) {
-  const h = { gh: [], git: [], pushed, list, view, limited: false };
+function host({ remote = 'git@github.com:o/r.git', upstream = null, branchUpstream = '', pushed = true, list = [], view = null, delay = 0, logins = [] } = {}) {
+  const h = { gh: [], git: [], pushed, list, view, limited: false, branchUpstream };
   const remotes = [['origin', remote], ...(upstream ? [['upstream', upstream]] : [])]
     .map(([name, url]) => `${name}\t${url} (fetch)\n${name}\t${url} (push)\n`).join('');
   const ok = (v) => ({ ok: true, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', code: 0 });
@@ -52,6 +52,7 @@ function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = tru
     if (cmd === 'git') {
       h.git.push(args.join(' '));
       if (args[0] === 'remote' && args[1] === '-v') return ok(remotes);
+      if (args[0] === 'for-each-ref' && args[1].includes('upstream:remotename')) return ok(h.branchUpstream);   // the branch's upstream
       if (args[0] === 'for-each-ref') return ok(h.pushed ? `refs/remotes/origin/${args[2].split('/*/')[1]}\n` : '');
       return ok('');
     }
@@ -379,5 +380,56 @@ test('without an opted-in store every read asks, with today\'s calls', () => wit
   const h = host({ list: [MERGED] });
   store.suspend(); limits.suspend();
   await read(); await read();
-  assert.deepEqual([h.gh.length, h.git.length], [2, 0]);
+  assert.deepEqual([h.gh.length, h.git.length], [2, 2], 'a read\'s git calls are the upstream read only');
+  assert.ok(h.git.every((c) => c.startsWith('for-each-ref --format=%(upstream:remotename)')));
+}));
+
+test('a branch published under another name: searched, stored and found as pushed by that name', () => withEnv(NO_REST, async () => {
+  await checkRows([
+    { name: 'the upstream\'s name is searched, and a changed upstream reads afresh', run: async () => {
+      const h = host({ list: [OPEN], branchUpstream: 'origin\0refs/heads/feat/x\n' });
+      assert.equal((await read()).from, 'host');
+      assert.ok(h.gh.some((c) => c.startsWith('pr list --head feat/x ')), h.gh.join('\n'));
+      assert.equal((await read()).from, 'store', 'the same upstream: held');
+      h.branchUpstream = 'origin\0refs/heads/feat/y\n';
+      assert.equal((await read()).from, 'host', 'another upstream: another key, asked afresh');
+      assert.ok(h.gh.some((c) => c.startsWith('pr list --head feat/y ')));
+      h.branchUpstream = '';
+      assert.equal((await read()).from, 'host', 'no upstream: the run branch is its own key');
+      assert.ok(h.gh.some((c) => c.startsWith('pr list --head feat/a ')));
+    } },
+    { name: 'a failed lookup on a branch pushed under another name is unknown, from the remote ref of that name', run: async () => {
+      const h = host({ branchUpstream: 'origin\0refs/heads/feat/x\n', list: { ok: false, stdout: '', stderr: 'HTTP 502', code: 1 } });
+      const r = await read();
+      assert.equal(r.ok, false);
+      assert.equal(r.unknown, true);
+      assert.ok(h.git.includes('for-each-ref --format=%(refname) refs/remotes/*/feat/x'), h.git.join('\n'));
+      assert.ok(!h.git.some((c) => c.includes('refs/remotes/*/feat/a')), 'the run branch\'s name is not the one asked');
+    } },
+  ]);
+}));
+
+test('the run\'s base is not trusted as an upstream: the run branch is searched (caller passes `base`)', () => withEnv(NO_REST, async () => {
+  const h = host({ list: [OPEN], branchUpstream: 'origin\0refs/heads/feature/foo\n' });
+  await read({ base: 'feature/foo' });
+  assert.ok(h.gh.some((c) => c.startsWith('pr list --head feat/a ')), h.gh.join('\n'));
+  assert.ok(!h.gh.some((c) => c.includes('--head feature/foo')), 'the base\'s own PRs are never searched');
+}));
+
+test('a renamed upstream: run end marks it and the CLI reader (prUnknownFromStore) reads unknown, then clears when answered', () => withEnv(NO_REST, async () => {
+  const at = { projectDir: '/r', head: 'feat/a' };
+  const h = host({ branchUpstream: 'origin\0refs/heads/feat/x\n' });
+  await read();
+  await onRunEnded(at);
+  assert.equal(prUnknownFromStore(at), true, 'the mark lives under the published name; the sync reader finds it by branch');
+  assert.equal((await read()).from, 'host');
+  assert.equal(prUnknownFromStore(at), false);
+  assert.ok(h.gh.length >= 2);
+}));
+
+test('onRunEnded takes the run\'s base: an upstream on it is not the name the mark is keyed by', () => withEnv(NO_REST, async () => {
+  host({ branchUpstream: 'origin\0refs/heads/feature/foo\n' });
+  const at = { projectDir: '/r', head: 'feat/a' };
+  await onRunEnded({ ...at, base: 'feature/foo' });
+  assert.equal(prUnknownFromStore(at), true);
 }));

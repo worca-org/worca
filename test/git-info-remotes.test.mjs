@@ -457,7 +457,7 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
       const seen = [];
       let viewOut = null;                       // null → the view call fails
       gitInfo.setRunner((cmd, args) => {
-        seen.push([cmd, ...args]);
+        if (cmd === 'gh') seen.push([cmd, ...args]);   // not the upstream read
         if (args[1] === 'view') return viewOut === null ? fail('GraphQL: Could not resolve to a PullRequest') : okOut(viewOut);
         return okOut(JSON.stringify([{ number: 3, state: 'OPEN', url: 'https://github.com/o/r/pull/3' }]));
       });
@@ -472,7 +472,7 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
       const seen = [];
       let listRows = [];
       gitInfo.setRunner((cmd, args) => {
-        seen.push([cmd, ...args]);
+        if (cmd === 'gh') seen.push([cmd, ...args]);   // not the upstream read
         if (args[1] === 'view') return okOut(JSON.stringify({ number: 9, state: 'CLOSED', url: 'https://github.com/up/repo/pull/9' }));
         return okOut(JSON.stringify(listRows));
       });
@@ -613,13 +613,13 @@ test('Azure includeClosed: the abandoned PR behind the url is the last resort, a
   } finally { azurePr._testing.reset(); }
 });
 
-test('without an Azure credential the branch lookup spends no git call (D6)', async () => {
+test('without an Azure credential the branch lookup spends no host-lookup git call (D6): only the upstream read', async () => {
   const calls = [];
   await withEnv(CLOSED_GATES, async () => {
     gitInfo.setRunner((cmd, args) => { calls.push(`${cmd} ${args[0]}`); return okOut('[]'); });
     await findPrForBranch({ projectDir: '/r', head: 'feat' });
   });
-  assert.deepEqual(calls, ['gh pr']);
+  assert.deepEqual(calls, ['git for-each-ref', 'gh pr']);
 });
 
 test("Azure-only machine (no gh): a GitHub project's PR lookups return null/UNKNOWN without spawning gh pr", async () => {

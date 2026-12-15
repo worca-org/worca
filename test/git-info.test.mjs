@@ -64,7 +64,7 @@ test('findPrForBranch branch search: argv, normalization, OPEN > MERGED > CLOSED
       assert.deepEqual(pr, { state: 'MERGED', url: 'https://gh/x/pull/9', number: 9, isDraft: false, mergeable: 'UNKNOWN' });
       // Queries by head, includes merged/closed, scans up to 30 matches; the same call reads
       // whether each PR is a draft and merges cleanly (the Runs list's PR glyph).
-      assert.deepEqual(seen, [[
+      assert.deepEqual(seen.filter((c) => c[0] === 'gh'), [[
         'gh', 'pr', 'list', '--head', 'worca-cc/feat-1',
         '--state', 'all', '--json', 'number,state,url,isDraft,mergeable', '--limit', '30',
       ]]);
@@ -337,4 +337,168 @@ test('commitsAhead forwards an additive timeout to the runner (none by default)'
   gitInfo.reset();
   assert.equal(seen[0].timeout, 1234);
   assert.ok(!seen[1].timeout, 'no timeout unless asked');
+});
+
+// ── A run's PR follows its branch's upstream ──────────────────────────────────────────────────────────────────────
+import { branchUpstream, publishedHead, branchPushedTo } from '../src/core/git-info.mjs';
+
+const RUN = 'worca-cc/default-harness-a846b7d5';
+const OWNER_URL = 'https://github.com/me/repo.git';
+const okOut = (stdout) => Promise.resolve({ ok: true, stdout, stderr: '', code: 0 });
+/** A scripted checkout: `upstream` is what for-each-ref prints for the branch, `remoteHead` the remote's default branch. */
+function upstreamRunner({ upstream = '', remoteHead = null, list = [], gitFails = false, remoteUrl = OWNER_URL } = {}) {
+  const seen = [];
+  gitInfo.setRunner((cmd, args) => {
+    seen.push([cmd, ...args]);
+    if (cmd === 'git' && args[0] === 'for-each-ref') return gitFails ? Promise.resolve({ ok: false, stdout: '', stderr: 'fatal', code: 128 }) : okOut(upstream);
+    if (cmd === 'git' && args[0] === 'symbolic-ref') return remoteHead ? okOut(`${remoteHead}\n`) : Promise.resolve({ ok: false, stdout: '', stderr: '', code: 1 });
+    if (cmd === 'git' && args[0] === 'remote') return okOut(`origin\t${remoteUrl} (fetch)\norigin\t${remoteUrl} (push)\n`);
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return okOut(JSON.stringify(list));
+    return okOut('');
+  });
+  return seen;
+}
+const listCalls = (seen) => seen.filter((c) => c[0] === 'gh' && c[2] === 'list');
+const headOf = (call) => call[call.indexOf('--head') + 1];
+const up = (remote, ref) => `${remote}\0refs/heads/${ref}\n`;
+
+test('a run\'s PR is searched by its upstream\'s branch name; an untrusted or missing upstream keeps the run branch', async () => {
+  await checkRows([
+    { name: 'an upstream with another name: that name is searched, never the run branch', run: async () => {
+      const seen = upstreamRunner({ upstream: up('origin', 'feat/harness-control') });
+      await lookupPrForBranch({ projectDir: '/r', head: RUN });
+      const lists = listCalls(seen);
+      assert.equal(lists.length, 1);
+      assert.equal(headOf(lists[0]), 'feat/harness-control');
+      assert.ok(!seen.some((c) => c.includes(RUN) && c[0] === 'gh'), 'the run branch is never searched');
+      gitInfo.reset();
+    } },
+    { name: 'no upstream: the run branch, as today', run: async () => {
+      const seen = upstreamRunner({ upstream: '\0\n' });
+      await lookupPrForBranch({ projectDir: '/r', head: RUN });
+      assert.equal(headOf(listCalls(seen)[0]), RUN);
+      assert.ok(!listCalls(seen)[0].join(' ').includes('headRepositoryOwner'), 'nothing to filter without a remote');
+      gitInfo.reset();
+    } },
+    { name: 'dev, main, master, the remote\'s default branch and the run\'s base are not trusted', run: async () => {
+      for (const [ref, extra] of [['dev', {}], ['main', {}], ['master', {}], ['trunk', { remoteHead: 'origin/trunk' }], ['release', { base: 'release' }]]) {
+        const seen = upstreamRunner({ upstream: up('origin', ref), remoteHead: extra.remoteHead });
+        await lookupPrForBranch({ projectDir: '/r', head: RUN, base: extra.base });
+        assert.equal(headOf(listCalls(seen)[0]), RUN, ref);
+        gitInfo.reset();
+      }
+    } },
+    { name: 'a local upstream (branch -u main) is not trusted', run: async () => {
+      for (const out of ['.\0refs/heads/main\n', '\0\n', '.\0refs/heads/feat/other\n']) {
+        const seen = upstreamRunner({ upstream: out });
+        await lookupPrForBranch({ projectDir: '/r', head: RUN });
+        assert.equal(headOf(listCalls(seen)[0]), RUN, JSON.stringify(out));
+        gitInfo.reset();
+      }
+    } },
+    { name: 'git failing on the upstream read: the run branch, no throw', run: async () => {
+      const seen = upstreamRunner({ gitFails: true });
+      assert.deepEqual(await lookupPrForBranch({ projectDir: '/r', head: RUN }), { ok: true, pr: null });
+      assert.equal(headOf(listCalls(seen)[0]), RUN);
+      assert.equal(await branchUpstream('/r', RUN), null);
+      assert.deepEqual(await publishedHead('/r', RUN), { name: RUN, remote: null });
+      gitInfo.reset();
+    } },
+    { name: 'publishedHead is the one place the rule lives', run: async () => {
+      upstreamRunner({ upstream: up('fork', 'feat/x') });
+      assert.deepEqual(await branchUpstream('/r', RUN), { remote: 'fork', name: 'feat/x' });
+      assert.deepEqual(await publishedHead('/r', RUN), { name: 'feat/x', remote: 'fork' });
+      assert.deepEqual(await publishedHead('/r', RUN, { base: 'feat/x' }), { name: RUN, remote: null });
+      gitInfo.reset();
+    } },
+    { name: 'a recorded pr_url still comes first: the view answers and no branch is searched', run: async () => {
+      const url = 'https://github.com/me/repo/pull/7';
+      const seen = [];
+      gitInfo.setRunner((cmd, args) => {
+        seen.push([cmd, ...args]);
+        if (cmd === 'git' && args[0] === 'for-each-ref') return okOut(up('origin', 'feat/harness-control'));
+        if (cmd === 'gh' && args[1] === 'view') return okOut(JSON.stringify({ number: 7, state: 'OPEN', url }));
+        return okOut('');
+      });
+      const r = await lookupPrForBranch({ projectDir: '/r', head: RUN, prUrl: url });
+      assert.equal(r.pr.url, url);
+      assert.equal(listCalls(seen).length, 0);
+      gitInfo.reset();
+    } },
+  ]);
+});
+
+test('the gh search keeps only PRs whose head repository belongs to the upstream remote\'s owner', async () => {
+  const mine = { number: 1, state: 'OPEN', url: 'https://github.com/me/repo/pull/1', headRepositoryOwner: { login: 'Me' } };
+  const theirs = { number: 2, state: 'OPEN', url: 'https://github.com/me/repo/pull/2', headRepositoryOwner: { login: 'someone-else' } };
+  const seen = upstreamRunner({ upstream: up('origin', 'feat/x'), list: [theirs, mine] });
+  const r = await lookupPrForBranch({ projectDir: '/r', head: RUN });
+  assert.equal(r.pr.number, 1, 'the fork\'s same-named branch is skipped');
+  assert.ok(listCalls(seen)[0].includes('number,state,url,isDraft,mergeable,headRepositoryOwner'));
+  upstreamRunner({ upstream: up('origin', 'feat/x'), list: [theirs] });
+  assert.deepEqual(await lookupPrForBranch({ projectDir: '/r', head: RUN }), { ok: true, pr: null });
+  // No remote: nothing is filtered (today).
+  upstreamRunner({ upstream: '\0\n', list: [theirs] });
+  assert.equal((await lookupPrForBranch({ projectDir: '/r', head: RUN })).pr.number, 2);
+  // A same-named upstream (what Worca's own push sets) is not owner-filtered: a renamed owner behind a remote redirect still finds it.
+  const seenSame = upstreamRunner({ upstream: up('origin', RUN), list: [theirs] });
+  assert.equal((await lookupPrForBranch({ projectDir: '/r', head: RUN })).pr.number, 2);
+  assert.ok(!listCalls(seenSame)[0].includes('headRepositoryOwner'));
+  gitInfo.reset();
+});
+
+test('branchUpstream reads real git: another name, same name, none, a local upstream, the remote\'s default branch', async () => {
+  const dir = tmpDir('gi-up-');
+  const remote = tmpDir('gi-up-remote-');
+  const g = (...a) => { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+  spawnSync('git', ['init', '-q', '--bare', '-b', 'main'], { cwd: remote });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+  g('commit', '-q', '--allow-empty', '-m', 'base');
+  g('remote', 'add', 'origin', remote);
+  g('push', '-q', 'origin', 'main');
+  g('checkout', '-q', '-b', 'worca-cc/run-1');
+  assert.equal(await branchUpstream(dir, 'worca-cc/run-1'), null, 'no upstream');
+  g('push', '-q', 'origin', 'HEAD:feat/harness-control');
+  g('branch', '--set-upstream-to=origin/feat/harness-control');
+  assert.deepEqual(await branchUpstream(dir, 'worca-cc/run-1'), { remote: 'origin', name: 'feat/harness-control' });
+  assert.deepEqual(await publishedHead(dir, 'worca-cc/run-1'), { name: 'feat/harness-control', remote: 'origin' });
+  g('push', '-q', '-u', 'origin', 'worca-cc/run-1');
+  assert.deepEqual(await branchUpstream(dir, 'worca-cc/run-1'), { remote: 'origin', name: 'worca-cc/run-1' });
+  g('branch', '--set-upstream-to=origin/main');
+  assert.equal(await branchUpstream(dir, 'worca-cc/run-1'), null, 'main is never trusted');
+  g('branch', '--set-upstream-to=main');
+  assert.equal(await branchUpstream(dir, 'worca-cc/run-1'), null, 'a local upstream');
+  g('push', '-q', 'origin', 'HEAD:trunk');
+  g('fetch', '-q', 'origin');
+  g('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+  g('branch', '--set-upstream-to=origin/trunk');
+  assert.equal(await branchUpstream(dir, 'worca-cc/run-1'), null, 'the remote\'s default branch');
+  assert.equal(await branchUpstream(dir, 'no-such-branch'), null);
+  assert.equal(await branchUpstream('/path/does/not/exist', 'x'), null);
+});
+
+test('branchPushedTo with a remote: only that remote counts; the lookup\'s upstream name is what it asks for', async () => {
+  const calls = [];
+  gitInfo.setRunner((cmd, args) => { calls.push(args); return okOut('refs/remotes/fork/feat/x\nrefs/remotes/origin/feat/x\n'); });
+  assert.deepEqual(await branchPushedTo('/r', 'feat/x', { remote: 'fork' }), { remote: 'fork' });
+  assert.equal(await branchPushedTo('/r', 'feat/x', { remote: 'upstream' }), null);
+  assert.deepEqual(await branchPushedTo('/r', 'feat/x'), { remote: 'origin' }, 'no remote asked: today');
+  gitInfo.reset();
+});
+
+test('inside a ref snapshot scope every branch\'s upstream comes from one read per repository, the default branch once per remote', async () => {
+  const calls = [];
+  gitInfo.setRunner((cmd, args) => {
+    calls.push(args.join(' '));
+    if (args[0] === 'for-each-ref' && args[1].includes('upstream:remotename')) {
+      return okOut(['refs/heads/a\0origin\0refs/heads/feat/a', 'refs/heads/b\0origin\0refs/heads/b', 'refs/heads/c\0\0', 'refs/heads/d\0origin\0refs/heads/main'].join('\n') + '\n');
+    }
+    if (args[0] === 'symbolic-ref') return okOut('origin/main\n');
+    return okOut('');
+  });
+  const got = await withRefSnapshot(() => Promise.all(['a', 'b', 'c', 'd', 'e'].map((b) => branchUpstream('/r', b))));
+  assert.deepEqual(got, [{ remote: 'origin', name: 'feat/a' }, { remote: 'origin', name: 'b' }, null, null, null]);
+  assert.equal(calls.filter((c) => c.startsWith('for-each-ref')).length, 1, 'one listing for all branches');
+  assert.equal(calls.filter((c) => c.startsWith('symbolic-ref')).length, 1, 'one default-branch read for the remote');
+  gitInfo.reset();
 });

@@ -5,10 +5,10 @@
 // failure writes no answer, except on a project no PR host here can read: that is "no PR". lookupPrForBranch stays the
 // uncached read for callers that need fresh truth.
 
-import { lookupPrForBranch, branchPushedTo, projectHasPrHost, projectHost } from './git-info.mjs';
+import { lookupPrForBranch, branchPushedTo, publishedHead, projectHasPrHost, projectHost } from './git-info.mjs';
 import { limitTracking, limitBlocked, readLimitKey } from './host-rate-limit.mjs';
 import {
-  prStatusKey, prStatusNow, readPrStatus, writePrStatus, markUnread, forgetPrStatus, entryFresh,
+  prStatusKey, prStatusNow, readPrStatus, readPrStatusOfHead, writePrStatus, markUnread, forgetPrStatus, entryFresh,
   singleFlight, derivePr, stamp, storeTracking,
 } from './pr-status-cache.mjs';
 
@@ -34,9 +34,12 @@ function entryOf(pr, { withVerdict, noRemote }) {
  *   { ok:false, reason, retryAt?, last, unknown } — `last` is the recorded PR, else the store's; `unknown` says a PR
  *   could exist (a pushed branch, a host, nothing recorded) and nothing was ever read.
  */
-export async function readPrStatusFor({ projectDir, head, prUrl = null, known = null, runEndedAt = null, withVerdict = false, includeClosed = false } = {}) {
+export async function readPrStatusFor({ projectDir, head, prUrl = null, known = null, runEndedAt = null, withVerdict = false, includeClosed = false, base = null } = {}) {
   if (known?.state === 'MERGED') return { ok: true, pr: known, from: 'recorded' };
-  const key = prStatusKey({ projectDir, head, prUrl });
+  // The branch's PR is looked up by the name it was published under (its upstream's): that name is part of the key, so
+  // a changed upstream reads afresh, and "pushed" means pushed under that name.
+  const pub = projectDir && head ? await publishedHead(projectDir, head, { base }) : { name: head, remote: null };
+  const key = prStatusKey({ projectDir, head, prUrl, published: pub.name });
   const view = { includeClosed, withVerdict };
   const recorded = !!(known || prUrl);
   // A stored open answer read without its verdict cannot serve a caller that wants one.
@@ -46,7 +49,7 @@ export async function readPrStatusFor({ projectDir, head, prUrl = null, known = 
   if (usable(first)) return { ok: true, pr: derivePr(first, view), from: 'store' };
 
   let pushedP = null;
-  const pushed = () => (pushedP ||= branchPushedTo(projectDir, head).then(Boolean));
+  const pushed = () => (pushedP ||= branchPushedTo(projectDir, pub.name, { remote: pub.remote }).then(Boolean));
   const res = await singleFlight(key && `${key}\0${withVerdict ? 'v' : ''}`, async () => {
     const stored = readPrStatus(key);             // another process may have answered meanwhile
     if (usable(stored)) return { ok: true, entry: stored, from: 'store' };
@@ -57,7 +60,7 @@ export async function readPrStatusFor({ projectDir, head, prUrl = null, known = 
     // A never-pushed branch holds its answer a day (only worth a git call when there is a store to hold it).
     const noRemote = !recorded && storeTracking() && !(await pushed());
     const startedAt = stamp();                    // a PR write by Worca after this makes the answer stale
-    const got = await lookupPrForBranch({ projectDir, head, prUrl, withVerdict, includeClosed: true });
+    const got = await lookupPrForBranch({ projectDir, head, prUrl, withVerdict, includeClosed: true, published: pub });
     // A failed lookup on a project no PR host here can read is "no PR", held like any answer.
     if (!got.ok && (recorded || ['rate-limited', 'gh-unavailable'].includes(got.reason) || (await projectHasPrHost(projectDir)))) return got;
     const entry = entryOf(got.ok ? got.pr : null, { withVerdict, noRemote });
@@ -77,7 +80,8 @@ export async function readPrStatusFor({ projectDir, head, prUrl = null, known = 
 
 /** For readers that never ask the host (CLI, Chat's run tools): was a PR possible here and never read? Sync. */
 export function prUnknownFromStore({ projectDir, head }) {
-  const e = readPrStatus(prStatusKey({ projectDir, head }));
+  // Sync, so it cannot ask git which name the branch is published under: the newest answer or mark of the branch, under any.
+  const e = readPrStatusOfHead({ projectDir, head });
   return !!e && !Number.isFinite(e.checkedAt) && Number.isFinite(e.unreadSince);
 }
 
@@ -85,10 +89,11 @@ export function prUnknownFromStore({ projectDir, head }) {
  * A run on `head` just ended: its stored answers predate it, so the next read asks; until one answers, a pushed
  * branch with no recorded PR, on a project a PR host can read, reads "PR status unknown". Never throws.
  */
-export async function onRunEnded({ projectDir, head, prUrl = null } = {}) {
+export async function onRunEnded({ projectDir, head, prUrl = null, base = null } = {}) {
   if (!projectDir || !head || !storeTracking()) return;
   try {
     await forgetPrStatus({ projectDir, head, url: prUrl });
-    if (!prUrl && (await branchPushedTo(projectDir, head)) && (await projectHasPrHost(projectDir))) await markUnread(prStatusKey({ projectDir, head }));
+    const pub = await publishedHead(projectDir, head, { base });
+    if (!prUrl && (await branchPushedTo(projectDir, pub.name, { remote: pub.remote })) && (await projectHasPrHost(projectDir))) await markUnread(prStatusKey({ projectDir, head, published: pub.name }));
   } catch (err) { console.error(`[worca] PR status after run end: ${err?.message || err}`); }
 }
