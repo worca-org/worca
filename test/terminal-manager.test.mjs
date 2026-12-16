@@ -304,6 +304,11 @@ test('Windows: Git Bash records Ask\'s commands as blocks, reports C:/ folders; 
   } finally { await win.closeAll(); }
 });
 
+// The manager's waits are unref'd (they never hold a process open). A real shell's child keeps the loop alive; a fake
+// shell has none, so this interval does, or node:test on Node 22 sees an empty loop while a wait is still pending.
+const keepAlive = setInterval(() => {}, 1000);
+after(() => clearInterval(keepAlive));
+
 // A fake shell: `marks` are emitted as OSC 133 marks with the session's nonce once the data handler is attached;
 // `writes` collects what the manager typed; `mark(k)` emits one more mark; `exit()` ends the shell.
 function fakeShell(marks, mode = 'pipes') {
