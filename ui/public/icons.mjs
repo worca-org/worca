@@ -60,8 +60,8 @@ export const ICONS = Object.freeze({
   folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2H19.5A1.5 1.5 0 0 1 21 9.7v8.3A1.5 1.5 0 0 1 19.5 19.5h-15A1.5 1.5 0 0 1 3 18z"></path>',
   // The tool panel (issue 1064): a file (Files rows), a globe (slice 2's Browser slot), maximize and restore.
   file: '<path d="M6 3.5h8l4 4v13H6z"></path><path d="M14 3.5v4h4"></path>',
-  // Design (the Chat home's Design tab and the tool panel's Design tab): a paintbrush.
-  design: '<path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"></path><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"></path>',
+  // Design (the Chat home's Design tab and the tool panel's Design tab): a pencil.
+  design: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path>',
   globe: '<circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"></path>',
   maximize: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"></path>',
   restore: '<path d="M4 14h6v6M20 10h-6V4M10 14l-7 7M14 10l7-7"></path>',
