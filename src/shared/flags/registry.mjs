@@ -149,6 +149,18 @@ export const FLAGS = Object.freeze([
     reviewBy: '2027-02-16',
     docs: 'docs/terminal.md',
   }),
+  entry({
+    key: 'apiServers',
+    title: 'API servers',
+    description: 'Connectors › Servers › Connect an API: turn an OpenAPI or Swagger description or pasted curl calls into an MCP server that worca runs through its own API bridge. Off: the button is hidden; API servers already saved keep working.',
+    stage: 'beta',
+    default: true,
+    owner: 'Salikutluk',
+    since: '1.23.0',
+    added: '2026-12-14',
+    reviewBy: '2027-03-13',
+    docs: 'docs/mcp-servers.md',
+  }),
 ]);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));

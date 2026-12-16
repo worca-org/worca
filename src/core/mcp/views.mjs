@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readMcpStore, toolNameOf } from './store.mjs';
 import { loadCatalog } from './catalog.mjs';
+import { ensureApiDefs } from './api-defs.mjs';
 import { teamRecordsFor, copyName } from './identity.mjs';
 import {
   resolveMcpServers, materializeCopy, skipReasonText, PROBLEM_REASONS, teamMembers, cachedTeams, cachedTeamFor, hostContext,
@@ -48,7 +49,7 @@ export function teamSetsOf(snapshot, teams) {
 
 /** The resolver run on one set as a spawn of a project holding only that set would run it (no cap,
  *  opt-out or collision steps). The host facts come with the context (viewContext: P3 hostContext()). */
-export function resolveSet({ snapshot, catalog, setId, team = null, env, platform, execPath, worcaRoot, resolveCommand }) {
+export function resolveSet({ snapshot, catalog, setId, team = null, env, platform, execPath, worcaRoot, resolveCommand, apiDefs = null }) {
   const project = team ? { sets: [], includeGeneral: false }
     : setId === 'general' ? { sets: [], includeGeneral: true } : { sets: [setId], includeGeneral: false };
   return resolveMcpServers({
@@ -56,7 +57,7 @@ export function resolveSet({ snapshot, catalog, setId, team = null, env, platfor
     targets: [{ kind: 'project', key: SYN, name: SYN, rank: 0 }],
     teams: { [SYN]: team ? { home: team.home, required: team.required } : null },
     store: { catalog, bases: snapshot.bases, sets: snapshot.sets, teams: snapshot.teams, projects: { [SYN]: project }, secrets: snapshot.secrets, tests: snapshot.tests },
-    env, platform, execPath, worcaRoot, resolveCommand, toolNameLimit: 128, copyCap: Infinity, taken: [],
+    env, platform, execPath, worcaRoot, resolveCommand, apiDefs, toolNameLimit: 128, copyCap: Infinity, taken: [],
   });
 }
 
@@ -380,6 +381,7 @@ export async function viewContext() {
   await primeSettingsVaultIfEnabled();
   const snapshot = await readMcpStore();
   const catalog = await loadCatalog(snapshot);
+  ensureApiDefs(catalog);   // Test starts API servers from this context (api-defs.mjs)
   const skillCatalog = await loadSkillCatalog();
   const projects = (await listProjects()).map((p) => ({ key: p.key, name: p.name }));
   const projectHomes = {};

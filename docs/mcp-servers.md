@@ -90,7 +90,8 @@ plugin's `README.md` says where to get its credentials.
 
 **Add MCP server** asks for a name (`a-z`, digits and `-`, starting with a letter, up to 20
 characters; `worca` is reserved), a type (`stdio`, `http` or `sse`), the command and arguments
-or the URL, environment variables or headers, and a description.
+or the URL, environment variables or headers, and a description. A REST API with an OpenAPI description
+or a few curl calls is quicker to add with **Connect an API** ([API servers](#api-servers)).
 
 - A row marked **per set** becomes a field each set fills in; what you type is its default.
   **Secret** implies per set and takes no value here.
@@ -104,6 +105,99 @@ or the URL, environment variables or headers, and a description.
 - **Edit definition** keeps the name (to rename, add a new server and remove this one); changing the
   type or the fields keeps each set's values whose field still exists with the same secret flag.
   **Remove** takes the server out of every set with its secrets.
+
+## API servers
+
+An API server is a REST API that worca calls itself, through its built-in **API bridge**, so agents can use it
+without anyone writing an MCP server. The API is described once: a base URL, how it signs in, and the calls agents
+may use. Sets, per-set secrets, Test, copy names, deny rules and every engine then work as for any other server. The
+design is in `plans/api-servers-plan.md`.
+
+### Connect an API
+
+On Connectors › Servers, **Connect an API** opens three steps. Nothing is kept until you save in the last one.
+
+1. **Source.** Choose or drop an OpenAPI 3 or Swagger 2.0 file (JSON or YAML, up to 5 MB), give a link to one, or paste
+   curl calls. Then name the server. A link must be `https:` (plain `http:` only to this machine). Worca fetches it
+   with no sign-in, within 20 s, and follows at most 3 redirects. For a spec behind a sign-in, download it and choose
+   the file. In a curl call, a sign-in header, `-u user:password` and a secret-named query parameter become the
+   sign-in. Their values are dropped, never stored.
+2. **Pick tools.** Every operation found is listed. Each picked operation becomes one tool:
+   - Read-only operations are picked for you, at most 15.
+   - An operation that changes data (POST, PUT, PATCH, DELETE) is labelled **Changes data** and stays off until you
+     tick it.
+   - **Deprecated** marks one the spec deprecates.
+   - **Can't be a tool** marks one the bridge cannot send yet, such as a form or file upload, with the reason.
+
+   Filter by name or path, or by the spec's tags. A meter counts the tools against the limit of 40 and warns from
+   15, because agents choose worse from long lists.
+3. **Sign in and test.** Fill in the server's fields: a host the spec leaves open, and the sign-in, which is a secret
+   of the set. A Bearer token or API key is one field. Basic sign-in is a **User** and a **Password** field; worca
+   encodes them, so nobody types base64. Every key the spec asks for together (a key plus an app ID) is a field of
+   its own. Where the API takes a Bearer token, **Access token** or **Client credentials** chooses how: client
+   credentials take a token URL, optional scopes, a client ID and a client secret, and need no token pasted. A spec
+   with an OAuth client-credentials flow starts there, with its token URL and scopes filled in. **Add a header** adds another secret header the spec or the curl calls left out. Then pick the set to
+   turn it on in. **Test** does four things:
+   - saves the server
+   - turns it on in that set with what you typed
+   - runs Test, which starts the bridge and lists the tools
+   - tries one read-only tool that needs no input, once, and shows how long it took and the start of its answer. An
+     answer of 401 or 403 reads "The API refused the sign-in".
+
+   When something fails, the step stays open: correct the sign-in and **Test again**. **Save** keeps the server;
+   **Cancel** removes it again, so nothing half set up stays. **Save anyway** keeps one whose test failed. A typed
+   secret is sent once and cleared from the form; a blank one keeps what was saved.
+
+An API server's row carries an **API** chip. Its **Edit tools** lists its tools to turn on or off (`off` in the
+definition), with the same meter. To add operations it does not have yet, connect the API again under another name.
+
+### What the bridge does
+
+- One HTTP request per tool call. Path, query, header and body inputs are placed where the definition says.
+- The sign-in uses the same rules as an http server: `Authorization: Bearer …`, API keys in headers or the query
+  (more than one), or Basic, which the bridge encodes from the user and password.
+- OAuth client credentials: the bridge asks the token URL for an access token (the client ID and secret by HTTP
+  Basic, or in the form body when the server wants that), keeps it in memory only, and renews it when it is within
+  a minute (at most a tenth of its life) of expiring, and once after a 401 from the API. It never follows a redirect
+  from the token URL, and the token is masked like any secret. Each run starts its own bridge, so a scheduled run
+  always signs in fresh; no renewal schedule is needed. It stays a secret of the set and
+  reaches the bridge in its environment, never in its arguments or in the definition file.
+- Redirects are followed only on the API's own host, at most 3, so the sign-in never leaves it.
+- 30 s per call. An answer is read up to 2 MB, trimmed to the fields the tool keeps (`keep`), and cut to 32 KB for
+  the agent. A non-2xx answer comes back as a tool error with a short excerpt.
+- Header and query secrets are masked in every text the bridge returns. It goes through worca's network proxy
+  and egress policy like any other outbound call.
+- The definition is read from `<WORCA_HOME>/mcp-api/<digest>.json`, pinned by its digest. Under agent isolation the
+  folder is readable by the agent group only.
+
+### The definition
+
+An `api` definition is an http-style definition (`url`, `headers`, `fields`) plus `tools`, and optionally
+`basic: { "user": <text or field>, "password": { "field": <a secret field> } }` or
+`oauth: { "tokenUrl": "https://…", "scopes"?: […], "clientId": <text or field>, "clientSecret": { "field": <a secret field> } }`
+instead of an Authorization header.
+Each tool has:
+
+- `name` (`a-z`, digits and `_`, up to 48 characters), `description`, `method` and `path`
+- `input`: each input's place (`path`, `query`, `header` or `body`), `type`, `required`, `default` and `enum`.
+  Every `{param}` in the path is a path input.
+- `keep`: the fields to keep from the answer (`id`, `items.name`)
+- `changesData` and `off`
+
+The whole definition is at most 64 KB, with 1 to 40 tools, at least one of them on. Only a person adds one, through
+Connect an API or `POST /api/mcp/servers`. The chat can list and remove API servers but not add or edit them.
+
+### Routes
+
+- `POST /api/mcp/api/import` takes `{ kind: 'file' | 'url' | 'curl', text | url, name?, picked? }`. It answers the
+  operations, the default picks, the warnings and a draft definition, and saves nothing. Only a person can make worca
+  fetch a URL.
+- `POST /api/mcp/sets/:id/members/:serverId/call` takes `{ tool, arguments? }` and calls one tool of an API server
+  membership once. The tool must be on and change no data. Nothing is recorded, the answer is masked and cut to
+  4,000 characters, and an agent caller is refused (`MCP_API_CALL_AGENT_BLOCKED`).
+
+While the `apiServers` flag is off (Settings › Labs), the button is hidden and both routes answer 404. API servers
+already saved keep working.
 
 ## Configuring a membership
 
