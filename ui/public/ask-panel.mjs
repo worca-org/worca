@@ -26,7 +26,7 @@ import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
 import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
-import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
+import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles, sameFile } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
 import { DESIGN_GONE } from './tool-design.mjs';
 import { currentLevel, levelShows } from './ui-level.mjs';
@@ -747,7 +747,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
       } catch { setComposerMsg(`could not read ${v.name}`); continue; }
       if (gone()) return;                        // its chat was deleted during the read: no draft takes the file
-      const files = [...held().filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
+      const files = [...held().filter((p) => !sameFile(p, f)), { name: v.name, bytes: f.size, lastModified: f.lastModified, dataBase64, attKind: v.attKind, mime: v.mime }];
       if (here()) st.pendingFiles = files;
       else drafts.put(owner, { ...drafts.get(owner), files });
     }

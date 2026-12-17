@@ -493,6 +493,7 @@ import { generateOverview } from '../src/core/overview-agent.mjs';
 import { generatePrDescription, resolvePrDescriptionModel } from '../src/core/pr-description.mjs';
 import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
 import { projectKey, PROJECT_KEY_RE } from '../src/core/store.mjs';
+import { planCopyName } from '../src/shared/plan-input.mjs';
 import { planAtStart, stagePlanForTicket } from '../src/core/run-plan-start.mjs';   // plan 03 C7: `plan` at the run's doors
 import { noteSequenceStatesNow, noteSequenceTick, openSequencePr, sequenceNoticeSkip, sequenceRunKnown, sequenceTicketRefused, SEQUENCE_TICKET_REFUSAL, startSequenceFromCard } from './routes/runs/run-sequences.mjs';   // plan 04 C5
 import { createAutoStarter, cardRequirements, turnStartDeps } from '../src/core/ask/auto-start.mjs';   // chat flow C5
@@ -3136,7 +3137,7 @@ const startRunHandler = async (req, res) => {
     const handed = Array.isArray(req._extrasPaths) ? req._extrasPaths.filter((x) => typeof x === 'string' && fs.existsSync(x)) : null;
     const extras = [...(internal
       ? (Array.isArray(stored.extrasPaths) ? stored.extrasPaths.filter((x) => typeof x === 'string' && fs.existsSync(x)) : [])
-      : (sched ? [] : handed || await writeExtras(runId, body.extras))), ...(planStart.plan?.extras ?? [])];   // the plan's copy last
+      : (sched ? [] : handed || await writeExtras(runId, body.extras, null, (planStart.plan?.extras ?? []).map((x) => path.basename(x))))), ...(planStart.plan?.extras ?? [])];   // the plan's copy last
 
     // #620 Resolve in a pipeline: the run it resolves. Set in-process by /resolve-pipeline only, never from HTTP.
     const resolveOf = req._resolveOf && typeof req._resolveOf === 'object' && typeof req._resolveOf.runId === 'string' ? req._resolveOf : null;
@@ -3892,7 +3893,14 @@ async function storedRequestOf(body, stageId, projectDir, startedBy = null, pres
     const promptText = await readPromptFile(projectDir, request.source.promptFile);
     request.source = { type: 'markdown', promptText };
   }
-  const extrasPaths = await writeExtras(stageId, body.extras, path.join(scheduleStageDir(stageId), 'extras'));
+  let extrasPaths;
+  try {
+    const reserved = plan ? [...(Array.isArray(plan.files) ? plan.files.map((f) => f.name) : []), planCopyName(plan.sha256)] : [];
+    extrasPaths = await writeExtras(stageId, body.extras, path.join(scheduleStageDir(stageId), 'extras'), reserved);
+  } catch (e) {
+    fs.rmSync(scheduleStageDir(stageId), { recursive: true, force: true });
+    throw e;
+  }
   // The preset a ticket follows is named in `internal` for messages and read by its owner (D3).
   request.internal = { extrasPaths, ...(startedBy ? { startedBy, ...(startedBySource ? { startedBySource } : {}) } : {}),
     ...(preset ? { presetName: preset.name, ...(typeof preset.owner === 'string' && preset.owner ? { presetOwner: preset.owner } : {}),
@@ -10086,29 +10094,60 @@ const BUGS_SLUG = repoSlugFromBugsUrl(APP_INFO.bugsUrl);
  * @param {Array<{name?:string, dataBase64?:string}>} list
  * @returns {Promise<string[]>}
  */
-async function writeExtras(runId, list, dirOverride = null) {
+async function writeExtras(runId, list, dirOverride = null, reserved = []) {
   if (!Array.isArray(list) || list.length === 0) return [];
   const dir = dirOverride || path.join(os.tmpdir(), `orchestrator-extras-${runId}`);
   await fsp.mkdir(dir, { recursive: true });
-  const out = [];
-  let i = 0;
-  for (const item of list) {
-    i += 1;
-    if (!item || typeof item !== 'object') continue;
-    const data = typeof item.dataBase64 === 'string' ? item.dataBase64 : '';
-    if (!data) continue;
+  // An item with a string dataBase64 ('' included) is a file; anything else is ignored and claims no name.
+  const usable = [];
+  list.forEach((item, idx) => {
+    if (!item || typeof item !== 'object' || typeof item.dataBase64 !== 'string') return;
     // Sanitize to a bare filename; fall back to a generated name.
     let name = path.basename(String(item.name || '').trim());
-    if (!name || name === '.' || name === '..') name = `extra-${i}`;
-    const dest = path.join(dir, name);
-    try {
-      await fsp.writeFile(dest, Buffer.from(data, 'base64'));
+    if (!name || name === '.' || name === '..') name = `extra-${idx + 1}`;
+    usable.push({ name, data: item.dataBase64 });
+  });
+  const finals = uniqueExtrasNames(usable.map((u) => u.name), reserved);
+  const out = [];
+  try {
+    for (let k = 0; k < usable.length; k += 1) {
+      const dest = path.join(dir, finals[k]);
+      try {
+        await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'));
+      } catch (e) {
+        throw new Error(`Could not save the attached file "${usable[k].name}" (${e && (e.code || e.message)}).`);
+      }
       out.push(dest);
-    } catch {
-      /* skip a file we cannot decode/write */
     }
+  } catch (e) {
+    for (const f of out) await fsp.rm(f, { force: true }).catch(() => {});
+    await fsp.rmdir(dir).catch(() => {});
+    throw e;
   }
   return out;
+}
+
+/** Distinct names for same-name uploads: the first keeps its name, later ones get -2, -3, … before the last dot.
+ *  Case-insensitive; a generated name also avoids every later item's real name. `reserved` are names that reach the
+ *  run's extras folder too (the plan's files and copy): an upload of one is renamed, never replaced by it. */
+function uniqueExtrasNames(names, reserved = []) {
+  const real = new Set([...names, ...reserved].map((s) => s.toLowerCase()));
+  const taken = new Set(reserved.map((s) => s.toLowerCase()));
+  return names.map((name) => {
+    let pick = name;
+    if (taken.has(pick.toLowerCase())) {
+      const dot = name.lastIndexOf('.');
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : '';
+      for (let i = 2; ; i += 1) {
+        pick = `${stem}-${i}${ext}`;
+        const low = pick.toLowerCase();
+        if (!taken.has(low) && !real.has(low)) break;
+      }
+    }
+    taken.add(pick.toLowerCase());
+    return pick;
+  });
 }
 
 function isTruthy(v) {

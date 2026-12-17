@@ -36,7 +36,7 @@ function injectFiles(ctx, files) {
   input.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
 }
 
-const mkFile = (ctx, name, content) => new ctx.window.File([content], name, { type: 'text/plain' });
+const mkFile = (ctx, name, content, lastModified = 1000) => new ctx.window.File([content], name, { type: 'text/plain', lastModified });
 
 test('ask-panel-composer: attach → chip; send posts base64 attachments and the picker model', async () => {
   const bodies = [];
@@ -76,14 +76,14 @@ test('ask-panel-composer: attach → chip; send posts base64 attachments and the
   assert.deepEqual(ctx.wsSends.at(-1), { type: 'subscribe', threadId: TID });
 });
 
-test('ask-panel-composer: attachment chips — dedupe by name (newest wins), bad extension/oversize rejected inline, × removes, at most 8', async () => {
+test('ask-panel-composer: attachment chips — a re-pick of the same file replaces its chip, bad extension/oversize rejected inline, × removes, at most 8', async () => {
   await checkRows([
     { name: 'ask-panel-composer: dedupe by name — newest wins, one chip', run: async () => {
       const ctx = makePanel({ fetchHandler: apiHandler() });
       ctx.panel.open();
       injectFiles(ctx, [mkFile(ctx, 'a.md', 'first')]);
       await ctx.tick(); await ctx.tick();
-      injectFiles(ctx, [mkFile(ctx, 'a.md', 'second')]);
+      injectFiles(ctx, [mkFile(ctx, 'a.md', 'first')]);
       await ctx.tick(); await ctx.tick();
       assert.equal(ctx.doc.querySelectorAll('.ask-chip').length, 1);
     } },
@@ -1341,4 +1341,23 @@ test('a throwing storage still switches drafts', async () => {
   typeIn(ctx, 'for B');
   await goTo(ctx, CHAT_A);
   assert.equal(shown(ctx), 'for A');
+});
+
+test('ask-panel-composer: two different files with one name both ride the message', async () => {
+  const bodies = [];
+  const calls = {
+    messages: (url, opts) => { bodies.push(JSON.parse(opts.body)); return { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000001', assistantMessageId: MID }) }; },
+  };
+  const ctx = makePanel({ fetchHandler: apiHandler(calls), getPageContext: () => ({ view: 'new' }) });
+  ctx.panel.open();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'one', 1000)]);
+  await ctx.tick(); await ctx.tick();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'two!', 2000)]);
+  await ctx.tick(); await ctx.tick();
+  assert.equal(ctx.doc.querySelectorAll('.ask-chip').length, 2);
+  ctx.doc.querySelector('textarea.ask-input').value = 'go';
+  ctx.doc.querySelector('[data-ask-send]').click();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  assert.deepEqual(bodies[0].attachments.map((a) => [a.name, a.dataBase64]),
+    [['notes.md', Buffer.from('one').toString('base64')], ['notes.md', Buffer.from('two!').toString('base64')]]);
 });

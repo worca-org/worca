@@ -36,8 +36,19 @@ export function extOf(name) {
 }
 
 /**
+ * Whether a held file (a File, or a pending entry `{name, bytes, lastModified?}`) and a newly picked one are the same
+ * file: the same name and, when the held one knows its modified time, the same size and modified time. A re-pick
+ * replaces it; a different file of the same name is kept beside it.
+ */
+export function sameFile(held, file) {
+  if (!held || !file || held.name !== file.name) return false;
+  if (held.lastModified === undefined) return true;
+  return (held.size ?? held.bytes) === file.size && held.lastModified === file.lastModified;
+}
+
+/**
  * Ask's early checks for one file `{name, size}`, in Ask's order and with its messages, against the files already
- * pending for the message (`{name, bytes}`). A pending file of the same name is replaced (newest wins), so it counts
+ * pending for the message (`{name, bytes}`). A pending copy of the same file (same name, size and time) is replaced (newest wins), so it counts
  * toward neither cap. `engine` is the engine the message will run on: a Codex chat refuses PDFs (D16).
  * `limits` lets another page use its own caps and messages (the Requirements page: reqLimits); left out, they are Ask's.
  * @returns {{ok: true, name: string, ext: string, mime: string|null, attKind: 'text'|'image'|'binary', others: object[]}
@@ -54,7 +65,7 @@ export function checkAttachment(file, { pending = [], engine = null, limits = AS
   const cap = isText ? L.maxTextBytes : L.maxBinaryBytes;
   if (file.size > cap) return { ok: false, error: L.tooBig(name, cap) };
   const all = Array.isArray(pending) ? pending : [];
-  const others = L.dedupeByName ? all.filter((p) => p.name !== name) : all;   // Ask: a same name replaces its pending one
+  const others = L.dedupeByName ? all.filter((p) => !sameFile(p, file)) : all;   // Ask: a re-pick replaces its pending copy
   if (others.length >= L.maxFiles) return { ok: false, error: L.tooMany(L.maxFiles, name) };
   const pendingBytes = others.reduce((n, p) => n + p.bytes, 0);
   if (pendingBytes + file.size > L.maxTotalBytes) return { ok: false, error: L.totalTooBig(L.maxTotalBytes, name) };

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as attachModule from '../ui/public/attach-files.mjs';
 import {
   ATTACH_TEXT_EXT, ATTACH_BINARY, ATTACH_MAX_TEXT_BYTES, ATTACH_MAX_BINARY_BYTES, ATTACH_MAX_MESSAGE_BYTES, ATTACH_MAX_FILES,
-  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer,
+  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer, sameFile,
   REQ_ATTACH, reqLimits,
 } from '../ui/public/attach-files.mjs';
 import { TEXT_EXTENSIONS, BINARY_EXTENSIONS, classifyExtension } from '../src/shared/artifact-kinds.mjs';
@@ -104,4 +104,19 @@ test("A8: the Requirements page's limits and messages through `limits`; Ask's de
   assert.deepEqual([REQ_ATTACH.maxFiles, REQ_ATTACH.maxBytes, REQ_ATTACH.maxRequestBytes], [10, 25 * MB, 100 * MB]);
   assert.equal('accept' in REQ_ATTACH, false);
   assert.equal(checkAttachment({ name: 'a.md', size: ATTACH_MAX_TEXT_BYTES + 1 }).error, `attachment over ${ATTACH_MAX_TEXT_BYTES} bytes: a.md`);
+});
+
+test('sameFile: the same name, size and time is the same file; another time is another file; an entry without a time compares by name', () => {
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile({ name: 'a.md', size: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 6 }), false);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 4, lastModified: 5 }), false);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3 }, { name: 'a.md', size: 9, lastModified: 6 }), true);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3 }, { name: 'b.md', size: 3 }), false);
+});
+
+test('checkAttachment keeps a pending file of the same name but another time', () => {
+  const pending = [{ name: 'a.md', bytes: 3, lastModified: 5 }];
+  assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 6 }, { pending }).others.length, 1);
+  assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 5 }, { pending }).others.length, 0);
 });

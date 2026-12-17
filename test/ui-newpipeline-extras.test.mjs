@@ -45,7 +45,7 @@ async function boot() {
 // override the input's `files` getter, then fire `change` like a real pick.
 function pickFiles(window, names) {
   const input = window.document.querySelector('#extras');
-  const files = names.map((n) => new window.File(['x'], n, { type: 'text/plain' }));
+  const files = names.map((n) => new window.File(['x'], n, { type: 'text/plain', lastModified: 1000 }));
   Object.defineProperty(input, 'files', { value: files, configurable: true });
   input.dispatchEvent(new window.Event('change', { bubbles: true }));
 }
@@ -102,7 +102,7 @@ test('extra files are capped at 100 MB in total: a pick past it is refused with 
   const pickSized = (list) => {
     const input = window.document.querySelector('#extras');
     const files = list.map(([n, size]) => {
-      const f = new window.File(['x'], n);
+      const f = new window.File(['x'], n, { lastModified: 1000 });
       Object.defineProperty(f, 'size', { value: size });
       return f;
     });
@@ -118,4 +118,21 @@ test('extra files are capped at 100 MB in total: a pick past it is refused with 
   pickSized([['b.pdf', 50 * MB]]);
   assert.deepEqual(pillNames(window), ['a.pdf', 'b.pdf'], 'a same-name re-pick replaces, so its old size does not count twice');
   assert.match(note(), /2 file\(s\)/, 'the refusal note clears on the next change');
+});
+
+test('two different files with one name both stay as pills; a re-pick of the same file still replaces it', async () => {
+  const { window } = await boot();
+  const input = window.document.querySelector('#extras');
+  const pick = (files) => {
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const mk = (body, lastModified) => new window.File([body], 'notes.md', { lastModified });
+  pick([mk('AAA', 1000)]);
+  pick([mk('BBBB', 2000)]);
+  assert.deepEqual(pillNames(window), ['notes.md', 'notes.md']);
+  pick([mk('AAA', 1000)]);
+  assert.deepEqual(pillNames(window), ['notes.md', 'notes.md'], 'the same name, size and time replaces, not adds');
+  window.document.querySelector('#extrasPills .extra-pill-x').click();
+  assert.deepEqual(pillNames(window), ['notes.md'], '(x) removes only its own pill');
 });

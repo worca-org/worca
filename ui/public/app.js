@@ -173,7 +173,7 @@ import { createMcpView, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, s
 import { createAskPanel } from './ask-panel.mjs';
 import { pageChips, pageScopeOf } from './ask-page-chips.mjs';
 import { createAskSide, sideTier } from './ask-side.mjs';
-import { ATTACH_MAX_MESSAGE_BYTES } from './attach-files.mjs';
+import { ATTACH_MAX_MESSAGE_BYTES, sameFile } from './attach-files.mjs';
 // worca Chat P2: the receipt, stop and pull-request cards (registered below, before the chat mounts).
 import { registerChatActionCards, refreshChatPrWatch } from './chat/action-cards.mjs';
 import { registerScopeSwitchCard } from './chat/scope-switch-card.mjs';
@@ -7799,10 +7799,10 @@ el.extras.addEventListener('change', () => {
   const picked = el.extras.files ? [...el.extras.files] : [];
   const refused = [];
   for (const f of picked) {
-    const at = extrasFiles.findIndex((e) => e.name === f.name);
+    const at = extrasFiles.findIndex((e) => sameFile(e, f));
     const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.size), 0);
     if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
-    if (at >= 0) extrasFiles[at] = f; // same name re-picked: newest wins
+    if (at >= 0) extrasFiles[at] = f; // the same file re-picked: newest wins
     else extrasFiles.push(f);
   }
   if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
