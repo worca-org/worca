@@ -50,6 +50,42 @@ test('board 4: a run failed, a run was stopped, the last run failed', () => {
     labels: { 'seq-skip': 'End here', 'seq-retry': 'Retry run 5' } });
 });
 
+// Rows built the way app.js memberRun / runsGroupItem send them: a History member's run carries status, pr and elapsedMs
+// only (no durationMs, errorSummary, stoppedAt on a live-less member, and no group pr).
+const histRun = (status, extra = {}) => ({ status, pr: null, ...extra });
+const hist = (kind, runs, over = {}) => groupRow({ id: 'g_h', groupKind: kind, title: 'T', groupName: 'worca', cost: null,
+  members: runs.map((run, i) => ({ position: i + 1, title: `R${i + 1}`, pipelineId: `p${i + 1}`, run })), ...over }, { now: NOW });
+
+// A stop by the reviewer reads as the reviewer's, with its reason; a person's stop above stays as it was.
+const reviewed = (key, reason) => { const s = S(key); return { ...s, row: { ...s.row, stop: { ...s.row.stop, by: 'reviewer', reviewReason: reason } } }; };
+
+test('a reviewer stop: headline, help and member row name the reviewer (board 4 and board 1)', () => {
+  const s = reviewed('stopped', 'the plan said stop.');
+  const c = groupCard(s.row, { now: s.now, facts: s.facts, at });
+  assert.deepEqual([c.headline, c.sub, c.help], ['Run 3 was stopped by the reviewer', '2 runs wait', 'Stopped by the reviewer: the plan said stop.']);
+  assert.equal(groupHeadline(s.row).headline, 'Run 3 was stopped by the reviewer');
+  const mb = s.row.members.find((m) => m.position === 3);
+  assert.equal(memberLine(s.row, mb, { at, now: s.now }).status, 'Stopped by the reviewer at 11:40');
+  assert.equal(memberLine(S('stopped').row, S('stopped').row.members.find((m) => m.position === 3), { at, now: s.now }).status, 'Stopped at 11:40');
+  const o = reviewed('one-stopped', 'why');
+  const one = groupCard(o.row, { now: o.now, facts: o.facts, at });
+  assert.deepEqual([one.headline, one.help], ['Run 1 was stopped by the reviewer', 'Stopped by the reviewer: why. No run is queued after it.']);
+});
+
+test('a group of plain runs whose stopped member carries reviewStop reads as the reviewer\'s', () => {
+  const stopped = histRun('stopped', { reviewStop: { reason: 'no good' } });
+  const r = hist('chain', [histRun('done'), stopped]);
+  assert.equal(groupHeadline(r).headline, 'Run 2 was stopped by the reviewer');
+  assert.equal(groupHeadline(hist('chain', [histRun('done'), histRun('stopped')])).headline, 'Run 2 was stopped');
+});
+
+test('one run waiting reads "waits for your call", several read "wait"', () => {
+  const one = S('stopped');
+  const row = { ...one.row, stop: { ...one.row.stop, waiting: 1, alsoSkips: [] }, members: one.row.members.slice(0, 4) };
+  assert.equal(groupCard(row, { now: one.now, facts: one.facts, at }).action.title, 'Run 4 waits for your call');
+  assert.equal(act(card('failed')).title, 'Runs 4 and 5 wait for your call');
+});
+
 test('board 4: paused, ready, in review, merged', () => {
   const p = card('paused');
   assert.deepEqual([p.headline, p.help], ['Paused at run 3', 'The usage limit was reached. Run 3 goes on by itself at 13:40.']);
@@ -172,12 +208,6 @@ test('a user group: no numbers on its rows', () => {
   assert.equal(memberLine(s.row, s.row.members[0], { at, now: NOW }).number, null);
 });
 
-// Rows built the way app.js memberRun / runsGroupItem send them: a History member's run carries status, pr and elapsedMs
-// only (no durationMs, errorSummary, stoppedAt on a live-less member, and no group pr).
-const histRun = (status, extra = {}) => ({ status, pr: null, ...extra });
-const hist = (kind, runs, over = {}) => groupRow({ id: 'g_h', groupKind: kind, title: 'T', groupName: 'worca', cost: null,
-  members: runs.map((run, i) => ({ position: i + 1, title: `R${i + 1}`, pipelineId: `p${i + 1}`, run })), ...over }, { now: NOW });
-
 test('M1: a finished chain\'s time is the sum of its History elapsedMs; nothing ran gives no time', () => {
   const r = hist('chain', [histRun('done', { elapsedMs: 10 * 60e3 }), histRun('done', { elapsedMs: 35 * 60e3 })]);
   assert.equal(groupTime(r, NOW), 45 * 60e3);
@@ -246,34 +276,4 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
-});
-
-// A stop by the reviewer reads as the reviewer's, with its reason; a person's stop above stays as it was.
-const reviewed = (key, reason) => { const s = S(key); return { ...s, row: { ...s.row, stop: { ...s.row.stop, by: 'reviewer', reviewReason: reason } } }; };
-
-test('a reviewer stop: headline, help and member row name the reviewer (board 4 and board 1)', () => {
-  const s = reviewed('stopped', 'the plan said stop.');
-  const c = groupCard(s.row, { now: s.now, facts: s.facts, at });
-  assert.deepEqual([c.headline, c.sub, c.help], ['Run 3 was stopped by the reviewer', '2 runs wait', 'Stopped by the reviewer: the plan said stop.']);
-  assert.equal(groupHeadline(s.row).headline, 'Run 3 was stopped by the reviewer');
-  const mb = s.row.members.find((m) => m.position === 3);
-  assert.equal(memberLine(s.row, mb, { at, now: s.now }).status, 'Stopped by the reviewer at 11:40');
-  assert.equal(memberLine(S('stopped').row, S('stopped').row.members.find((m) => m.position === 3), { at, now: s.now }).status, 'Stopped at 11:40');
-  const o = reviewed('one-stopped', 'why');
-  const one = groupCard(o.row, { now: o.now, facts: o.facts, at });
-  assert.deepEqual([one.headline, one.help], ['Run 1 was stopped by the reviewer', 'Stopped by the reviewer: why. No run is queued after it.']);
-});
-
-test('a group of plain runs whose stopped member carries reviewStop reads as the reviewer\'s', () => {
-  const stopped = histRun('stopped', { reviewStop: { reason: 'no good' } });
-  const r = hist('chain', [histRun('done'), stopped]);
-  assert.equal(groupHeadline(r).headline, 'Run 2 was stopped by the reviewer');
-  assert.equal(groupHeadline(hist('chain', [histRun('done'), histRun('stopped')])).headline, 'Run 2 was stopped');
-});
-
-test('one run waiting reads "waits for your call", several read "wait"', () => {
-  const one = S('stopped');
-  const row = { ...one.row, stop: { ...one.row.stop, waiting: 1, alsoSkips: [] }, members: one.row.members.slice(0, 4) };
-  assert.equal(groupCard(row, { now: one.now, facts: one.facts, at }).action.title, 'Run 4 waits for your call');
-  assert.equal(act(card('failed')).title, 'Runs 4 and 5 wait for your call');
 });
