@@ -362,3 +362,26 @@ test('--at with a missing --extras file is refused with one plain line and leave
   assert.equal(listTickets().length, before);
   assert.deepEqual(stages(), stagesBefore);
 });
+
+test('a repeat (--every) with a missing --extras file is refused with one plain line; no schedule, no stage folder', async () => {
+  const before = listSchedules().length;
+  const stages = () => (existsSync(join(home, 'scheduled')) ? readdirSync(join(home, 'scheduled')) : []);
+  const stagesBefore = stages();
+  const r = await run(['--project', proj, '--prompt', 'Missing repeat extra', '--every', 'day 03:30', '--yes', '--extras', 'ea/notes.md,nope/gone.md']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*gone\.md" \(ENOENT\)\.$/);
+  assert.equal(listSchedules().length, before);
+  assert.deepEqual(stages(), stagesBefore);
+});
+
+test('--at with an --extras folder is refused before the ticket', async () => {
+  const before = listTickets().length;
+  const r = await run(['--project', proj, '--prompt', 'Folder extra', '--at', 'tomorrow 06:00', '--yes', '--extras', 'ea']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*" \(EISDIR\)\.$/);
+  assert.equal(listTickets().length, before);
+});

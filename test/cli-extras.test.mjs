@@ -1,10 +1,10 @@
 // test/cli-extras.test.mjs — `worca --extras a,b` started now (#1484): same-name files each reach the run's extras/
-// folder under their own names, and a file that cannot be copied is named on the terminal while the run still starts.
+// folder under their own names, and a file that cannot be read is refused before anything starts.
 // The --at side is in test/cli-schedule.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,12 +36,38 @@ test('worca --extras a/notes.md,b/notes.md started now copies both into the run\
   assert.equal(readFileSync(join(dir, 'extras', 'notes-2.md'), 'utf8'), 'BBB');
 });
 
-test('a missing --extras file: the run still starts and the terminal names it', async () => {
-  const r = runCli(['--project', repo, '--prompt', 'Missing extra', '--extras', 'a/notes.md,nope/gone.md', '--workflow', 'auto', '--mock', '--yes']);
+const count = () => getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
+function assertRefused(args, code) {
+  const before = count();
+  const r = runCli(['--project', repo, '--prompt', 'Refused extra', ...args, '--workflow', 'auto', '--mock', '--yes']);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], new RegExp(`^worca: Could not copy the attached file ".*" \\(${code}\\)\\.$`));
+  assert.equal(count(), before);
+  return lines[0];
+}
+
+test('a missing --extras file is refused with one plain line, exit 2, and no run', () => {
+  const line = assertRefused(['--extras', 'a/notes.md,nope/gone.md'], 'ENOENT');
+  assert.match(line, /gone\.md/);
+});
+
+test('an --extras folder is refused (EISDIR) and no run starts', () => {
+  assertRefused(['--extras', 'a'], 'EISDIR');
+});
+
+test('an unreadable --extras file is refused (EACCES) and no run starts',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+    const f = join(repo, 'locked.md');
+    writeFileSync(f, 'x');
+    chmodSync(f, 0o000);
+    try { assertRefused(['--extras', 'locked.md'], 'EACCES'); } finally { chmodSync(f, 0o600); }
+  });
+
+test('--extras with a --plan file starts with the plan and the extra', () => {
+  writeFileSync(join(repo, 'plan.md'), '# Plan\n\nDo the thing.\n');
+  const r = runCli(['--project', repo, '--prompt', 'Plan and extra', '--plan', 'plan.md', '--extras', 'a/notes.md', '--workflow', 'auto', '--mock', '--yes']);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout + r.stderr, /Could not copy the attached file ".*gone\.md" \(ENOENT\); the run starts without it\./);
-  const row = latest();
-  assert.equal(row.prompt, 'Missing extra');
-  assert.deepEqual(JSON.parse(row.extras_names), ['notes.md']);
-  assert.ok(existsSync(join(await runDirForRow(row), 'extras', 'notes.md')));
+  assert.ok(JSON.parse(latest().extras_names).includes('notes.md'));
 });

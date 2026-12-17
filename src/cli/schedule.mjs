@@ -8,7 +8,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join, basename } from 'node:path';
 import { mkdir, copyFile, readFile, rm } from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, statSync, openSync, closeSync } from 'node:fs';
 import { selectRunEngine } from '../core/engines/index.mjs';
 import { selectExecEnv } from '../core/exec-env/index.mjs';
 import process from 'node:process';
@@ -206,6 +206,27 @@ export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = 
   return out;
 }
 
+/** The one refusal line for an attached file that cannot be copied or read. */
+export function attachedFileRefusal(src, err) {
+  return `Could not copy the attached file "${src}" (${err && (err.code || err.message)}).`;
+}
+
+/** Refuse (through `fail`) the first `--extras` path that is missing, is not a file or cannot be opened for reading. */
+export function assertExtrasReadable(extras, fail) {
+  for (const src of extras) {
+    let fd;
+    try {
+      if (!statSync(src).isFile()) throw Object.assign(new Error('not a file'), { code: 'EISDIR' });
+      fd = openSync(src, 'r');
+    } catch (e) {
+      fail(attachedFileRefusal(src, e));
+      return;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+}
+
 /** Copy `--extras` files into the durable staging dir under distinct names (same-name files from two folders each keep
  *  their own copy); returns the staged paths. A copy that fails removes the stage folder and refuses with `fail`. */
 async function stageExtras(stageId, extras, fail) {
@@ -220,7 +241,7 @@ async function stageExtras(stageId, extras, fail) {
       await copyFile(src, dest, fsConstants.COPYFILE_EXCL);
     } catch (e) {
       await rm(scheduleStageDir(stageId), { recursive: true, force: true });
-      fail(`Could not copy the attached file "${src}" (${e && (e.code || e.message)}).`);
+      fail(attachedFileRefusal(src, e));
     }
     out.push(dest);
   }
