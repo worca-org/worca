@@ -115,6 +115,9 @@ test('bad schedule flags fail with exit 2 and a usable message, before anything 
   const bad = async (args, re) => { const r = await run(['--project', proj, '--prompt', 'x', ...args]); assert.equal(r.code, 2, r.stdout); assert.match(r.stderr, re); };
   await bad(['--at', 'yesterday'], /^worca: --at: cannot read "yesterday"/m);
   await bad(['--wait'], /--wait needs --at/);
+  const nonDate = await run(['--project', proj, '--prompt', 'x', '--at', '2026-02-30 02:00']);
+  assert.equal(nonDate.code, 2);
+  assert.equal(nonDate.stderr.trim(), 'worca: --at: "2026-02-30" is not a valid date');
   await bad(['--at', '02:00', '--workflow', 'wf_nope'], /workflow/i);
   assert.equal(listTickets({ all: true }).length + listSchedules().length, before);
 });

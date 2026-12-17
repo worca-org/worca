@@ -89,6 +89,7 @@ test('scheduledFor is validated before anything is stored', async () => {
   };
   await bad({ scheduledFor: '2026-09-19T02:00:00' }, /offset/);
   await bad({ scheduledFor: 'tomorrow' }, /ISO 8601/);
+  await bad({ scheduledFor: '2027-02-29T02:00:00Z' }, /not a valid date/);
   await bad({ scheduledFor: '2020-01-01T00:00:00Z' }, /in the past/);
   await bad({ scheduledFor: inFuture(3600_000), ifMissed: 'maybe' }, /ifMissed/);
   await bad({ scheduledFor: inFuture(3600_000), graceMin: -1 }, /graceMin/);
