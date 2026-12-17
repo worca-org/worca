@@ -2,6 +2,7 @@
 // (ui/public/setup-assistant/step-preferences.mjs): what it shows, what it writes, what Apply sends, and its lock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { open, reply, SETTINGS } from './helpers/setup-guide-rig.mjs';
 
 const SW = '.sg-body input.sg-smart-naming';
@@ -78,4 +79,38 @@ test('switch: a flag locked by WORCA_FLAGS is disabled with the Labs wording', a
     assert.equal(h.$(SW).disabled, true);
     assert.match(h.$(SW).closest('.switch-row').textContent, /Locked by WORCA_FLAGS/);
   } finally { h.close(); }
+});
+
+test('switch: a locked row shows the note under the label, with the guide\'s lock class', async () => {
+  const h = await openPrefs({ routes: { '/api/flags': reply({ flags: [{ key: 'smartRunNaming', on: false, locked: true, source: 'env' }] }) } });
+  try {
+    const row = h.$(SW).closest('.switch-row');
+    const note = row.querySelector('.switch-why.sg-pref-lock');
+    assert.equal(h.$(SW).disabled, true);
+    assert.equal(row.title, 'Locked by WORCA_FLAGS');
+    assert.ok(note, 'the note carries the guide class');
+    assert.equal(note.hidden, false);
+    assert.equal(note.textContent, 'Locked by WORCA_FLAGS');
+    assert.deepEqual([...row.children].map((c) => c.className.split(' ')[0]), ['sw-input', 'switch', 'switch-label', 'switch-why']);
+  } finally { h.close(); }
+});
+
+test('switch: an unlocked row has no note', async () => {
+  const h = await openPrefs();
+  try {
+    const row = h.$(SW).closest('.switch-row');
+    assert.equal(row.querySelector('.sg-pref-lock'), null);
+    const why = row.querySelector('.switch-why');
+    assert.equal(why.hidden, true);
+    assert.equal(why.textContent, '');
+    assert.equal(row.title, '');
+    assert.equal(h.$(SW).disabled, false);
+  } finally { h.close(); }
+});
+
+test('switch: the locked row\'s CSS puts the note in the label\'s column', () => {
+  const css = readFileSync(new URL('../ui/public/setup-assistant/setup-wizard.css', import.meta.url), 'utf8');
+  assert.match(css, /\.setup-card \.sg-pref-switch:has\(> \.sg-pref-lock\)\{[^}]*display:grid;[^}]*grid-template-columns:auto 1fr;/);
+  assert.match(css, /\.setup-card \.sg-pref-lock\{[^}]*grid-column:2;/);
+  assert.doesNotMatch(css, /\.setup-card [^{]*\.switch-why\{/, 'other switch rows keep their look');
 });

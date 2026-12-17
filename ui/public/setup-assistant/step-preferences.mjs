@@ -132,6 +132,8 @@ export function paintPreferences(ctx) {
   const sw = (label, checked, cls, onValue, locked = null) => {
     const { row, input } = makeSwitch(doc, { label, checked, inputClass: cls, rowClass: 'sg-pref-switch', locked });
     input.addEventListener('change', () => ctx.edit((a) => onValue(a, input.checked), { repaint: false }));
+    // A locked row's note goes under its label (setup-wizard.css).
+    if (locked) row.querySelector('.switch-why')?.classList.add('sg-pref-lock');
     return row;
   };
   grid.append(section('helpers', 'brain', 'AI helpers',
