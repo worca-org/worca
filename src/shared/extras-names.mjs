@@ -64,3 +64,8 @@ export function uniqueExtrasNames(names, reserved = []) {
     return pick;
   });
 }
+
+/** The name a newly added file gets beside `heldNames` (already unique). Held names never change; a freed name can be given again. */
+export function addedExtrasName(heldNames, name) {
+  return uniqueExtrasNames([...heldNames, name]).at(-1);
+}

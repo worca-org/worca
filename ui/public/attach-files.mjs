@@ -41,9 +41,20 @@ export function extOf(name) {
  * replaces it; a different file of the same name is kept beside it.
  */
 export function sameFile(held, file) {
-  if (!held || !file || held.name !== file.name) return false;
+  if (!held || !file || (held.pickedName ?? held.name) !== file.name) return false;
   if (held.lastModified === undefined) return true;
   return (held.size ?? held.bytes) === file.size && held.lastModified === file.lastModified;
+}
+
+/** Whether a picked File can still be read: one byte is read, never the whole file. Never rejects. A file edited on disk
+ *  after it was picked is rejected by the browser. */
+export async function canReadFile(file) {
+  try {
+    await file.slice(0, 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

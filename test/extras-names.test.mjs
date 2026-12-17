@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { extrasNameKey, extrasUploadName, uniqueExtrasNames } from '../src/shared/extras-names.mjs';
+import { extrasNameKey, extrasUploadName, uniqueExtrasNames, addedExtrasName } from '../src/shared/extras-names.mjs';
 
 const bytes = (s) => new TextEncoder().encode(s).length;
 const strict = new TextDecoder('utf-8', { fatal: true });
@@ -96,6 +96,14 @@ test('extrasUploadName', () => {
   assert.equal(extrasUploadName('..', 2), 'extra-3');
   assert.equal(extrasUploadName('a/', 0), 'a');
   assert.equal(extrasUploadName(undefined, 1), 'extra-2');
+});
+
+test('addedExtrasName: the first notes.md keeps its name, the next is notes-2.md, a freed name is given again, held names never change', () => {
+  assert.equal(addedExtrasName([], 'notes.md'), 'notes.md');
+  assert.equal(addedExtrasName(['notes.md'], 'notes.md'), 'notes-2.md');
+  assert.equal(addedExtrasName(['notes-2.md'], 'notes.md'), 'notes.md');
+  assert.equal(addedExtrasName(['notes.md', 'notes-3.md'], 'notes.md'), 'notes-2.md');
+  assert.equal(addedExtrasName(['notes.md'], 'Notes.md'), 'Notes-2.md');
 });
 
 test('the module is browser-safe: no node: import', () => {

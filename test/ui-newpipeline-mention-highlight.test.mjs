@@ -242,6 +242,7 @@ test('same-name files: @notes-2.md is highlighted, the list offers it, and remov
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   pick('A', 1); pick('BB', 2);
+  await flush(); await flush();
   const text = 'see @notes-2.md and @notes.md';
   typeIn(window, '#prompt', text);
   await flush();
@@ -254,6 +255,6 @@ test('same-name files: @notes-2.md is highlighted, the list offers it, and remov
   await flush();
   window.document.querySelector('#extrasPills .extra-pill-x').click();
   await flush();
-  assert.deepEqual(blues(window), ['@notes.md'], 'the second file is now notes.md; the @notes-2.md highlight is gone');
+  assert.deepEqual(blues(window), ['@notes-2.md'], 'the first file is gone; @notes-2.md still names the second');
   assert.equal(ta.value, text);
 });

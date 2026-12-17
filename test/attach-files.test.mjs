@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as attachModule from '../ui/public/attach-files.mjs';
 import {
   ATTACH_TEXT_EXT, ATTACH_BINARY, ATTACH_MAX_TEXT_BYTES, ATTACH_MAX_BINARY_BYTES, ATTACH_MAX_MESSAGE_BYTES, ATTACH_MAX_FILES,
-  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer, sameFile,
+  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer, sameFile, canReadFile,
   REQ_ATTACH, reqLimits,
 } from '../ui/public/attach-files.mjs';
 import { TEXT_EXTENSIONS, BINARY_EXTENSIONS, classifyExtension } from '../src/shared/artifact-kinds.mjs';
@@ -119,4 +119,20 @@ test('checkAttachment keeps a pending file of the same name but another time', (
   const pending = [{ name: 'a.md', bytes: 3, lastModified: 5 }];
   assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 6 }, { pending }).others.length, 1);
   assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 5 }, { pending }).others.length, 0);
+});
+
+test('canReadFile: a readable file is true; a file whose read rejects is false; only its first byte is read', async () => {
+  const calls = [];
+  const ok = { slice: (a, b) => { calls.push([a, b]); return { arrayBuffer: async () => new ArrayBuffer(1) }; }, arrayBuffer: async () => assert.fail('whole file read') };
+  assert.equal(await canReadFile(ok), true);
+  assert.deepEqual(calls, [[0, 1]]);
+  const bad = { slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException('gone', 'NotReadableError')) }) };
+  assert.equal(await canReadFile(bad), false);
+  assert.equal(await canReadFile({ slice: () => { throw new Error('x'); } }), false);
+});
+
+test('sameFile: a chat entry compares the picked name, not the shown one', () => {
+  const held = { name: 'notes-2.md', pickedName: 'notes.md', bytes: 3, lastModified: 5 };
+  assert.equal(sameFile(held, { name: 'notes.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile(held, { name: 'notes-2.md', size: 3, lastModified: 5 }), false);
 });

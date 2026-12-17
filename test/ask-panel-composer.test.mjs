@@ -1359,5 +1359,75 @@ test('ask-panel-composer: two different files with one name both ride the messag
   ctx.doc.querySelector('[data-ask-send]').click();
   await ctx.tick(); await ctx.tick(); await ctx.tick();
   assert.deepEqual(bodies[0].attachments.map((a) => [a.name, a.dataBase64]),
-    [['notes.md', Buffer.from('one').toString('base64')], ['notes.md', Buffer.from('two!').toString('base64')]]);
+    [['notes.md', Buffer.from('one').toString('base64')], ['notes-2.md', Buffer.from('two!').toString('base64')]]);
+});
+
+function bodiesRig() {
+  const bodies = [];
+  const calls = { messages: (url, opts) => { bodies.push(JSON.parse(opts.body)); return { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000001', assistantMessageId: MID }) }; } };
+  const ctx = makePanel({ fetchHandler: apiHandler(calls) });
+  ctx.panel.open();
+  return { ctx, bodies };
+}
+const send = async (ctx, text = 'go') => {
+  ctx.doc.querySelector('textarea.ask-input').value = text;
+  ctx.doc.querySelector('[data-ask-send]').click();
+  for (let i = 0; i < 4; i += 1) await ctx.tick();
+};
+
+test('two files of one name get their own chip names, remove labels and thumbnail alt text, and are sent under them', async () => {
+  const { ctx, bodies } = bodiesRig();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'a', 1)]);
+  await ctx.tick(); await ctx.tick();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'b', 2)]);
+  await ctx.tick(); await ctx.tick();
+  const png = (t) => new ctx.window.File(['not really a png'], 'shot.png', { type: 'image/png', lastModified: t });
+  injectFiles(ctx, [png(1)]);
+  await ctx.tick(); await ctx.tick();
+  injectFiles(ctx, [png(2)]);
+  await ctx.tick(); await ctx.tick();
+  assert.deepEqual(fileNames(ctx), ['notes.md', 'notes-2.md', 'shot.png', 'shot-2.png']);
+  const labels = [...ctx.doc.querySelectorAll('.ask-composer .ask-chip-x')].map((x) => x.getAttribute('aria-label'));
+  assert.deepEqual(labels, ['Remove notes.md', 'Remove notes-2.md', 'Remove shot.png', 'Remove shot-2.png']);
+  assert.deepEqual([...ctx.doc.querySelectorAll('.ask-composer img.ask-chip-thumb')].map((i) => i.alt), ['shot.png', 'shot-2.png']);
+  await send(ctx);
+  assert.deepEqual(bodies[0].attachments.map((a) => a.name), ['notes.md', 'notes-2.md', 'shot.png', 'shot-2.png']);
+});
+
+test('removing a chip keeps the other chips\' names', async () => {
+  const { ctx } = bodiesRig();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'a', 1)]);
+  await ctx.tick(); await ctx.tick();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'b', 2)]);
+  await ctx.tick(); await ctx.tick();
+  ctx.doc.querySelector('.ask-composer .ask-chip-x').click();
+  assert.deepEqual(fileNames(ctx), ['notes-2.md']);
+});
+
+test('a file picked again after an edit replaces its earlier chip', async () => {
+  const { ctx, bodies } = bodiesRig();
+  const old = mkFile(ctx, 'notes.md', 'old', 1);
+  injectFiles(ctx, [old]);
+  await ctx.tick(); await ctx.tick();
+  Object.defineProperty(old, 'slice', { value: () => ({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) }), configurable: true });
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'new', 2)]);
+  for (let i = 0; i < 4; i += 1) await ctx.tick();
+  assert.deepEqual(fileNames(ctx), ['notes.md']);
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'b', 3)]);
+  for (let i = 0; i < 4; i += 1) await ctx.tick();
+  assert.deepEqual(fileNames(ctx), ['notes.md', 'notes-2.md']);
+  await send(ctx);
+  assert.deepEqual(bodies[0].attachments, [
+    { name: 'notes.md', dataBase64: Buffer.from('new').toString('base64') },
+    { name: 'notes-2.md', dataBase64: Buffer.from('b').toString('base64') }]);
+});
+
+test('a kept draft restores its chips under the same names', async () => {
+  const ctx = await draftRig();
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'a', 1)]); await idle(ctx);
+  injectFiles(ctx, [mkFile(ctx, 'notes.md', 'b', 2)]); await idle(ctx);
+  assert.deepEqual(fileNames(ctx), ['notes.md', 'notes-2.md']);
+  await goTo(ctx, CHAT_B);
+  await goTo(ctx, CHAT_A);
+  assert.deepEqual(fileNames(ctx), ['notes.md', 'notes-2.md']);
 });
