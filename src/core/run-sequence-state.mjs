@@ -1,6 +1,8 @@
 // src/core/run-sequence-state.mjs — a run sequence's states (plan 04 C3, README S16). No I/O: the store reads the
 // rows and hands them in. States are derived, never stored.
 
+import { reviewReasonText } from '../shared/reviewer-stop-words.mjs';
+
 const ACTIVE_RUN = new Set(['created', 'starting', 'running', 'pausing']);
 const SETTLED = new Set(['done', 'skipped']);
 /** A growing sequence's growth states that stop it once its members are settled (chat flow C15). */
@@ -62,7 +64,7 @@ export function stopOf(members, { grow = null } = {}) {
   const at = (reason) => ({ position: first.position, title: first.title, reason, ticketId: first.ticketId || null });
   if (first.state === 'stopped') {
     // A reviewer's stop also says who and why; `reason` stays 'stopped' (verbs branch on it).
-    return typeof first.reviewReason === 'string' && first.reviewReason
+    return reviewReasonText(first.reviewReason)
       ? { ...at('stopped'), by: 'reviewer', reviewReason: first.reviewReason } : at('stopped');
   }
   if (first.state === 'failed') return at(first.run ? 'failed' : 'not-started');
