@@ -283,6 +283,24 @@ test('sub-daily: preview, the 15-minute floor, and a timed branch per occurrence
   await call('DELETE', `/api/schedules/${made.scheduleId}`);
 });
 
+test('a series with a 75-character branch keeps each occurrence\'s full stamp', async () => {
+  const rule = { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], step: { minutes: 15, from: '09:00', to: '18:00' }, tz: 'Europe/Berlin' };
+  const r = await post('/api/run', { projectDir: dir, prompt: 'Long', title: 'Long', mock: true, featureBranch: 'a'.repeat(75), repeat: { rule } });
+  assert.equal(r.status, 202);
+  const made = await r.json();
+  const early = await (await post(`/api/schedules/${made.runId}/run-now`)).json();
+  const own = await untilSettled(early.runId);
+  const now = await (await post(`/api/schedules/${made.scheduleId}/run-now`)).json();
+  const extra = await untilSettled(now.runId);
+  const feat = (e) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(e.pipelineId).branch).feature;
+  const [a, b] = [feat(own), feat(extra)];
+  assert.notEqual(a, b);
+  assert.match(a, /-\d{8}-\d{4}$/);
+  assert.match(b, /-\d{8}-\d{6}$/);
+  assert.ok(a.length <= 80 && b.length <= 80);
+  await call('DELETE', `/api/schedules/${made.scheduleId}`);
+});
+
 test('an external task is fetched at start: transient errors retry, permanent ones fail with the reason', async () => {
   // WORCA_MOCK fakes task sources; the shim's test hook makes getTask fail on demand.
   const { setMockSourceResponses } = await import('../src/core/plugin-shim.mjs');
