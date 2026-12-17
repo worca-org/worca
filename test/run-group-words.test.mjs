@@ -71,7 +71,7 @@ test('a stack landed by its last run\'s PR: Merged, the PR and the branch it wen
   const row = stack([{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }]);
   const c = groupCard(row, { now: NOW, at });
   assert.deepEqual([c.headline, c.sub, c.tone, c.line.tone], ['Merged', '2 runs done', 'merged', 'merged']);
-  assert.deepEqual(act(c), { title: 'PR #1899 merged into feat/chat-flow', help: 'It held the work of all two runs.', verbs: ['open-pr'], labels: { 'open-pr': 'View PR' } });
+  assert.deepEqual(act(c), { title: 'PR #1899 merged into feat/chat-flow', help: 'It held the work of both runs.', verbs: ['open-pr'], labels: { 'open-pr': 'View PR' } });
   // A growing sequence's one build run: nothing to add about "all runs".
   const grown = stack([{ position: 1, title: 'Plan', pipelineId: 'p1', plans: true, run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }],
     { grow: { state: 'done', plans: 1 } });
@@ -255,7 +255,10 @@ const seqRow = (members, opens = null) => groupRow({ id: 'seq_1', groupKind: 'se
 test('a ready sequence names the last run that kept a branch, and counts the runs that are not skipped', () => {
   const help = (row) => groupCard(row, { now: NOW }).action.help;
   assert.equal(help(seqRow([{ canPr: true }, { canPr: true }, { canPr: false }])), 'The work of all three runs is on the branch of run 2.');
-  assert.equal(help(seqRow([{ canPr: true }, { skipped: true, canPr: false }, { canPr: true }])), 'The work of all two runs is on the branch of run 3.');
+  assert.equal(help(seqRow([{ canPr: true }, { skipped: true, canPr: false }, { canPr: true }])), 'The work of both runs is on the branch of run 3.');
+  const chain2 = groupRow({ id: 'c1', groupKind: 'chain', title: 'T', members: [1, 2].map((i) => ({ position: i, title: `Run ${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: true })) }, { now: NOW });
+  assert.equal(help(chain2), 'The work of both runs is on the branch of run 2.');
+  assert.equal(help(seqRow([{ canPr: true }])), 'The work of all one run is on the branch of run 1.');
   const none = seqRow([{ canPr: false }, { canPr: false }]);
   assert.equal(groupCard(none, { now: NOW }).action, null, 'nothing kept: no ship button');
   assert.equal(groupHeadline(none).headline, 'Nothing to ship');
@@ -270,5 +273,15 @@ test('a sequence that will still open its own PR reads Opening: no "Run 0 of N",
 test('a settled sequence with a skipped run counts only the runs that ran', () => {
   const row = seqRow([{ canPr: true }, { skipped: true, canPr: false }, { canPr: true }]);
   assert.equal(groupHeadline(row).sub, '2 runs done');
-  assert.equal(runsLineOf(row).aria, 'All 2 runs are done.');
+  assert.equal(runsLineOf(row).aria, 'Both runs are done.');
+  assert.equal(runsLineOf(seqRow([{ canPr: true }, { canPr: true }, { canPr: true }])).aria, 'All 3 runs are done.');
+});
+
+test('a ready sequence with a stored reason carries it as action.why; a chain and an in-review sequence do not', () => {
+  const facts = { pr: { notOpened: 'the host refused the push' } };
+  const row = seqRow([{ canPr: true }, { canPr: true }]);
+  assert.equal(groupCard(row, { now: NOW, facts }).action.why, 'Pull request not opened: the host refused the push');
+  assert.equal(groupCard(row, { now: NOW }).action.why, undefined);
+  const chain = groupRow({ id: 'c1', groupKind: 'chain', title: 'T', members: [1, 2].map((i) => ({ position: i, title: `Run ${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: true })) }, { now: NOW });
+  assert.equal(groupCard(chain, { now: NOW, facts }).action.why, undefined);
 });

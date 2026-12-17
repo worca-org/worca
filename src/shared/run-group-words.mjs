@@ -80,8 +80,9 @@ export function runsLineOf(row) {
   if (SETTLED.has(state)) {
     const tone = state === 'ready' ? 'done' : state === 'in-review' ? 'review' : 'merged';
     const ran = runs.filter((r) => !r.skipped).length;
-    const aria = tone === 'done' ? `All ${ran} runs are done.` : tone === 'review' ? `All ${ran} runs are done. The pull request is open.`
-      : `All ${ran} runs are done and merged.`;
+    const all = ran === 2 ? 'Both runs are' : `All ${ran} runs are`;
+    const aria = tone === 'done' ? `${all} done.` : tone === 'review' ? `${all} done. The pull request is open.`
+      : `${all} done and merged.`;
     return { total, current: 0, tone, name: '', word: '', aria };
   }
   const cur = currentMember(row);
@@ -206,6 +207,9 @@ export function groupHeadline(row) {
 
 const PRIMARY_NOTE = 'branch of run';
 
+/** "both runs" for two, "all three runs" from three up (one run keeps "all one run"). */
+const allRunsWord = (n) => (n === 2 ? 'both runs' : `all ${countWord(n)} run${n === 1 ? '' : 's'}`);
+
 function stackWords(row, runs) {
   const n = runs.length;
   if (row.groupKind === 'user') return "Each run's work is on its own branch.";
@@ -214,9 +218,9 @@ function stackWords(row, runs) {
     runs.forEach((r, i) => { if (r.canPr) last = i + 1; });
     if (!last) return 'No run kept a branch to ship.';
     const counted = runs.filter((r) => !r.skipped).length;
-    return `The work of all ${countWord(counted)} run${counted === 1 ? '' : 's'} is on the branch of run ${last}.`;
+    return `The work of ${allRunsWord(counted)} is on the branch of run ${last}.`;
   }
-  return `The work of all ${countWord(n)} run${n === 1 ? '' : 's'} is on the branch of run ${n}.`;
+  return `The work of ${allRunsWord(n)} is on the branch of run ${n}.`;
 }
 
 function retryHelp(k, facts) {
@@ -270,10 +274,12 @@ export function groupCard(row, ctx = {}) {
     if (m.prUnknown) { card.help = ''; return card; }
     if (state === 'ready') {
       act('done', 'No pull request yet', stackWords(row, runs), ['ship'], { ship: 'Create PR' });
+      const why = facts.pr && facts.pr.notOpened;
+      if (kind === 'sequence' && typeof why === 'string' && why) card.action.why = `Pull request not opened: ${why}`;
     } else if (m.landed) {
       // The last run's PR went into the branch the first run started from (groupModel `landed`): it held every run's work.
       const num = m.landed.number != null ? `PR #${m.landed.number}` : 'The pull request';
-      act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of all ${countWord(total)} runs.` : '', ['open-pr'], { 'open-pr': 'View PR' });
+      act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of ${allRunsWord(total)}.` : '', ['open-pr'], { 'open-pr': 'View PR' });
     } else {
       const prs = m.prCount || 1;
       // The number comes from the members' PRs (a /api/run-groups group carries none of its own): one distinct PR, one number.

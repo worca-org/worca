@@ -32,7 +32,7 @@ function pipelineRows(ids) {
   if (!ids.length) return new Map();
   // Deleted rows are read too: purgePipeline keeps the row and its status, so a deleted member still counts as the run
   // it was, not fall through runModel to 'stopped' and become the group's current member.
-  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch FROM pipelines
+  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch, pr_auto FROM pipelines
     WHERE id IN (${qs(ids)})`).all(...ids);
   return new Map(rows.map((r) => [r.id, r]));
 }
@@ -64,15 +64,31 @@ function opensItself(view, members, rows, { prOpening, prSettling, finishing }) 
   });
 }
 
+/** Why a one-PR sequence that tried to open its PR has none: the stored final failed/skipped reason, or ''. */
+function notOpenedOf(view, members, rows, itself) {
+  const { open, mode, url } = view.pr;
+  if (mode !== 'one' || open === 'none' || url || view.canceledAt || !view.endedAt || itself) return '';
+  const real = members.filter((m) => !m.plans);
+  if (real.some((m) => { const p = m.run && rows.get(m.run); return p && (p.pr_url || p.pr_number != null) && p.pr_state !== 'CLOSED'; })) return '';
+  for (let i = real.length - 1; i >= 0; i--) {
+    const p = real[i].run && rows.get(real[i].run);
+    const o = p && parsed(p.pr_auto) && parsed(p.pr_auto).outcome;
+    if (o && o.final && (o.status === 'failed' || o.status === 'skipped')) return typeof o.reason === 'string' ? o.reason : '';
+  }
+  return '';
+}
+
 function sequenceGroup({ view, members }, { prOpening = () => false, prSettling = () => false, finishing = () => false } = {}) {
   const rows = pipelineRows(members.map((m) => m.run).filter(Boolean));
   const stopped = view.state === 'stopped';
   const first = view.grow ? 2 : 1;
+  const itself = opensItself(view, members, rows, { prOpening, prSettling, finishing });
+  const notOpened = notOpenedOf(view, members, rows, itself);
   return { id: view.id, kind: 'sequence', title: view.title, projectKey: view.projectKey, planning: null, state: view.state, stop: view.stop,
     grow: view.grow,
     // The group page's facts footer: where the sequence starts from, its pull request policy and when it was made.
     sourceBranch: view.sourceBranch || null, pr: { open: view.pr.open, mode: view.pr.mode, ...(view.pr.number != null ? { number: view.pr.number } : {}), url: view.pr.url || null,
-      opensItself: opensItself(view, members, rows, { prOpening, prSettling, finishing }) },
+      opensItself: itself, ...(notOpened ? { notOpened } : {}) },
     createdAt: view.createdAt || null,
     members: members.map((m) => {
       const p = m.run ? rows.get(m.run) || null : null;

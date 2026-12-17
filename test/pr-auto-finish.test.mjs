@@ -629,3 +629,36 @@ test('a growing sequence: the planning run\'s end opens no pull request while it
   await s.fin.afterSettled(member(2));
   assert.deepEqual(s.members.map((m) => m.id), ['m2'], 'a build run still opens its own');
 });
+
+// An attempt that ended without a PR tells the group page once, after the finisher is no longer busy.
+const watchChanged = (w) => { w.rgc = []; const push = w.changed.push.bind(w.changed);
+  w.changed.push = (k) => { if (k === 'run-groups-changed') w.rgc.push(w.fin.isOpeningSequence(SEQ)); return push(k); }; };
+
+test('sequence, one: a refused or an uncommitted attempt sends run-groups-changed once, after the busy flag clears', async () => {
+  const w = seqWorld();
+  watchChanged(w);
+  w.seqResult = () => ({ ok: false, error: 'host refused' });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.deepEqual(w.rgc, [false]);
+  const kept = seqWorld();
+  watchChanged(kept);
+  kept.states.m2 = st({ id: 'm2', branch: { feature: 'feat/m2', source: 'main', commitFailed: { step: 'commit' } } });
+  for (const k of [1, 2, 3, 4]) await kept.fin.afterSettled(member(k));
+  await kept.fin.onSequenceEnded(SEQ);
+  assert.deepEqual(kept.rgc, [false]);
+});
+
+test('sequence, one: an opened PR keeps its two broadcasts; none, not finished and a canceled sequence send no extra run-groups-changed', async () => {
+  const opened = seqWorld();
+  for (const k of [1, 2, 3, 4]) await opened.fin.afterSettled(member(k));
+  await opened.fin.onSequenceEnded(SEQ);
+  assert.deepEqual(opened.changed.filter((k) => k === 'run-groups-changed'), ['run-groups-changed']);
+  const none = seqWorld({ open: 'none' });
+  await none.fin.onSequenceEnded(SEQ);
+  const early = seqWorld({ states: ['done', 'working', 'waiting', 'waiting'] });
+  await early.fin.onSequenceEnded(SEQ);
+  const canceled = seqWorld({ canceledAt: '2026-01-02T00:00:00.000Z' });
+  await canceled.fin.onSequenceEnded(SEQ);
+  for (const w of [none, early, canceled]) assert.ok(!w.changed.includes('run-groups-changed'));
+});

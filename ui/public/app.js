@@ -27814,7 +27814,10 @@ async function openChainShip(row, { opener = null } = {}) {
   const last = shipped[shipped.length - 1];
   const projectKey = last.projectKey || row.members[0].projectKey || '';
   const base = (row.groupKind === 'sequence' && row.source) || await groupShipBase(last.pipelineId, projectKey);
+  // A run sequence opens on its own mode (the server group's pr.mode); a Run-after chain keeps stacked.
+  const seqMode = row.groupKind === 'sequence' ? ((state.runGroups || []).find((g) => g && g.id === row.groupId) || {}).pr?.mode : null;
   openShipItGroupModal({ kind: 'chain', id: row.groupId, title: row.title, projectKey, base,
+    ...(seqMode === 'one' || seqMode === 'stacked' ? { suggested: seqMode } : {}),
     members: shipped.map(shipMemberOf) },
     { opener, refocus: focusGroupHead });
 }

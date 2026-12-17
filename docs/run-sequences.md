@@ -249,6 +249,8 @@ When the one pull request is not opened, every finished run says why, and the Ac
   host refused it: "Pull request not opened for “{title}”: {reason}". Worca does not try again on its own.
 - No run kept a branch with work on it: nothing is opened, and the runs read "the runs committed no work".
 
+The run sequence's page shows the same reason on its card, under **Create PR**: "Pull request not opened: {reason}".
+
 After **Cancel the rest**, one pull request at the end is never opened, also when the run that was working finishes
 well later. With a pull request per run, that run still opens its own when it finishes well.
 

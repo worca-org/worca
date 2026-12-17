@@ -322,3 +322,45 @@ test('opensItself, stacked: a run still finishing (teardown) will still open', a
   const s = await settledSequence({ mode: 'stacked' });
   assert.equal(seqGroup(s.id, { finishing: (id) => id === s.ids[2] }).pr.opensItself, true);
 });
+
+// ── pr.notOpened: why a one-PR sequence that tried to open its PR has none ───
+const finalOut = (status, reason) => ({ open: 'draft', source: { open: 'sequence' }, scope: 'project', outcome: { status, final: true, reason, at: 'x' } });
+const withOutcome = (status, reason, opts = {}) => settledSequence({ prAuto: [finalOut(status, reason), finalOut(status, reason), finalOut(status, reason)], ...opts });
+
+test('notOpened: the stored failed or skipped reason, only once the attempt is over and no PR exists', async () => {
+  const failed = await withOutcome('failed', 'the host refused the push');
+  endIt(failed.id);
+  assert.equal(seqGroup(failed.id).pr.notOpened, 'the host refused the push');
+  const kept = "run 2 kept uncommitted work, so the last branch does not hold every run's work. Create each run's PR from its page.";
+  const skipped = await withOutcome('skipped', kept);
+  endIt(skipped.id);
+  assert.equal(seqGroup(skipped.id).pr.notOpened, kept);
+  const busy = await withOutcome('failed', 'x');
+  endIt(busy.id);
+  assert.ok(!('notOpened' in seqGroup(busy.id, { prOpening: (id) => id === busy.id }).pr), 'finisher busy');
+  const notEnded = await withOutcome('failed', 'x');
+  assert.ok(!('notOpened' in seqGroup(notEnded.id).pr), 'not ended');
+});
+
+test('notOpened: absent when opened, open none, canceled, a member holds an open PR, stacked, or the outcome is not final', async () => {
+  const url = await withOutcome('failed', 'x');
+  endIt(url.id);
+  (await import('../src/core/run-sequences.mjs')).setSequencePrUrl(url.id, 'https://github.com/o/r/pull/1');
+  assert.ok(!('notOpened' in seqGroup(url.id).pr), 'url set');
+  const none = await withOutcome('skipped', 'x', { open: 'none' });
+  endIt(none.id);
+  assert.ok(!('notOpened' in seqGroup(none.id).pr), 'open none');
+  const canceled = await withOutcome('skipped', 'x');
+  endIt(canceled.id, 'canceled_at');
+  assert.ok(!('notOpened' in seqGroup(canceled.id).pr), 'canceled');
+  const owned = await withOutcome('failed', 'x');
+  endIt(owned.id);
+  getDb().prepare("UPDATE pipelines SET pr_url = 'https://github.com/o/r/pull/2', pr_state = 'OPEN' WHERE id = ?").run(owned.ids[0]);
+  assert.ok(!('notOpened' in seqGroup(owned.id).pr), 'member PR');
+  const stacked = await withOutcome('failed', 'x', { mode: 'stacked' });
+  endIt(stacked.id);
+  assert.ok(!('notOpened' in seqGroup(stacked.id).pr), 'stacked');
+  const waiting = await settledSequence({ prAuto: [{ open: 'draft', outcome: { status: 'waiting', final: false } }, undefined, undefined] });
+  endIt(waiting.id);
+  assert.ok(!('notOpened' in seqGroup(waiting.id).pr), 'waiting');
+});

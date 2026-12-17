@@ -237,13 +237,14 @@ export function createPrAutoFinisher(deps = {}) {
     sequencesBusy.add(id);
     let done = [];
     let planning = null;
+    const attempt = { tried: false, opened: false };   // an attempt that ended without a PR tells the group page (finally)
     try {
       const v = d.readRunSequence(id);
       if (!v || v.pr.mode !== 'one' || v.pr.open === 'none' || v.pr.url) return null;
       // C15: the planning run is never in the one PR; once the sequence ended (done or canceled) its wait ends too.
       if (v.canceledAt || v.state === 'done') planning = v.members.find((m) => m.plans && m.state === 'done' && m.run) || null;
       done = v.members.filter((m) => m.state === 'done' && m.run && !m.plans);
-      return await endSequence(v, done);
+      return await endSequence(v, done, attempt);
     } catch (err) {
       console.error(`[worca] run sequence ${id}: the pull request step failed: ${err?.message || err}`);
       try { return settleMembers(done, outcome('failed', true, { reason: `the pull request step failed: ${err?.message || err}` })); } catch { return null; }
@@ -252,6 +253,7 @@ export function createPrAutoFinisher(deps = {}) {
         try { record(planning.run, outcome('skipped', true, { reason: SEQUENCE_PLANNING_NO_PR }), { quiet: true }); } catch { /* a record is a hint */ }
       }
       sequencesBusy.delete(id);
+      if (attempt.tried && !attempt.opened) { try { d.changed('run-groups-changed'); } catch { /* a broadcast is a hint */ } }
       await logChain;
     }
   }
@@ -261,9 +263,10 @@ export function createPrAutoFinisher(deps = {}) {
     return o;
   }
 
-  async function endSequence(v, done) {
+  async function endSequence(v, done, attempt) {
     if (v.canceledAt) return settleMembers(done, outcome('skipped', true, { reason: SEQUENCE_CANCELED }), { quiet: true });
     if (v.state !== 'done' || !done.length) return null;
+    attempt.tried = true;
     const owner = d.sequenceOwner(v.id) || {};
     const logTo = done[done.length - 1].run;
     const kept = uncommittedMember(done, d.readState);
@@ -284,6 +287,7 @@ export function createPrAutoFinisher(deps = {}) {
     const r = await d.withBillTo(starter, () => d.openSequencePr(v, { actor: starter || 'worca', draft: v.pr.open === 'draft',
       onDraftFallback: (e) => { fellBack = true; draftFallbackLogger(logTo)({ ...e, name: `“${v.title}”` }); } }));
     if (r && r.ok) {
+      attempt.opened = true;
       d.setSequencePrUrl(v.id, r.url);
       const draft = !!r.newDraft;
       say(logTo, 'info', openedLine(draft, r.url));
