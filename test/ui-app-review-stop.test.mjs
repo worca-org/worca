@@ -81,5 +81,5 @@ test('the Runs list: a saved run the reviewer stopped reads "Stopped by the revi
   const sub = app.document.querySelector(`.runs-item[data-row-key*="${LIST_ID}"] .runs-row-sub`);
   assert.ok(sub, 'the saved row is listed');
   assert.match(sub.textContent, /^Stopped by the reviewer/);
-  assert.equal(sub.title, 'Stopped by the reviewer: The base check failed.');
+  assert.equal(sub.title, `${sub.textContent}\nThe base check failed.`);
 });

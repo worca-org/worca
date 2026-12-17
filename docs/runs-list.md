@@ -5,7 +5,8 @@ You can put runs in groups, ship a group with one **Create PR**, tag runs, act o
 ones you are done with. Most of it works from the keyboard.
 
 The status line of a stopped run reads "Stopped" when a person stopped it and "Stopped by the reviewer" when a review
-ended it. Hover the line to see the reviewer's reason.
+ended it. The line stays on one line (an ellipsis cuts it); hover it to see the whole line and the whole reason. A group
+row shows its whole text and, when the reviewer stopped its run, the reason on hover.
 
 **Where to find it:** **Runs** in the sidebar. A run opens beside the list.
 

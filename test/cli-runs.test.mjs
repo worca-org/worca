@@ -317,4 +317,9 @@ test('a run the reviewer stopped prints its reason and has it in --json; a user 
   assert.match(r.stdout, /reason\s+stopped by the reviewer: the base check failed/);
   assert.deepEqual(JSON.parse((await run(['runs', 'fff60001', '--json'])).stdout).reviewStop, { reason: 'the base check failed', nodeId: 'n_review' });
   assert.doesNotMatch((await run(['runs', 'fff60002'])).stdout, /reason\s+stopped by/);
+  const long = 'm'.repeat(1200);
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?')
+    .run(JSON.stringify({ endReached: false, reviewStop: { reason: long, nodeId: 'n_review' } }), 'fff60001');
+  assert.ok((await run(['runs', 'fff60001'])).stdout.includes(`stopped by the reviewer: ${'m'.repeat(499)}…\n`));
+  assert.equal(JSON.parse((await run(['runs', 'fff60001', '--json'])).stdout).reviewStop.reason, long);
 });

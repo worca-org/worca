@@ -251,6 +251,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 export const ERR_STREAM = Object.freeze({ stream: 'err' });
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
+import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 export { WORKTREE_STAGE };
 
 /** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
@@ -8456,7 +8457,7 @@ export class RunHarness extends EventEmitter {
     if (this.pipeline) {
       await this._persist().catch(() => {});
       const rs = this.state.reviewStop;
-      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${String(rs.reason).replace(/[.\s]+$/, '')}.`).catch(() => {});
+      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${reviewReasonSentence(rs.reason)}`).catch(() => {});
       else await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
       // The diff artifact must survive a non-done terminal path too: the work done
       // up to this point IS committed onto the kept feature branch by the teardown

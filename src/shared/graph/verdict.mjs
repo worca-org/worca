@@ -75,7 +75,7 @@ export function withRecheck(review, ordinal) {
 }
 
 /** Longest stop reason kept; a longer one is cut and ends in an ellipsis. */
-export const STOP_REASON_MAX = 500;
+export const STOP_REASON_MAX = 2000;
 
 /**
  * Read a verdict's optional `stopped` field: `{ reason }` for a valid stop, `null` for no stop

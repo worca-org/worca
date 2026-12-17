@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupModel } from '../src/shared/run-model.mjs';
-import { groupCard, groupHeadline, groupClock, groupTime, runsWord, countWord, runsLineLabels, runsLineOf, stageLineOf, memberLine } from '../src/shared/run-group-words.mjs';
+import { groupCard, groupHeadline, groupReviewReason, groupClock, groupTime, runsWord, countWord, runsLineLabels, runsLineOf, stageLineOf, memberLine } from '../src/shared/run-group-words.mjs';
 import { RUN_STATE_ROWS } from './helpers/run-states.mjs';
 import { groupRow } from '../ui/public/runs-list.mjs';
 import { GROUP_CARD_STATES, NOW } from './fixtures/group-card-states.mjs';
@@ -276,4 +276,17 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
+});
+
+test('a long reviewer reason: the help holds 500 characters ending "…", groupReviewReason gives the whole reason', () => {
+  const long = 'q'.repeat(1200);
+  const s = reviewed('stopped', long);
+  const help = groupCard(s.row, { now: s.now, facts: s.facts, at }).help;
+  assert.equal(help, `Stopped by the reviewer: ${'q'.repeat(499)}…`);
+  const o = reviewed('one-stopped', long);
+  assert.equal(groupCard(o.row, { now: o.now, facts: o.facts, at }).help, `Stopped by the reviewer: ${'q'.repeat(499)}… No run is queued after it.`);
+  assert.equal(groupReviewReason(s.row), long);
+  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('stopped', { reviewStop: { reason: long } })])), long);
+  assert.equal(groupReviewReason(S('stopped').row), '');
+  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('error', { reviewStop: { reason: long } })])), '');
 });

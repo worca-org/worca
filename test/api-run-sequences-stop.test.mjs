@@ -247,6 +247,8 @@ test('the notice names the reviewer and its reason; a person\'s stop keeps today
   assert.equal(lastMessage(), '“Roles” was stopped by the reviewer: why. 2 runs after it are waiting.');
   await routes.tellSequenceStop({ id: 'seq_00000000a8c3', title: 'Line' }, stop);
   assert.equal(lastMessage(), '“Roles” was stopped. 2 runs after it are waiting.');
+  await routes.tellSequenceStop({ id: 'seq_00000000a8c5', title: 'Line' }, { ...stop, by: 'reviewer', reviewReason: 'k'.repeat(1200) });
+  assert.equal(lastMessage(), `“Roles” was stopped by the reviewer: ${'k'.repeat(499)}… 2 runs after it are waiting.`);
 });
 
 test("M8: two sequences stopped in one chat: answering A's card leaves B's card open", async () => {

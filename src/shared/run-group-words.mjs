@@ -167,6 +167,16 @@ export function groupTime(row, now) {
 
 const lower1 = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/** The reviewer's whole reason when the group's current run ended stopped by the reviewer, else ''. The same two branches
+ *  that put " by the reviewer" into groupHeadline. */
+export function groupReviewReason(row) {
+  const cur = currentMember(row);
+  if (!cur || cur.plans) return '';
+  const stop = row.stop;
+  const stopped = (stop && stop.position === cur.position && stop.reason === 'stopped') || (cur.model && cur.model.state === 'stopped');
+  return stopped ? reviewReasonFor(row, cur) : '';
+}
+
 /** The headline and its sub-line. */
 export function groupHeadline(row) {
   const m = row.model;

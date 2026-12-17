@@ -1376,5 +1376,5 @@ test('a run the reviewer stopped: the line says so, live and saved; a person\'s 
   for (const k of ['rp', 'hp', 'hf']) assert.equal('reviewStop' in by(k), false, k);
   assert.equal(listLine(by('hp'), { time: '3m' }), 'Stopped · 3m');
   assert.equal(listLine({ ...by('hv'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
-  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');
+  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');  assert.equal(listLine({ ...by('hv'), reviewStop: 'x'.repeat(1200), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
 });

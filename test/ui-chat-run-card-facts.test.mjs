@@ -1175,5 +1175,6 @@ test('the tab\'s copy of why the reviewer stopped the run rides over the server\
   const c = r.facts.cardOf(f);
   assert.equal(c.wait.title, 'Stopped by the reviewer');
   assert.equal(c.wait.text, 'The plan said stop.');
+  assert.equal(c.wait.tip, 'The plan said stop.');
   r.facts.destroy();
 });

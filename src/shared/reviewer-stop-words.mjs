@@ -9,11 +9,29 @@ export function reviewReasonText(reason) {
   return typeof reason === 'string' ? reason.replace(/[.\s]+$/, '') : '';
 }
 
-/** "Stopped by the reviewer: {reason}." The reason is cut to `max` characters with "…" when it is longer. */
-export function reviewerStopSentence(reason, { max = Infinity } = {}) {
+/** Most characters of the reason a text place shows; the stored reason is longer (STOP_REASON_MAX) and tooltips show it all. */
+export const REVIEW_REASON_SHOWN_MAX = 500;
+
+/** The reason as plain text, cut to `max` characters with a closing "…" when longer (`max: Infinity` keeps it whole). */
+export function reviewReasonShown(reason, { max = REVIEW_REASON_SHOWN_MAX } = {}) {
   const text = reviewReasonText(reason);
-  const cut = text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
-  return `${REVIEWER_STOP_WORDS}: ${cut}.`;
+  return text.length > max ? `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…` : text;
+}
+
+/** The text with one closing full stop; '' stays '' and a text that ends in "…" is left as it is (never "….") */
+export function endSentence(text) {
+  if (!text || text.endsWith('…')) return text;
+  return `${text}.`;
+}
+
+/** The reason, cut as reviewReasonShown, closed as endSentence. */
+export function reviewReasonSentence(reason, { max } = {}) {
+  return endSentence(reviewReasonShown(reason, { max }));
+}
+
+/** "Stopped by the reviewer: {reason}." The reason is cut to `max` (default 500) characters with "…" when it is longer. */
+export function reviewerStopSentence(reason, { max = REVIEW_REASON_SHOWN_MAX } = {}) {
+  return `${REVIEWER_STOP_WORDS}: ${reviewReasonSentence(reason, { max })}`;
 }
 
 /** The reason as one line (every whitespace run one space), then as reviewReasonText; '' for a non-string. */

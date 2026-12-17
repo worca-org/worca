@@ -3,7 +3,7 @@
 // A sequence that grows (chat flow C15) stops at its planning run for one of four reasons of its own; growStopText gives
 // every reader that stop's one sentence, and buildMembersOf the runs a person counts.
 
-import { reviewReasonText } from './reviewer-stop-words.mjs';
+import { reviewReasonShown } from './reviewer-stop-words.mjs';
 
 /** The stop reasons of a growing sequence: its planning run is done and its plans did not become runs (C15). */
 export const GROW_STOP_REASONS = Object.freeze(['open-plans', 'no-plans', 'too-many', 'refused']);
@@ -17,7 +17,7 @@ export function isGrowStop(stop) {
 export function sequenceStopHead({ title, reason, reviewReason } = {}) {
   const t = `“${title ?? ''}”`;
   if (reason === 'stopped') {
-    const why = reviewReasonText(reviewReason);
+    const why = reviewReasonShown(reviewReason);
     return why ? `${t} was stopped by the reviewer: ${why}` : `${t} was stopped`;
   }
   if (reason === 'not-started') return `${t} could not start`;

@@ -176,9 +176,14 @@ test('readVerdict: only a direct parse or ONE fenced block (1.4); unknown severi
 
 test('stoppedOf: valid, trimmed, collapsed and clipped; null for no stop; undefined for malformed', () => {
   assert.deepEqual(verdict.stoppedOf({ reason: '  the   base\n check failed ' }), { reason: 'the base check failed' });
-  const long = verdict.stoppedOf({ reason: 'x'.repeat(900) });
+  const long = verdict.stoppedOf({ reason: 'x'.repeat(2500) });
   assert.equal(long.reason.length, verdict.STOP_REASON_MAX);
   assert.ok(long.reason.endsWith('…'));
+  assert.equal(verdict.STOP_REASON_MAX, 2000);
+  assert.equal(verdict.stoppedOf({ reason: 'z'.repeat(1200) }).reason.length, 1200);
+  const huge = verdict.stoppedOf({ reason: 'z'.repeat(2500) }).reason;
+  assert.equal(huge.length, 2000);
+  assert.ok(huge.endsWith('…'));
   for (const none of [null, undefined, false]) assert.equal(verdict.stoppedOf(none), null);
   for (const bad of [true, {}, { reason: '' }, { reason: '   ' }, { reason: 42 }, 'x']) {
     assert.equal(verdict.stoppedOf(bad), undefined, JSON.stringify(bad));

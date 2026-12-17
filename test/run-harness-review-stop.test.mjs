@@ -17,7 +17,8 @@ function outsOf(ctx) {
   return o;
 }
 const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
-const stoppingVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '', stopped: { reason: REASON } }, summary: '' });
+const stoppingWith = (reason) => async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '', stopped: { reason } }, summary: '' });
+const stoppingVerifier = stoppingWith(REASON);
 
 function pausingOnce(getOrch, seen) {
   return async (ctx) => {
@@ -57,6 +58,19 @@ test('a fresh run whose verifier stops ends stopped, with the reason saved', { t
   const res = await orch.run();
   assertStopped(orch, res, events);
   assert.equal(orch.getState().endReached, false);
+});
+
+test('a long reason: the audit line holds 500 characters and ends "…", the saved reason is kept whole', { timeout: 120000 }, async () => {
+  const long = 'k'.repeat(1200);
+  const orch = createOrchestrator({
+    projectDir: gitDir('rstop-long'), workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
+    runners: { verifier: stoppingWith(long), clarifier: okClarifier },
+  });
+  assert.equal((await orch.run()).status, 'stopped');
+  const id = orch.getState().id;
+  assert.equal(readPipelineStateById(id).reviewStop.reason, long);
+  const line = auditOf(id).find((t) => t.includes('by the reviewer'));
+  assert.ok(line.endsWith(`${'k'.repeat(499)}…`), line.slice(-8));
 });
 
 test('a resumed run whose verifier stops ends stopped through the resume twin', { timeout: 120000 }, async () => {

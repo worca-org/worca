@@ -25,7 +25,7 @@
 // stays) and `stepAt` (the real step its line names); a group row's `ring` is its runs' average.
 import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
-import { REVIEWER_STOP_WORDS, reviewReasonText, reviewerStopSentence } from '../../src/shared/reviewer-stop-words.mjs';
+import { REVIEWER_STOP_WORDS, reviewReasonSentence, reviewReasonText } from '../../src/shared/reviewer-stop-words.mjs';
 import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
 import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
@@ -38,6 +38,7 @@ import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { runModel, groupModel, finishedNeedsYou, watchWhy } from '../../src/shared/run-model.mjs';
 import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
 import { kindChip } from './run-kind.mjs';
+import { groupReviewReason } from '../../src/shared/run-group-words.mjs';
 import { groupRowLine } from '../../src/shared/run-group-row-words.mjs';
 import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 
@@ -403,8 +404,6 @@ const ringed = (row, run) => {
   const reviewStop = reviewStopOf(row, run);
   return { ...row, ring: runRing(row.model, run), stepAt: STEP_STATES.has(row.model.state) ? stepAt(row.model, run) : null, ...(reviewStop ? { reviewStop } : {}) };
 };
-/** The tooltip of a reviewer-stopped row's line holds at most this many characters of the reason (as the Chat run card). */
-const REVIEW_TIP_MAX = 200;
 
 /** One run as a row with its model, as buildRunsModel builds it: a live item (app.js runsLiveItem) wins over its History
  *  item (runsHistItem). The Chats column draws the runs a chat started with it, so they wear the Runs list's rings. */
@@ -1118,7 +1117,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const runsShow = grouped && isRunsParent(r, parent) && r.open;
   const quietParent = runsShow && (parent ? r.model.state === 'following' : !r.needs && (r.model.state === 'working' || r.model.state === 'starting'));
   let sub = nested || quietParent || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
-  if (sub && r.reviewStop) sub.title = reviewerStopSentence(r.reviewStop, { max: REVIEW_TIP_MAX });
+  if (sub && r.reviewStop) sub.title = `${sub.textContent}\n${reviewReasonSentence(r.reviewStop, { max: Infinity })}`;
   if (groupRowTop && !quietParent) {
     // Lead words say where the group is, the rest follows.
     const words = groupRowLine(r, { time, at: clockWord });
@@ -1126,6 +1125,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     sub = doc.createElement('span');
     sub.className = subClass;
     sub.append(textEl(doc, 'span', 'runs-row-lead', words.lead), textEl(doc, 'span', 'runs-row-rest', rest.length ? ` · ${rest.join(' · ')}` : ''));
+    const why = groupReviewReason(r);
+    sub.title = why ? `${sub.textContent}\n${reviewReasonSentence(why, { max: Infinity })}` : sub.textContent;
   }
   a.append(...[title, lab, groupRowTop ? null : right, sub].filter(Boolean));
   const tail = doc.createElement('span');

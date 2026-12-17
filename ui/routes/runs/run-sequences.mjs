@@ -33,6 +33,7 @@ import { createRunSequence, noteMemberPipeline, prepareRunSequence, readRunSeque
   sweepCanceledSequenceFiles, SEQUENCE_REFUSALS } from '../../../src/core/run-sequences.mjs';
 import { growSequences } from '../../../src/core/run-sequence-grow.mjs';
 import { readPlanIndex } from '../../../src/core/plan-index.mjs';
+import { endSentence } from '../../../src/shared/reviewer-stop-words.mjs';
 import { growStopText, isGrowStop, sequenceStopHead, sequenceStopLine } from '../../../src/shared/run-sequence-words.mjs';
 import { assertRunnableWorkflow, readRunTemplate } from '../../../src/core/workflows.mjs';
 import { currentBranch, isValidSourceRef } from '../../../src/core/worktree.mjs';
@@ -331,7 +332,7 @@ export async function tellSequenceStop(view, stop) {
   // checked again.
   const noRetry = (grown || planning) && view.grow
     ? Boolean(await planAgainRefusal(view.id, view.grow, growDeps()).catch(() => null)) : false;
-  const head = `${sequenceStopHead({ title: stop.title, reason: stop.reason, reviewReason: stop.reviewReason })}.`;
+  const head = endSentence(sequenceStopHead({ title: stop.title, reason: stop.reason, reviewReason: stop.reviewReason }));
   const message = grown ? text : planning ? head : `${head} ${sequenceStopLine(stop.waiting)}`;
   addNotification({ kind: 'sequence_stopped', severity: 'problem', ticketId: stop.ticketId || null, pipelineId: stop.run || null,
     projectDir: stop.projectDir || null, title: view.title, message });
