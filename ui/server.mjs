@@ -303,11 +303,11 @@ import {
 } from '../src/core/config.mjs';
 import { listGlobalModels, addGlobalModel, updateGlobalModel, readSettings } from '../src/core/settings.mjs';
 import { modelEnvRef, maskModelEnvValue, SUBAGENT_MODEL_VALUES, subagentModelIssue, UPSTREAM_PROVIDERS, MODEL_ENGINES, HELPER_ENGINES, CURSOR_EFFORTS, COPILOT_EFFORTS, GOOSE_EFFORTS, OPENCODE_EFFORTS, helperEngineFor, ASK_ENGINES, lockedChatEngine } from '../src/core/model-env.mjs';
-import { engineLabel, ENGINE_NAMES, engineRefusalFor, ENGINES, chatAttachRefusal, chatSwitchChanges } from '../src/shared/engine-switch.mjs';
+import { engineLabel, ENGINE_NAMES, engineRefusalFor, ENGINES, chatAttachRefusal, chatSwitchChanges, modelImageNotice } from '../src/shared/engine-switch.mjs';
 import { engineReadiness, engineLocks } from '../src/core/engines/readiness.mjs';
 import { chatDescriptor, chatEngineGate } from '../src/core/engines/chat.mjs';   // #943: the switch route runs the turn's gate
 import { chatModelRates } from '../src/core/ask/chat-price.mjs';
-import { providerReadiness } from '../src/core/bridge/registry.mjs';
+import { providerReadiness, findBridgedEntry } from '../src/core/bridge/registry.mjs';
 import { canonicaliseModelIds, checkAskModelsPatch } from '../src/core/setup/slot-checks.mjs';
 import { startBridge } from '../src/core/bridge/server.mjs';
 import {
@@ -9458,11 +9458,16 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     const origin = turnOrigin || (synthetic ? 'event' : 'person');
     // An event turn makes no title call and no suggestion call; a title the person or a design gave is never replaced.
     const helpers = turnHelperFlags({ synthetic: !!synthetic, titleWasAuto });   // the row seq is no input: a notice may come first
+    // A bridged model stored without vision gets only an image's name: say so at the top of the reply.
+    const noVisionEntry = findBridgedEntry(model);
+    const imageNote = noVisionEntry?.upstream?.capabilities?.vision === false
+      ? modelImageNotice({ label: noVisionEntry.label || noVisionEntry.id, names: attRows.filter((a) => a.kind === 'image').map((a) => a.name) })
+      : null;
     turn = createAskTurn({
       threadId: id, assistantMessageId: asstMsg.id, userMessageId: userMsg.id,
       reader: turnReader,
       prompt: handoff ? handoff.prompt : prompt, systemPrompt, restoredPrompt,
-      model, effort,
+      model, effort, imageNote,
       resumeSessionId: thread.sessionId || null,
       firstTurn: helpers.firstTurn, // P3: an event never titles the thread (D13 guard kept)
       firstText: text,
