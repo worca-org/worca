@@ -419,6 +419,7 @@ function eventOf(r) {
     via: r.via, status: r.status, reason: r.reason || null, runId: r.run_id || null, pipelineId: r.pipeline_id || null,
     prUrl: r.pr_url || null, prs: json(r.prs, null), posted: !!r.posted, startedAt: r.started_at || null, approvedBy: r.approved_by || null, costUsd: r.cost_usd ?? null,
     dueAt: r.due_at || null, activityAt: r.activity_at || null, followUp: !!r.follow_up, round: roundOf(r.subject),
+    commentAttempts: r.comment_attempts || 0, commentRetryAt: r.comment_retry_at || null, commentStopped: r.comment_stopped || null,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -448,7 +449,8 @@ function seenBefore(ruleId, subject) {
 export function updateEvent(id, patch = {}, { now = Date.now() } = {}) {
   const cols = { status: 'status', reason: 'reason', runId: 'run_id', pipelineId: 'pipeline_id', phase: 'phase', prUrl: 'pr_url',
     prs: 'prs', posted: 'posted', approvedBy: 'approved_by', costUsd: 'cost_usd', action: 'action', startedAt: 'started_at',
-    dueAt: 'due_at', activityAt: 'activity_at', followUp: 'follow_up' };
+    dueAt: 'due_at', activityAt: 'activity_at', followUp: 'follow_up',
+    commentAttempts: 'comment_attempts', commentRetryAt: 'comment_retry_at', commentStopped: 'comment_stopped' };
   const sets = []; const args = [];
   for (const [k, col] of Object.entries(cols)) if (Object.hasOwn(patch, k)) {
     sets.push(`${col} = ?`);
@@ -708,6 +710,41 @@ export function triageComment(kind, { forge = 'github' } = {}) {
     ? `This ${it} reads as a question rather than a bug or a feature request, so Worca did not start a run. A person on the project will follow up.`
     : `Worca could not tell whether this ${it} is a bug or a feature request. For a bug, add the steps to reproduce it and what you expected; for a feature, describe the change you want. Worca looks again when it gets a \`bug\` or \`enhancement\` ${forge === 'azure' ? 'tag' : 'label'}.`;
   return [AUTOMATION_MARKER, text].join('\n');
+}
+
+/** A triage comment that will not post: the attempts, the waits (after the n-th failure: WAITS[n-1], then the last one) and the cap. */
+export const TRIAGE_COMMENT_MAX_ATTEMPTS = 10;
+export const TRIAGE_COMMENT_WAITS_MS = Object.freeze([60_000, 300_000, 900_000, 3_600_000]);
+
+/** The HTTP status of a host answer that is a refusal which will not change by itself (a 4xx but not 408, 429 or a
+ *  rate-limit 403), else null: a throw, a 5xx, no status at all and a rate limit are temporary. */
+export function triageCommentRefusal(r) {
+  if (!r || r.ok) return null;
+  const s = r.status;
+  if (!Number.isInteger(s) || s < 400 || s > 499 || s === 408 || s === 429 || r.class === 'rate-limit') return null;
+  return s;
+}
+
+/** The retry columns after a failed attempt; `attempts` counts this one. */
+export function triageCommentFailed(attempts, refusal, nowMs) {
+  if (refusal) return { commentAttempts: attempts, commentRetryAt: null, commentStopped: String(refusal) };
+  if (attempts >= TRIAGE_COMMENT_MAX_ATTEMPTS) return { commentAttempts: attempts, commentRetryAt: null, commentStopped: 'attempts' };
+  const waits = TRIAGE_COMMENT_WAITS_MS;
+  return { commentAttempts: attempts, commentRetryAt: nowIso(nowMs + (waits[attempts - 1] ?? waits.at(-1))), commentStopped: null };
+}
+
+/** Is this issue comment the triage comment Worca posted for the decision? The marker (Azure's reader strips it), the
+ *  same text (markers, backticks and whitespace aside) and Worca's login, or, while the account list is not complete
+ *  (none known, or "push as me"), a comment made after the event. */
+export function isPostedTriageComment(c, { kind, forge = 'github', own = [], complete = own.length > 0, after = '' } = {}) {
+  const body = String(c?.body || '');
+  const norm = (t) => String(t).replaceAll(AUTOMATION_MARKER, '').replaceAll('`', '').replace(/\s+/g, ' ').trim();
+  if (forge !== 'azure' && !body.includes(AUTOMATION_MARKER)) return false;
+  if (norm(body) !== norm(triageComment(kind, { forge }))) return false;
+  const login = String(c?.user?.login || '').toLowerCase();
+  if (own.some((o) => String(o).toLowerCase() === login)) return true;
+  if (complete) return false;
+  return !!c?.created_at && String(c.created_at) >= String(after);
 }
 
 /** A GitHub pull request (REST pull or webhook payload; an issues-list item carries no head) as an automation event. */
@@ -1394,40 +1431,79 @@ export function createAutomationEngine(deps = {}) {
     catch (err) { log(`automations: label ${ev.subject}: ${err?.message || err}`); }
   }
 
-  /** Post the triage comment for a question or an unclear issue. true only when the host took it; a failure or a
-   *  throw is logged and answers false (the caller keeps the event open to try again). */
+  /** Post the triage comment for a question or an unclear issue. `{ ok: true }` only when the host took it; a failure or a
+   *  throw is logged and answers `{ ok: false, refusal }` (refusal: the HTTP status of a permanent refusal, else null;
+   *  the caller keeps the event open to try again, or stops on a refusal). */
   async function postTriageComment(rule, at, kind) {
     try {
       const r = await H(at.repo).comment({ projectDir: rule.projectDir, repo: at.repo, number: at.number,
         body: triageComment(kind, { forge: forgeOfRepo(at.repo) }) });
-      if (r?.ok) return true;
+      if (r?.ok) return { ok: true };
       log(`automations: triage comment on ${at.url}: ${r?.error || 'failed'}`);
+      return { ok: false, refusal: triageCommentRefusal(r) };
     } catch (err) { log(`automations: triage comment on ${at.url}: ${err?.message || err}`); }
-    return false;
+    return { ok: false, refusal: null };
   }
 
   /** A question or an unclear issue: one comment, the label, no run. The comment is never posted twice; one that
-   *  failed stays unposted (`posted: false`) and `retryTriageComments` posts it on a later tick. */
+   *  failed stays unposted (`posted: false`) and `retryTriageComments` posts it on a later tick, after checking that the
+   *  issue does not carry it already. Only a fresh decision posts without that check. */
   async function triageOnly(rule, event, ev, triage) {
     const reason = triage.kind === 'question' ? 'question' : 'needs-info';
-    const ok = (event.posted && event.reason === reason) || await postTriageComment(rule, ev, triage.kind);
+    const handled = event.reason === reason && (event.posted || event.commentAttempts > 0);
+    const res = handled ? { ok: event.posted } : await postTriageComment(rule, ev, triage.kind);
     await labelAfterAi(rule, ev, triage);
-    const next = upd(event.id, { status: 'skipped', reason, posted: ok, phase: triage.kind });
-    if (ok) notify('skipped', next, rule, `Triaged #${ev.number} as ${triage.kind === 'question' ? 'a question' : 'unclear'}${triage.reason ? ` (${triage.reason})` : ''} · no run.`);
+    const retry = handled ? {} : res.ok ? { commentAttempts: 0, commentRetryAt: null, commentStopped: null } : triageCommentFailed(1, res.refusal, now());
+    const next = upd(event.id, { status: 'skipped', reason, posted: res.ok, phase: triage.kind, ...retry });
+    if (res.ok) notify('skipped', next, rule, `Triaged #${ev.number} as ${triage.kind === 'question' ? 'a question' : 'unclear'}${triage.reason ? ` (${triage.reason})` : ''} · no run.`);
     changed();
     return next;
   }
 
-  /** Post the triage comments still owed (a failed or thrown post), from the stored decision: no second triage. */
+  /** The comments on a triaged item, or null when they cannot be read. */
+  async function triageThread(rule, event) {
+    const h = H(event.repo);
+    try {
+      if (h.issueComments) {
+        const r = await h.issueComments({ projectDir: rule.projectDir, repo: event.repo, number: event.number });
+        return r?.ok ? (Array.isArray(r.items) ? r.items : []) : null;
+      }
+      if (h.listComments) {
+        const r = await h.listComments({ projectDir: rule.projectDir, repo: event.repo, since: event.createdAt, numbers: [event.number] });
+        return r?.ok ? (r.items || []).filter((c) => String(c?.issue_url || '').endsWith(`/${event.number}`)) : null;
+      }
+    } catch (err) { log(`automations: comments of ${event.subject}: ${err?.message || err}`); }
+    return null;
+  }
+
+  /** Post the triage comments still owed (a failed or thrown post), from the stored decision: no second triage. Only
+   *  rows that are due, of rules that are on. Each retry reads the item's comments first, so an answer that was lost
+   *  does not make a second comment; comments that cannot be read post nothing and count as a failed attempt. */
   async function retryTriageComments() {
     const rows = getDb().prepare(`SELECT * FROM automation_events WHERE status = 'skipped' AND reason IN ('question','needs-info')
-      AND posted = 0 AND action = 'propose' ORDER BY created_at, rowid LIMIT 200`).all();
+      AND posted = 0 AND action = 'propose' AND comment_stopped IS NULL AND (comment_retry_at IS NULL OR comment_retry_at <= ?)
+      AND rule_id IN (SELECT id FROM automation_rules WHERE enabled = 1)
+      ORDER BY COALESCE(comment_retry_at, created_at), rowid LIMIT 200`).all(nowIso(now()));
+    const failedWrite = (event, f) => getDb().prepare(`UPDATE automation_events SET comment_attempts = ?, comment_retry_at = ?, comment_stopped = ?, updated_at = ?
+      WHERE id = ? AND status = 'skipped' AND reason = ? AND posted = 0`).run(f.commentAttempts, f.commentRetryAt, f.commentStopped, nowIso(now()), event.id, event.reason);
     for (const event of rows.map(eventOf)) {
       const stored = getRule(event.ruleId);
       if (!stored?.enabled) continue;
       const rule = await scoped(stored, event.repo);
       const unclear = event.reason !== 'question';
-      if (!await postTriageComment(rule, event, unclear ? 'unclear' : 'question')) continue;
+      const kind = unclear ? 'unclear' : 'question';
+      const items = await triageThread(rule, event);
+      let landed = false; let refusal = null;
+      if (items) {
+        const { logins: own, complete } = await ownOf(event.repo);
+        landed = items.some((c) => isPostedTriageComment(c, { kind, forge: forgeOfRepo(event.repo), own, complete, after: event.createdAt }));
+        if (!landed) { const r = await postTriageComment(rule, event, kind); landed = r.ok; refusal = r.refusal ?? null; }
+      }
+      if (!landed) {
+        failedWrite(event, triageCommentFailed(event.commentAttempts + 1, refusal, now()));
+        changed();
+        continue;
+      }
       const done = getDb().prepare("UPDATE automation_events SET posted = 1, updated_at = ? WHERE id = ? AND status = 'skipped' AND reason = ? AND posted = 0")
         .run(nowIso(now()), event.id, event.reason);
       if (done.changes !== 1) continue;
@@ -1943,7 +2019,8 @@ export function createAutomationEngine(deps = {}) {
     let cur = getCursor(key, 'issues');
     let first = false;
     if (!cur?.since) {
-      const start = await firstCursorSince(target);
+      // A repository added to a workspace Worca already reads: nothing from before it joined.
+      const start = target.joinedLater ? null : await firstCursorSince(target);
       if (!start) { setCursor(key, 'issues', { since: nowIso(now()) }); return { first: true }; }
       setCursor(key, 'issues', { since: start, etag: null });
       cur = { since: start, etag: null };
@@ -1994,10 +2071,12 @@ export function createAutomationEngine(deps = {}) {
     const ids = [...new Set(listRules({ enabledOnly: true, scope: 'workspace' }).map((r) => r.workspaceId).filter(Boolean))];
     for (const id of ids) {
       const w = await workspaceOf(id);
+      // Read before any poll of this tick: a member added later has no cursor while an earlier one has.
+      const polledBefore = (w?.members || []).some((m) => m.repo && getCursor(`${workspaceOwnerKey(id)}@${m.repo.toLowerCase()}`, 'issues')?.since);
       for (const m of w?.members || []) {
         if (!m.repo || seen.has(m.repo.toLowerCase())) continue;
         seen.add(m.repo.toLowerCase());
-        out.push({ repo: m.repo, projectKey: workspaceOwnerKey(id), projectDir: m.projectDir, cursorKey: `${workspaceOwnerKey(id)}@${m.repo.toLowerCase()}` });
+        out.push({ repo: m.repo, projectKey: workspaceOwnerKey(id), projectDir: m.projectDir, cursorKey: `${workspaceOwnerKey(id)}@${m.repo.toLowerCase()}`, joinedLater: polledBefore });
       }
     }
     return out;

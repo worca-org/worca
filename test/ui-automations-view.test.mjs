@@ -95,6 +95,21 @@ test('a triage comment not posted yet shows as pending, not as triaged', () => {
     .querySelector('.automations-event .hint').textContent;
   const line = render(owed);
   assert.ok(!line.includes('triaged as') && !line.includes(': '), line);
-  assert.equal(line, 'Triage and propose · a question · the comment is not posted yet, Worca tries again on the next check');
+  assert.equal(line, 'Triage and propose · a question · the comment is not posted yet, Worca tries again later');
   assert.equal(render({ ...owed, posted: true }), 'Triage and propose · triaged as question · a question · commented, no run');
+});
+
+test('a triage comment that gave up shows Comment not posted and the reason', () => {
+  const base = { id: 'e1', number: 4, title: 'How?', kind: 'issue', action: 'propose', phase: 'question', status: 'skipped', reason: 'question', posted: false };
+  const render = (e) => renderAutomations(domOf().window.document, { scope: 'project', repo: e.repo, forge: 'github', rules: [], switches: [], queue: [], events: [e] })
+    .querySelector('.automations-event .hint').textContent;
+  const gh = { ...base, repo: 'o/r', commentStopped: '403' };
+  const st = eventStatus(gh);
+  assert.deepEqual([st.word, st.family], ['Comment not posted', 'red']);
+  assert.equal(render(gh), 'Triage and propose · a question · GitHub refused it: no permission to comment (403)');
+  const az = { ...base, phase: 'unclear', reason: 'needs-info', repo: 'dev.azure.com/o/p', commentStopped: '404' };
+  assert.equal(render(az), 'Triage and propose · unclear · Azure DevOps could not find the work item (404)');
+  assert.equal(render({ ...gh, commentStopped: 'attempts' }), 'Triage and propose · a question · the comment could not be posted after 10 tries, Worca stopped trying');
+  assert.equal(render({ ...gh, commentStopped: '451' }), 'Triage and propose · a question · GitHub refused it (HTTP 451)');
+  assert.ok(!render(gh).includes('triaged as'));
 });

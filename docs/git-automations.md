@@ -60,7 +60,10 @@ projects and workspaces automate what, how events arrive, and the latest activit
 
 A question or an unclear issue is not looked at again until someone gives it a bug or feature label (or type):
 then it runs on that word, without another model call. When its comment cannot be posted, the feed shows
-**Comment pending** and Worca tries again on the next check, from the same decision. In mock mode (`WORCA_MOCK=1`) a fixed reading of the title
+**Comment pending** and Worca tries again later, from the same decision: after 1, 5, 15 and 60 minutes, then hourly, up to 10
+tries. Before each new try it reads the issue's comments, so a comment that did land is not posted again. A refusal that
+will not change (for example no permission, or the issue is gone) stops at once. The feed then shows **Comment not
+posted** and the reason. The issue still starts on a bug or feature label. In mock mode (`WORCA_MOCK=1`) a fixed reading of the title
 stands in for the model.
 
 ## Rules
@@ -313,7 +316,8 @@ Each rule records one decision per issue or PR (per head commit for a review, pe
 or a webhook and a poll seeing the same issue never start it twice. The first poll of a repository reads
 from when its earliest rule was turned on, at most 6 hours back; an item opened before its rule was turned on, or
 more than 6 hours before Worca first saw it (Worca was not running), is never replayed: the same rule missed
-schedule slots follow.
+schedule slots follow. A repository added to a workspace whose other members Worca already reads starts from the moment
+Worca first reads it, so an issue opened before it joined is not started.
 
 **Start an earlier issue with the trigger label.** An issue rule starts such an issue when someone with triage access
 adds the rule's trigger label after the rule was turned on. Labelling an issue updates it, so the next poll (or the

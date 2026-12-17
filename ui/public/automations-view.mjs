@@ -90,14 +90,29 @@ export function limitsLine(l) {
   return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
 }
 
-/** A question or unclear issue whose triage comment is not on the issue yet (the engine retries it every tick). */
+/** A question or unclear issue whose triage comment is not on the issue yet (the engine retries it after a wait, then gives up). */
 const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
+
+/** Why Worca stopped trying to post a triage comment (commentStopped: 'attempts' or the refusal's HTTP status). */
+function stoppedWords(e) {
+  const host = isAzure(e.repo) ? 'Azure DevOps' : 'GitHub';
+  const item = isAzure(e.repo) ? 'work item' : 'issue';
+  const code = e.commentStopped;
+  if (code === 'attempts') return 'the comment could not be posted after 10 tries, Worca stopped trying';
+  if (code === '401') return `${host} did not accept Worca's credential (401)`;
+  if (code === '403') return `${host} refused it: no permission to comment (403)`;
+  if (code === '404') return `${host} could not find the ${item} (404)`;
+  if (code === '410') return `the ${item} was deleted (410)`;
+  if (code === '422') return `${host} rejected the comment (422)`;
+  return `${host} refused it (HTTP ${code})`;
+}
 
 /** One status badge word + colour, and the reason in words. */
 export function eventStatus(e) {
   if (commentOwed(e)) {
     const what = e.reason === 'question' ? 'a question' : 'unclear';
-    return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again on the next check` };
+    if (e.commentStopped) return { word: 'Comment not posted', family: 'red', reason: `${what} · ${stoppedWords(e)}` };
+    return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again later` };
   }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
   const reason = e.reason ? (REASONS[e.reason] || e.reason) : '';
