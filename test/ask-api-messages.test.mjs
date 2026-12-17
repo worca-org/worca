@@ -831,3 +831,29 @@ test('an image sent to a model stored without vision: the reply opens with a not
   assert.deepEqual(await notices('unknown-x', img), []);
   assert.deepEqual(await notices('text-only-x', []), []);
 });
+
+test('an image sent to a model stored without vision: the notice shows only where the image is left out (translated APIs)', async () => {
+  const { addGlobalModel } = await import('../src/core/settings.mjs');
+  const caps = { capabilities: { vision: false } };
+  await addGlobalModel({ id: 'nv-chat', label: 'NV Chat', upstream: { provider: 'openai', api: 'openai-chat', model: 'x/y', baseUrl: 'https://openrouter.ai/api/v1', ...caps } });
+  await addGlobalModel({ id: 'nv-resp', label: 'NV Resp', upstream: { provider: 'openai', api: 'openai-responses', model: 'x/y', baseUrl: 'https://openrouter.ai/api/v1', ...caps } });
+  await addGlobalModel({ id: 'nv-anth', label: 'NV Anth', upstream: { provider: 'anthropic', api: 'anthropic', model: 'x/y', baseUrl: 'https://anthropic-compatible.example/v1', ...caps } });
+  await addGlobalModel({ id: 'nv-copilot', label: 'NV Copilot', upstream: { provider: 'copilot', api: 'anthropic', model: 'x/y', ...caps } });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([0, 1, 2])]);
+  const img = [{ name: 'shot.png', dataBase64: png.toString('base64') }];
+  const notices = async (model) => {
+    const t = await newThread();
+    const { ws, msgs, opened } = openWs(`?threadId=${t.id}`);
+    await opened;
+    const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', model, effort: 'high', attachments: img });
+    assert.equal(r.status, 202);
+    await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done' || f.type === 'ask-error'));
+    ws.close();
+    const asst = (await snapshot(t.id)).messages.find((m) => m.role === 'assistant');
+    return (asst.blocks || []).filter((b) => b.kind === 'notice').map((b) => b.text);
+  };
+  assert.deepEqual(await notices('nv-chat'), ['NV Chat cannot view shot.png: it gets only the name.']);
+  assert.deepEqual(await notices('nv-resp'), ['NV Resp cannot view shot.png: it gets only the name.']);
+  assert.deepEqual(await notices('nv-anth'), []);
+  assert.deepEqual(await notices('nv-copilot'), []);
+});
