@@ -125,6 +125,40 @@ test('kinds: a chain failed draws no seq-* button; a ready sequence draws Create
   assert.equal(seq.card.querySelector('.gcard-act-title').textContent, 'No pull request yet');
 });
 
+test('a ready sequence whose PR was not opened shows the reason on one line, as text, with the full text in the tooltip', () => {
+  const long = `${'the host refused the push '.repeat(10)}<b>x</b><img src=x onerror=alert(1)>`;
+  const { card, doc } = mount('ready-sequence', { facts: { pr: { notOpened: long } } });
+  const why = card.querySelector('.gcard-act-why');
+  assert.ok(long.length > 200);
+  assert.equal(why.hidden, false);
+  assert.equal(why.textContent, `Pull request not opened: ${long}`);
+  assert.equal(why.title, why.textContent);
+  assert.equal(why.children.length, 0, 'text only');
+  assert.equal(card.querySelector('.gcard-act-title').textContent, 'No pull request yet');
+  assert.equal(card.querySelector('.gcard-act-help').textContent, 'No run kept a branch to ship.', 'the help stays');
+  assert.deepEqual(buttons(card).filter(Boolean), ['Create PR']);
+  assert.ok(why.previousElementSibling.classList.contains('gcard-act-help'));
+  assert.equal(doc.querySelectorAll('img').length, 0);
+});
+
+test('without a stored reason the line is hidden, and a repaint without it hides it again', () => {
+  const plain = mount('ready-sequence');
+  assert.equal(plain.card.querySelector('.gcard-act-why').hidden, true);
+  const m = mount('ready-sequence', { facts: { pr: { notOpened: 'refused' } } });
+  assert.equal(m.card.querySelector('.gcard-act-why').hidden, false);
+  const gc = groupCard(S('ready-sequence').row, { now: S('ready-sequence').now, clock: groupClock, at });
+  paintGroupCard(m.card, gc, { cost: '$1', onAction: () => {} });
+  const why = m.card.querySelector('.gcard-act-why');
+  assert.deepEqual([why.hidden, why.title, why.textContent], [true, '', '']);
+});
+
+test('the reason line is one ellipsised line, hidden when empty', () => {
+  const css = readFileSync(new URL('../ui/public/runs/group-card.css', import.meta.url), 'utf8');
+  const rule = css.split('\n').find((l) => l.startsWith('.gcard-act-why{'));
+  for (const d of ['white-space:nowrap', 'text-overflow:ellipsis', 'overflow:hidden']) assert.ok(rule.includes(d), d);
+  assert.match(css, /\.gcard-act-why\[hidden\]/);
+});
+
 test('a sequence landed by its last run\'s PR: Merged, the PR and its branch on the action row, View PR', () => {
   const { card } = mount('landed');
   assert.equal(card.querySelector('.gcard-title').textContent, 'Merged');
@@ -173,38 +207,4 @@ test('a card with nothing to say about time or cost hides its stats', () => {
   const m = mount('later-works', { cost: '' });
   assert.equal(m.card.querySelector('.gcard-stat[data-stat="cost"]').hidden, true);
   assert.equal(m.card.querySelector('.gcard-stat[data-stat="time"]').hidden, false);
-});
-
-test('a ready sequence whose PR was not opened shows the reason on one line, as text, with the full text in the tooltip', () => {
-  const long = `${'the host refused the push '.repeat(10)}<b>x</b><img src=x onerror=alert(1)>`;
-  const { card, doc } = mount('ready-sequence', { facts: { pr: { notOpened: long } } });
-  const why = card.querySelector('.gcard-act-why');
-  assert.ok(long.length > 200);
-  assert.equal(why.hidden, false);
-  assert.equal(why.textContent, `Pull request not opened: ${long}`);
-  assert.equal(why.title, why.textContent);
-  assert.equal(why.children.length, 0, 'text only');
-  assert.equal(card.querySelector('.gcard-act-title').textContent, 'No pull request yet');
-  assert.equal(card.querySelector('.gcard-act-help').textContent, 'No run kept a branch to ship.', 'the help stays');
-  assert.deepEqual(buttons(card).filter(Boolean), ['Create PR']);
-  assert.ok(why.previousElementSibling.classList.contains('gcard-act-help'));
-  assert.equal(doc.querySelectorAll('img').length, 0);
-});
-
-test('without a stored reason the line is hidden, and a repaint without it hides it again', () => {
-  const plain = mount('ready-sequence');
-  assert.equal(plain.card.querySelector('.gcard-act-why').hidden, true);
-  const m = mount('ready-sequence', { facts: { pr: { notOpened: 'refused' } } });
-  assert.equal(m.card.querySelector('.gcard-act-why').hidden, false);
-  const gc = groupCard(S('ready-sequence').row, { now: S('ready-sequence').now, clock: groupClock, at });
-  paintGroupCard(m.card, gc, { cost: '$1', onAction: () => {} });
-  const why = m.card.querySelector('.gcard-act-why');
-  assert.deepEqual([why.hidden, why.title, why.textContent], [true, '', '']);
-});
-
-test('the reason line is one ellipsised line, hidden when empty', () => {
-  const css = readFileSync(new URL('../ui/public/runs/group-card.css', import.meta.url), 'utf8');
-  const rule = css.split('\n').find((l) => l.startsWith('.gcard-act-why{'));
-  for (const d of ['white-space:nowrap', 'text-overflow:ellipsis', 'overflow:hidden']) assert.ok(rule.includes(d), d);
-  assert.match(css, /\.gcard-act-why\[hidden\]/);
 });
