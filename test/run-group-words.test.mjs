@@ -59,6 +59,19 @@ const hist = (kind, runs, over = {}) => groupRow({ id: 'g_h', groupKind: kind, t
 // A stop by the reviewer reads as the reviewer's, with its reason; a person's stop above stays as it was.
 const reviewed = (key, reason) => { const s = S(key); return { ...s, row: { ...s.row, stop: { ...s.row.stop, by: 'reviewer', reviewReason: reason } } }; };
 
+test('a long reviewer reason: the help holds 500 characters ending "…", groupReviewReason gives the whole reason', () => {
+  const long = 'q'.repeat(1200);
+  const s = reviewed('stopped', long);
+  const help = groupCard(s.row, { now: s.now, facts: s.facts, at }).help;
+  assert.equal(help, `Stopped by the reviewer: ${'q'.repeat(499)}…`);
+  const o = reviewed('one-stopped', long);
+  assert.equal(groupCard(o.row, { now: o.now, facts: o.facts, at }).help, `Stopped by the reviewer: ${'q'.repeat(499)}… No run is queued after it.`);
+  assert.equal(groupReviewReason(s.row), long);
+  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('stopped', { reviewStop: { reason: long } })])), long);
+  assert.equal(groupReviewReason(S('stopped').row), '');
+  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('error', { reviewStop: { reason: long } })])), '');
+});
+
 test('a reviewer stop: headline, help and member row name the reviewer (board 4 and board 1)', () => {
   const s = reviewed('stopped', 'the plan said stop.');
   const c = groupCard(s.row, { now: s.now, facts: s.facts, at });
@@ -276,17 +289,4 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
-});
-
-test('a long reviewer reason: the help holds 500 characters ending "…", groupReviewReason gives the whole reason', () => {
-  const long = 'q'.repeat(1200);
-  const s = reviewed('stopped', long);
-  const help = groupCard(s.row, { now: s.now, facts: s.facts, at }).help;
-  assert.equal(help, `Stopped by the reviewer: ${'q'.repeat(499)}…`);
-  const o = reviewed('one-stopped', long);
-  assert.equal(groupCard(o.row, { now: o.now, facts: o.facts, at }).help, `Stopped by the reviewer: ${'q'.repeat(499)}… No run is queued after it.`);
-  assert.equal(groupReviewReason(s.row), long);
-  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('stopped', { reviewStop: { reason: long } })])), long);
-  assert.equal(groupReviewReason(S('stopped').row), '');
-  assert.equal(groupReviewReason(hist('chain', [histRun('done'), histRun('error', { reviewStop: { reason: long } })])), '');
 });
