@@ -380,6 +380,7 @@ export async function wakeSequenceStop(evt) {
     const position = view.grow ? Math.max(evt.position - 1, 0) : evt.position;
     return await startRunEventTurn(evt.threadId, { kind: 'sequence-stopped', sequenceId: view.id, title: view.title, position,
       total: view.total, memberTitle, reason: evt.reason, waiting, by,
+      ...(own && own.reviewReason ? { reviewReason: own.reviewReason } : {}),
       ...(planning ? { planning: true } : {}), ...(grown ? { grow: true, text: growStopText(view) } : {}) }, { origin: 'sequence' });
   } catch { return { skipped: true }; }
 }

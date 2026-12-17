@@ -113,7 +113,9 @@ A sequence stops when one of its runs fails, is stopped (by you, or by the revie
 scheduler pass (and right after each answer below) and tells it **once**, in one message:
 
 - **A notice** in the Activity feed (Schedules › Needs you), kind `sequence_stopped`, for example "“Invites” failed. 2 runs after it are
-  waiting." (or "was stopped", "could not start"; "It was the last run." when none wait).
+  waiting." (or "was stopped", "could not start"; "It was the last run." when none wait). When the reviewer stopped it, the
+  notice gives the reason: "“Invites” was stopped by the reviewer: the plan said stop. 2 runs after it are waiting." The
+  sequence page, its card, the Activity row and the chat's event give the reviewer's reason the same way.
 - **A card in the chat** the sequence was started from (type `sequence-stop`), when that chat still exists and is not
   archived. It names the run, how many wait after it and, when Skip would leave out more, "Skip also leaves out: …".
   The chat's list marks it unread.

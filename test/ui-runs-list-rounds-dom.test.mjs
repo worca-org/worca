@@ -257,3 +257,19 @@ test('a group row with a PR draws no chip; a spans-projects list names the group
   const p = list([item('paused')], false).querySelector('.runs-row-rest').textContent;
   assert.match(p, /usage limit, goes on at \d\d:\d\d/);
 });
+
+test('a reviewer-stopped row: the reason is the line\'s tooltip (cut at 200), never in the line or as markup; a person\'s stop has no tooltip', () => {
+  const stopped = (id, run) => hist(id, { status: 'stopped', run: { status: 'stopped', ...run } });
+  const model = buildRunsModel({ live: [], history: [
+    stopped('rv', { reviewStop: { reason: 'the plan said stop.' } }), stopped('rl', { reviewStop: { reason: 'x'.repeat(500) } }),
+    stopped('rm', { reviewStop: { reason: '<img src=x onerror=1>' } }), stopped('rp', {})], now: NOW });
+  const host = render(model);
+  const sub = (id) => host.querySelector(`.runs-item[data-row-key$="${id}"] > a .runs-row-sub, .runs-item[data-row-key$="${id}"] .runs-row-sub`);
+  assert.equal(sub('rv').title, 'Stopped by the reviewer: the plan said stop.');
+  assert.ok(!sub('rv').textContent.includes('plan said stop'));
+  const long = sub('rl').title;
+  assert.ok(long.endsWith('….') && long.length <= 'Stopped by the reviewer: .'.length + 200, long.length);
+  assert.equal(sub('rm').title, 'Stopped by the reviewer: <img src=x onerror=1>.');
+  assert.equal(host.querySelector('img'), null);
+  assert.equal(sub('rp').title, '');
+});

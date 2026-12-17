@@ -54,7 +54,7 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 A review can also end the run by itself. When the plan told the run to stop under a condition and the reviewer finds
 that condition met, its verdict carries an optional `stopped` field with a reason. The run then ends **stopped**
 (not done): no fix cycle runs, whatever else the verdict lists, and the reason shows on the run page, the Chat run
-card and `worca runs ID`.
+card, the Runs list row (hover its status line) and the run sequence it belongs to, and `worca runs ID`.
 
 ![A live run, "Webhooks for deal stage changes", waiting at its Clarify step under Needs you: two questions from Clarify, the first with lettered options, a Recommended pick and a field to type your own answer](screenshots/clarify.png)
 

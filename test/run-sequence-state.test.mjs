@@ -76,6 +76,14 @@ test('stop: the first open member failed → failed; stopped → stopped; a fail
       ms[0].run = 'a0000001';
       assert.deepEqual(stopOf(ms), { position: 1, title: 'Roles and permissions', reason: 'stopped', ticketId: 't1' });
     } },
+    { name: 'stopped by the reviewer → by and reviewReason; an empty reason → today\'s object', run: () => {
+      const ms = withStates('stopped', 'waiting', 'waiting', 'waiting');
+      ms[0].run = 'a0000001';
+      ms[0].reviewReason = 'the plan said stop';
+      assert.deepEqual(stopOf(ms), { position: 1, title: 'Roles and permissions', reason: 'stopped', ticketId: 't1', by: 'reviewer', reviewReason: 'the plan said stop' });
+      ms[0].reviewReason = '';
+      assert.deepEqual(stopOf(ms), { position: 1, title: 'Roles and permissions', reason: 'stopped', ticketId: 't1' });
+    } },
     { name: 'failed with no run (its ticket failed) → not-started', run: () => {
       assert.equal(stopOf(withStates('done', 'failed', 'waiting', 'waiting')).reason, 'not-started');
     } },

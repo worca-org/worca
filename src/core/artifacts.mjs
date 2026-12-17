@@ -2640,6 +2640,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
     // E2/2.3: the done-run caveat (open issues left by a forced loop, End not reached). Only on a v2 row.
     ...(row.open_issue_count ? { openIssueCount: Number(row.open_issue_count) } : {}),
     ...(row.end_reached === 0 ? { endReached: false } : row.end_reached === 1 ? { endReached: true } : {}),
+    ...(typeof row.review_stop_reason === 'string' && row.review_stop_reason ? { reviewStop: { reason: row.review_stop_reason } } : {}),
     retainedWork: retainedWorkFor(row),
     checkout: checkoutRecordsFor(row),
     baseCheck: baseCheckSummaryFor(row),
@@ -3283,7 +3284,8 @@ const RUN_ENGINE_SQL = `COALESCE(
 /** The done-run caveat columns for the History list: total open issues and whether End fired. */
 const OUTCOME_NOTE_SQL = `(SELECT SUM(json_extract(o.value, '$.count'))
               FROM json_each(json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.openIssues')) AS o) AS open_issue_count,
-           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.endReached') AS end_reached`;
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.endReached') AS end_reached,
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.reviewStop.reason') AS review_stop_reason`;
 export function runEngineOfRow(row) {
   if (!row) return 'claude';
   const outcome = j(row.outcome, null);

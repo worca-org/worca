@@ -110,3 +110,14 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
     } },
   ]);
 });
+
+test('the Runs list: a saved run the reviewer stopped reads "Stopped by the reviewer", its reason is the line\'s tooltip', async () => {
+  const ctx = await boot({ fetchHandler: (u) => (u.endsWith('/api/history')
+    ? ok({ pipelines: [{ ...DETAIL_ROW, status: 'stopped', reviewStop: { reason: 'The base check failed.' } }], ghAvailable: false }) : null) });
+  go(ctx.window, 'runs');
+  await settle(ctx.window, 8);
+  const sub = ctx.doc.querySelector(`.runs-item[data-row-key*="${DETAIL_ROW.id}"] .runs-row-sub`);
+  assert.ok(sub, 'the saved row is listed');
+  assert.match(sub.textContent, /^Stopped by the reviewer/);
+  assert.equal(sub.title, 'Stopped by the reviewer: The base check failed.');
+});

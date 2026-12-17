@@ -50,7 +50,7 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
  * A growing sequence (chat flow C15, `grow` = its parsed Grow) whose members are all settled stops at member 1, its
  * planning run, while its growth is `held` or `failed`: the reason is the growth's, the ticket member 1's own.
  * @returns {{ position: number, title: string, reason: 'failed'|'stopped'|'not-started'|'open-plans'|'no-plans'|'too-many'|'refused',
- *   ticketId: string|null }|null}
+ *   ticketId: string|null, by?: 'reviewer', reviewReason?: string }|null}
  */
 export function stopOf(members, { grow = null } = {}) {
   const sorted = byPosition(members || []);
@@ -60,7 +60,11 @@ export function stopOf(members, { grow = null } = {}) {
     return { position: sorted[0].position, title: sorted[0].title, reason: grow.reason || 'refused', ticketId: sorted[0].ticketId || null };
   }
   const at = (reason) => ({ position: first.position, title: first.title, reason, ticketId: first.ticketId || null });
-  if (first.state === 'stopped') return at('stopped');
+  if (first.state === 'stopped') {
+    // A reviewer's stop also says who and why; `reason` stays 'stopped' (verbs branch on it).
+    return typeof first.reviewReason === 'string' && first.reviewReason
+      ? { ...at('stopped'), by: 'reviewer', reviewReason: first.reviewReason } : at('stopped');
+  }
   if (first.state === 'failed') return at(first.run ? 'failed' : 'not-started');
   if (first.state === 'waiting' && ['bad', 'gone'].includes(gateState(first.gate))) return at('not-started');
   return null;

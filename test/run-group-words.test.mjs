@@ -247,3 +247,33 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
 });
+
+// A stop by the reviewer reads as the reviewer's, with its reason; a person's stop above stays as it was.
+const reviewed = (key, reason) => { const s = S(key); return { ...s, row: { ...s.row, stop: { ...s.row.stop, by: 'reviewer', reviewReason: reason } } }; };
+
+test('a reviewer stop: headline, help and member row name the reviewer (board 4 and board 1)', () => {
+  const s = reviewed('stopped', 'the plan said stop.');
+  const c = groupCard(s.row, { now: s.now, facts: s.facts, at });
+  assert.deepEqual([c.headline, c.sub, c.help], ['Run 3 was stopped by the reviewer', '2 runs wait', 'Stopped by the reviewer: the plan said stop.']);
+  assert.equal(groupHeadline(s.row).headline, 'Run 3 was stopped by the reviewer');
+  const mb = s.row.members.find((m) => m.position === 3);
+  assert.equal(memberLine(s.row, mb, { at, now: s.now }).status, 'Stopped by the reviewer at 11:40');
+  assert.equal(memberLine(S('stopped').row, S('stopped').row.members.find((m) => m.position === 3), { at, now: s.now }).status, 'Stopped at 11:40');
+  const o = reviewed('one-stopped', 'why');
+  const one = groupCard(o.row, { now: o.now, facts: o.facts, at });
+  assert.deepEqual([one.headline, one.help], ['Run 1 was stopped by the reviewer', 'Stopped by the reviewer: why. No run is queued after it.']);
+});
+
+test('a group of plain runs whose stopped member carries reviewStop reads as the reviewer\'s', () => {
+  const stopped = histRun('stopped', { reviewStop: { reason: 'no good' } });
+  const r = hist('chain', [histRun('done'), stopped]);
+  assert.equal(groupHeadline(r).headline, 'Run 2 was stopped by the reviewer');
+  assert.equal(groupHeadline(hist('chain', [histRun('done'), histRun('stopped')])).headline, 'Run 2 was stopped');
+});
+
+test('one run waiting reads "waits for your call", several read "wait"', () => {
+  const one = S('stopped');
+  const row = { ...one.row, stop: { ...one.row.stop, waiting: 1, alsoSkips: [] }, members: one.row.members.slice(0, 4) };
+  assert.equal(groupCard(row, { now: one.now, facts: one.facts, at }).action.title, 'Run 4 waits for your call');
+  assert.equal(act(card('failed')).title, 'Runs 4 and 5 wait for your call');
+});

@@ -7,6 +7,7 @@ import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
 import { watchWhy } from '../../src/shared/run-model.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
+import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
 /** The case ids, most urgent first. */
@@ -52,8 +53,6 @@ function action(id, kind, label, more = {}) {
 function need(id, icon, text, more = {}) {
   return { id, icon, text, more: '', title: '', oneLine: false, actions: [], details: null, custom: '', ...more };
 }
-/** A reviewer's reason as a sentence: its own closing full stops are not doubled. */
-const reviewerStop = (reason) => `Stopped by the reviewer: ${str(reason).replace(/[.\s]+$/, '')}.`;
 const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}.` : '');
 const openLogs = (x) => action('open-logs', 'chev', 'Open logs', { minLevel: str(x.logsLevel) });
 

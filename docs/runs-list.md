@@ -4,6 +4,9 @@ The Runs list is where you find, sort and tidy your runs. Each row is one run, w
 You can put runs in groups, ship a group with one **Create PR**, tag runs, act on several at once and archive the
 ones you are done with. Most of it works from the keyboard.
 
+The status line of a stopped run reads "Stopped" when a person stopped it and "Stopped by the reviewer" when a review
+ended it. Hover the line to see the reviewer's reason.
+
 **Where to find it:** **Runs** in the sidebar. A run opens beside the list.
 
 ## Find the runs you want

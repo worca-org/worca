@@ -240,6 +240,15 @@ test('M8: an archived chat gets no stop message and no frame; the notice is stil
   assert.match(again, /^card_/);
 });
 
+test('the notice names the reviewer and its reason; a person\'s stop keeps today\'s message', async () => {
+  const lastMessage = () => stopNotices()[0].message;
+  const stop = { position: 1, title: 'Roles', reason: 'stopped', ticketId: null, run: null, projectDir: dir, waiting: 2, alsoSkips: [] };
+  await routes.tellSequenceStop({ id: 'seq_00000000a8c2', title: 'Line' }, { ...stop, by: 'reviewer', reviewReason: 'why.' });
+  assert.equal(lastMessage(), '“Roles” was stopped by the reviewer: why. 2 runs after it are waiting.');
+  await routes.tellSequenceStop({ id: 'seq_00000000a8c3', title: 'Line' }, stop);
+  assert.equal(lastMessage(), '“Roles” was stopped. 2 runs after it are waiting.');
+});
+
 test("M8: two sequences stopped in one chat: answering A's card leaves B's card open", async () => {
   const seq = await import('../src/core/run-sequences.mjs');
   const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
