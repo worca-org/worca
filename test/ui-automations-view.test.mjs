@@ -85,3 +85,16 @@ test('#1706: a waiting event\'s Start now shows the run icon and still starts it
   startNow.click();
   assert.deepEqual(started, ['e1']);
 });
+
+test('a triage comment not posted yet shows as pending, not as triaged', () => {
+  const owed = { id: 'e1', number: 4, title: 'How?', kind: 'issue', action: 'propose', phase: 'question', status: 'skipped', reason: 'question', posted: false };
+  const st = eventStatus(owed);
+  assert.equal(st.word, 'Comment pending');
+  assert.equal(st.family, 'amber');
+  const render = (e) => renderAutomations(domOf().window.document, { scope: 'project', repo: 'o/r', forge: 'github', rules: [], switches: [], queue: [], events: [e] })
+    .querySelector('.automations-event .hint').textContent;
+  const line = render(owed);
+  assert.ok(!line.includes('triaged as') && !line.includes(': '), line);
+  assert.equal(line, 'Triage and propose · a question · the comment is not posted yet, Worca tries again on the next check');
+  assert.equal(render({ ...owed, posted: true }), 'Triage and propose · triaged as question · a question · commented, no run');
+});

@@ -1394,19 +1394,46 @@ export function createAutomationEngine(deps = {}) {
     catch (err) { log(`automations: label ${ev.subject}: ${err?.message || err}`); }
   }
 
-  /** A question or an unclear issue: one comment, the label, no run. The comment is never posted twice. */
+  /** Post the triage comment for a question or an unclear issue. true only when the host took it; a failure or a
+   *  throw is logged and answers false (the caller keeps the event open to try again). */
+  async function postTriageComment(rule, at, kind) {
+    try {
+      const r = await H(at.repo).comment({ projectDir: rule.projectDir, repo: at.repo, number: at.number,
+        body: triageComment(kind, { forge: forgeOfRepo(at.repo) }) });
+      if (r?.ok) return true;
+      log(`automations: triage comment on ${at.url}: ${r?.error || 'failed'}`);
+    } catch (err) { log(`automations: triage comment on ${at.url}: ${err?.message || err}`); }
+    return false;
+  }
+
+  /** A question or an unclear issue: one comment, the label, no run. The comment is never posted twice; one that
+   *  failed stays unposted (`posted: false`) and `retryTriageComments` posts it on a later tick. */
   async function triageOnly(rule, event, ev, triage) {
     const reason = triage.kind === 'question' ? 'question' : 'needs-info';
-    if (!event.posted || event.reason !== reason) {
-      const r = await H(ev.repo).comment({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number,
-        body: triageComment(triage.kind, { forge: forgeOfRepo(ev.repo) }) });
-      if (!r?.ok) log(`automations: triage comment on ${ev.url}: ${r?.error || 'failed'}`);
-    }
+    const ok = (event.posted && event.reason === reason) || await postTriageComment(rule, ev, triage.kind);
     await labelAfterAi(rule, ev, triage);
-    const next = upd(event.id, { status: 'skipped', reason, posted: true, phase: triage.kind });
-    notify('skipped', next, rule, `Triaged #${ev.number} as ${triage.kind === 'question' ? 'a question' : 'unclear'}${triage.reason ? ` (${triage.reason})` : ''} · no run.`);
+    const next = upd(event.id, { status: 'skipped', reason, posted: ok, phase: triage.kind });
+    if (ok) notify('skipped', next, rule, `Triaged #${ev.number} as ${triage.kind === 'question' ? 'a question' : 'unclear'}${triage.reason ? ` (${triage.reason})` : ''} · no run.`);
     changed();
     return next;
+  }
+
+  /** Post the triage comments still owed (a failed or thrown post), from the stored decision: no second triage. */
+  async function retryTriageComments() {
+    const rows = getDb().prepare(`SELECT * FROM automation_events WHERE status = 'skipped' AND reason IN ('question','needs-info')
+      AND posted = 0 AND action = 'propose' ORDER BY created_at, rowid LIMIT 200`).all();
+    for (const event of rows.map(eventOf)) {
+      const stored = getRule(event.ruleId);
+      if (!stored?.enabled) continue;
+      const rule = await scoped(stored, event.repo);
+      const unclear = event.reason !== 'question';
+      if (!await postTriageComment(rule, event, unclear ? 'unclear' : 'question')) continue;
+      const done = getDb().prepare("UPDATE automation_events SET posted = 1, updated_at = ? WHERE id = ? AND status = 'skipped' AND reason = ? AND posted = 0")
+        .run(nowIso(now()), event.id, event.reason);
+      if (done.changes !== 1) continue;
+      notify('skipped', getEvent(event.id) || event, rule, `Triaged #${event.number} as ${unclear ? 'unclear' : 'a question'} · no run.`);
+      changed();
+    }
   }
 
   function fail(event, rule, reason, detail = null) {
@@ -1893,15 +1920,38 @@ export function createAutomationEngine(deps = {}) {
     setCursor(key, 'comments', { since: max });
   }
 
-  /** One poll of one repository. The first poll only stores a cursor: Worca never replays a backlog. A workspace
-   *  member's cursor is its own (`cursorKey`: workspaces/<id>@<repo>). */
+  /** Where a repository's first read starts: the earliest `enabledAt` of the enabled rules that cover it, no further
+   *  back than the missed window and never after now. null (no readable rule): the first poll only stores now. */
+  async function firstCursorSince(target) {
+    const times = [];
+    for (const r of listRules({ enabledOnly: true })) {
+      let covers = false;
+      if (r.scope === 'workspace') covers = (await workspaceOf(r.workspaceId))?.members?.some((m) => sameRepo(m.repo, target.repo)) || false;
+      else covers = sameRepo(r.repo, target.repo) && r.projectKey === target.projectKey;
+      const t = Date.parse(r.enabledAt);
+      if (covers && Number.isFinite(t)) times.push(t);
+    }
+    if (!times.length) return null;
+    return nowIso(Math.min(now(), Math.max(Math.min(...times), now() - MISSED_GRACE_MS)));
+  }
+
+  /** One poll of one repository. The first poll starts at the earliest `enabledAt` of the rules that watch it (at most
+   *  the missed window back; `before-rule` keeps out older items), or only stores a cursor when there is none. A
+   *  workspace member's cursor is its own (`cursorKey`: workspaces/<id>@<repo>). */
   async function poll(target) {
     const key = target.cursorKey || target.projectKey;
-    const cur = getCursor(key, 'issues');
-    if (!cur?.since) { setCursor(key, 'issues', { since: nowIso(now()) }); return { first: true }; }
+    let cur = getCursor(key, 'issues');
+    let first = false;
+    if (!cur?.since) {
+      const start = await firstCursorSince(target);
+      if (!start) { setCursor(key, 'issues', { since: nowIso(now()) }); return { first: true }; }
+      setCursor(key, 'issues', { since: start, etag: null });
+      cur = { since: start, etag: null };
+      first = true;
+    }
     const r = await H(target.repo).listIssues({ projectDir: target.projectDir, repo: target.repo, since: cur.since, etag: cur.etag });
-    if (!r?.ok) { log(`automations: poll ${target.repo}: ${r?.error || 'failed'}`); return { ok: false }; }
-    if (r.notModified) return { ok: true, events: 0 };
+    if (!r?.ok) { log(`automations: poll ${target.repo}: ${r?.error || 'failed'}`); return first ? { ok: false, first } : { ok: false }; }
+    if (r.notModified) return first ? { ok: true, events: 0, first } : { ok: true, events: 0 };
     let max = cur.since; let n = 0;
     for (const item of r.items || []) {
       if (item.updated_at > max) max = item.updated_at;
@@ -1910,7 +1960,7 @@ export function createAutomationEngine(deps = {}) {
       n += (await handleEvent(ev, { via: 'poll' })).length;
     }
     setCursor(key, 'issues', { since: max, etag: r.etag || null });
-    return { ok: true, events: n };
+    return first ? { ok: true, events: n, first } : { ok: true, events: n };
   }
 
   /** A webhook delivery, already verified and de-duplicated by the route. */
@@ -1960,6 +2010,7 @@ export function createAutomationEngine(deps = {}) {
       try { await observe(e); } catch (err) { log(`automations: observe ${e.id}: ${err?.message || err}`); }
     }
     try { settleFollowUps(); } catch (err) { log(`automations: follow-ups: ${err?.message || err}`); }
+    try { await retryTriageComments(); } catch (err) { log(`automations: triage comments: ${err?.message || err}`); }
     const every = typeof deps.pollEveryMs === 'function' ? deps.pollEveryMs() : (deps.pollEveryMs || 0);
     if (force || now() - lastPoll >= every) {
       lastPoll = now();

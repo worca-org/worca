@@ -9,7 +9,7 @@ import { getDb } from '../src/core/db.mjs';
 import {
   validateRule, normalizeLimits, createRule, listRules, getRule, setAutoHandle, autoHandleState, pollTargets, listEvents, getEvent,
   issueEvent, prEvent, subjectFor, memberForEvent, fixComment, buildTask, createAutomationEngine,
-  DEFAULT_WORKSPACE_LIMITS, workspaceOwnerKey, limitsError,
+  DEFAULT_WORKSPACE_LIMITS, workspaceOwnerKey, limitsError, getCursor,
 } from '../src/core/automations.mjs';
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 
@@ -291,4 +291,14 @@ test('limitsError: a value outside its range is named; empty or absent values ke
   assert.match(limitsError({ maxConcurrent: 11 }), /Runs at a time must be between 1 and 10/);
   assert.equal(limitsError([]), 'limits must be an object');
   assert.match(validateRule({ event: 'issue.opened', action: 'fix', limits: { dailyRuns: 999 } }).error, /Runs per day/);
+});
+
+test('a workspace member\'s first poll reads from the workspace rule\'s enabledAt under its own cursor', async () => {
+  const h = harness();
+  wsRule();
+  h.host.items.set('o/web', [issue('o/web', 9, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) })]);
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1);
+  assert.ok(getCursor(`${WSKEY}@o/web`, 'issues')?.since);
+  assert.equal(getCursor(WSKEY, 'issues'), null);
 });

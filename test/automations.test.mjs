@@ -11,7 +11,7 @@ import {
   issueEvent, prEvent, subjectFor, buildTask, buildReview, foldReview, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
   setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule,
-  AUTOMATION_MARKER, MISSED_GRACE_MS, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
+  AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 
@@ -295,17 +295,20 @@ function harness({ clock = { t: T0 + 120_000 } } = {}) {
   return { engine, gh, runs, calls, clock, finish, deps };
 }
 
-test('engine: the first poll only stores a cursor (no backlog); a new issue starts ONE run, on Strict, unattended', async () => {
+test('engine: the first poll reads from the rule\'s enabledAt; an issue opened before the rule is neither started nor logged; a new issue starts ONE run', async () => {
   const h = harness();
-  const r = rule();
+  const r = rule({ limits: normalizeLimits({ maxConcurrent: 5 }) });
   h.gh.items.push(issue(1, { created_at: iso(T0 - 86_400_000), updated_at: iso(T0 + 1000) }));   // old: before the rule
-  assert.deepEqual(await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' }), { first: true });
-  assert.equal(h.calls.start.length, 0);
+  h.gh.items.push(issue(3, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) }));   // after the rule, before the first poll
+  const first = await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+  assert.deepEqual([first.first, first.ok], [true, true]);
+  assert.equal(h.calls.start.length, 1);
+  assert.match(h.calls.start[0].opts.trigger, /issue #3/);
   h.clock.t += 60_000;
   h.gh.items.push(issue(2, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) }));
   await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
-  assert.equal(h.calls.start.length, 1);
-  const { body, opts } = h.calls.start[0];
+  assert.equal(h.calls.start.length, 2);
+  const { body, opts } = h.calls.start[1];
   assert.equal(body.workflowId, 'wf_default');
   assert.equal(body.guardrailsId, 'secure');
   assert.equal(body.humanInLoop, false);
@@ -316,12 +319,55 @@ test('engine: the first poll only stores a cursor (no backlog); a new issue star
   // A restart or a repeated poll never starts it again; the old issue was never logged.
   await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
   await h.engine.handleEvent(issueEvent(REPO, issue(2, { created_at: iso(h.clock.t) })), { via: 'webhook' });
+  assert.equal(h.calls.start.length, 2);
+  assert.equal(listEvents().length, 2);
+  h.finish(2);
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 2).status, 'done');
+  assert.equal(listEvents().find((e) => e.number === 2).pipelineId, 'pipe-2');
+});
+
+const target = (r) => ({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+/** Record the `since` of each listIssues call on a harness. */
+const recordSince = (h) => {
+  const seen = []; const orig = h.deps.host.listIssues;
+  h.deps.host.listIssues = async (a) => { seen.push(a.since); return orig(a); };
+  return seen;
+};
+
+test('engine: a rule turned on long ago reads back no further than the missed window on the first poll', async () => {
+  const h = harness();
+  const r = rule({ now: h.clock.t - 2 * 86_400_000 });
+  const seen = recordSince(h);
+  h.gh.items.push(issue(1, { created_at: iso(h.clock.t - 3 * 3_600_000), updated_at: iso(h.clock.t - 3 * 3_600_000) }));
+  h.gh.items.push(issue(2, { created_at: iso(h.clock.t - 7 * 3_600_000), updated_at: iso(h.clock.t - 3_600_000) }));
+  await h.engine.poll(target(r));
+  assert.deepEqual(seen, [iso(h.clock.t - MISSED_GRACE_MS)]);
+  assert.equal(h.calls.start.length, 1);
+  assert.match(h.calls.start[0].opts.trigger, /issue #1/);
+  const e2 = listEvents().find((e) => e.number === 2);
+  assert.deepEqual([e2.status, e2.reason], ['skipped', 'missed']);
+});
+
+test('engine: the first poll with no readable enabledAt only stores a cursor at now', async () => {
+  const h = harness();
+  const r = rule();
+  getDb().prepare("UPDATE automation_rules SET enabled_at = 'not a date'").run();
+  const seen = recordSince(h);
+  assert.deepEqual(await h.engine.poll(target(r)), { first: true });
+  assert.deepEqual(seen, []);
+  assert.equal(getCursor(r.projectKey, 'issues').since, iso(h.clock.t));
+});
+
+test('engine: an issue a webhook already started is not started again by the first poll', async () => {
+  const h = harness();
+  const r = rule();
+  const it = issue(3, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) });
+  h.gh.items.push(it);
+  await h.engine.handleEvent(issueEvent(REPO, it), { via: 'webhook' });
+  await h.engine.poll(target(r));
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents().length, 1);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(listEvents()[0].status, 'done');
-  assert.equal(listEvents()[0].pipelineId, 'pipe-1');
 });
 
 test('engine: an outsider\'s issue costs nothing and is logged once; a maintainer\'s label starts it', async () => {
@@ -567,7 +613,8 @@ test('engine: runs are followed every tick, GitHub is read at most every pollEve
   const engine = createAutomationEngine({ now: () => h.clock.t, pollEveryMs: () => 300_000, ownLogins: async () => [],
     host: { listIssues: async () => { reads++; return { ok: true, items: [] }; }, listComments: async () => ({ ok: true, items: [] }) } });
   const r = rule();
-  await engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // cursor
+  await engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // first poll
+  reads = 0;
   await engine.tick();
   assert.equal(reads, 1);
   h.clock.t += 60_000;
@@ -631,15 +678,22 @@ test('triage: the issue type, then labels; the classifier\'s reply; mock mode', 
 });
 
 /** A minimal engine for triage: records starts, comments and labels; `kind` is what the classifier answers. */
-function triageHarness({ kind = 'bug', classifyThrows = false } = {}) {
-  const io = { starts: [], comments: [], labels: [], templates: [], classified: 0, kind };
+function triageHarness({ kind = 'bug', classifyThrows = false, commentFails = 0, commentThrows = 0 } = {}) {
+  const io = { starts: [], comments: [], labels: [], templates: [], notices: [], classified: 0, kind, failsLeft: commentFails, throwsLeft: commentThrows };
   const engine = createAutomationEngine({
     now: () => T0 + 120_000,
     ownLogins: async () => [],
     host: {
-      comment: async (a) => { io.comments.push(a); return { ok: true }; },
+      comment: async (a) => {
+        if (io.throwsLeft > 0) { io.throwsLeft--; throw new Error('host down'); }
+        if (io.failsLeft > 0) { io.failsLeft--; return { ok: false, error: 'denied' }; }
+        io.comments.push(a); return { ok: true };
+      },
       addLabels: async (a) => { io.labels.push(...a.labels); return { ok: true }; },
+      listIssues: async () => ({ ok: true, items: [] }),
+      listComments: async () => ({ ok: true, items: [] }),
     },
+    notify: (n) => io.notices.push(n),
     classify: async () => { io.classified++; if (classifyThrows) throw new Error('no model'); return { kind: io.kind, reason: 'because' }; },
     ensureTemplate: async (action, { triage }) => { io.templates.push(`${action}:${triage}`); return `wf_${action}_${triage}`; },
     startRun: async (body) => { io.starts.push(body); return { status: 200, body: { runId: `r${io.starts.length}` } }; },
@@ -689,6 +743,54 @@ test('engine triage: a question gets one comment and no run, until someone label
   assert.equal(io.starts.length, 1);
   assert.deepEqual(io.templates, ['propose:bug']);
   assert.equal(listEvents().length, 1);
+});
+
+const triaged = (io) => io.notices.filter((n) => /Triaged/.test(n.message || n.text || JSON.stringify(n)));
+
+test('engine triage: a question whose comment fails stays unposted and the next tick posts it once, with no second triage', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', commentFails: 1 });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4, { title: 'How do I log in?' })));
+  let e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'question', false]);
+  assert.equal(triaged(io).length, 0);
+  await engine.tick();
+  e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'question', true]);
+  assert.deepEqual([io.comments.length, io.classified, io.starts.length, io.labels.length, triaged(io).length], [1, 1, 0, 1, 1]);
+});
+
+test('engine triage: an unclear issue whose comment call throws stays unposted and is posted on the next tick', async () => {
+  const { engine, io } = triageHarness({ kind: 'unclear', commentThrows: 1 });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(5)));
+  let e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'needs-info', false]);
+  await engine.tick();
+  e = listEvents()[0];
+  assert.equal(e.posted, true);
+  assert.match(io.comments[0].body, /could not tell whether this issue is a bug or a feature request/);
+  assert.equal(io.classified, 1);
+});
+
+test('engine triage: a posted triage comment is not posted again by later ticks or looks', async () => {
+  const { engine, io } = triageHarness({ kind: 'question' });
+  rule({ action: 'propose', workflowId: null });
+  const q = issue(4);
+  await engine.handleEvent(issueEvent(REPO, q));
+  await engine.tick(); await engine.tick(); await engine.tick();
+  await engine.handleEvent(issueEvent(REPO, q));
+  await engine.handleEvent(issueEvent(REPO, q));
+  assert.equal(io.comments.length, 1);
+});
+
+test('engine triage: no comment is retried for a rule that was turned off', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', commentFails: 1 });
+  const r = rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  updateRule(r.id, { enabled: false });
+  await engine.tick();
+  assert.deepEqual([io.comments.length, listEvents()[0].posted], [0, false]);
 });
 
 test('engine triage: unclear asks for details; no classifier answer keeps the root-cause plan', async () => {

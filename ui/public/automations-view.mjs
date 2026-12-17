@@ -90,8 +90,15 @@ export function limitsLine(l) {
   return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
 }
 
+/** A question or unclear issue whose triage comment is not on the issue yet (the engine retries it every tick). */
+const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
+
 /** One status badge word + colour, and the reason in words. */
 export function eventStatus(e) {
+  if (commentOwed(e)) {
+    const what = e.reason === 'question' ? 'a question' : 'unclear';
+    return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again on the next check` };
+  }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
   const reason = e.reason ? (REASONS[e.reason] || e.reason) : '';
   return { word, family, reason };
@@ -108,7 +115,7 @@ function eventRow(doc, e, cb, { projectName = null } = {}) {
   if (/^https:\/\/(github\.com|dev\.azure\.com)\//.test(String(e.url || ''))) { link.href = e.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
   top.append(link, ' ', h(doc, 'span', '', e.title || ''), h(doc, 'span', `badge ${st.family}`, st.word));
   row.append(top);
-  const triage = e.action === 'propose' && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
+  const triage = e.action === 'propose' && !commentOwed(e) && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
   const meta = [e.author ? `by @${e.author}` : '', ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || '', e.round ? `round ${e.round + 1}` : '', triage, st.reason,
     e.costUsd ? `$${Number(e.costUsd).toFixed(2)}` : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
   row.append(h(doc, 'small', 'hint', meta));
