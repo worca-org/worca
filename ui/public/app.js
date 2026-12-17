@@ -95,7 +95,8 @@ import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
 import { remoteOnlyNames } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
-import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
+import { telemetrySlotHtml, paintTelemetry, fmtBytes } from './run-telemetry-view.mjs';
+import { extrasUploadName, uniqueExtrasNames } from '../../src/shared/extras-names.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
 import { paintSessionsTab, sessionsTabVisible, sessionsBadge, sessionRowLine, sessionRowEl } from './run-sessions-view.mjs';
 import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord, isThinkingRec, thinkingExcerpt } from './log-line.mjs';
@@ -7393,10 +7394,11 @@ function syncSourceToggle() {
   el.markdownPane.classList.toggle('hidden', plugin || val !== 'markdown');
   if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
-  refreshMentionHighlights();
+  renderExtrasPills();
   void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
+for (const t of ['change', 'input', 'click']) planPane.el.addEventListener(t, () => renderExtrasPills());
 
 // Segmented Task-source toggle. The .seg buttons are the visible control; the
 // hidden radios (input[name="source"]) remain the source of truth read at submit.
@@ -7765,20 +7767,30 @@ let extrasFiles = [];
 const EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
 let extrasRefusal = '';   // the last pick's refusal, shown in the note until the list changes again
 
+/** The names the run will give the picked files: what the server's writeExtras computes from the same list. The plan's
+ *  picked files are reserved while the Source is "plan" (the plan copy's own name is not: the form has no sha256). */
+function shownExtrasNames() {
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  const plan = src === 'plan' && !state.activePluginSource ? planPane.value() : null;
+  const reserved = Array.isArray(plan?.files) ? plan.files : [];
+  return uniqueExtrasNames(extrasFiles.map((f, i) => extrasUploadName(f.name, i)), reserved);
+}
+
 function renderExtrasPills() {
   el.extrasPills.textContent = '';
   el.extrasPills.hidden = extrasFiles.length === 0;
-  for (const f of extrasFiles) {
+  const shown = shownExtrasNames();
+  for (const [i, f] of extrasFiles.entries()) {
     const pill = document.createElement('span');
     pill.className = 'extra-pill';
     const name = document.createElement('span');
     name.className = 'extra-pill-name';
-    name.textContent = f.name;
-    name.title = f.name;
+    name.textContent = shown[i];
+    name.title = `${shown[i]} · ${fmtBytes(f.size) || '0 B'}`;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'extra-pill-x';
-    x.setAttribute('aria-label', `Remove ${f.name}`);
+    x.setAttribute('aria-label', `Remove ${shown[i]}`);
     x.append(icon(document, 'x', 12));
     x.addEventListener('click', () => {
       extrasFiles = extrasFiles.filter((e) => e !== f);
@@ -7974,7 +7986,7 @@ function applyMention(name) {
 
 function refreshMentionPopup(ta) {
   const tok = mentionTokenAt(ta);
-  const names = extrasFiles.map((f) => f.name);
+  const names = shownExtrasNames();
   if (!tok || !names.length) return closeMentionPopup();
   const q = tok.token.toLowerCase();
   // Prefix matches first, then substring matches — both case-insensitive.
@@ -8086,8 +8098,7 @@ let mentionIndex = { byFirstChar: new Map() };
 
 function rebuildMentionIndex() {
   const byFirstChar = new Map();
-  for (const f of extrasFiles) {
-    const n = f && f.name;
+  for (const n of shownExtrasNames()) {
     if (!n) continue;
     const bucket = byFirstChar.get(n[0]);
     if (bucket) bucket.push(n); else byFirstChar.set(n[0], [n]);

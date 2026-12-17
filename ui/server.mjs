@@ -126,6 +126,7 @@ import { sweepAllBackends } from '../src/core/exec-env/sweep.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
 import { chatCardBranchGate, fixedBranchRef } from '../src/core/chat-source-branch-gate.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { extrasUploadName, uniqueExtrasNames } from '../src/shared/extras-names.mjs';
 import { resolveNightConfig, validateNightPatch } from '../src/core/night/config.mjs';
 import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.mjs';
 import { readNightDecisions, nightAnsweredSince } from '../src/core/night/store.mjs';
@@ -10103,9 +10104,7 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
   list.forEach((item, idx) => {
     if (!item || typeof item !== 'object' || typeof item.dataBase64 !== 'string') return;
     // Sanitize to a bare filename; fall back to a generated name.
-    let name = path.basename(String(item.name || '').trim());
-    if (!name || name === '.' || name === '..') name = `extra-${idx + 1}`;
-    usable.push({ name, data: item.dataBase64 });
+    usable.push({ name: extrasUploadName(item.name, idx), data: item.dataBase64 });
   });
   const finals = uniqueExtrasNames(usable.map((u) => u.name), reserved);
   const out = [];
@@ -10113,7 +10112,7 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
     for (let k = 0; k < usable.length; k += 1) {
       const dest = path.join(dir, finals[k]);
       try {
-        await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'));
+        await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'), { flag: 'wx' });
       } catch (e) {
         throw new Error(`Could not save the attached file "${usable[k].name}" (${e && (e.code || e.message)}).`);
       }
@@ -10125,29 +10124,6 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
     throw e;
   }
   return out;
-}
-
-/** Distinct names for same-name uploads: the first keeps its name, later ones get -2, -3, … before the last dot.
- *  Case-insensitive; a generated name also avoids every later item's real name. `reserved` are names that reach the
- *  run's extras folder too (the plan's files and copy): an upload of one is renamed, never replaced by it. */
-function uniqueExtrasNames(names, reserved = []) {
-  const real = new Set([...names, ...reserved].map((s) => s.toLowerCase()));
-  const taken = new Set(reserved.map((s) => s.toLowerCase()));
-  return names.map((name) => {
-    let pick = name;
-    if (taken.has(pick.toLowerCase())) {
-      const dot = name.lastIndexOf('.');
-      const stem = dot > 0 ? name.slice(0, dot) : name;
-      const ext = dot > 0 ? name.slice(dot) : '';
-      for (let i = 2; ; i += 1) {
-        pick = `${stem}-${i}${ext}`;
-        const low = pick.toLowerCase();
-        if (!taken.has(low) && !real.has(low)) break;
-      }
-    }
-    taken.add(pick.toLowerCase());
-    return pick;
-  });
 }
 
 function isTruthy(v) {

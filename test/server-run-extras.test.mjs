@@ -108,6 +108,29 @@ test('a scheduled start stages same-name and empty attachments the same way', as
   assert.deepEqual(readdirSync(join(scheduleStageDir(id), 'extras')).sort(), ['empty.txt', 'notes-2.md', 'notes.md']);
 });
 
+test('NFC and NFD forms and a trailing-dot twin of one name get their own files', async () => {
+  const r = await send({ extras: [body('cafe\u0301.md', '1'), body('caf\u00e9.md', '2'), body('caf\u00e9.md.', '3')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const paths = runs.get(r.runId).orch.opts.extras;
+  assert.deepEqual(paths.map((p) => basename(p)), ['cafe\u0301.md', 'caf\u00e9-2.md', 'caf\u00e9-3.md']);
+  assert.deepEqual(paths.map((p) => readFileSync(p, 'utf8')), ['1', '2', '3']);
+});
+
+test('an existing file in the extras folder is never replaced; the start is refused and names it', async () => {
+  const runId = nextId();
+  const folder = extrasDir(runId);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(join(folder, 'a.md'), 'KEEP');
+  let out = null;
+  const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { out = { status: this.statusCode, body: b }; return this; } };
+  await mod._testing.startRunHandler({ body: { projectDir: dir, workflowId: 'wf_auto', mock: true, prompt: 'x', extras: [body('a.md', 'NEW')] }, headers: {}, _startedBy: 'test', _runId: runId }, res);
+  assert.equal(out.status, 500);
+  assert.equal(out.body.error, 'Could not save the attached file "a.md" (EEXIST).');
+  assert.equal(readFileSync(join(folder, 'a.md'), 'utf8'), 'KEEP');
+  assert.equal(runs.has(runId), false);
+  rmSync(folder, { recursive: true, force: true });
+});
+
 test('a file that cannot be saved refuses the start and names it', async () => {
   const r = await failingWrite('b.md', () => send({ extras: [body('a.md', 'A'), body('b.md', 'B')] }));
   assert.equal(r.status, 500);

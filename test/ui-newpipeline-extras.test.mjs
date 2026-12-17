@@ -120,7 +120,7 @@ test('extra files are capped at 100 MB in total: a pick past it is refused with 
   assert.match(note(), /2 file\(s\)/, 'the refusal note clears on the next change');
 });
 
-test('two different files with one name both stay as pills; a re-pick of the same file still replaces it', async () => {
+test('two different files with one name show the names the run will use; a re-pick of the same file still replaces it', async () => {
   const { window } = await boot();
   const input = window.document.querySelector('#extras');
   const pick = (files) => {
@@ -130,9 +130,39 @@ test('two different files with one name both stay as pills; a re-pick of the sam
   const mk = (body, lastModified) => new window.File([body], 'notes.md', { lastModified });
   pick([mk('AAA', 1000)]);
   pick([mk('BBBB', 2000)]);
-  assert.deepEqual(pillNames(window), ['notes.md', 'notes.md']);
+  assert.deepEqual(pillNames(window), ['notes.md', 'notes-2.md']);
+  const second = window.document.querySelectorAll('#extrasPills .extra-pill')[1];
+  assert.equal(second.querySelector('.extra-pill-name').title, 'notes-2.md · 4 B');
+  assert.equal(second.querySelector('.extra-pill-x').getAttribute('aria-label'), 'Remove notes-2.md');
+  const { extrasUploadName, uniqueExtrasNames } = await import('../src/shared/extras-names.mjs');
+  assert.deepEqual(pillNames(window), uniqueExtrasNames(['notes.md', 'notes.md'].map(extrasUploadName)));
   pick([mk('AAA', 1000)]);
-  assert.deepEqual(pillNames(window), ['notes.md', 'notes.md'], 'the same name, size and time replaces, not adds');
+  assert.deepEqual(pillNames(window), ['notes.md', 'notes-2.md'], 'the same name, size and time replaces, not adds');
   window.document.querySelector('#extrasPills .extra-pill-x').click();
-  assert.deepEqual(pillNames(window), ['notes.md'], '(x) removes only its own pill');
+  assert.deepEqual(pillNames(window), ['notes.md'], 'removing the first renames the second to notes.md');
+});
+
+test('with Source = plan and the plan file notes.md picked, an uploaded notes.md shows as notes-2.md', async () => {
+  const { window } = await boot();
+  clearPills(window);
+  const input = window.document.querySelector('#extras');
+  Object.defineProperty(input, 'files', { value: [new window.File(['x'], 'notes.md', { lastModified: 1 })], configurable: true });
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(pillNames(window), ['notes.md']);
+  const radio = window.document.querySelector('input[name="source"][value="plan"]');
+  radio.checked = true;
+  radio.dispatchEvent(new window.Event('change', { bubbles: true }));
+  const pane = window.document.querySelector('#plan-pane');
+  pane.querySelector('[data-plan-run]').value = 'abcd1234';
+  const sel = pane.querySelector('[data-plan-path]');
+  const opt = window.document.createElement('option');
+  opt.value = 'plan.md'; opt.textContent = 'plan.md';
+  sel.appendChild(opt); sel.value = 'plan.md';
+  const box = window.document.createElement('input');
+  box.type = 'checkbox'; box.value = 'notes.md'; box.checked = true;
+  pane.querySelector('[data-plan-files]').appendChild(box);
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(pillNames(window), ['notes-2.md']);
+  pane.querySelector('[data-plan-src="file"]').click();
+  assert.deepEqual(pillNames(window), ['notes.md'], 'leaving Run mode drops the plan files, so the pill is back to notes.md');
 });

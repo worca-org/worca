@@ -3,9 +3,9 @@
 // tier); readScheduleFlags' refusals and waitAndRun are pinned in test/cli-verbs-inproc.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -336,4 +336,29 @@ test('--plan with --at --wait: the source edited after the ticket, the run gets 
   assert.equal(readFileSync(join(await runDirForRow(row), 'extras', planCopyName(sha)), 'utf8'), staged, 'the run\'s copy is the staged text');
   const { readdirSync } = await import('node:fs');
   assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-plan-')), [], 'a --wait run stages nothing of its own');
+});
+
+test('--at with --extras a/notes.md b/notes.md stages notes.md and notes-2.md with their own bytes', async () => {
+  mkdirSync(join(proj, 'ea'), { recursive: true }); mkdirSync(join(proj, 'eb'), { recursive: true });
+  writeFileSync(join(proj, 'ea', 'notes.md'), 'AAA'); writeFileSync(join(proj, 'eb', 'notes.md'), 'BBB');
+  const r = await run(['--project', proj, '--prompt', 'Same-name extras', '--at', 'tomorrow 04:00', '--yes', '--extras', 'ea/notes.md,eb/notes.md']);
+  assert.equal(r.code, 0, r.stderr);
+  const t = listTickets().find((x) => x.title === 'Same-name extras');
+  const req = JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(t.id).request);
+  const paths = req.internal.extrasPaths;
+  assert.deepEqual(paths.map((p) => basename(p)), ['notes.md', 'notes-2.md']);
+  assert.deepEqual(paths.map((p) => readFileSync(p, 'utf8')), ['AAA', 'BBB']);
+});
+
+test('--at with a missing --extras file is refused with one plain line and leaves no ticket and no stage folder', async () => {
+  const before = listTickets().length;
+  const stages = () => (existsSync(join(home, 'scheduled')) ? readdirSync(join(home, 'scheduled')) : []);
+  const stagesBefore = stages();
+  const r = await run(['--project', proj, '--prompt', 'Missing extra', '--at', 'tomorrow 05:00', '--yes', '--extras', 'ea/notes.md,nope/gone.md']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*gone\.md" \(ENOENT\)\.$/);
+  assert.equal(listTickets().length, before);
+  assert.deepEqual(stages(), stagesBefore);
 });
