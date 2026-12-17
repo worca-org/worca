@@ -7,6 +7,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
@@ -368,9 +369,11 @@ const OWNER_SCRIPT = `
     if (process.env.OWNER_SET === 'pause-first-slow' && getDb().prepare('SELECT 1 FROM pipeline_commands WHERE pipeline_id = ? AND consumed_at IS NULL').get(process.env.OWNER_PIPELINE)) {
       // The row reads paused while the owner is still unwinding; it lets go only a second later.
       getDb().prepare("UPDATE pipelines SET status = 'paused' WHERE id = ?").run(process.env.OWNER_PIPELINE);
-      await new Promise((r) => setTimeout(r, 1000));
-      const releasedAt = new Date().toISOString();
-      getDb().prepare("UPDATE pipelines SET owner_pid = NULL, owner_host = NULL, heartbeat_at = NULL, title = ? WHERE id = ?").run('released@' + releasedAt, process.env.OWNER_PIPELINE);
+      await new Promise((r) => setTimeout(r, 1500));
+      const releasedAt = Date.now();
+      const after = getDb().prepare("UPDATE pipelines SET owner_pid = NULL, owner_host = NULL, heartbeat_at = NULL WHERE id = ? RETURNING status").get(process.env.OWNER_PIPELINE);
+      // The status the row read at the moment of release: a stop that claimed it earlier reads 'stopped'.
+      if (process.env.OWNER_RELEASE_FILE) (await import('node:fs')).writeFileSync(process.env.OWNER_RELEASE_FILE, JSON.stringify({ releasedAt, statusAtRelease: after?.status }));
       process.exit(0);
     }
     const cmd = claimPipelineCommand(process.env.OWNER_PIPELINE);
@@ -386,9 +389,9 @@ const OWNER_SCRIPT = `
   }
 `;
 
-function spawnOwner(pipelineId, ownerSet = '') {
+function spawnOwner(pipelineId, ownerSet = '', extraEnv = {}) {
   return spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', OWNER_SCRIPT], {
-    env: { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, OWNER_PIPELINE: pipelineId, OWNER_SET: ownerSet },
+    env: { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, OWNER_PIPELINE: pipelineId, OWNER_SET: ownerSet, ...extraEnv },
     stdio: 'ignore',
   });
 }
@@ -510,15 +513,16 @@ test('a PAUSING run that reaches paused before its owner reads the stop ends sto
       await insertParked({ id: 'ppp10007', title: 'slow race', status: 'pausing' });
       getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
         .run(process.pid, HOST, new Date().toISOString(), 'ppp10007');
-      const owner = spawnOwner('ppp10007', 'pause-first-slow');
+      const releaseFile = join(tmpDir('cli-release-'), 'release.json');
+      const owner = spawnOwner('ppp10007', 'pause-first-slow', { OWNER_RELEASE_FILE: releaseFile });
       try {
-        const r = await run(['stop', 'ppp10007']);
+        const r = await run(['stop', 'ppp10007'], { WORCA_CONTROL_CONFIRM_MS: '5000' });
         assert.equal(r.code, 0, r.stderr);
-        const row = getDb().prepare('SELECT status, title, updated_at FROM pipelines WHERE id = ?').get('ppp10007');
+        const row = getDb().prepare('SELECT status, updated_at FROM pipelines WHERE id = ?').get('ppp10007');
         assert.equal(row.status, 'stopped');
-        const releasedAt = Date.parse(row.title.replace(/^.*released@/, ''));
-        // the title column is rewritten by the stop only when it has one; fall back to the row's own order
-        if (Number.isFinite(releasedAt)) assert.ok(Date.parse(row.updated_at) >= releasedAt, 'the stop claimed the row after the owner let go');
+        const { releasedAt, statusAtRelease } = JSON.parse(readFileSync(releaseFile, 'utf8'));
+        assert.equal(statusAtRelease, 'paused', 'no stop claimed the row before the owner let go');
+        assert.ok(Date.parse(row.updated_at) >= releasedAt, 'the stop claimed the row after the owner let go');
       } finally { owner.kill(); }
     } },
     { name: 'the race path reports the live path JSON keys', run: async () => {
@@ -562,6 +566,105 @@ test('a PAUSING run whose owner is gone: stop gets the no-owner message, pause i
       const j = JSON.parse((await run(['pause', '--json', 'ppp10004'])).stdout);
       assert.equal(j.outcome, 'refused');
       assert.equal(j.status, 'pausing');
+    } },
+  ]);
+});
+
+// ── a stop that cannot confirm on a still-pausing run says so ────────────────────
+
+const STILL_PAUSING_KEYS = [...LIVE_KEYS, 'error'];
+const pendingStops = (id) => commandsOf(id).filter((x) => !x.consumed_at && x.action === 'stop');
+
+test('still-pausing: the answer, the retry that waits for the owner, and the owners that never delay', { timeout: 90000 }, async () => {
+  await checkRows([
+    { name: 'a PAUSING run whose owner stays busy past the window: still-pausing, exit 1, the command stays for the owner', run: async () => {
+      insertPipeline({ id: 'sss10001', title: 'busy owner', status: 'pausing', ...liveOwner() });
+      const line = 'worca: run sss10001 is still finishing its pause; run: worca stop sss10001 again';
+      const r = await run(['stop', 'sss10001'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(r.code, 1, r.stdout);
+      assert.equal(r.stderr.trim(), line);
+      assert.doesNotMatch(r.stdout + r.stderr, /enqueued|received/);
+      const j = await run(['stop', '--json', 'sss10001'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(j.code, 1, j.stderr);
+      const o = JSON.parse(j.stdout);
+      assert.deepEqual(Object.keys(o), STILL_PAUSING_KEYS);
+      assert.equal(o.outcome, 'still-pausing');
+      assert.equal(o.status, 'pausing');
+      assert.equal(o.consumed, false);
+      assert.equal(pendingStops('sss10001').length, 1, 'a retry reuses the pending stop');
+      assert.equal(o.commandId, pendingStops('sss10001')[0].id);
+      assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get('sss10001').status, 'pausing');
+    } },
+    { name: 'a PAUSING run whose owner applies the stop in the last moment reports stopped', run: async () => {
+      insertPipeline({ id: 'sss10002', title: 'late owner', status: 'pausing', ...liveOwner() });
+      let owner;
+      const t = setTimeout(() => { owner = spawnOwner('sss10002'); }, 400);
+      try {
+        const r = await run(['stop', 'sss10002'], { WORCA_CONTROL_CONFIRM_MS: '3000' });
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(r.stdout, /Stopped .*late owner/);
+      } finally { clearTimeout(t); owner?.kill(); }
+    } },
+    { name: 'the retry while the owner is still unwinding waits and ends stopped with no unconsumed command', run: async () => {
+      await insertParked({ id: 'sss10003', title: 'retry run', status: 'pausing' });
+      getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
+        .run(process.pid, HOST, new Date().toISOString(), 'sss10003');
+      const first = await run(['stop', 'sss10003'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(first.code, 1, first.stdout);
+      const releaseFile = join(tmpDir('cli-release-'), 'release.json');
+      const owner = spawnOwner('sss10003', 'pause-first-slow', { OWNER_RELEASE_FILE: releaseFile });
+      try {
+        for (let i = 0; i < 100 && getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get('sss10003').status !== 'paused'; i++) await new Promise((r) => setTimeout(r, 50));
+        const retry = await run(['stop', 'sss10003'], { WORCA_CONTROL_CONFIRM_MS: '5000' });
+        assert.equal(retry.code, 0, retry.stderr);
+        assert.match(retry.stdout, /Stopped .*retry run/);
+        assert.equal(JSON.parse(readFileSync(releaseFile, 'utf8')).statusAtRelease, 'paused');
+        assert.deepEqual(commandsOf('sss10003').filter((x) => !x.consumed_at), []);
+      } finally { owner.kill(); }
+    } },
+    { name: 'a retry on an owner that never lets go: still-pausing, the run stays paused', run: async () => {
+      await insertParked({ id: 'sss10004', title: 'stuck owner', status: 'paused' });
+      getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
+        .run(process.pid, HOST, new Date().toISOString(), 'sss10004');
+      const r = await run(['stop', 'sss10004'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(r.code, 1, r.stdout);
+      assert.equal(r.stderr.trim(), 'worca: run sss10004 is still finishing its pause; run: worca stop sss10004 again');
+      const j = await run(['stop', '--json', 'sss10004'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(j.code, 1, j.stderr);
+      const o = JSON.parse(j.stdout);
+      assert.deepEqual(Object.keys(o), STILL_PAUSING_KEYS);
+      assert.equal(o.status, 'paused');
+      assert.equal(o.commandId, null);
+      assert.equal(o.consumed, null);
+      const row = getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get('sss10004');
+      assert.equal(row.status, 'paused');
+      assert.notEqual(row.resume_point, null);
+    } },
+    { name: 'a paused run without an owner, with a dead owner, or with a stale foreign owner stops without the wait', run: async () => {
+      const stale = new Date(Date.now() - 5 * 60_000).toISOString();
+      const cases = [
+        ['sss10005', null, null, null],
+        ['sss10006', 999_999_999, HOST, new Date().toISOString()],
+        ['sss10007', process.pid, 'elsewhere.invalid', stale],
+      ];
+      for (const [id, pid, host, beat] of cases) {
+        await insertParked({ id, title: `no wait ${id}`, status: 'paused' });
+        getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?').run(pid, host, beat, id);
+        const t0 = Date.now();
+        const r = await run(['stop', id], { WORCA_CONTROL_CONFIRM_MS: '15000' });
+        assert.equal(r.code, 0, `${id}: ${r.stderr}`);
+        assert.ok(Date.now() - t0 < 10000, `${id}: no owner wait`);
+        assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'stopped');
+      }
+    } },
+    { name: 'a running run with an unconsumed command keeps enqueued, exit 0, in JSON too', run: async () => {
+      insertPipeline({ id: 'sss10008', title: 'json running', status: 'running', ...liveOwner() });
+      const r = await run(['stop', '--json', 'sss10008'], { WORCA_CONTROL_CONFIRM_MS: '700' });
+      assert.equal(r.code, 0, r.stderr);
+      const o = JSON.parse(r.stdout);
+      assert.equal(o.outcome, 'enqueued');
+      assert.equal(o.consumed, false);
+      assert.deepEqual(Object.keys(o), LIVE_KEYS);
     } },
   ]);
 });
