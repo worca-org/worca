@@ -118,9 +118,11 @@ scheduler pass (and right after each answer below) and tells it **once**, in one
   sequence page, its card, the Activity row and the chat's event give the reviewer's reason the same way.
 - **A card in the chat** the sequence was started from (type `sequence-stop`), when that chat still exists and is not
   archived. It names the run, how many wait after it and, when Skip would leave out more, "Skip also leaves out: …".
-  The chat's list marks it unread.
+  When the reviewer stopped the run, its head reads "“Invites” was stopped by the reviewer: the plan said stop", on one
+  line, with the whole text in its tooltip. The chat's list marks it unread.
 - **On a chat channel** bound to that chat, the card is posted as text that says to choose in Worca, with an
-  **Open in worca** link. A channel that also receives notifications gets the card's post only, not the notice too:
+  **Open in worca** link. When the reviewer stopped the run, the post's head reads the same, with the reason on one line.
+  A channel that also receives notifications gets the card's post only, not the notice too:
   one stop is told once in each place. A channel not bound to the chat gets the notice as usual, labelled "Run
   sequence".
 

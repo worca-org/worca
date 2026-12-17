@@ -340,7 +340,8 @@ export async function tellSequenceStop(view, stop) {
   if (thread && !thread.archivedAt) {
     cardId = newAskId('card');
     const card = { type: 'sequence-stop', sequenceId: view.id, position: stop.position, title: stop.title, reason: stop.reason,
-      waiting: stop.waiting, alsoSkips: stop.alsoSkips || [], ...(grown ? { text, grow: true } : {}), ...(planning ? { planning: true } : {}), ...(noRetry ? { noRetry: true } : {}) };
+      waiting: stop.waiting, alsoSkips: stop.alsoSkips || [],
+      ...(stop.reason === 'stopped' && typeof stop.reviewReason === 'string' && stop.reviewReason ? { reviewReason: stop.reviewReason } : {}), ...(grown ? { text, grow: true } : {}), ...(planning ? { planning: true } : {}), ...(noRetry ? { noRetry: true } : {}) };
     const message = appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'proposed', card }] });
     broadcast({ type: 'ask-message', threadId: thread.id, message, unread: true });
   }

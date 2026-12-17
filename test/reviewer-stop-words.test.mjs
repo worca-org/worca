@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REVIEWER_STOP_WORDS, reviewReasonText, reviewerStopSentence } from '../src/shared/reviewer-stop-words.mjs';
+import { REVIEWER_STOP_WORDS, reviewReasonLine, reviewReasonText, reviewerStopSentence } from '../src/shared/reviewer-stop-words.mjs';
 
 test('the sentence names the reviewer and ends in one full stop', () => {
   assert.equal(REVIEWER_STOP_WORDS, 'Stopped by the reviewer');
@@ -21,4 +21,9 @@ test('max cuts the reason with an ellipsis', () => {
 
 test('markup comes back verbatim as text', () => {
   assert.equal(reviewerStopSentence('<b>x</b>'), 'Stopped by the reviewer: <b>x</b>.');
+});
+
+test('reviewReasonLine: line breaks and runs of spaces become one space, closing full stops go, a non-string is empty', () => {
+  assert.equal(reviewReasonLine('the plan\n said  stop.\n'), 'the plan said stop');
+  assert.equal(reviewReasonLine(undefined), '');
 });

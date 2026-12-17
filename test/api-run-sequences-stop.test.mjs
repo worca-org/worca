@@ -517,3 +517,19 @@ test('sequenceNoticeSkip: true for the channel the sequence\'s chat is bound to,
   // The server hands it to its notifier (C5).
   assert.match(readServerSource(), /createNotifier\(\{[^}]*skipNotice: sequenceNoticeSkip/);
 });
+
+test("the chat's stop card carries the reviewer's reason and its summary names it; a person's card has no reason", async () => {
+  const stop = { position: 1, title: 'Roles', reason: 'stopped', ticketId: null, run: null, projectDir: dir, waiting: 2, alsoSkips: [] };
+  const reviewed = store.createThread();
+  await routes.tellSequenceStop({ id: 'seq_00000000a8c4', title: 'Line', askThreadId: reviewed.id }, { ...stop, by: 'reviewer', reviewReason: 'the plan said stop.' });
+  const [card] = stopCards(reviewed.id).map((b) => b.card);
+  assert.deepEqual(card, { type: 'sequence-stop', sequenceId: 'seq_00000000a8c4', position: 1, title: 'Roles', reason: 'stopped', waiting: 2, alsoSkips: [], reviewReason: 'the plan said stop.' });
+  const ctx = await mod._testing.resolveAskContext(reviewed.id, {});
+  assert.equal(ctx.cards.find((c) => c.type === 'sequence-stop').summary, '“Roles” was stopped by the reviewer: the plan said stop');
+  const person = store.createThread();
+  await routes.tellSequenceStop({ id: 'seq_00000000a8c5', title: 'Line', askThreadId: person.id }, stop);
+  const [plain] = stopCards(person.id).map((b) => b.card);
+  assert.equal(Object.hasOwn(plain, 'reviewReason'), false);
+  const ctx2 = await mod._testing.resolveAskContext(person.id, {});
+  assert.equal(ctx2.cards.find((c) => c.type === 'sequence-stop').summary, '“Roles” was stopped');
+});

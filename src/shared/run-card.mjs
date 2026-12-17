@@ -500,7 +500,7 @@ function stopOf(id, label, state, ended) {
 function stopWords(v, grow) {
   const s = isObj(v.stop) ? v.stop : null;
   if (!s) return '';
-  return growStopText({ stop: s, grow, members: v.members }) || sequenceStopHead({ title: str(s.title), reason: s.reason });
+  return growStopText({ stop: s, grow, members: v.members }) || sequenceStopHead({ title: str(s.title), reason: s.reason, reviewReason: s.reviewReason });
 }
 
 /**
