@@ -25,7 +25,7 @@ import { resolveRunRef } from './runs.mjs';
 export const CONTROL_HELP = `worca stop | worca pause: control a run from the terminal
 
 Usage:
-  worca stop <id>              Stop a live or paused run for good (any unique prefix)
+  worca stop <id>              Stop a live (a still-pausing one too) or paused run for good (any unique prefix)
   worca pause <id>             Gracefully pause a live run; in-flight nodes are
                                stopped, a resume point is kept; resume with: worca resume <id>
   worca stop --json <id>       Machine-readable output (pause takes it too)
@@ -68,7 +68,7 @@ async function cliProjectDirFor(key) {
 
 /** `worca stop` on a PAUSED run: no process owns it, so there is no mailbox to write to —
  *  settle it here, through the same action the UI and chat use (stop-paused.mjs). */
-async function stopPaused(row, { json, out, c }) {
+async function stopPaused(row, { json, out, c, commandId = null, consumed = null }) {
   const title = row.title || row.id;
   // Ctrl+C mid-stop: the row reads stopped from the claim on, but the work is committed onto the run
   // branch only at the end, and a worktree left uncommitted is later removed by Archive. The first
@@ -95,7 +95,7 @@ async function stopPaused(row, { json, out, c }) {
     const msg = (err?.message || String(err))
       + (err?.code === 'NO_PROJECT' && /not onboarded/.test(err?.message || '') ? '; register it (worca add --path <project dir>) or run this from the project directory' : '');
     if (json) {
-      out(JSON.stringify({ id: row.id, action: 'stop', commandId: null, outcome: 'refused', status: row.status, consumed: null, error: msg }, null, 2));
+      out(JSON.stringify({ id: row.id, action: 'stop', commandId, outcome: 'refused', status: row.status, consumed, error: msg }, null, 2));
       return 1;
     }
     return refusal(`could not stop run ${row.id}: ${msg}`);
@@ -115,7 +115,7 @@ async function stopPaused(row, { json, out, c }) {
     import('../core/memory-team.mjs').then((m) => m.drainTeamMemoryFlushes({ timeoutMs: 30_000 })).catch(() => { /* never blocks the exit */ }),
   ]);
   // The live path's JSON keys, so scripts read one shape: no command was mailed, so none was consumed.
-  if (json) out(JSON.stringify({ id: row.id, title, action: 'stop', commandId: null, outcome: 'stop', status: 'stopped', consumed: null }, null, 2));
+  if (json) out(JSON.stringify({ id: row.id, title, action: 'stop', commandId, outcome: 'stop', status: 'stopped', consumed }, null, 2));
   else out(`${c('green', 'Stopped')} ${c('bold', title)}`);
   return 0;
 }
@@ -147,10 +147,10 @@ async function controlRun(argv, action, { out, c, fail }) {
     return refusal(msg);
   }
 
-  // The live boundary — stop also takes a PAUSED run (it has no owner: settled in-process) — + stop's idempotence
+  // The live boundary — stop also takes a PAUSING run (it goes to the owner's mailbox) and a PAUSED run (it has no owner: settled in-process) — + stop's idempotence
   // (decision 3): stop on an already-stopped run SUCCEEDS, everything else that
   // is not `running` is refused with the row's own status and the way out.
-  if (row.status !== 'running') {
+  if (!(row.status === 'running' || (action === 'stop' && row.status === 'pausing'))) {
     if (action === 'stop' && row.status === 'paused') return stopPaused(row, { json, out, c });
     if (action === 'stop' && row.status === 'stopped') {
       if (json) out(JSON.stringify({ id: row.id, action, outcome: 'already-stopped', status: row.status }, null, 2));
@@ -194,6 +194,28 @@ async function controlRun(argv, action, { out, c, fail }) {
     if (status === target || SETTLED.has(status)) break;
   }
   const consumed = Boolean(getDb().prepare('SELECT consumed_at FROM pipeline_commands WHERE id = ?').get(commandId)?.consumed_at);
+
+  // A stop that began on a PAUSING run and found it PAUSED: the owner's control timer stopped with the
+  // run, so nobody will read the command. The row reads paused before the owner has finished its pause
+  // (audit, results, task-source report, teardown), and two harnesses must never work one run (the server waits
+  // for the same unwind): wait until the owner lets go, then drop our command (a resume must not read our stop)
+  // and settle the paused run. An owner that never lets go is not settled over, and the command stays.
+  if (action === 'stop' && row.status === 'pausing' && status === 'paused') {
+    const release = Date.now() + confirmMs();
+    let owner = getDb().prepare('SELECT owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get(row.id);
+    while (owner?.owner_pid != null && !isDeadOwner(owner) && Date.now() < release) {
+      await sleep(250);
+      owner = getDb().prepare('SELECT owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get(row.id);
+    }
+    if (owner?.owner_pid != null && !isDeadOwner(owner)) {
+      const msg = `run ${row.id} is still finishing its pause; run: worca stop ${row.id} again`;
+      if (json) out(JSON.stringify({ id: row.id, title: row.title || row.id, action, commandId, outcome: 'still-pausing', status, consumed, error: msg }, null, 2));
+      else refusal(msg);
+      return 1;
+    }
+    try { getDb().prepare('DELETE FROM pipeline_commands WHERE id = ? AND consumed_at IS NULL').run(commandId); } catch { /* best-effort: a resume discards leftovers too */ }
+    return stopPaused({ ...row, status }, { json, out, c, commandId, consumed });
+  }
 
   const title = row.title || row.id;
   const outcome = status === target ? action

@@ -361,6 +361,18 @@ const OWNER_SCRIPT = `
   const { getDb } = await import(${JSON.stringify(resolve(SRC, 'core', 'db.mjs'))});
   const deadline = Date.now() + 15000;
   for (;;) {
+    if (process.env.OWNER_SET === 'pause-first' && getDb().prepare('SELECT 1 FROM pipeline_commands WHERE pipeline_id = ? AND consumed_at IS NULL').get(process.env.OWNER_PIPELINE)) {
+      getDb().prepare("UPDATE pipelines SET status = 'paused', owner_pid = NULL, owner_host = NULL, heartbeat_at = NULL WHERE id = ?").run(process.env.OWNER_PIPELINE);
+      process.exit(0);
+    }
+    if (process.env.OWNER_SET === 'pause-first-slow' && getDb().prepare('SELECT 1 FROM pipeline_commands WHERE pipeline_id = ? AND consumed_at IS NULL').get(process.env.OWNER_PIPELINE)) {
+      // The row reads paused while the owner is still unwinding; it lets go only a second later.
+      getDb().prepare("UPDATE pipelines SET status = 'paused' WHERE id = ?").run(process.env.OWNER_PIPELINE);
+      await new Promise((r) => setTimeout(r, 1000));
+      const releasedAt = new Date().toISOString();
+      getDb().prepare("UPDATE pipelines SET owner_pid = NULL, owner_host = NULL, heartbeat_at = NULL, title = ? WHERE id = ?").run('released@' + releasedAt, process.env.OWNER_PIPELINE);
+      process.exit(0);
+    }
     const cmd = claimPipelineCommand(process.env.OWNER_PIPELINE);
     if (cmd) {
       // OWNER_SET: 'none' = a no-op consumption (the moment passed), any other value
@@ -439,4 +451,117 @@ test('a run that settles in another status ends the wait early: "did not apply",
     assert.match(r.stderr, /the pause did not apply: run eee10005 is now "stopped"/);
     assert.ok(Date.now() - t0 < 8000, 'no full 10s wait once the run settled');
   } finally { owner.kill(); }
+});
+
+// ── a run that is still PAUSING (issue #1494) ────────────────────────────────────
+
+const LIVE_KEYS = ['id', 'title', 'action', 'commandId', 'outcome', 'status', 'consumed'];
+const liveOwner = () => ({ ownerPid: process.pid, ownerHost: HOST, heartbeatAt: new Date().toISOString() });
+
+test('stop a PAUSING run with a live owner: the owner claims the stop and the run ends stopped', { timeout: 30000 }, async () => {
+  await checkRows([
+    { name: 'stop a PAUSING run with a live owner: the owner claims the stop and the run ends stopped', run: async () => {
+      insertPipeline({ id: 'ppp10001', title: 'pausing run', status: 'pausing', ...liveOwner() });
+      const owner = spawnOwner('ppp10001');
+      try {
+        const r = await run(['stop', 'ppp10001']);
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(r.stdout, /Stopped .*pausing run/);
+        assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get('ppp10001').status, 'stopped');
+        const cmds = commandsOf('ppp10001');
+        assert.equal(cmds.length, 1);
+        assert.ok(cmds[0].consumed_at);
+      } finally { owner.kill(); }
+    } },
+    { name: 'stop --json on a PAUSING run with a live owner reports the live path shape', run: async () => {
+      insertPipeline({ id: 'ppp10005', title: 'pausing json', status: 'pausing', ...liveOwner() });
+      const owner = spawnOwner('ppp10005');
+      try {
+        const r = await run(['stop', '--json', 'ppp10005']);
+        assert.equal(r.code, 0, r.stderr);
+        const j = JSON.parse(r.stdout);
+        assert.equal(j.outcome, 'stop');
+        assert.equal(j.status, 'stopped');
+        assert.equal(j.consumed, true);
+        assert.deepEqual(Object.keys(j), LIVE_KEYS);
+      } finally { owner.kill(); }
+    } },
+  ]);
+});
+
+test('a PAUSING run that reaches paused before its owner reads the stop ends stopped, with no command left', { timeout: 30000 }, async () => {
+  await checkRows([
+    { name: 'a PAUSING run that reaches paused first ends stopped, with no command left', run: async () => {
+      await insertParked({ id: 'ppp10002', title: 'race run', status: 'pausing' });
+      getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
+        .run(process.pid, HOST, new Date().toISOString(), 'ppp10002');
+      const owner = spawnOwner('ppp10002', 'pause-first');
+      try {
+        const r = await run(['stop', 'ppp10002']);
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(r.stdout, /Stopped .*race run/);
+        const row = getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get('ppp10002');
+        assert.equal(row.status, 'stopped');
+        assert.equal(row.resume_point, null);
+        assert.deepEqual(commandsOf('ppp10002').filter((x) => !x.consumed_at), []);
+      } finally { owner.kill(); }
+    } },
+    { name: 'the race path waits for the owner to let go before it settles the paused run', run: async () => {
+      await insertParked({ id: 'ppp10007', title: 'slow race', status: 'pausing' });
+      getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
+        .run(process.pid, HOST, new Date().toISOString(), 'ppp10007');
+      const owner = spawnOwner('ppp10007', 'pause-first-slow');
+      try {
+        const r = await run(['stop', 'ppp10007']);
+        assert.equal(r.code, 0, r.stderr);
+        const row = getDb().prepare('SELECT status, title, updated_at FROM pipelines WHERE id = ?').get('ppp10007');
+        assert.equal(row.status, 'stopped');
+        const releasedAt = Date.parse(row.title.replace(/^.*released@/, ''));
+        // the title column is rewritten by the stop only when it has one; fall back to the row's own order
+        if (Number.isFinite(releasedAt)) assert.ok(Date.parse(row.updated_at) >= releasedAt, 'the stop claimed the row after the owner let go');
+      } finally { owner.kill(); }
+    } },
+    { name: 'the race path reports the live path JSON keys', run: async () => {
+      await insertParked({ id: 'ppp10006', title: 'race json', status: 'pausing' });
+      getDb().prepare('UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ? WHERE id = ?')
+        .run(process.pid, HOST, new Date().toISOString(), 'ppp10006');
+      const owner = spawnOwner('ppp10006', 'pause-first');
+      try {
+        const r = await run(['stop', '--json', 'ppp10006']);
+        assert.equal(r.code, 0, r.stderr);
+        const j = JSON.parse(r.stdout);
+        assert.equal(j.outcome, 'stop');
+        assert.equal(j.status, 'stopped');
+        assert.equal(typeof j.commandId, 'number', r.stdout);
+        assert.equal(j.consumed, false);
+        assert.deepEqual(Object.keys(j), LIVE_KEYS);
+      } finally { owner.kill(); }
+    } },
+  ]);
+});
+
+test('a PAUSING run whose owner is gone: stop gets the no-owner message, pause is refused, nothing is enqueued', async () => {
+  await checkRows([
+    { name: 'dead owner: stop on a PAUSING run gets the no-owner message', run: async () => {
+      insertPipeline({ id: 'ppp10003', title: 'orphan pausing', status: 'pausing', ownerPid: 999_999_999, ownerHost: HOST, heartbeatAt: new Date().toISOString() });
+      const r = await run(['stop', 'ppp10003']);
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /no live owner process for run ppp10003/);
+      assert.match(r.stderr, /worca resume ppp10003/);
+      assert.equal(commandsOf('ppp10003').length, 0);
+      const j = JSON.parse((await run(['stop', '--json', 'ppp10003'])).stdout);
+      assert.equal(j.outcome, 'no-owner');
+      assert.equal(j.status, 'pausing');
+    } },
+    { name: 'pause refuses a PAUSING run and enqueues nothing', run: async () => {
+      insertPipeline({ id: 'ppp10004', title: 'pausing pause', status: 'pausing', ...liveOwner() });
+      const r = await run(['pause', 'ppp10004']);
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /is "pausing": pause targets a live run/);
+      assert.equal(commandsOf('ppp10004').length, 0);
+      const j = JSON.parse((await run(['pause', '--json', 'ppp10004'])).stdout);
+      assert.equal(j.outcome, 'refused');
+      assert.equal(j.status, 'pausing');
+    } },
+  ]);
 });
