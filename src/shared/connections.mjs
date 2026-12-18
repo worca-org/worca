@@ -117,6 +117,13 @@ export function effortOn(effort, engine) {
   return nearestIn(effort, list);
 }
 
+/** `effort` when `list` holds it, else the nearest entry on EFFORT_RANK (a tie keeps the earlier entry), or null for
+ *  an empty/non-array list or a falsy/unknown effort. effortOn and the effort intents (core/effort-intents.mjs) share it. */
+export function nearestEffort(effort, list) {
+  if (!Array.isArray(list) || !effort) return null;
+  return nearestIn(effort, list);
+}
+
 /** `effort` as one model takes it, `list` being the model's own efforts: the effort itself when listed, else the
  *  highest listed one below it, else the lowest listed one. null with no effort, an empty list (the model takes none:
  *  send none) or an effort word outside EFFORT_RANK. */

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Per-model prompt add-ons and effort intents
+
+- Per-model-family prompt add-ons: Role reviews: no blocking findings.
+- Per-step effort intents mapped per model family: Role reviews: no blocking findings.
+- Refusal stop reason surfaces as a clear step error: Role reviews: no blocking findings.
+- Prompt add-ons for every engine: a harness layer (`agents/addons/harness/<engine>.md`, the tool names of Codex, Copilot, Antigravity CLI, Goose and Qwen Code, and Codex's earlier-steps worktree note) before the model notes, and new model files for Opus 4.6, Sonnet 4.6, Haiku 4.5, GPT-6, GPT-5.3 Codex, Gemini 3 and Kimi K3, each from its vendor's prompting guide ([Model add-ons](docs/models.md#model-add-ons)). Every unattended file now says that a refused tool call, a permission denial or a host-guard block is reported, never worked around. Shared agent prompts name the sub-agent tool generically. Effort intents are unchanged.
+- A Claude model newer than every add-on family in its line (same name and major version, such as `claude-opus-5-6`) takes that line's newest model notes (`opus-5-5`); the execution manifest marks the add-on `inherited`. Gaps, new major versions and other vendors' ids still get none.
+- A resumed step whose model was changed to another family sends no saved model notes, and a refusal whose result text is empty keeps the decline text from the model's reply. Copilot `-fast` models get no intent effort (documented).
+
 ### Repeating schedules made from a Chat card start (#1567)
 
 - A repeating schedule made from a Chat run card (a `propose_run` with `every`) now starts each occurrence, and **Run now** on its Schedules row works. Before, every start was refused with "could not start: card is scheduled" and the schedule paused itself after three failures. The card keeps following the series: it stays scheduled with the next occurrence's time, each run is linked to the chat, and a failed occurrence is the thread's notice and the schedule's failure streak, never a failed card. Series that already exist are repaired too, with nothing to redo. A run's failure marks only the card that run still owns, also after a resume: an occurrence still running after its series was deleted can no longer fail the card someone started again by hand. A Start by hand on a scheduled card now says where to go (Schedules) instead of just "card is scheduled".
