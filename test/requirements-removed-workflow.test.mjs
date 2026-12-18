@@ -1,5 +1,5 @@
 // test/requirements-removed-workflow.test.mjs — plan 08, Review focus 1 (08-5, C9): a FEAT-n whose last start was on the
-// old Shaper. Nothing in Requirements changes: Ready to build still offers the raw id, the run setup overlay cannot load
+// old Shaper. Nothing in Requirements changes: the Start rail still offers the raw id, the run setup overlay cannot load
 // the workflow and offers no Start, and a start sent anyway gets the gate's 400, which startFeature turns into
 // RequirementsError('BAD_REQUEST') with the same words. Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE
 // the dynamic import); the jsdom globals the Requirements view needs are set only inside its own row.
@@ -96,7 +96,7 @@ test('a start sent anyway answers 400 with the sentence; startFeature rejects wi
   assert.equal(latestStart(f.seq), null, 'nothing in Requirements changed');
 });
 
-test('Ready to build offers the raw id as its own option and keeps it chosen', async () => {
+test('the Start rail offers the raw id as its own workflow card and keeps it chosen', async () => {
   const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
   const KEYS = ['document', 'location', 'Event', 'HTMLElement', 'window'];
   const saved = Object.fromEntries(KEYS.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
@@ -125,14 +125,13 @@ test('Ready to build offers the raw id as its own option and keeps it chosen', a
     document.body.append(host);
     const view = createRequirementsView({ host, subEl: document.createElement('div'), msgEl: document.createElement('p'), deps: { route: () => {}, openRun: () => {} } });
     await view.show('feature/4');
-    const card = () => host.querySelector('.req-build');
-    assert.ok(card(), 'the Ready to build card is shown');
-    assert.ok([...card().querySelectorAll('.chip')].some((c) => c.textContent === 'Workflow · wf_shape'), 'the chip names the raw id');
-    card().querySelector('[data-ui="build-change"]').click();
     for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
-    const wf = card().querySelector('select[data-ui="build-workflow"]');
-    assert.deepEqual([...wf.options].map((o) => [o.value, o.textContent]), [['wf_auto', 'Auto'], ['wf_default', 'Default'], ['wf_x', 'Careful'], ['wf_shape', 'wf_shape']]);
-    assert.equal(wf.value, 'wf_shape');
+    const group = host.querySelector('.req-rail-start [data-ui="wf-group"]');
+    assert.ok(group, 'the Start rail shows the workflow cards');
+    const cards = [...group.querySelectorAll('button.req-wf[role="radio"]')];
+    assert.deepEqual(cards.map((b) => [b.dataset.ui, b.querySelector('.req-wf-name').textContent]),
+      [['wf-wf_auto', 'Auto'], ['wf-wf_default', 'Default'], ['wf-wf_x', 'Careful'], ['wf-wf_shape', 'wf_shape']]);
+    assert.deepEqual(cards.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.dataset.ui), ['wf-wf_shape'], 'the raw id stays chosen');
   } finally {
     globalThis.fetch = realFetch;
     for (const k of KEYS) { if (saved[k]) Object.defineProperty(globalThis, k, saved[k]); else delete globalThis[k]; }

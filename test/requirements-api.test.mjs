@@ -401,3 +401,24 @@ test('POST note-check: blank and mock replies, a skipped result, 400 on bad note
     assert.equal((await app.send('POST', '/api/requirements/999999/note-check', { note: 'x' })).status, 404);
   } finally { await app.close(); }
 });
+
+test('follow-up {askMore:true} reopens a finished interview; a non-boolean is a 400; {} stays a 409', async () => {
+  const c = await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'Ask more', description: 'd' });
+  const seq = c.json.feature.seq;
+  const status = async () => (await call('GET', `/api/requirements/${seq}`)).json.feature.status;
+  await waitFor(async () => (await status()) === 'your_turn');
+  let v = (await call('GET', `/api/requirements/${seq}`)).json;
+  await call('POST', `/api/requirements/${seq}/answers`, { roundTurnId: v.feature.pending.turnId, useRecommended: true });
+  await waitFor(async () => (await status()) === 'done');
+  assert.equal((await call('POST', `/api/requirements/${seq}/follow-up`, {})).status, 409);
+  const bad = await call('POST', `/api/requirements/${seq}/follow-up`, { askMore: 'yes' });
+  assert.deepEqual([bad.status, bad.json.error], [400, 'askMore must be true or false']);
+  assert.equal((await call('GET', `/api/requirements/${seq}`)).json.feature.status, 'done', 'a refused request starts nothing');
+  const ok = await call('POST', `/api/requirements/${seq}/follow-up`, { askMore: true });
+  assert.equal(ok.status, 202);
+  await waitFor(async () => (await status()) === 'your_turn');
+  v = (await call('GET', `/api/requirements/${seq}`)).json;
+  assert.equal(v.feature.pending.questions[0].id, 'more-1');
+  await call('POST', `/api/requirements/${seq}/answers`, { roundTurnId: v.feature.pending.turnId, useRecommended: true });
+  await waitFor(async () => (await status()) === 'done');
+});

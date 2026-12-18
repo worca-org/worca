@@ -76,7 +76,7 @@ async function openPanel(m) { toggle(m.host).click(); await settle(); return m.h
 
 // ── board 22: the toggle, the right column, the head, the first open ─────────────────
 
-test('board 22: Feature chat sits before Export, closed by default; pressed it takes the right column and the cards move under the current card', async () => {
+test('board 22: Feature chat sits before Export, closed by default; pressed it sits beside the body and the rail sections move above the spec', async () => {
   const m = await openFeature();
   const t = toggle(m.host);
   assert.deepEqual([t.textContent, t.getAttribute('aria-pressed')], ['Feature chat', 'false']);
@@ -86,19 +86,18 @@ test('board 22: Feature chat sits before Export, closed by default; pressed it t
   await openPanel(m);
   assert.equal(toggle(m.host).getAttribute('aria-pressed'), 'true');
   assert.ok(m.calls.some((c) => c.method === 'GET' && c.url === '/api/requirements/7/helper'), 'opening fetches the chat');
-  const cols = m.host.querySelector('.req-cols');
-  assert.ok(cols.classList.contains('with-helper'));
-  assert.equal(m.host.querySelector('.req-right'), null);
-  const kids = [...cols.querySelector('.req-left').children];
-  const q = kids.findIndex((k) => k.classList.contains('qpanel'));
-  assert.ok(kids[q + 1].classList.contains('req-moved'), 'right after the current card');
-  assert.ok(kids[q + 2].classList.contains('req-rounds'), 'before the earlier rounds');
-  assert.deepEqual([...kids[q + 1].children].map((c) => ['req-ready', 'req-files', 'req-spec'].find((x) => c.classList.contains(x))), ['req-ready', 'req-files', 'req-spec']);
-  assert.ok(cols.lastElementChild.matches('aside.req-help[aria-label="Feature chat"]'));
+  const body = m.host.querySelector('.req-body');
+  assert.ok(body.classList.contains('with-helper'));
+  assert.equal(m.host.querySelector('.req-rail'), null);
+  const kids = [...body.querySelector('.req-body-main').children];
+  assert.ok(kids[0].classList.contains('req-moved'), 'the rail sections come first');
+  assert.ok(kids[1].classList.contains('req-spec'), 'then the spec');
+  assert.deepEqual([...kids[0].children].map((c) => ['req-ready', 'req-files'].find((x) => c.classList.contains(x))), ['req-ready', 'req-files']);
+  assert.ok(body.lastElementChild.matches('aside.req-help[aria-label="Feature chat"]'));
   toggle(m.host).click();
   await settle();
   assert.equal(m.host.querySelector('.req-help'), null);
-  assert.ok(m.host.querySelector('.req-right .req-ready') && m.host.querySelector('.req-right .req-spec'), 'the cards go back');
+  assert.ok(m.host.querySelector('.req-rail .req-ready') && m.host.querySelector('.req-body > .req-spec'), 'the rail is back beside the spec');
   assert.equal(document.activeElement, toggle(m.host), 'the focus stays on the toggle');
 });
 
@@ -460,7 +459,7 @@ test('style.css: the panel rules sit inside the Requirements block, tokens only;
   const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
   const end = css.indexOf('/* ── marketplace P3 ── */');
   assert.ok(start > 0 && end > start, 'the block markers');
-  for (const sel of ['.req-help-toggle[aria-pressed="true"]', '.req-cols.with-helper', '.req-moved', '.req-help{', '.req-help-head', '.req-help-log', '.req-help-msg-po',
+  for (const sel of ['.req-help-toggle[aria-pressed="true"]', '.req-body.with-helper', '.req-moved', '.req-help{', '.req-help-head', '.req-help-log', '.req-help-msg-po',
     '.req-help-msg-w', '.req-help-fail', '.req-help-budget', '.req-help-waiting', '.req-help-composer', '.req-help-in', '.req-help-refusal', '.req-help-archived']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -470,7 +469,7 @@ test('style.css: the panel rules sit inside the Requirements block, tokens only;
   assert.ok(lines.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'tokens only');
   assert.match(block, /\.req-help-toggle\[aria-pressed="true"\]\{border-color:var\(--ink\)\}/);
   assert.ok(lines.every((l) => !(/req-help-toggle/.test(l) && /green/.test(l))), 'never green');
-  assert.match(block, /\.req-cols\.with-helper\{grid-template-columns:minmax\(0,1fr\) 420px\}/);
+  assert.match(block, /\.req-body\.with-helper\{grid-template-columns:minmax\(0,1fr\) 420px\}/);
   const sheet = block.slice(block.indexOf('@media (max-width:900px){', block.indexOf('.req-help{')));
   assert.match(sheet, /\.req-help\{position:fixed;inset:0;/);
   assert.match(sheet, /\.req-help-back\{display:inline-grid\}/);
@@ -517,15 +516,19 @@ test('a Stop press while the follow-up refetch of an earlier chat POST is still 
 const draftChat = (drafts, over = {}) => chat([po(1, 'Until when?', { roundTurnId: 11, questionId: 'when', n: 1 }),
   worca(2, 'I picked Until the parcel is picked up in question 1.', { drafts, ...over })]);
 const withChat = (helper) => ({ f: feature({ helper: { answering: false, messages: helper.messages.length } }), helper });
-const blocks = (host) => [...host.querySelectorAll('.qpanel:not(.req-revise) .qblock')];
-const pressed = (block) => [...block.querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-pressed'));
+const blocks = (host) => [...host.querySelectorAll('.req-qcard:not(.req-revise) .qblock')];
+/** The card shows one question at a time: its dot pages to question `i`, and the block on screen is returned. */
+const blockAt = (host, i) => { host.querySelectorAll('.req-qdot')[i].click(); return host.querySelector('.req-qcard .qblock'); };
+const pressed = (block) => [...block.querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-checked'));
 
 test('D1: Help me answer on each pending question opens the panel with the question and its cap in the composer; nothing is sent', async () => {
   const m = await openFeature();
-  const helps = [...m.host.querySelectorAll('.qpanel .req-help-ask')];
-  assert.deepEqual(helps.map((b) => b.textContent), ['Help me answer', 'Help me answer']);
-  assert.ok(helps[0].closest('.req-qhead').querySelector('.qtext'), 'beside its question');
-  helps[1].click();
+  const helps = () => [...m.host.querySelectorAll('.req-qcard .req-help-ask')];
+  assert.deepEqual(helps().map((b) => b.textContent), ['Help me answer'], 'one question, one Help me answer');
+  assert.equal(helps()[0].getAttribute('data-ui'), 'help-11-0');
+  m.host.querySelectorAll('.req-qdot')[1].click();
+  assert.equal(helps()[0].getAttribute('data-ui'), 'help-11-1', 'it follows the question on screen');
+  helps()[0].click();
   await settle();
   const p = m.host.querySelector('.req-help');
   assert.ok(p, 'the panel opens');
@@ -536,9 +539,11 @@ test('D1: Help me answer on each pending question opens the panel with the quest
   key(p.querySelector('[data-ui="helper-in"]'), 'Escape');
   await settle();
   assert.equal(document.activeElement, m.host.querySelector('[data-ui="help-11-1"]'), 'Escape gives the focus back to its opener');
+  assert.equal(m.host.querySelector('.req-qcount').textContent, 'Question 2 of 2');
   toggle(m.host).click();
   await settle();
   assert.equal(m.host.querySelector('.req-help-composer .req-help-cap'), null, 'the header toggle opens a general chat: no cap carried over');
+  m.host.querySelectorAll('.req-qdot')[0].click();
   m.host.querySelector('[data-ui="help-11-0"]').click();
   await settle();
   assert.equal(m.host.querySelector('.req-help-composer .req-help-cap').textContent, 'Help me answer · question 1');
@@ -563,6 +568,7 @@ test('D1: the message goes with its focus; its bubble carries the cap; the compo
 
 test('D1: an earlier round being changed has no Help me answer', async () => {
   const m = await openFeature();
+  m.host.querySelector('[data-ui="rounds-toggle"]').click();
   m.host.querySelector('[data-ui="change-9"]').click();
   await settle();
   assert.ok(m.host.querySelector('.req-revise'));
@@ -571,8 +577,8 @@ test('D1: an earlier round being changed has no Help me answer', async () => {
 
 test('D6 board 22: a draft fills the question card, marked drafted by Worca with its why after the options; the panel stays closed', async () => {
   const m = await openFeature(withChat(draftChat([{ question: 'when', n: 1, option: 'Until the parcel is picked up', why: 'Most requests come after the label is printed.', dropped: false }])));
-  const [b1, b2] = blocks(m.host);
-  assert.deepEqual(pressed(b1), ['false', 'true'], 'the draft replaces the recommended pick');
+  const b1 = blockAt(m.host, 0);
+  assert.deepEqual(pressed(b1), ['false', 'true'], 'the draft is the pick');
   const chip = b1.querySelector('.req-help-drafted-row');
   assert.equal(chip.hidden, false);
   // the board's × is the remove icon (a glyph as an icon fails test/ui-design-language.test.mjs)
@@ -581,28 +587,30 @@ test('D6 board 22: a draft fills the question card, marked drafted by Worca with
   assert.equal(chip.querySelector('.req-help-drafted-x').getAttribute('aria-label'), "Clear Worca's draft for question 1");
   assert.equal(text(chip.querySelector('.req-help-draft-why')), "Worca's draft: Most requests come after the label is printed.");
   assert.ok(b1.querySelector('.qopts').compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING, 'after the options row, not inside an option');
-  assert.equal(b2.querySelector('.req-help-drafted-row').hidden, true);
+  assert.equal(blockAt(m.host, 1).querySelector('.req-help-drafted-row').hidden, true);
   assert.equal(m.host.querySelector('.req-help'), null, 'the chat was fetched for its drafts; the panel stays closed');
   assert.ok(!m.calls.some((c) => c.method === 'POST'), 'a draft is never sent by itself');
 });
 
-test('D6: × puts the question back to the recommended pick; a hand pick or a typed answer removes the mark; a repaint never applies it again', async () => {
+test('D6: × clears the pick (no recommended pre-pick); a hand pick or a typed answer removes the mark; a repaint never applies it again', async () => {
   const s = withChat(draftChat([{ question: 'when', n: 1, option: 'Until the parcel is picked up', why: '', dropped: false },
     { question: 'who', n: 2, text: 'The shop, below 50 €', why: '', dropped: false }]));
   const m = await openFeature(s);
-  let [b1, b2] = blocks(m.host);
-  assert.equal(b2.querySelector('.qfree').value, 'The shop, below 50 €', 'a text draft is the own answer');
+  assert.equal(blockAt(m.host, 1).querySelector('.qfree').value, 'The shop, below 50 €', 'a text draft is the own answer');
+  let b1 = blockAt(m.host, 0);
   b1.querySelector('.req-help-drafted-x').click();
-  assert.deepEqual(pressed(b1), ['true', 'false']);
+  assert.deepEqual(pressed(b1), ['false', 'false']);
   assert.equal(b1.querySelector('.req-help-drafted-row').hidden, true);
-  assert.equal(document.activeElement, b1.querySelectorAll('.qopt')[0], 'the focus moves to the recommended option');
+  assert.equal(document.activeElement, b1.querySelectorAll('.qopt')[0], 'the focus moves to the first option');
+  let b2 = blockAt(m.host, 1);
   b2.querySelectorAll('.qopt')[1].click();
   assert.equal(b2.querySelector('.req-help-drafted-row').hidden, true, 'a hand pick removes the mark');
   await m.view.changed(7);
   await settle();
-  [b1, b2] = blocks(m.host);
-  assert.deepEqual([pressed(b1), pressed(b2)], [['true', 'false'], ['false', 'true']]);
-  assert.ok([b1, b2].every((b) => b.querySelector('.req-help-drafted-row').hidden), 'not applied again');
+  b2 = blockAt(m.host, 1);
+  b1 = blockAt(m.host, 0);
+  assert.deepEqual([pressed(b1), pressed(b2)], [['false', 'false'], ['false', 'true']]);
+  assert.ok([b1, blockAt(m.host, 1)].every((b) => b.querySelector('.req-help-drafted-row').hidden), 'not applied again');
 });
 
 test('D6: Submit sends the drafted answers as any answer', async () => {
@@ -610,16 +618,44 @@ test('D6: Submit sends the drafted answers as any answer', async () => {
   const s = withChat(draftChat([{ question: 'when', n: 1, option: 'Until the parcel is picked up', why: '', dropped: false },
     { question: 'who', n: 2, text: 'The shop', why: '', dropped: false }]));
   const m = await openFeature(s, { 'POST /api/requirements/7/answers': (b) => { posted.push(b); return { feature: s.f, turns: TURNS }; } });
-  [...m.host.querySelectorAll('.qpanel .btn-primary')].find((b) => b.textContent === 'Submit').click();
+  m.host.querySelectorAll('.req-qdot')[1].click();
+  m.host.querySelector('[data-ui="q-next"]').click();
   await settle();
   assert.deepEqual(posted, [{ roundTurnId: 11, answers: [{ id: 'when', option: 'Until the parcel is picked up' }, { id: 'who', text: 'The shop' }] }]);
 });
 
 test('D6: a draft whose round is no longer pending is not applied; its reply says it was dropped', async () => {
   const m = await openFeature(withChat(chat([po(1, 'x'), worca(2, 'Reply', { roundTurnId: 9, drafts: [{ question: 'who-may', n: 1, option: 'Support', why: '', dropped: true }] })])));
-  assert.ok(blocks(m.host).every((b) => b.querySelector('.req-help-drafted-row').hidden));
+  assert.ok([0, 1].every((i) => blockAt(m.host, i).querySelector('.req-help-drafted-row').hidden));
   const p = await openPanel(m);
   assert.equal(text(p.querySelector('[data-msg="2"] .req-help-dropped')), "The question you asked about has been answered, so Worca's draft for it was dropped.");
+});
+
+test('closing Feature chat after Help me answer on question 2, having paged to question 3, returns to question 2 and focuses its Help me answer', async () => {
+  const QS3 = [...QS, { id: 'more', question: 'Anything else?', options: ['No', 'Yes'], recommended: null, why: '' }];
+  const s = { f: feature({ pending: { turnId: 11, questions: QS3, note: '' } }) };
+  const m = await openFeature(s);
+  const count = () => m.host.querySelector('.req-qcount').textContent;
+  m.host.querySelectorAll('.req-qdot')[1].click();
+  m.host.querySelector('[data-ui="help-11-1"]').click();
+  await settle();
+  assert.equal(m.host.querySelector('.req-help-composer .req-help-cap').textContent, 'Help me answer · question 2');
+  m.host.querySelectorAll('.req-qdot')[2].click();
+  assert.equal(count(), 'Question 3 of 3', 'paged on while the chat is open');
+  assert.equal(m.host.querySelector('[data-ui="help-11-1"]'), null, 'the opener is not on screen');
+  m.host.querySelector('[data-ui="helper-back"]').click();
+  await settle();
+  assert.equal(count(), 'Question 2 of 3', 'back to the question the chat was opened from');
+  assert.equal(document.activeElement, m.host.querySelector('[data-ui="help-11-1"]'));
+  // the round was answered meanwhile: no opener is left, the focus falls back to the header toggle
+  m.host.querySelector('[data-ui="help-11-1"]').click();
+  await settle();
+  s.f = feature({ status: 'thinking', state: 'thinking', busy: true, pending: null });
+  await m.view.changed(7);
+  await settle();
+  key(m.host.querySelector('[data-ui="helper-in"]'), 'Escape');
+  await settle();
+  assert.equal(document.activeElement, toggle(m.host));
 });
 
 test('D2/D6 board 25: Back keeps the drafts in the question card; a reload applies the stored draft again', async () => {
@@ -628,7 +664,7 @@ test('D2/D6 board 25: Back keeps the drafts in the question card; a reload appli
   await openPanel(m);
   m.host.querySelector('[data-ui="helper-back"]').click();
   await settle();
-  const [b1] = blocks(m.host);
+  const b1 = blockAt(m.host, 0);
   assert.deepEqual(pressed(b1), ['false', 'true']);
   assert.equal(b1.querySelector('.req-help-drafted-row').hidden, false);
   b1.querySelector('.req-help-drafted-x').click();
@@ -736,15 +772,15 @@ test('Fix 2: a typed answer removes the "drafted by Worca" mark', async () => {
 
 test('Fix 3: each Help me answer button is described by its own question', async () => {
   const m = await openFeature();
-  const helps = [...m.host.querySelectorAll('.qpanel .req-help-ask')];
-  assert.equal(helps.length, 2);
-  const ids = helps.map((b) => b.getAttribute('aria-describedby'));
-  assert.equal(new Set(ids).size, 2);
-  helps.forEach((b, i) => {
-    const el = m.host.querySelector(`#${b.getAttribute('aria-describedby')}`);
+  const ids = QS.map((q, i) => {
+    blockAt(m.host, i);
+    const help = m.host.querySelector('.req-qcard .req-help-ask');
+    const el = m.host.querySelector(`#${help.getAttribute('aria-describedby')}`);
     assert.ok(el && el.classList.contains('qtext'));
-    assert.ok(el.textContent.includes(QS[i].question));
+    assert.ok(el.textContent.includes(q.question));
+    return help.getAttribute('aria-describedby');
   });
+  assert.equal(new Set(ids).size, 2, 'each page names its own question');
 });
 
 test('Fix 4: A, send, B, back to A: the old reply of the earlier visit is dropped', async () => {
