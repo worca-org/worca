@@ -27811,11 +27811,17 @@ function focusGroupHead() {
 const shipMemberOf = (mb) => { const pr = mb.model && mb.model.pr;
   return { position: mb.position, stacks: mb.stacks, pr: pr && pr.url ? { url: pr.url, state: pr.id === 'closed' ? 'CLOSED' : 'OPEN' } : null }; };
 async function openChainShip(row, { opener = null } = {}) {
-  const last = row.members[row.members.length - 1];
+  // A run sequence ships only the runs that kept a branch; its base is the sequence's source branch (what One ships into).
+  const shipped = row.groupKind === 'sequence' ? row.members.filter((mb) => mb.canPr) : row.members;
+  if (!shipped.length) throw new Error('No run kept a branch to ship.');
+  const last = shipped[shipped.length - 1];
   const projectKey = last.projectKey || row.members[0].projectKey || '';
-  const base = await groupShipBase(last.pipelineId, projectKey);
+  const base = (row.groupKind === 'sequence' && row.source) || await groupShipBase(last.pipelineId, projectKey);
+  // A run sequence opens on its own mode (the server group's pr.mode); a Run-after chain keeps stacked.
+  const seqMode = row.groupKind === 'sequence' ? ((state.runGroups || []).find((g) => g && g.id === row.groupId) || {}).pr?.mode : null;
   openShipItGroupModal({ kind: 'chain', id: row.groupId, title: row.title, projectKey, base,
-    members: row.members.map(shipMemberOf) },
+    ...(seqMode === 'one' || seqMode === 'stacked' ? { suggested: seqMode } : {}),
+    members: shipped.map(shipMemberOf) },
     { opener, refocus: focusGroupHead });
 }
 /** Slice 3: a user group's dialog: N separate by default. One waits on GET /api/run-groups/:id/combine, which also names
@@ -36817,7 +36823,7 @@ function groupProjectAnchor({ members = [] } = {}) {
 }
 /** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null, opens = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -36842,6 +36848,8 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
       : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? scheduleHref({ ticketId: m.ticketId }) : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
       ...(m.plans ? { plans: true } : {}),       // chat flow C15: a growing sequence's planning run, counted by no reader
+      ...(m.skipped ? { skipped: true } : {}),   // a skipped run of a sequence is settled (groupModel)
+      ...(m.canPr != null ? { canPr: m.canPr } : {}),   // a sequence's run that kept a branch the PR can come from
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
       stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
       ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
@@ -36869,12 +36877,15 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     ...(grow ? { grow } : {}),     // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
     // A stack's start branch (a run sequence's sourceBranch, an unforked chain's `source`): the last run's PR merged
     // into it means every run is merged (run-model.mjs groupModel `landed`).
-    ...(source ? { source } : {}) };
+    ...(source ? { source } : {}),
+    // A run sequence's own pull request ({ mode, opensItself }): groupModel reads it as Opening, not Ready to ship.
+    ...(opens ? { opens } : {}) };
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
-    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null }));
+    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null,
+    opens: g.kind === 'sequence' && g.pr ? { mode: g.pr.mode, opensItself: g.pr.opensItself === true } : null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37074,8 +37085,9 @@ function groupAction(row, id, btn) {
   switch (id) {
     case 'stop': case 'archive': return runBulkAction(id, [rowTarget(row)]);
     case 'ship': {
-      // Plan 04 C11: a run sequence opens its own PR; its row offers no Create PR, and a stray press opens nothing.
-      if (row.groupKind === 'sequence') return undefined;
+      // A stray press opens nothing: the model alone says whether the group offers Create PR (a sequence that will
+      // still open its own pull request does not).
+      if (!row.model.actions.includes('ship')) return undefined;
       // One ship flow: a chain and a user group ship through the group Create PR dialog. The slot's own Create PR
       // passes no button; a head button (a partly shipped group) passes itself.
       const slot = document.querySelector('#group-detail .gpage-card .rd-pr-slot');

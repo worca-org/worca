@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { sequencePrBody } from '../src/core/run-sequence-pr.mjs';
+import { sequencePrBody, sequencePrHead, keptForPr } from '../src/core/run-sequence-pr.mjs';
 
 useTempHome(after, 'worca-run-sequence-pr-');
 useSandboxHome(after);
@@ -170,6 +170,29 @@ test('openSequencePr: one PR from the last finished member whose branch is kept,
   assert.deepEqual(w.persisted.map(([id, pr]) => [id, pr.url]), [['b4', 'https://github.com/o/r/pull/9']]);
   assert.deepEqual(w.audits, [['b4', 'Shipped with its run sequence as one PR by ana: https://github.com/o/r/pull/9']]);
   assert.deepEqual(w.watched.map((o) => [o.prUrl, o.pipelineId, o.enabled, o.enabledBy]), [['https://github.com/o/r/pull/9', 'b3', true, 'ana']]);
+});
+
+test('sequencePrHead: the last done, non-planning member whose branch is kept', () => {
+  const m = (position, state, run, over = {}) => ({ position, state, run, ...over });
+  const br = { a: { feature: 'a' }, b: { feature: 'b' }, c: { feature: 'c', branchKept: false }, d: { feature: 'd' }, p: { feature: 'p' } };
+  const of = (r) => br[r];
+  assert.equal(sequencePrHead([m(3, 'done', 'c'), m(1, 'done', 'a'), m(2, 'done', 'b')], of).run, 'b', 'order by position, unkept skipped');
+  assert.equal(sequencePrHead([m(1, 'done', 'a'), m(2, 'skipped', 'b')], of).run, 'a', 'skipped is never the head');
+  assert.equal(sequencePrHead([m(1, 'done', 'a'), m(2, 'done', 'p', { plans: true })], of).run, 'a', 'planning run is never the head');
+  assert.equal(sequencePrHead([m(1, 'done', 'zz')], of), null, 'a missing branch');
+  assert.equal(keptForPr(null), false);
+  assert.equal(keptForPr({ feature: 'x', branchKept: false }), false);
+  assert.equal(keptForPr({ feature: 'x' }), true);
+});
+
+test('openSequencePr: title, description and watch overrides', async () => {
+  const view = { id: 'seq_0123456789ab', title: 'T', sourceBranch: 'main', members: [{ position: 1, title: 'a', state: 'done', run: 'b1' }] };
+  const w = fakes({ states: { b1: kept('b1') } });
+  await seqPr.openSequencePr(view, { actor: 'ana', title: 'My title', description: 'My body', watch: false }, w.deps);
+  assert.deepEqual([w.created[0].title, w.created[0].description, w.watched.length], ['My title', 'My body', 0]);
+  const d = fakes({ states: { b1: kept('b1') } });
+  await seqPr.openSequencePr(view, { actor: 'ana', title: '', description: '' }, d.deps);
+  assert.deepEqual([d.created[0].title, d.watched.length], ['T', 1], 'empty strings fall back');
 });
 
 test('openSequencePr of a growing sequence: the planning run is never the head and gets no record', async () => {
