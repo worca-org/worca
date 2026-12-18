@@ -126,11 +126,14 @@ test('global cap: opening frees the oldest clean checkout of an idle chat; chang
     const tt = createThread(); threads.push(tt);
     wts.push(await open(tt.id));
   }
-  const [dirty, oldest, newer] = wts;
+  const [dirty, committed, oldest, newer] = wts;
   idleFor(dirty, 300);
+  idleFor(committed, 250);
   idleFor(oldest, 200);
   idleFor(newer, 120);
   await writeFile(join(dirty.path, 'notes.txt'), 'mine\n');   // an untracked file someone made in the chat's terminal
+  const commit = spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'mine'], { cwd: committed.path, encoding: 'utf8' });
+  assert.equal(commit.status, 0, commit.stderr);               // clean, but its commit is on no branch
 
   const t2 = createThread(); threads.push(t2);
   const got = await open(t2.id);
@@ -138,15 +141,17 @@ test('global cap: opening frees the oldest clean checkout of an idle chat; chang
   assert.equal(getAskWorktree(oldest.threadId, oldest.worktreeId), null, 'the oldest clean idle checkout was freed');
   assert.ok(!existsSync(oldest.path));
   assert.ok(existsSync(join(dirty.path, 'notes.txt')), 'a checkout with changes is never freed');
+  assert.ok(getAskWorktree(committed.threadId, committed.worktreeId) && existsSync(committed.path), 'a checkout with a commit on no branch is never freed');
   assert.ok(getAskWorktree(newer.threadId, newer.worktreeId), 'only one is freed per open');
 
-  // The next one frees `newer`; after that only the dirty and the recent ones are left, so the cap refuses.
+  // The next one frees `newer`; after that only the dirty, the committed and the recent ones are left, so the cap refuses.
   const t3 = createThread(); threads.push(t3);
   await open(t3.id);
   assert.equal(getAskWorktree(newer.threadId, newer.worktreeId), null);
   const t4 = createThread(); threads.push(t4);
-  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout belongs to a chat active in the last hour or has changes/);
+  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout belongs to a chat active in the last hour or has changes or commits of its own\. Held by: /);
   assert.ok(existsSync(join(dirty.path, 'notes.txt')));
+  assert.ok(existsSync(committed.path));
 
   for (const tt of threads) await removeThreadWorktrees(tt.id);
 });
@@ -399,4 +404,33 @@ test('#527 open_worktree: origin/<name> pushed since the last fetch is fetched a
       await removeThreadWorktrees(t.id);
     } },
   ]);
+});
+
+test('global cap error names the chats that hold slots and what to do, and removes nothing while every chat is recent', async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-holders', path: repo })).find((x) => x.name === 'awt-holders');
+  const chats = [createThread({ title: 'private title' }), ...Array.from({ length: 6 }, (_, i) => createThread({ title: `chat ${i}` }))];
+  // 7 chats hold the 15 slots (3 + 2 + 2 + 2 + 2 + 2 + 2); rows are seeded directly and are recent, so none can be freed
+  const per = [3, 2, 2, 2, 2, 2, 2];
+  const ts = new Date().toISOString();
+  chats.forEach((c, ci) => {
+    for (let i = 0; i < per[ci]; i++) {
+      prepare(`INSERT INTO ask_worktrees (id, thread_id, project_key, project_dir, ref, resolved_commit, run_id, worktree_dir, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'main', '', NULL, ?, ?, ?)`)
+        .run(`wt_${ci}${i}000000`.slice(0, 11), c.id, p.key, repo, join(repo, `nope-${ci}-${i}`), ts, ts);
+    }
+  });
+  const asker = createThread({ title: 'asker' });
+  const err = await openAskWorktree({ threadId: asker.id, projectKey: p.key, ref: 'main' }).then(() => null, (e) => e);
+  assert.ok(err instanceof AskWorktreeError);
+  assert.match(err.message, new RegExp(`^global worktree cap reached \\(15\\): every checkout .+ Held by: ${chats[0].id} \\(3\\), `));
+  assert.doesNotMatch(err.message, /private title|chat \d/, 'ids only: a title can be another person\'s');
+  assert.match(err.message, /, … \(\+2 more chats\)\. Remove one in Settings › Chat › Chat checkouts, or with remove_worktree in the chat that holds it\.$/);
+  assert.equal((err.message.match(/\(\d\)/g) || []).length, 5);
+  assert.equal(prepare('SELECT count(*) AS n FROM ask_worktrees').get().n, ASK_LIMITS.worktreesGlobal);   // nothing was removed
+  // the per-thread message is unchanged; plain errors carry no code
+  assert.equal(new AskWorktreeError('x').code, undefined);
+  assert.equal(new AskWorktreeError('x', 'C', { a: 1 }).detail.a, 1);
+  assert.equal(new AskWorktreeError('x').name, 'AskWorktreeError');
+  prepare('DELETE FROM ask_worktrees').run();
 });

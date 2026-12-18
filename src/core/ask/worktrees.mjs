@@ -30,8 +30,9 @@ export const WT_ID_RE = /^wt_[0-9a-f]{8}$/;
 // can never reach a path.
 const ASK_THREAD_RE = /^ask_[0-9a-f]{8}$/;
 
+/** `code` (optional) is the machine-readable reason a route maps to a status; `detail` an optional payload for it. */
 export class AskWorktreeError extends Error {
-  constructor(message) { super(message); this.name = 'AskWorktreeError'; }
+  constructor(message, code, detail) { super(message); this.name = 'AskWorktreeError'; this.code = code; this.detail = detail; }
 }
 
 const newWtId = () => `wt_${randomBytes(4).toString('hex')}`;
@@ -123,6 +124,18 @@ async function resolveTarget({ projectKey, ref, runId }) {
   return { projectKey, projectDir: p.path, ref, runId: null };
 }
 
+/** The chats holding checkout slots, most first, for the global-cap error. By id, never by title: the model reads
+ *  this error, and on a shared install the holder can be another person's chat. */
+function describeCapHolders() {
+  const MAX_CHATS = 5;
+  const holders = prepare(`SELECT w.thread_id AS id, count(*) AS n
+                           FROM ask_worktrees w
+                           GROUP BY w.thread_id ORDER BY n DESC, w.thread_id`).all();
+  const label = (h) => `${h.id} (${h.n})`;
+  const shown = holders.slice(0, MAX_CHATS).map(label).join(', ');
+  return holders.length > MAX_CHATS ? `${shown}, … (+${holders.length - MAX_CHATS} more chats)` : shown;
+}
+
 export async function openAskWorktree({ threadId, projectKey, ref, runId, signal } = {}) {
   getDb();
   if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)
@@ -135,7 +148,7 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
   }
   const globalCount = prepare('SELECT count(*) AS n FROM ask_worktrees').get().n;
   if (globalCount >= ASK_LIMITS.worktreesGlobal && !(await freeIdleAskWorktree(threadId))) {
-    throw new AskWorktreeError(`global worktree cap reached (${ASK_LIMITS.worktreesGlobal}): every checkout belongs to a chat active in the last hour or has changes; remove unused worktrees first`);
+    throw new AskWorktreeError(`global worktree cap reached (${ASK_LIMITS.worktreesGlobal}): every checkout belongs to a chat active in the last hour or has changes or commits of its own. Held by: ${describeCapHolders()}. Remove one in Settings › Chat › Chat checkouts, or with remove_worktree in the chat that holds it.`);
   }
   const t = await resolveTarget({
     projectKey: projectKey || undefined, ref: ref || undefined, runId: runId || undefined,
@@ -198,12 +211,14 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
 
 /**
  * At the global cap: remove the oldest checkout of ANOTHER chat that is idle (neither the chat nor the checkout
- * changed within ASK_LIMITS.worktreeIdleMs) and clean (`git status --porcelain` empty, untracked files included —
- * a person can edit in it from the chat's terminal). Checkouts are read-only copies, so nothing else is lost; the
- * chat's history is in the database. Returns the freed worktree, or null when none qualifies.
+ * changed within ASK_LIMITS.worktreeCapIdleMs), clean (`git status --porcelain` empty, untracked files included:
+ * a person can edit in it from the chat's terminal) and holds no commit that no branch, remote branch or tag has.
+ * A git check that fails keeps it. Nothing else is lost: the chat's history is in the database. Returns the freed
+ * worktree, or null when none qualifies. This runs in the chat's MCP child, which cannot see the server's live turns
+ * or terminals; the server's own cleanup (worktree-idle.mjs) can, and waits ASK_LIMITS.worktreeIdleMs.
  */
 async function freeIdleAskWorktree(exceptThreadId) {
-  const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeIdleMs).toISOString();
+  const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeCapIdleMs).toISOString();
   const rows = prepare(`SELECT w.* FROM ask_worktrees w JOIN ask_threads t ON t.id = w.thread_id
                         WHERE w.thread_id != ? AND w.updated_at < ? AND t.updated_at < ?
                         ORDER BY max(w.updated_at, t.updated_at), w.created_at`).all(exceptThreadId, cutoff, cutoff);
@@ -211,6 +226,8 @@ async function freeIdleAskWorktree(exceptThreadId) {
     if (existsSync(wt.path)) {
       const st = await runGitCapture(wt.path, ['status', '--porcelain']);
       if (!st.ok || st.stdout.trim()) continue;
+      const own = await runGitCapture(wt.path, ['log', '-n', '1', '--format=%H', 'HEAD', '--not', '--branches', '--remotes', '--tags']);
+      if (!own.ok || own.stdout.trim()) continue;
     }
     try {
       await removeAskWorktree({ threadId: wt.threadId, wtId: wt.worktreeId });

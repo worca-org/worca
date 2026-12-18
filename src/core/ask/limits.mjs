@@ -57,7 +57,9 @@ export const ASK_LIMITS = Object.freeze({
   worktreesGlobal: 15,                     // P4 D9
   // At the global cap, opening one frees the oldest clean checkout of another chat idle this long (no message and no
   // checkout move): its history stays in the database and the chat opens a fresh checkout when it next needs code.
-  worktreeIdleMs: 60 * 60 * 1000,
+  worktreeCapIdleMs: 60 * 60_000,
+  worktreeIdleMs: 7 * 24 * 60 * 60_000,    // a checkout untouched this long may be freed at boot / by Free idle, cap or not (worktree-idle.mjs)
+  worktreeGitCheckMs: 15_000,              // timeout of ONE git probe of that classification
   attachmentReadDefaultBytes: 32_000,
   attachmentReadMaxBytes: 200_000,
   artifactsListMaxLimit: 200,

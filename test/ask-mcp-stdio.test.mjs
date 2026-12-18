@@ -5,12 +5,17 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, writeFileSync, realpathSync, existsSync, rmSync, utimesSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { templateRepo } from './helpers/git-dir.mjs';
+import { prepare } from '../src/core/db.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { openAskWorktree, removeThreadWorktrees } from '../src/core/ask/worktrees.mjs';
+import { freeIdleAskWorktrees } from '../src/core/ask/worktree-idle.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createThread, appendMessage, addAttachment, updateThread, getAttachment, attachmentPath, attachmentSourcePath, askOutDir, attachmentsDir } from '../src/core/ask/store.mjs';
 import { createRpcServer, parseArgv, main } from '../src/core/ask/mcp-stdio.mjs';
@@ -252,4 +257,50 @@ test('real child: show_files snapshots a $WORCA_ASK_OUT file into this thread\'s
   assert.equal(attachmentSourcePath(thread.id, att.id), realpathSync(join(out, 'a.png')), 'the copy remembers its original, server-side');
   const file = attachmentPath(thread.id, att.id);
   assert.ok(file && realpathSync(file).startsWith(realpathSync(attachmentsDir(thread.id))), file);
+});
+
+test('real child: at a full worktree cap open_worktree names the holders and frees nothing while every chat is recent; once they are idle, Free idle or the open itself makes room', async () => {
+  const repo = templateRepo('mcpcap', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
+  const [project] = (await addProject({ name: 'mcpcap', path: repo })).filter((p) => p.name === 'mcpcap');
+  const chats = [];
+  const held = [];
+  const asker = createThread({ title: 'asker' });
+  try {
+    for (let i = 0; i < ASK_LIMITS.worktreesGlobal; i++) {
+      const t = createThread({ title: `holder ${i}` });
+      chats.push(t);
+      const w = await openAskWorktree({ threadId: t.id, projectKey: project.key, ref: 'main' });
+      held.push(w);
+    }
+    const open = (id) => runChild(['--home', home, '--thread', asker.id], [
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'open_worktree', arguments: { projectKey: project.key, ref: 'main' } } },
+    ], { env: { WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '' } }).then((r) => JSON.parse(r.out.split('\n').filter(Boolean)[0]).result);
+    const full = await open(1);
+    assert.equal(full.isError, true);
+    assert.match(full.content[0].text, /global worktree cap reached \(15\): every checkout .+ Held by: ask_[0-9a-f]{8} \(1\), /);
+    assert.match(full.content[0].text, /Settings › Chat › Chat checkouts/);
+    const rows = () => prepare('SELECT id FROM ask_worktrees').all().length;
+    assert.equal(rows(), ASK_LIMITS.worktreesGlobal, 'the child frees nothing: every holder was active in the last hour');
+    assert.ok(held.every((w) => existsSync(w.path)), 'and every checkout folder is still there');
+    // every holder is now clean and 30 days idle: the server process frees one (real clock), then the child can open
+    const at = new Date(Date.now() - 30 * 24 * 60 * 60_000);
+    for (const w of held) {
+      prepare('UPDATE ask_worktrees SET created_at = ?, updated_at = ? WHERE id = ?').run(at.toISOString(), at.toISOString(), w.worktreeId);
+      prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(at.toISOString(), w.threadId);
+      utimesSync(join(w.path, '.git'), at, at);
+    }
+    const res = await freeIdleAskWorktrees({ busyFor: () => null, limit: 1 });
+    assert.equal(res.freed.length, 1);
+    const again = await open(2);
+    assert.equal(again.isError, undefined, again.content[0].text);
+    assert.equal(rows(), ASK_LIMITS.worktreesGlobal, 'full again');
+    // at the cap the child itself frees exactly one idle checkout of another chat and opens
+    const freedByOpen = await open(3);
+    assert.equal(freedByOpen.isError, undefined, freedByOpen.content[0].text);
+    assert.equal(rows(), ASK_LIMITS.worktreesGlobal);
+    assert.equal(held.filter((w) => !existsSync(w.path)).length, 2, 'one freed by the server, one by the open');
+  } finally {
+    for (const t of [...chats, asker]) await removeThreadWorktrees(t.id).catch(() => {});
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
