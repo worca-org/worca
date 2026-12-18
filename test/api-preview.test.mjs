@@ -380,3 +380,42 @@ test('a token minted for a dev server is refused once another Worca answers on i
     await new Promise((r) => v6.close(r));
   }
 });
+
+test('a Next 16 dev server: the preview page\'s scripts and styles load; the same requests from another site are refused', async () => {
+  const { startNextDevStub } = await import('./helpers/next-dev-rule.mjs');
+  const C = '/_next/static/chunks/';
+  const stub = await startNextDevStub({ pages: {
+    '/': { type: 'text/html', body: `<html><head><link rel="stylesheet" href="${C}app.css"></head><body><script src="${C}main.js"></script></body></html>` },
+    [`${C}main.js`]: { type: 'text/javascript', body: 'void 0;' },
+    [`${C}app.css`]: { type: 'text/css', body: 'a{color:red}' },
+  } });
+  closers.push(() => stub.close());
+  const { base: prefix } = await (await post('/api/preview/sessions', { port: stub.port })).json();
+  const cors = { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script', origin: 'null' };
+  const page = await raw('GET', prefix, { 'sec-fetch-dest': 'iframe' });
+  assert.equal(page.status, 200);
+  assert.ok(page.text.includes(`<script crossorigin src="${prefix}_next/static/chunks/main.js">`), page.text);
+  assert.ok(page.text.includes(`<link crossorigin rel="stylesheet" href="${prefix}_next/static/chunks/app.css">`));
+  assert.equal(page.headers['referrer-policy'], 'same-origin');
+
+  const js = await raw('GET', `${prefix}_next/static/chunks/main.js`, cors);
+  assert.equal(js.status, 200, 'the CORS shape the page now sends');
+  assert.equal(js.headers['access-control-allow-origin'], 'null');
+  const css = await raw('GET', `${prefix}_next/static/chunks/app.css`, { ...cors, 'sec-fetch-dest': 'style' });
+  assert.equal(css.status, 200);
+  assert.equal(css.headers['access-control-allow-origin'], 'null');
+
+  const imp = await raw('GET', `${prefix}_next/static/chunks/app.css`, { 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site',
+    'sec-fetch-dest': 'style', referer: `http://127.0.0.1:${port}${prefix}_next/static/chunks/app.css` });
+  assert.equal(imp.status, 200, 'a sheet\'s @import carries a Referer from Worca\'s origin');
+  assert.equal(stub.seen.at(-1).headers.referer, `http://localhost:${stub.port}/_next/static/chunks/app.css`);
+
+  const foreign = { 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script' };
+  assert.equal((await raw('GET', `${prefix}_next/static/chunks/main.js`, foreign)).status, 403, 'no Origin and no Referer: refused');
+  const mimic = await raw('GET', `${prefix}_next/static/chunks/main.js`, { ...foreign, referer: `https://evil.example${prefix}x` });
+  assert.equal(mimic.status, 403, 'a foreign Referer shaped like the prefix is dropped, not mapped');
+  assert.equal(stub.seen.at(-1).headers.referer, undefined);
+  const evil = await raw('GET', `${prefix}_next/static/chunks/main.js`, { ...cors, origin: 'https://evil.example' });
+  assert.equal(evil.status, 403);
+  assert.equal(stub.seen.at(-1).headers.origin, 'https://evil.example');
+});

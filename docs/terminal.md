@@ -106,7 +106,9 @@ address loads directly.
 - **Addresses the page builds itself.** The proxy moves root-relative URLs in the HTML (`src`, `href`, `action`,
   `srcset`, CSS `url()`) under the prefix, adds an import map for module imports, and a small script for URLs
   made in JavaScript (WebSocket, fetch, XMLHttpRequest, EventSource, script, link and image `src`, `setAttribute`
-  of a URL attribute, `innerHTML`, and the text of a `<style>`). Stylesheets (`text/css`) get their `url()` and
+  of a URL attribute, `innerHTML`, and the text of a `<style>`). The app's own classic scripts and stylesheets are
+  loaded as CORS requests (a bare `crossorigin` is added unless the page sets one): an opaque page sends them
+  with no `Origin` or `Referer`, which the dev server of Next 15.2 and later refuses. Stylesheets (`text/css`) get their `url()` and
   `@import` moved too. That covers the dev-server assets, fonts and HMR sockets of Vite and Next (checked with a
   real Vite 5 and Next 14 dev server, HMR included). HTML a script fetches (htmx, Turbo) gets its URLs moved,
   without a second script. Not covered: `location` set to a root-relative path, `srcset` set from a script,
@@ -343,7 +345,10 @@ time. Blocks and audit rows are kept. `GET /api/terminal/audit?runId=<id>` lists
   address carries no host. It strips Worca's and the identity proxy's credentials (cookies, Authorization,
   `cf-*`, the identity headers of oauth2-proxy, Google IAP, AWS ALB, Pomerium and Azure App Service, forwarded
   headers) from what it sends, gives the dev server the app's own `Origin` only for the preview page itself
-  (another site's `Origin` goes up as sent, for the dev server's own check), and `Set-Cookie`, `Clear-Site-Data`, HSTS and reporting
+  (another site's `Origin` goes up as sent, for the dev server's own check). Proxied pages carry
+  `Referrer-Policy: same-origin`, and a `Referer` reaches the dev server only when it comes from Worca's own origin
+  under the same preview address; any other site's `Referer` is dropped, and a request with neither `Origin` nor
+  `Referer` goes up with neither. The proxy strips `Set-Cookie`, `Clear-Site-Data`, HSTS and reporting
   headers (`NEL`, `Report-To`) from what comes back. Every page it serves carries `Content-Security-Policy: sandbox` without `allow-same-origin`, so a previewed
   app runs in an opaque origin even when opened in a tab of its own. Because the frame's opaque requests reach the
   dev server with the app's own `Origin`, the app cannot tell its own pages from content it sandboxes itself; so a

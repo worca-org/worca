@@ -11,6 +11,9 @@ import {
 } from '../src/core/preview-proxy.mjs';
 import { PICK_SHIM } from '../src/core/preview-proxy.mjs';
 import { cssSelector } from '../src/shared/element-snippet.mjs';
+import { nextDevRefusal, startNextDevStub } from './helpers/next-dev-rule.mjs';
+import { createPageCapture } from '../src/core/page-capture.mjs';
+import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
 
 const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
 
@@ -101,7 +104,7 @@ test('URLs: redirects, the logical address and the HTML rewrite stay under the p
   assert.ok(out.includes(`"imports":{"/":"${prefix}","${prefix}":"${prefix}"}`));
   assert.ok(out.includes('history[n]=function(s,t,u){var r=f.call(this,s,t,u==null?u:fix(u))'), 'pushState stays under the prefix');
   assert.ok(out.includes('replace:!!rep') && out.includes('tell(n==="replaceState")'), 'replaceState reports itself as a replace');
-  assert.ok(out.includes(`<link href="${prefix}a.css">`));
+  assert.ok(out.includes(`<link crossorigin href="${prefix}a.css">`));
   assert.ok(out.includes(`src="${prefix}@vite/client"`));
   assert.ok(out.includes(`<img src=${prefix}i.png`));
   assert.ok(out.includes(`srcset="${prefix}s.png 1x, //cdn/x.png 2x"`));
@@ -157,6 +160,10 @@ test('rewriteHtml stays linear on a page full of unclosed tags (a dev server is 
   const out = rewriteHtml('<head '.repeat(80000) + '<html ', { prefix, port: 5173 });
   assert.ok(performance.now() - t0 < 500, `took ${Math.round(performance.now() - t0)} ms`);
   assert.ok(out.startsWith('<script>'), 'no closed head or html tag: injected first');
+  const c0 = process.cpuUsage();
+  rewriteHtml('<script '.repeat(80000) + '<link '.repeat(80000), { prefix, port: 5173, inject: false });
+  const c1 = process.cpuUsage(c0);
+  assert.ok((c1.user + c1.system) / 1000 < 500, `unclosed script/link tags took ${Math.round((c1.user + c1.system) / 1000)} ms CPU`);
 });
 
 test('headers: no Worca credential goes up; nothing unsafe comes down; the page is sandboxed', () => {
@@ -164,7 +171,7 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
   const up = upstreamRequestHeaders({ host: '127.0.0.1:4317', origin: 'null', cookie: 'worca=1', authorization: 'Bearer x',
     'cf-access-jwt-assertion': 'jwt', 'x-forwarded-for': '1.2.3.4', 'x-worca-ui-token': 't', 'x-person': 'a@b', connection: 'keep-alive, x-hop',
     'x-hop': '1', referer: `http://127.0.0.1:4317${prefix}page`, accept: 'text/html', 'accept-encoding': 'gzip' },
-  { port: 5173, prefix, drop: ['x-person'] });
+  { port: 5173, prefix, drop: ['x-person'], origins: ['http://127.0.0.1:4317'] });
   assert.deepEqual(up, { host: 'localhost:5173', origin: 'http://localhost:5173', referer: 'http://localhost:5173/page', accept: 'text/html', 'accept-encoding': 'identity' });
   const ws = upstreamRequestHeaders({ host: 'h', upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-key': 'k' }, { port: 5173, prefix, upgrade: true });
   assert.deepEqual(ws, { host: 'localhost:5173', connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': 'k' });
@@ -182,7 +189,7 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
     'reporting-endpoints': 'x="https://e"', 'accept-ch': 'Sec-CH-UA', 'critical-ch': 'Sec-CH-UA', 'set-login': 'logged-in',
     connection: 'x-hop-down', 'x-hop-down': '1' }, { port: 5173, prefix, opaque: true });
   assert.deepEqual(down, { 'content-type': 'text/css', location: `${prefix}next`, 'content-security-policy': ["img-src 'self'", SANDBOX_CSP],
-    'referrer-policy': 'no-referrer', 'access-control-allow-origin': 'null', vary: 'Origin' });
+    'referrer-policy': 'same-origin', 'access-control-allow-origin': 'null', vary: 'Origin' });
   assert.doesNotMatch(SANDBOX_CSP, /allow-same-origin/);
 });
 
@@ -200,6 +207,7 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
       seen.push({ method: req.method, url: req.url, headers: req.headers, body });
       if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'sid=1' }); return res.end('<html><head></head><body><script src="/main.js"></script></body></html>'); }
       if (req.url === '/main.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('import "/dep.js";'); }
+      if (req.url === '/rp') { res.writeHead(200, { 'content-type': 'text/plain', 'referrer-policy': 'unsafe-url' }); return res.end('rp'); }
       if (req.url === '/framed') { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); return res.end('<p>no</p>'); }
       if (req.url === '/app.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end('a{background:url(/bg.png)}'); }
       if (req.url === '/moved') { res.writeHead(302, { location: '/' }); return res.end(); }
@@ -256,8 +264,10 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   const base = previewPrefix(r.target, r.token);
   const page = await get(r.port, base, { headers: { cookie: 'worca=secret', 'sec-fetch-dest': 'iframe' } });
   assert.equal(page.status, 200);
-  assert.ok(page.text.includes(`<script src="${base}main.js">`));
+  assert.ok(page.text.includes(`<script crossorigin src="${base}main.js">`));
   assert.ok(page.text.includes('type="importmap"'));
+  assert.equal(page.headers['referrer-policy'], 'same-origin');
+  assert.equal((await get(r.port, `${base}rp`)).headers['referrer-policy'], 'same-origin', 'the upstream\'s own policy is replaced');
   assert.equal(page.headers['set-cookie'], undefined);
   assert.match(String(page.headers['content-security-policy']), /sandbox allow-scripts/);
   assert.equal(Number(page.headers['content-length']), Buffer.byteLength(page.text, 'latin1'));
@@ -291,7 +301,7 @@ test('proxy: a frame-refusing page shows the note, only when it is the framed do
   assert.match(fetched.text, /<p>no<\/p>/);
   assert.equal(fetched.headers['x-frame-options'], undefined);
   const fragment = await get(r.port, base, { headers: { 'sec-fetch-dest': 'empty' } });
-  assert.ok(fragment.text.includes(`<script src="${base}main.js">`), 'fetched HTML: its URLs still move');
+  assert.ok(fragment.text.includes(`<script crossorigin src="${base}main.js">`), 'fetched HTML: its URLs still move');
   assert.ok(!fragment.text.includes('importmap'), 'but it gets no shim or import map of its own');
 });
 
@@ -495,6 +505,7 @@ test('the proxy\'s own note pages carry their code in x-worca-preview-note', () 
   const res = { writeHead: (s, h) => Object.assign(heads, h), end() {} };
   sendPreviewNote(res, 502, 'NOT_LISTENING', 'Nothing answers on this port yet.');
   assert.equal(heads['x-worca-preview-note'], 'NOT_LISTENING');
+  assert.equal(heads['referrer-policy'], 'no-referrer', 'a note page loads nothing');
 });
 
 test('the Pick shim survives the latin1 send: ASCII only, and the page gets it byte for byte', () => {
@@ -508,4 +519,144 @@ test('a revoked preview token is unknown at once', () => {
   const k = t.issue(5173);
   t.revoke(k);
   assert.equal(t.check(k, 5173), 'TOKEN_UNKNOWN');
+});
+
+test('nextDevRefusal: the stand-in refuses what Next 16 refuses and nothing else', () => {
+  const cross = { 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site' };
+  assert.equal(nextDevRefusal('/_next/static/a.js', cross), 'cross-site');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { ...cross, referer: 'http://localhost:3000/x' }), null);
+  assert.equal(nextDevRefusal('/_next/static/a.js', { ...cross, referer: 'https://evil.example/x' }), 'cross-site');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }), 'origin');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', origin: 'http://localhost:3000' }), null);
+  assert.equal(nextDevRefusal('/_next/image?u=1', cross), null);
+  assert.equal(nextDevRefusal('/_next/static/media/a.png', cross), null);
+  assert.equal(nextDevRefusal('/page', cross), null);
+});
+
+test('headers: a Referer becomes the app\'s own only from Worca\'s origin under this prefix; any other is dropped', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const other = previewPrefix(5173, 'zyxwvutsrqponmlkjihgfedc');
+  const origins = ['http://127.0.0.1:4317'];
+  const ref = (referer, o = origins) => upstreamRequestHeaders({ host: 'h', referer }, { port: 5173, prefix, origins: o }).referer;
+  assert.equal(ref(`http://127.0.0.1:4317${prefix}_next/static/chunks/a.css`), 'http://localhost:5173/_next/static/chunks/a.css');
+  assert.equal(ref(`https://evil.example${prefix}x`), undefined, 'a foreign page can choose a prefix-shaped path');
+  assert.equal(ref('https://evil.example/'), undefined);
+  assert.equal(ref('http://127.0.0.1:4317/api/runs'), undefined);
+  assert.equal(ref(`http://127.0.0.1:4317${other}x`), undefined, 'another token');
+  assert.equal(ref('not a url'), undefined);
+  assert.equal(ref(`http://127.0.0.1:4317${prefix}x`, []), undefined, 'no origins: none is Worca\'s');
+});
+
+test('headers: a no-cors subresource with no Origin and no Referer goes up exactly as sent', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const up = upstreamRequestHeaders({ host: 'h', 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script' },
+    { port: 5173, prefix, origins: ['http://127.0.0.1:4317'] });
+  assert.deepEqual(up, { host: 'localhost:5173', 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script', 'accept-encoding': 'identity' });
+});
+
+test('rewriteHtml: the inserted crossorigin adds no quote, so inline JS, JSON and attribute values keep their syntax', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const js = `if(!window.$)document.write("<script src='/js/jq.js'><\\/script>")`;
+  const json = '{"html":"<link rel=\\"stylesheet\\" href=\\"/a.css\\">"}';
+  const html = `<script>${js}</script><script type="application/json" id="j">${json}</script><div id="d" data-tpl="<script src='/x.js'></script>"></div>`;
+  for (const inject of [true, false]) {
+    const out = rewriteHtml(html, { prefix, port: 5173, inject });
+    const dom = new JSDOM(out);
+    const doc = dom.window.document;
+    const inline = [...doc.scripts].find((e) => e.textContent.includes('document.write')).textContent;
+    assert.doesNotThrow(() => new Function(inline));
+    assert.doesNotThrow(() => JSON.parse(doc.getElementById('j').textContent));
+    assert.equal(doc.getElementById('d').attributes.length, 2);
+  }
+});
+
+test('rewriteHtml: the app\'s own scripts and stylesheets become CORS requests; others and the page\'s own choice stay', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const html = '<script src="/_next/static/chunks/a.js" async></script><link rel="stylesheet" href="/_next/static/chunks/a.css">'
+    + '<link rel="preload" as="script" href="/_next/static/chunks/b.js"><script src="c.js"></script>'
+    + '<script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script><link rel="stylesheet" href="data:text/css,a{}">'
+    + '<script crossorigin="use-credentials" src="/d.js"></script><link href="/e.css" CrossOrigin><img src="/i.png">'
+    + '<script>x()</script><script type="module" src="/m.js"></script>';
+  for (const inject of [true, false]) {
+    const out = rewriteHtml(html, { prefix, port: 5173, inject });
+    const tail = inject ? out.slice(out.indexOf('<script crossorigin src="' + prefix + '_next/static/chunks/a.js"')) : out;
+    assert.ok(tail.startsWith(`<script crossorigin src="${prefix}_next/static/chunks/a.js" async>`), tail.slice(0, 120));
+    assert.ok(tail.includes(`<link crossorigin rel="stylesheet" href="${prefix}_next/static/chunks/a.css">`));
+    assert.ok(tail.includes(`<link crossorigin rel="preload" as="script" href="${prefix}_next/static/chunks/b.js">`));
+    assert.ok(tail.includes('<script crossorigin src="c.js">'));
+    assert.ok(tail.includes('<script crossorigin type="module" src="' + prefix + 'm.js">'));
+    assert.ok(tail.includes('<script src="https://cdn.example/x.js">') && tail.includes('<script src="//cdn.example/y.js">'));
+    assert.ok(tail.includes('<link rel="stylesheet" href="data:text/css,a{}">'));
+    assert.ok(tail.includes(`<script crossorigin="use-credentials" src="${prefix}d.js">`));
+    assert.ok(tail.includes(`<link href="${prefix}e.css" CrossOrigin>`));
+    assert.ok(tail.includes(`<img src="${prefix}i.png">`) && tail.includes('<script>x()</script>'));
+    assert.equal((tail.match(/crossorigin/gi) || []).length, 7, 'a, a.css, b.js, c.js, m.js, plus the page\'s own two');
+  }
+});
+
+test('the shim makes scripts and links a script adds under the prefix CORS requests (Turbopack\'s chunk loader)', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
+  const w = dom.window;
+  w.eval(previewShim(prefix, 5173));
+  const d = w.document;
+  const s = d.createElement('script');
+  s.src = '/_next/static/chunks/d.js';
+  assert.equal(s.getAttribute('crossorigin'), 'anonymous');
+  const l = d.createElement('link');
+  l.setAttribute('href', '/_next/static/chunks/d.css');
+  assert.equal(l.getAttribute('crossorigin'), 'anonymous');
+  const abs = d.createElement('script');
+  abs.setAttribute('src', `http://127.0.0.1:4317${prefix}x.js`);
+  assert.equal(abs.getAttribute('crossorigin'), 'anonymous', 'an already-absolute prefixed URL');
+  const cdn = d.createElement('script');
+  cdn.setAttribute('src', 'https://cdn.example/x.js');
+  assert.equal(cdn.getAttribute('crossorigin'), null);
+  const otherHost = d.createElement('script');
+  otherHost.setAttribute('src', 'https://cdn.example' + prefix + 'x.js');
+  assert.equal(otherHost.getAttribute('crossorigin'), null, 'another host with a prefix-shaped path');
+  const outside = d.createElement('script');
+  outside.setAttribute('src', 'http://127.0.0.1:4317/other.js');
+  assert.equal(outside.getAttribute('crossorigin'), null, 'same host, outside the prefix');
+  const keep = d.createElement('script');
+  keep.setAttribute('crossorigin', 'use-credentials');
+  keep.src = '/y.js';
+  assert.equal(keep.getAttribute('crossorigin'), 'use-credentials');
+  const img = d.createElement('img');
+  img.src = '/a.png';
+  assert.equal(img.getAttribute('crossorigin'), null);
+  w.close();
+});
+
+const chrome = (await loadFindTools()).findChrome({ env: process.env });
+test('real Chrome, the headless capture path: a Next-style page through the proxy loads every /_next chunk (static, script-added, @import)', { skip: !chrome, timeout: 90_000 }, async () => {
+  const C = '/_next/static/chunks/';
+  const stub = await startNextDevStub({ pages: {
+    '/': { type: 'text/html', body: `<!doctype html><html><head><link rel="stylesheet" href="${C}a.css"></head><body><div id="x"></div>`
+      + `<script src="${C}a.js"></script><script>var s=document.createElement('script');s.src='${C}d.js';document.head.appendChild(s);`
+      + `var l=document.createElement('link');l.rel='stylesheet';l.setAttribute('href','${C}e.css');document.head.appendChild(l);</script></body></html>` },
+    [`${C}a.js`]: { type: 'text/javascript', body: 'document.getElementById("x").textContent+="[A]";' },
+    [`${C}d.js`]: { type: 'text/javascript', body: 'setTimeout(function(){var x=document.getElementById("x");x.textContent+="[D "+getComputedStyle(x).color+"]"},800);' },
+    [`${C}a.css`]: { type: 'text/css', body: `@import "${C}b.css";` },
+    [`${C}b.css`]: { type: 'text/css', body: '#x{color:rgb(1, 2, 3)}' },
+    [`${C}e.css`]: { type: 'text/css', body: 'body{margin:0}' },
+  } });
+  closers.push(() => stub.close());
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [stub.port] }), pageOrigins: (req) => [`http://${req.headers.host}`] });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  closers.push(async () => proxy.closeAll());
+  const origin = `http://127.0.0.1:${port}`;
+  const prefix = previewPrefix(stub.port, tokens.issue(stub.port));
+  const cap = createPageCapture();
+  try {
+    const r = await cap.capture({ url: origin + prefix, allow: (u) => u.startsWith(origin + prefix), viewport: { width: 640, height: 400 }, text: true });
+    assert.deepEqual(stub.refused.map((x) => x.url), [], 'Next refused nothing');
+    for (const f of ['a.js', 'a.css', 'b.css', 'd.js', 'e.css']) {
+      assert.ok(stub.seen.some((x) => x.url === C + f && x.status === 200), `${f} was served`);
+    }
+    assert.match(r.text, /\[A\]/);
+    assert.match(r.text, /\[D rgb\(1, 2, 3\)\]/);
+  } finally { await cap.close(); }
 });
