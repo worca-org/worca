@@ -119,3 +119,25 @@ test('localSnapshot: pr.open is set only when the project stored one; pr.slices 
   assert.deepEqual(s['pr.open'], { value: 'draft', set: true });
   writeProjectSettings(proj, { 'pr.open': null });
 });
+
+test('ask.verbosity local snapshot: normal unset; set:true and the value after a user or project value (#1230)', async () => {
+  const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
+  const { setChatPrefs } = await import('../src/core/settings.mjs');
+  assert.deepEqual(localSnapshot(null)['ask.verbosity'], { value: 'normal', set: false });
+  assert.deepEqual(localSnapshot(proj)['ask.verbosity'], { value: 'normal', set: false });
+  await setChatPrefs({ verbosity: 'terse' });
+  assert.deepEqual(localSnapshot(null)['ask.verbosity'], { value: 'terse', set: true });
+  writeProjectSettings(proj, { 'chat.verbosity': 'detailed' });
+  assert.deepEqual(localSnapshot(proj)['ask.verbosity'], { value: 'detailed', set: true }, 'the project value wins');
+  await setChatPrefs({ verbosity: null });
+  assert.deepEqual(localSnapshot(proj)['ask.verbosity'], { value: 'detailed', set: true }, 'a project value alone is a stored choice');
+  assert.deepEqual(localSnapshot(null)['ask.verbosity'], { value: 'normal', set: false });
+  writeProjectSettings(proj, { 'chat.verbosity': null });
+  const { writeTeamPolicyPrefs } = await import('../src/core/config.mjs');
+  const { projectKey } = await import('../src/core/store.mjs');
+  writeTeamPolicyPrefs(projectKey(proj), { present: true, docKnown: true, slug: 'acme/verb', headSha: 'abc1234', delegateTo: null,
+    doc: { schema: 1, fields: { 'ask.verbosity': { kind: 'default', value: 'caveman' } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
+  try {
+    assert.deepEqual(localSnapshot(proj)['ask.verbosity'], { value: 'normal', set: false }, 'the team layer is never part of the developer\'s own value');
+  } finally { writeTeamPolicyPrefs(projectKey(proj), { present: false, docKnown: false, doc: null }); }
+});

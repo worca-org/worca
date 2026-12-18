@@ -526,6 +526,15 @@ test('askSystemPromptFor with "Create and run scripts" off: draft_script keeps i
   } finally { assert.equal((await post('/api/settings', { chat: { scriptTools: true } })).status, 200); }
 });
 
+test('askSystemPromptFor forwards designPictures: the Designs section says when no image service is set up', async () => {
+  const { DESIGN_NO_PICTURES } = await import('../src/core/ask/prompt.mjs');
+  const cat = { projects: [], workspaces: [], workflows: [], agents: [] };
+  const build = (opts) => mod._testing.askSystemPromptFor(cat, { tabs: true, design: true, ...opts });
+  assert.ok((await build({ designPictures: false })).includes(DESIGN_NO_PICTURES));
+  assert.equal((await build({ designPictures: true })).includes(DESIGN_NO_PICTURES), false);
+  assert.equal((await build({})).includes(DESIGN_NO_PICTURES), false, 'ready is the default');
+});
+
 // P0 Task 10: the server's prompt builder hands the git state to buildSystemPrompt.
 test('askSystemPromptFor follows the git state: without git it names no worktree tool and carries the no-git rule 7', async () => {
   const cat = { projects: [], workspaces: [], workflows: [], agents: [] };
