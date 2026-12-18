@@ -1048,6 +1048,7 @@ test('detached: same-branch + dirty main checkout → not merged back, hidden br
     const b = orch.getState().branch;
     assert.deepEqual([b.mergeBack.merged, b.mergeBack.kind], [false, 'dirty']);
     assert.equal(b.branchKept, true);
+    assert.equal(b.mergeBack.sha, git(repo, 'rev-parse', b.feature), 'the tip left unmerged is recorded (Check out reads it once the branch is gone)');
     assert.equal(git(repo, 'rev-parse', 'main'), mainBefore);
     assert.ok(branchList(repo).includes(b.feature), 'the work stays on the hidden branch');
     assert.equal(git(repo, 'show', `${b.feature}:agent-output.txt`), 'work');

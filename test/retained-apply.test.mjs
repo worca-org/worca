@@ -90,6 +90,7 @@ test('a source that moved on is not merged back: the reason replaces "could not 
   assert.equal(a.mergeBack.kind, 'diverged');
   const br = recordOf(key, id);
   assert.equal(br.mergeBack.kind, 'diverged');
+  assert.equal(br.mergeBack.sha, git(repo, ['rev-parse', `refs/heads/${wt.branch}`]).stdout.trim(), 'the tip left unmerged is recorded');
   assert.equal(br.branchKept, true);
   assert.ok((await listLocalBranches(repo)).includes(wt.branch), 'the work stays on the hidden branch');
   assert.equal(existsSync(wt.worktreeDir), false);
