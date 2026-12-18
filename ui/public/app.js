@@ -96,7 +96,8 @@ import { reviewerStopSentence } from '../../src/shared/reviewer-stop-words.mjs';
 import { remoteOnlyNames } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
-import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
+import { telemetrySlotHtml, paintTelemetry, fmtBytes } from './run-telemetry-view.mjs';
+import { addedExtrasName, extrasUploadName, uniqueExtrasNames } from '../../src/shared/extras-names.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
 import { paintSessionsTab, sessionsTabVisible, sessionsBadge, sessionRowLine, sessionRowEl } from './run-sessions-view.mjs';
 import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord, isThinkingRec, thinkingExcerpt } from './log-line.mjs';
@@ -174,7 +175,7 @@ import { createMcpView, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, s
 import { createAskPanel } from './ask-panel.mjs';
 import { pageChips, pageScopeOf } from './ask-page-chips.mjs';
 import { createAskSide, sideTier } from './ask-side.mjs';
-import { ATTACH_MAX_MESSAGE_BYTES } from './attach-files.mjs';
+import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64, canReadFile, sameFile } from './attach-files.mjs';
 // worca Chat P2: the receipt, stop and pull-request cards (registered below, before the chat mounts).
 import { registerChatActionCards, refreshChatPrWatch } from './chat/action-cards.mjs';
 import { registerScopeSwitchCard } from './chat/scope-switch-card.mjs';
@@ -7364,7 +7365,7 @@ function onError(r, msg) {
 // Form: source toggle, file loading
 // ---------------------------------------------------------------------------
 // The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
-const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)) });
+const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)), onListChange: () => renderExtrasPills() });
 if (el.planPane) el.planPane.appendChild(planPane.el);
 const planRequestEl = planPane.el.querySelector('[data-plan-request]');
 
@@ -7396,10 +7397,11 @@ function syncSourceToggle() {
   el.markdownPane.classList.toggle('hidden', plugin || val !== 'markdown');
   if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
-  refreshMentionHighlights();
+  renderExtrasPills();
   void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
+for (const t of ['change', 'input', 'click']) planPane.el.addEventListener(t, () => renderExtrasPills());
 
 // Segmented Task-source toggle. The .seg buttons are the visible control; the
 // hidden radios (input[name="source"]) remain the source of truth read at submit.
@@ -7762,26 +7764,38 @@ el.mdFile.addEventListener('change', async () => {
 // Selected extra files live in this array, not in the <input>: a FileList is
 // read-only, and both per-file removal and re-picking the same file after a
 // removal need mutable state. The input is only the OS picker trigger.
+// Each entry is { file, name }: the name is fixed when the file is added, and is the one uploaded.
 let extrasFiles = [];
 // The files ride base64 in the POST /api/run body, whose JSON window (ui/server.mjs) is sized for one
 // chat message's attachments; a pick past it is refused here with a clear note, not the parser's bare 413.
 const EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
 let extrasRefusal = '';   // the last pick's refusal, shown in the note until the list changes again
 
+/** The names the run will give the picked files: the names fixed when they were added, then what the server's writeExtras
+ *  computes from the same list. The plan's picked files are reserved while the Source is "plan" (the plan copy's own
+ *  name is not: the form has no sha256). */
+function shownExtrasNames() {
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  const plan = src === 'plan' && !state.activePluginSource ? planPane.value() : null;
+  const reserved = Array.isArray(plan?.files) ? plan.files : [];
+  return uniqueExtrasNames(extrasFiles.map((e) => e.name), reserved);
+}
+
 function renderExtrasPills() {
   el.extrasPills.textContent = '';
   el.extrasPills.hidden = extrasFiles.length === 0;
-  for (const f of extrasFiles) {
+  const shown = shownExtrasNames();
+  for (const [i, f] of extrasFiles.entries()) {
     const pill = document.createElement('span');
     pill.className = 'extra-pill';
     const name = document.createElement('span');
     name.className = 'extra-pill-name';
-    name.textContent = f.name;
-    name.title = f.name;
+    name.textContent = shown[i];
+    name.title = `${shown[i]} · ${fmtBytes(f.file.size) || '0 B'}`;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'extra-pill-x';
-    x.setAttribute('aria-label', `Remove ${f.name}`);
+    x.setAttribute('aria-label', `Remove ${shown[i]}`);
     x.append(icon(document, 'x', 12));
     x.addEventListener('click', () => {
       extrasFiles = extrasFiles.filter((e) => e !== f);
@@ -7798,19 +7812,40 @@ function renderExtrasPills() {
   refreshMentionHighlights();
 }
 
+// Picks are applied one after another: a pick whose same-name file may be unreadable is checked first (canReadFile), and
+// a later pick or a Start waits for it. extrasQueued counts the picks not finished, so an idle pick is applied at once.
+let extrasAdding = Promise.resolve();
+let extrasQueued = 0;
+
+async function addPickedExtras(picked) {
+  try {
+    const refused = [];
+    for (const f of picked) {
+      let target = extrasFiles.find((e) => sameFile(e.file, f)) || null;
+      if (!target) {
+        // An edited file picked again: the earlier pick of that name can no longer be read, so the new one replaces it.
+        for (const e of extrasFiles) {
+          if (e.file.name === f.name && !(await canReadFile(e.file))) { target = e; break; }
+        }
+      }
+      const at = target ? extrasFiles.indexOf(target) : -1;   // found again: it may have been removed meanwhile
+      const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.file.size), 0);
+      if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
+      if (at >= 0) extrasFiles[at] = { file: f, name: extrasFiles[at].name };   // newest wins, the name stays
+      else extrasFiles.push({ file: f, name: addedExtrasName(extrasFiles.map((e) => e.name), extrasUploadName(f.name, extrasFiles.length)) });
+    }
+    if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
+    try { renderExtrasPills(); } catch { /* a failed paint must not stall the picks queued behind this one */ }
+  } finally {
+    extrasQueued -= 1;
+  }
+}
+
 el.extras.addEventListener('change', () => {
   const picked = el.extras.files ? [...el.extras.files] : [];
-  const refused = [];
-  for (const f of picked) {
-    const at = extrasFiles.findIndex((e) => e.name === f.name);
-    const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.size), 0);
-    if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
-    if (at >= 0) extrasFiles[at] = f; // same name re-picked: newest wins
-    else extrasFiles.push(f);
-  }
-  if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
   el.extras.value = ''; // so picking the same file again still fires `change`
-  renderExtrasPills();
+  extrasQueued += 1;
+  extrasAdding = extrasQueued > 1 ? extrasAdding.then(() => addPickedExtras(picked)) : addPickedExtras(picked);
 });
 
 // #687: a started (or scheduled) run takes its TASK with it — title, prompt, markdown, the loaded
@@ -7977,7 +8012,7 @@ function applyMention(name) {
 
 function refreshMentionPopup(ta) {
   const tok = mentionTokenAt(ta);
-  const names = extrasFiles.map((f) => f.name);
+  const names = shownExtrasNames();
   if (!tok || !names.length) return closeMentionPopup();
   const q = tok.token.toLowerCase();
   // Prefix matches first, then substring matches — both case-insensitive.
@@ -8089,8 +8124,7 @@ let mentionIndex = { byFirstChar: new Map() };
 
 function rebuildMentionIndex() {
   const byFirstChar = new Map();
-  for (const f of extrasFiles) {
-    const n = f && f.name;
+  for (const n of shownExtrasNames()) {
     if (!n) continue;
     const bucket = byFirstChar.get(n[0]);
     if (bucket) bucket.push(n); else byFirstChar.set(n[0], [n]);
@@ -8320,19 +8354,19 @@ function fileToBase64(file) {
   });
 }
 
-// Collect the selected extra files as [{ name, dataBase64 }] for upload.
+// Collect the selected extra files as { extras: [{ name, dataBase64 }] } for upload, each under the name its pill
+// shows, or { unreadable: shownName } for the first file that can no longer be read (edited on disk after the pick).
 async function collectExtras() {
-  const files = [...extrasFiles];
+  const shown = shownExtrasNames();
   const out = [];
-  for (const f of files) {
+  for (const [i, e] of [...extrasFiles].entries()) {
     try {
-      const dataBase64 = await fileToBase64(f);
-      out.push({ name: f.name, dataBase64 });
+      out.push({ name: shown[i], dataBase64: bytesToBase64(new Uint8Array(await e.file.arrayBuffer())) });
     } catch {
-      /* skip unreadable file */
+      return { unreadable: shown[i] };
     }
   }
-  return out;
+  return { extras: out };
 }
 
 // ---------------------------------------------------------------------------
@@ -16487,7 +16521,7 @@ el.form.addEventListener('submit', async (e) => {
     cardAlert(newFormCard(), { title: scheduling ? 'Not scheduled' : 'Run not started', detail });
     return { ok: false };
   };
-  const submittedTask = snapshotTask();   // #687: cleared once the server accepts it
+  let submittedTask = snapshotTask();   // #687: cleared once the server accepts it
 
   await withButton(el.startBtn, async () => {
     // Guard the whole in-flight window: applyBudgetToNewView also drives
@@ -16498,12 +16532,15 @@ el.form.addEventListener('submit', async (e) => {
     if (el.startMore) el.startMore.disabled = true;
     // Upload the selected extra files' bytes; the server writes them to a temp
     // dir and the orchestrator copies them into the pipeline's extras/ folder.
-    let extras = [];
-    try {
-      extras = await collectExtras();
-    } catch {
-      extras = [];
+    await extrasAdding;   // a pick still being checked lands first; the task sent is the list as it then is
+    submittedTask = { ...submittedTask, extras: [...extrasFiles] };   // typed fields stay as sent; only the list is refreshed
+    const collected = await collectExtras();
+    if (collected.unreadable) {
+      startSubmitInFlight = false;
+      if (el.startMore) el.startMore.disabled = false;
+      return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
     }
+    const extras = collected.extras;
     if (extras.length) body.extras = extras;
 
     try {
@@ -43588,7 +43625,12 @@ async function applyAskPrefill() {
   renderExtrasPills();
   if (Array.isArray(p.extras) && p.extras.length) {
     const toBytes = (b64) => Uint8Array.from(window.atob(String(b64 || '')), (c) => c.charCodeAt(0));
-    extrasFiles = p.extras.filter((e) => e && e.name).map((e) => new window.File([toBytes(e.dataBase64)], String(e.name)));
+    const held = [];
+    for (const e of p.extras.filter((x) => x && x.name)) {
+      const file = new window.File([toBytes(e.dataBase64)], String(e.name));
+      held.push({ file, name: addedExtrasName(held.map((h) => h.name), extrasUploadName(file.name, held.length)) });
+    }
+    extrasFiles = held;
     renderExtrasPills();
   }
   // BEFORE loadWorkflowsInto: that call renders the workflow config, which reveals the Memory
