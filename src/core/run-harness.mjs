@@ -10310,6 +10310,10 @@ export class RunHarness extends EventEmitter {
     // A resume still rehydrating leaves the command pending: stop() and pause() act on a RUNNING
     // run, which this one is only once rehydrated. A later tick executes it.
     if (this._rehydrated === false) return;
+    // Paused in memory: this harness is finishing its last write and owns nothing afterwards. A stop claimed
+    // here would flip a settled pause to stopped under its resume point; it stays pending for the CLI, which
+    // settles the paused row (`worca stop`).
+    if (this.state?.status === 'paused') return;
     const cmd = claimPipelineCommand(this.pipeline.id);
     if (!cmd) return;
     const by = cmd.by || 'local';
