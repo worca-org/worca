@@ -11,7 +11,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { listTickets, listSchedules, createTicket, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
+import { listTickets, listSchedules, createTicket, createSchedule, recordOutcome, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -336,4 +336,23 @@ test('--plan with --at --wait: the source edited after the ticket, the run gets 
   assert.equal(readFileSync(join(await runDirForRow(row), 'extras', planCopyName(sha)), 'utf8'), staged, 'the run\'s copy is the staged text');
   const { readdirSync } = await import('node:fs');
   assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-plan-')), [], 'a --wait run stages nothing of its own');
+});
+
+// #1659: a series whose paused run was stopped where no outcome was recorded says stopped, and its "is paused" problem
+// closes when the CLI reads the log (`worca stop` needs no server to do that).
+test('schedule show and log read a stopped run as stopped, not paused', async () => {
+  const { schedule, ticket } = createSchedule({ title: 'Stopped series', projectDir: proj, request: { prompt: 'x' }, rule: { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '2030-01-01' } });
+  const ts = new Date().toISOString();
+  getDb().prepare(`INSERT INTO pipelines (id, project_key, target, title, status, phase, cycle, started_at, updated_at)
+    VALUES ('beef0001', ?, 'project', 'Stopped series', 'paused', 'implement', 1, ?, ?)`).run(projectKey(proj), ts, ts);
+  assert.ok(claimTicket(ticket.id));
+  markTicketFired(ticket.id, { pipelineId: 'beef0001' });
+  recordOutcome(ticket.id, { status: 'paused', pipelineId: 'beef0001', reason: 'error' });
+  const paused = await run(['schedule', 'log', '--unread']);
+  assert.match(paused.stdout, /run_paused\s+Stopped series/);
+  getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = 'beef0001'").run();
+  const show = await run(['schedule', 'show', schedule.id]);
+  assert.match(show.stdout, /last: stopped$/m, show.stderr);
+  const log = await run(['schedule', 'log', '--unread']);
+  assert.doesNotMatch(log.stdout, /Stopped series/);
 });

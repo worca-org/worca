@@ -331,8 +331,13 @@ test('the retention sweep closes the shells of the runs it archives (dev #1067 a
   const { session } = await s.json();
   getDb().prepare("UPDATE pipelines SET status = 'done', updated_at = '2020-01-01T00:00:00Z', started_at = '2020-01-01T00:00:00Z' WHERE id = 'run-old'").run();
   const { _testing } = await import('../ui/server.mjs');
-  const out = await _testing.sweepRunRetention(1);
+  const frames = [];
+  const tab = { OPEN: 1, readyState: 1, send: (t) => frames.push(JSON.parse(t)) };
+  _testing.sockets.add(tab);
+  const out = await _testing.sweepRunRetention(1).finally(() => _testing.sockets.delete(tab));
   assert.deepEqual(out.archived, ['run-old']);
+  // #1659: named by pipeline, so a tab drops a parked copy the server holds no entry for.
+  assert.deepEqual(frames.filter((f) => f.type === 'pipelines-changed' && f.removedPipelineIds).map((f) => f.removedPipelineIds), [['run-old']]);
   assert.ok(getDb().prepare("SELECT archived_at FROM pipelines WHERE id = 'run-old'").get().archived_at, 'the run is archived');
   await waitFor(async () => (await getJson('/api/terminal')).sessions.find((x) => x.id === session.id)?.status !== 'running');
 });

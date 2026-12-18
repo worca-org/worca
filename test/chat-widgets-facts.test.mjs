@@ -133,6 +133,10 @@ test('facts: a question marks its step', () => {
   assert.deepEqual(asObject(stepStatesOf({ ...two, pendingQuestion: { nodeId: 'n_c' } })), { n_a: 'done', n_b: 'working', n_c: 'needs-you' });
   assert.equal(stepStatesOf(run({ steps: [row('n_a', 1, 'done')], pendingQuestion: { nodeId: 'n_a' } })).get('n_a'), 'done',
     'only a working step is asked');
+  for (const status of ['done', 'stopped', 'error']) {
+    const ended = stepStatesOf(run({ status, active: [active('n_a')], pendingQuestion: { nodeId: 'n_a' } }));
+    assert.notEqual(ended.get('n_a'), 'needs-you', `an ended status outranks a leftover question: ${status}`);
+  }
 });
 
 test('facts: runFactsOf', () => {

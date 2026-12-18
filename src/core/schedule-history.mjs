@@ -55,8 +55,9 @@ function outcomeOf(r) {
   const st = r.p_status;
   if (st === 'done') return 'finished';
   if (st === 'stopped') return 'stopped';
-  // An interrupted run is parked, not ended, as far as the page is concerned: it can be resumed.
-  if (st === 'paused' || st === 'interrupted') return 'paused';
+  if (st === 'paused') return 'paused';
+  // Its own word, as on the Runs list. Parked, not ended (it can be resumed), so not in ENDED: no final duration.
+  if (st === 'interrupted') return 'interrupted';
   if (OPEN_PIPELINE.includes(st)) return 'running';
   if (st === 'failed' || Object.hasOwn(BAD_PIPELINE_REASON, st)) return 'error';
   return 'running';

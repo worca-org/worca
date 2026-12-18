@@ -3568,3 +3568,24 @@ test('C9: a gate question counts its issues on Q&A, in amber', async () => {
   assert.equal(badge?.textContent, '3');
   assert.ok(badge.classList.contains('is-attn'));
 });
+
+// #1659 symptom 1 (fixed by #1787, pinned here): a run that has ended never reads Running on its page — the head pill,
+// the state line, the Overview need row or the Now card — also after a reload's hello lists it as ended.
+test('#1659: a stopped and a done run never read Running on the page, also after a fresh hello', async () => {
+  await checkRows(['stopped', 'done'].map((status) => ({ name: status, run: async () => {
+    const ctx = await bootRunning();
+    await openGlance(ctx);
+    const { window } = ctx;
+    const reads = () => ['.rd-header .rd-status', '.rd-header > .run-state-line', '.rov-lead > .rov-need', '.rov-now']
+      .map((sel) => window.document.querySelector(`#run-detail ${sel}`)).filter((n) => n && !n.closest('[hidden]')).map((n) => n.textContent);
+    frame(ctx, { type: 'state', runId: R1, id: P1, status, stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [] });
+    frame(ctx, { type: 'done', runId: R1, status });
+    await settle(window, 6);
+    for (const text of reads()) assert.doesNotMatch(text, /Running/, 'live');
+    assert.match(window.document.querySelector('#run-detail .rd-header .rd-status-word').textContent, status === 'done' ? /^Done/ : /^Stopped$/);
+    frame(ctx, { type: 'hello', bootId: app.uid('boot'), runs: [{ runId: R1, pipelineId: P1, title: 'Rate limit uploads', projectDir: PROJECT, status, kind: 'run', startedAt: '2026-08-19T10:00:00Z' }] });
+    await settle(window, 6);
+    assert.ok(reads().length >= 2, 'the page is still there to read');
+    for (const text of reads()) assert.doesNotMatch(text, /Running/, 'after the hello');
+  } })));
+});
