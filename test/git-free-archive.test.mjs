@@ -251,6 +251,11 @@ test('the end marker is found however the download is cut into chunks, zipped or
       await assert.rejects(extractTarGz(cut(zip(whole.subarray(0, end - 1)), k), fresh()), { code: 'TAR_BAD_ARCHIVE' }, `one byte short, chunks of ${k}`);
     }
   }
+  const gz = gzipSync(whole);
+  const oneByte = fresh();
+  await extractTarGz(Readable.from([gz.subarray(0, 1), gz.subarray(1)]), oneByte);
+  assert.deepEqual(readdirSync(oneByte).sort(), ['a.md', 'b.md', 'zeros.bin'], 'a first chunk of one byte');
+  await assert.rejects(extractTarGz(gz.subarray(0, gz.length - 8), fresh()), { code: 'Z_BUF_ERROR' }, 'a gzip without its own end');
   const bomb = tarGz([{ path: `${TOP}/zeros.bin`, body: Buffer.alloc(64 * 2 ** 20) }]);
   await assert.rejects(extractTarGz(bomb, fresh()), { code: 'TAR_ABORT' });
 });

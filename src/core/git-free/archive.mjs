@@ -163,10 +163,16 @@ export async function extractTarGz(source, dest, { include = () => true, stripPr
   }
   async function* tarBytes() {
     const download = counted();
-    const first = await download.next();
-    if (first.done) return;
-    let bytes = (async function* whole() { yield first.value; yield* download; })();
-    if (GZIP(first.value)) {
+    // the gzip magic is two bytes: a download can hand over its first byte alone
+    let head = Buffer.alloc(0);
+    while (head.length < 2) {
+      const next = await download.next();
+      if (next.done) break;
+      head = Buffer.concat([head, next.value]);
+    }
+    if (head.length === 0) return;
+    let bytes = (async function* whole() { yield head; yield* download; })();
+    if (GZIP(head)) {
       const gunzip = createGunzip();
       pipeline(bytes, gunzip).catch(() => {});   // a failed download fails the gunzip, which the loop below reads
       bytes = gunzip;
@@ -174,12 +180,12 @@ export async function extractTarGz(source, dest, { include = () => true, stripPr
     for await (const chunk of bytes) { track(chunk); yield chunk; }
   }
   // strict: tar stops at the first entry it refuses, and answers once the writes it started are done. It reads no
-  // further than the first zero block, so the bytes are handed over one by one and the second block is read here.
+  // further than the first zero block, so the bytes are handed over one by one and the rest is read here.
   const plainBytes = tarBytes();
   const once = { [Symbol.asyncIterator]: () => ({ next: () => plainBytes.next(), return: async () => ({ done: true, value: undefined }) }) };
   try {
     await extract({ input: once, cwd: dest, strip: 1 + (stripPrefix ? stripPrefix.split('/').length : 0), preserveOwner: false, strict: true, filter });
-    while (!marker && !damaged && marks.position + 1024 > plain && !(await plainBytes.next()).done);
+    while (!(await plainBytes.next()).done);   // the rest: the second zero block, the padding, the gzip's own check
   } finally { await plainBytes.return().catch(() => {}); input.destroy?.(); }
   if (!marker) throw Object.assign(new Error('archive truncated (no end-of-archive marker)'), { code: 'TAR_BAD_ARCHIVE' });
   for (const [out, linkpath] of pending) makeLink(dest, out, linkpath);
