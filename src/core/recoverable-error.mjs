@@ -4,26 +4,39 @@ import { isValidTimeZone, zonedParts, zonedToUtc } from '../shared/schedule/recu
 // Single source of truth for "is this pipeline error recoverable, and which class".
 // Recoverable errors are user/transient-fixable (re-auth, wait, top up, retry),
 // NOT bugs. The orchestrator uses the class to drive a retry gate; a null result
-// means "fail as today". Classification reads the thrown message because the real
-// runner (src/core/claude-runner.mjs) folds the underlying headless cause — incl.
-// the 401 auth string captured from the terminal result(is_error:true) event —
-// into its reject text: `claude exited with code N: <cause>` (claude-runner.mjs:298).
+// means "fail as today". Classification reads the thrown message (`claude exited
+// with code N: <cause>`) unless the producer stamped `errorClass`.
 //
-// CAVEAT (accepted, see YAGNI): detection is message-based unless the producer
-// stamped `errorClass` (claude-runner does, on the non-zero-exit path only —
-// spawn-failure errors stay unstamped and keep message-sniff classification), so
-// a genuine bug whose message happens to contain a recoverable keyword (e.g. an
-// app error literally mentioning "network" or "quota") will be classed
+// The `errorClass` stamp convention (every producer: engines/spawn.mjs and the
+// adapters' own spawnError / final-error assignments, plus the deliberate
+// refusals):
+//   - a string class: the producer had evidence (the full stderr stream or
+//     stdout result) and its verdict is authoritative — returned verbatim, never
+//     re-sniffed;
+//   - an explicit null: a deliberate refusal (e.g. the argv guard, an engine's
+//     policy refusal, the workflow classifier's D17 pause) — also authoritative,
+//     so its message is never re-sniffed into a retryable class;
+//   - absent (undefined): "the producer found no class" — a consumer holding
+//     more evidence may fill it (the session host borrows the member's class,
+//     C41, session-host.mjs), and otherwise classifyError falls through to the
+//     message regexes below. The message carries the exit code, so an
+//     unclassified exit 401/429/500 classifies from its code (pinned by
+//     test/engine-spawn.test.mjs).
+//
+// CAVEAT (accepted, see YAGNI): when no stamp is present detection is message-
+// based, so a genuine bug whose message happens to contain a recoverable keyword
+// (e.g. an app error literally mentioning "network" or "quota") will be classed
 // recoverable and retried. Structured error-code detection is out of scope.
 //
 // @param {Error|string|unknown} err
 // @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|'session_host'|null}
 export function classifyError(err) {
   // A producer that saw MORE evidence than the message carries stamps the
-  // verdict directly: claude-runner classifies the FULL stderr stream line-by-
-  // line, then tail-caps the message. Re-sniffing the capped message here could
-  // only lose an early marker (or mint a fake one at the slice boundary), so a
-  // stamp — including an explicit null — is authoritative.
+  // verdict directly: engines/spawn.mjs classifies the FULL stderr stream line-
+  // by-line, then tail-caps the message. Re-sniffing the capped message here
+  // could only lose an early marker (or mint a fake one at the slice boundary),
+  // so a stamp — a found class or an explicit null refusal — is authoritative.
+  // An ABSENT stamp means "unclassified" and falls through to the message below.
   if (err && typeof err === 'object' && err.errorClass !== undefined) return err.errorClass;
   const msg = String((err && err.message) || err || '');
   // The credential broker's refusals (a missing or rejected key, a dead token, nobody to

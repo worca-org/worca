@@ -2001,6 +2001,9 @@ export class RunHarness extends EventEmitter {
         await this._assembleContext(resolvedSkills);
       } else {
         await this._resolveSkillsLegacy();     // skills registry §4.3: the mount needs only pipeline.dir
+        // Legacy runs have no assembly, which is where detached mode records the run's capabilities. The
+        // spawn capability (the file variant of the memory block) still has to be probed here.
+        await this._recordCapabilities();
       }
       this._checkAbort();
       // 3f) Agent memory: mount the store twice — the read-only rules copy into
@@ -2399,6 +2402,8 @@ export class RunHarness extends EventEmitter {
         // Skills registry §4.3: a legacy run has no assembly, so its set skills are re-resolved and
         // the mount rebuilt here (the detached re-assembly above does both inside _assembleContext).
         await this._resolveSkillsLegacy({ resume: true });
+        // Same reason as a fresh legacy run: the spawn capability is probed even without an assembly.
+        await this._recordCapabilities();
       }
 
       // Agent memory on resume (§5): capture what the interrupted execution wrote, then mount
@@ -5889,8 +5894,14 @@ export class RunHarness extends EventEmitter {
    * unprobed.
    */
   async _recordCapabilities() {
-    if (!this.runRoot) return;
+    // The sub-agent-prompt-file capability is a property of the SPAWN, not of the manifest: it gates
+    // whether an oversized memory block is filed instead of riding the command line, so it must be
+    // probed in every run-root mode. Legacy run-root mode has no run root to write (this.runRoot is
+    // null), and before this it skipped the whole method — leaving a Windows legacy run carrying the
+    // block inline, the exact population the argv bug hit. Assigned before the manifest-only writes.
     if (this.claude.mock) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false },
       });
@@ -5899,12 +5910,17 @@ export class RunHarness extends EventEmitter {
     // The probe asks the `claude` binary: a run none of whose steps is on Claude Code spawns no claude (and
     // this.claude.bin is another engine's binary), so its MCP config is never dropped on what claude says.
     if (!this._harnessPlan().engines.includes('claude')) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false, engine: this.claude.engine },
       });
       return;
     }
     const caps = await this._claudeCaps();
+    // The file variant of a sub-agent system prompt: a large memory block rides a file only on a CLI that reads it.
+    this._subagentPromptFile = caps.subagentPromptFile === true;
+    if (!this.runRoot) return;     // legacy run-root mode: no manifest to write, but the spawn capability is set
     // Workflow tests 3a (D56): a try's hook answers with a structured deny only on a CLI known to read it.
     if (this.opts.workflowTest === true) this._tryGuardStructured = claudeReadsStructuredDeny(caps.version);
     // The run log's Thinking rows: a pipeline spawn asks for the reasoning's text, on a CLI that takes the flag.
@@ -6783,8 +6799,9 @@ export class RunHarness extends EventEmitter {
    * @param {{excludePathspecs?:string[]}} [opts] §8.8 exclusion set for this
    *   worktree. Since the native-rules revision every run passes one (the memory mount),
    *   so the argv is `git add -A -- . :(exclude).claude/rules/worca`, preceded by a
-   *   `git rm -r --cached --ignore-unmatch -- .claude/rules/worca` that unstages anything an
-   *   agent force-staged there (`git add -A` with an exclude never unstages); the DEFAULT empty
+   *   `git reset -q HEAD -- ':(literal).claude/rules/worca'` that drops anything an agent
+   *   force-staged there and restores HEAD's version of a tracked path (`git add -A` with an
+   *   exclude never unstages); the DEFAULT empty
    *   array (a refused mount) still reproduces the bare `git add -A`. The detached
    *   `_teardownRunRoot` path commits through this same method, so it is covered too.
    * @returns {Promise<{ok:true,committed:boolean,sha:string|null}|
@@ -6836,8 +6853,19 @@ export class RunHarness extends EventEmitter {
     // then refuse the mount for the rest of the run. Drop the exclusion set from the index first —
     // a no-op (exit 0) when nothing under it is staged, thanks to --ignore-unmatch.
     if (excludePathspecs.length) {
-      await this._gitIndexWrite(['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--',
-        ...excludePathspecs.map((s) => s.replace(/^:\(exclude\)/, ''))], gitOpts);
+      const exPaths = excludePathspecs.map((s) => s.replace(/^:\(exclude(?:,literal)?\)/, ''));
+      // Per path: `git reset HEAD -- <path>` restores HEAD's blob for a tracked path (so a staged edit of the
+      // project's own settings never rides into the try's commit — the exclude pathspec alone never unstages)
+      // and drops a staged-new file under the path (which a path-granular "HEAD tracks this dir" skip missed).
+      // `:(literal)` keeps a `*`, `?` or `[` in a setup-made path from expanding as a glob.
+      const literal = exPaths.map((p) => `:(literal)${p}`);
+      const reset = await this._gitIndexWrite(['reset', '-q', 'HEAD', '--', ...literal], gitOpts);
+      if (!reset.ok) {
+        // An unborn HEAD (older git refuses `reset HEAD`): nothing is tracked, so dropping staged entries is safe.
+        const head = await this._git(['rev-parse', '--verify', '--quiet', 'HEAD'], gitOpts);
+        if (!head.ok) await this._gitIndexWrite(['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', ...literal], gitOpts);
+        // HEAD exists yet git could not reset: fail safe — never remove the excluded paths from the index.
+      }
     }
     const addEx = await this._addableExcludes(excludePathspecs, gitOpts);
     const add = addEx.length
@@ -8631,7 +8659,7 @@ export class RunHarness extends EventEmitter {
 
   /** `ex` (`:(exclude)path` pathspecs) minus the paths an ignore rule already covers, which `git add` refuses (withoutIgnored). */
   async _addableExcludes(ex, gitOpts) {
-    const paths = ex.map((s) => s.replace(/^:\(exclude\)/, ''));
+    const paths = ex.map((s) => s.replace(/^:\(exclude(?:,literal)?\)/, ''));
     const keep = new Set(await withoutIgnored(paths, (args) => this._git(args, gitOpts)));
     return ex.filter((_, i) => keep.has(paths[i]));
   }

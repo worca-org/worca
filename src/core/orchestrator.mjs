@@ -1801,6 +1801,9 @@ export class GraphOrchestrator extends RunHarness {
       ...(this._tryGuard() ? { tryGuard: this._tryGuard() } : {}),
       // The run log's Thinking rows (_recordCapabilities): set only on a Claude Code that takes --thinking-display.
       ...(this._thinkingDisplay ? { thinkingDisplay: this._thinkingDisplay } : {}),
+      // The file variant of a sub-agent system prompt (_recordCapabilities): set only on a CLI that reads it, so an
+      // oversized memory block is staged to a file instead of riding the command line.
+      ...(this._subagentPromptFile ? { subagentPromptFile: true } : {}),
       // Skills registry (design §4.3): one --plugin-dir per set plugin of the run; undefined without
       // set skills, [] once the layer is blocked — runOpts emits nothing for either.
       skillPluginDirs: this.skillLayer?.pluginDirs,

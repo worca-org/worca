@@ -4,11 +4,15 @@ import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome } from '../src/core/engines/spawn.mjs';
+import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, stampErrorClass, foldErrorClass } from '../src/core/engines/spawn.mjs';
+import { classifyError } from '../src/core/recoverable-error.mjs';
 import { GENERIC_CLI } from '../src/core/cli-resolve.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
+// Windows reports the full 32-bit exit code; POSIX keeps only the low 8 bits (exit(429) reads 173).
+const WINDOWS = process.platform === 'win32' ? {} : { skip: 'exit codes above 255 truncate in the POSIX wait status (429 reports 173)' };
+const POSIX_ONLY = process.platform === 'win32' ? { skip: 'Windows exit codes are full 32-bit' } : {};
 const dirs = [];
 const tmp = () => { const d = tmpDir('worca-spawn-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -69,6 +73,73 @@ test('non-zero exit with empty stderr keeps the stdout detail and no stream tag'
   assert.equal(err.message, 'fake exited with code 3: Invalid API key');
   assert.equal(err.errorClass, 'auth');
   assert.equal(err.stream, undefined);
+});
+
+test('an unclassifiable non-zero exit leaves errorClass ABSENT ("unclassified"), never an explicit null', async () => {
+  // The producer must not collapse "found no class" onto the explicit null that a deliberate
+  // refusal stamps (recoverable-error.mjs:24-27): an ABSENT stamp is the one a consumer holding
+  // more evidence may fill — the session host borrows the member's class (C41, session-host.mjs).
+  // This is the production error shape a consumer sees for a plain failed exit.
+  const err = await superviseSpawn(base({
+    file: process.execPath,
+    args: ['-e', 'process.stderr.write("nothing here names a recovery class\\n"); process.exit(1)'],
+    classify: () => null,
+  })).then(() => null, (e) => e);
+  assert.match(err.message, /nothing here names a recovery class/);
+  assert.equal('errorClass' in err, false, 'unclassified stays absent, not an explicit null');
+  assert.equal(classifyError(err), null, 're-sniffing the message finds no class either');
+});
+
+test('the errorClass stamp helpers: found classes stamp, missing classes stay ABSENT, an explicit null refusal is kept', () => {
+  assert.equal(stampErrorClass(new Error('x'), 'rate_limit').errorClass, 'rate_limit');
+  assert.equal('errorClass' in stampErrorClass(new Error('x'), null), false, 'a missing class never becomes an explicit null');
+  assert.equal('errorClass' in stampErrorClass(new Error('x'), undefined), false);
+
+  // Fold: absent folds in the new class; a stronger existing class wins; absent + no class stays
+  // absent; an explicit null (a deliberate refusal) is authoritative and never overwritten.
+  assert.equal(foldErrorClass(new Error('x'), 'rate_limit').errorClass, 'rate_limit');
+  assert.equal(foldErrorClass(Object.assign(new Error('x'), { errorClass: 'auth' }), 'rate_limit').errorClass, 'auth');
+  assert.equal('errorClass' in foldErrorClass(new Error('x'), null), false, 'no class found stays absent');
+  assert.equal(foldErrorClass(Object.assign(new Error('x'), { errorClass: null }), 'rate_limit').errorClass, null,
+    'a deliberate refusal (null) is never overwritten by the fold');
+
+  // Stamp: the same guard as the fold — a deliberate refusal is never overwritten, and a missing error is safe.
+  assert.equal(stampErrorClass(Object.assign(new Error('x'), { errorClass: null }), 'auth').errorClass, null,
+    'a deliberate refusal (null) is never overwritten by the stamp');
+  assert.equal(stampErrorClass(null, 'auth'), null, 'a null error is returned untouched');
+});
+
+test('an unclassified exit falls through to message-sniff classification — the exit code is evidence too', () => {
+  // With the stamp absent, classifyError falls through to the message, which carries the exit
+  // code: an unclassified exit 429 classifies from its code. Pinned as a deliberate rule
+  // (recoverable-error.mjs), not an accident of the absent-stamp convention. Synthetic so the
+  // rule is pinned on every platform (the real-child row below is Windows-only: POSIX
+  // truncates exit codes to 8 bits, so exit(429) reports 173 there).
+  const err = new Error('fake exited with code 429: no stderr');
+  assert.equal('errorClass' in err, false, 'the producer found no class (no stamp)');
+  assert.equal(classifyError(err), 'rate_limit', 'classifyError sniffs the exit code in the message');
+});
+
+test('the real unclassified exit still carries its code in the message and classifies from it', WINDOWS, async () => {
+  const err = await superviseSpawn(base({
+    file: process.execPath,
+    args: ['-e', 'process.exit(429)'],
+    classify: () => null,
+  })).then(() => null, (e) => e);
+  assert.match(err.message, /exited with code 429: no stderr/);
+  assert.equal('errorClass' in err, false, 'the producer found no class (no stamp)');
+  assert.equal(classifyError(err), 'rate_limit', 'classifyError sniffs the exit code in the message');
+});
+
+test('on POSIX the real exit above 255 truncates to its low 8 bits, which names no class', POSIX_ONLY, async () => {
+  const err = await superviseSpawn(base({
+    file: process.execPath,
+    args: ['-e', 'process.exit(429)'],
+    classify: () => null,
+  })).then(() => null, (e) => e);
+  assert.match(err.message, /exited with code 173: no stderr/);
+  assert.equal('errorClass' in err, false, 'the producer found no class (no stamp)');
+  assert.equal(classifyError(err), null, 'the truncated code supplies no recovery class');
 });
 
 test('non-zero exit with stderr uses the strongest stderr class and tags stream:err', POSIX, async () => {

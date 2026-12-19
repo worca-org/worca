@@ -54,6 +54,15 @@ test('testModel: a run failure returns ok:false with the runner errorClass, else
       assert.equal(res.ok, false);
       assert.equal(res.errorClass, 'network');
     } },
+    { name: 'testModel: an explicit null stamp is authoritative, never re-sniffed', run: async () => {
+      const run = async () => {
+        // The size in the message reads as a 401 to classifyError; the null stamp must win anyway.
+        throw Object.assign(new Error('claude exited with code 1: command line too long: 401 chars'), { errorClass: null });
+      };
+      const res = await testModel('m', { signedOut: notSignedOut, run });
+      assert.equal(res.ok, false);
+      assert.equal(res.errorClass, null);
+    } },
   ]);
 });
 

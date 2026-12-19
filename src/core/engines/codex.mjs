@@ -26,9 +26,8 @@ import { worcaHome } from '../projects.mjs';
 import { toUsagePct, toResetMs, recordUsageReading } from '../usage-limits.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS, describeUnattachableMcp } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome, stampErrorClass, foldErrorClass } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
 import { CODEX_DEFAULT_EFFORTS } from '../model-env.mjs';
@@ -1148,7 +1147,7 @@ export async function runCodexProcess({
     },
     stdoutErrorDetail: () => normalizer.finish().error || '',
     classify: (m) => classifyCodexError(m),
-    spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
+    spawnError: (err, pfx) => stampErrorClass(new Error(`${pfx}: ${err.message}`), /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null),
     onDone: (code) => ({ code }),
     onStdoutLine: (line) => {
       for (const e of normalizer.push(line)) {
@@ -1173,7 +1172,7 @@ export async function runCodexProcess({
     // counts too.
     if (f.error && err?.name !== 'AbortError' && err?.stream === 'err') {
       err.message = `${bin}: ${f.error}: ${err.message}`;
-      err.errorClass = strongestClass(err.errorClass ?? null, classifyCodexError(f.error));
+      foldErrorClass(err, classifyCodexError(f.error));
     }
     throw redacted(err);
   });
@@ -1181,8 +1180,7 @@ export async function runCodexProcess({
   // The cap tripped while codex was already finishing: the turn still went past it.
   if (capped && !signal?.aborted) throw redacted(Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true }));
   if (final.error) {
-    const err = new Error(`${bin}: ${final.error}`);
-    err.errorClass = classifyCodexError(final.error);
+    const err = stampErrorClass(new Error(`${bin}: ${final.error}`), classifyCodexError(final.error));
     throw redacted(err);
   }
   return { text: redactor ? redactor.text(final.text) : final.text, exitCode: res.code };

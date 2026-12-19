@@ -272,7 +272,7 @@ test('skills mount where the engine reads them: codex gets .agents/skills, plus 
   assert.equal(skillsRelFor('claude'), join('.claude', 'skills'));
   const out = await assembleSkills({ target, members: [{ projectKey: 'p-1', projectName: 'p', projectDir: proj }], homeDir: home, rel: skillsRelFor('codex'), linkUserSkills: true });
   assert.deepEqual(out.names.sort(), ['lint', 'mine']);
-  assert.deepEqual(out.records.map((r) => r.path).sort(), [join('.agents', 'skills', 'lint'), join('.agents', 'skills', 'mine')]);
+  assert.deepEqual(out.records.map((r) => r.path).sort(), ['.agents/skills/lint', '.agents/skills/mine']);
   if (process.platform !== 'win32') {
     assert.equal(lstatSync(join(target, 'mine')).isSymbolicLink(), true, 'the user\'s own skills are linked, not copied into every run');
     assert.equal(lstatSync(join(target, 'lint')).isSymbolicLink(), false, 'project skills stay copies');

@@ -521,9 +521,12 @@ test('§5.6: root skills are SKIPPED when projectsRoot === homeDir (already on t
   assert.ok(!existsSync(join(rr, '.claude', 'skills', 'deploy')));
 });
 
-test('§5.6: never overwrite a TRACKED skill in the worktree — skip + a named warning', POSIX_SHIM, async () => {
+test('§5.6: never overwrite a TRACKED skill in the worktree — skip + a named warning', async () => {
   const wt = await gitRepo('worca-cc-rc-tracked-wt-');
-  await writeTree(wt, { '.claude/skills/deploy/SKILL.md': 'COMMITTED VERSION\n' });
+  await writeTree(wt, {
+    '.claude/skills/deploy/SKILL.md': 'COMMITTED VERSION\n',
+    '.agents/skills/deploy/SKILL.md': 'COMMITTED AGENT VERSION\n',
+  });
   spawnSync('git', ['add', '-A'], { cwd: wt });
   spawnSync('git', ['commit', '-qm', 'track the skill'], { cwd: wt });
   const real = await writeTree(await tmp('worca-cc-rc-tracked-real-'), {
@@ -532,13 +535,16 @@ test('§5.6: never overwrite a TRACKED skill in the worktree — skip + a named 
   });
   const rr = await mkRunRoot();
   const rc = await withSettings({}, async () => assemble({
-    runRoot: rr, isWorkspace: false,
+    runRoot: rr, isWorkspace: false, engines: ['claude', 'codex'],
     members: [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: wt }],
   }));
   assert.equal(await readFile(join(wt, '.claude', 'skills', 'deploy', 'SKILL.md'), 'utf8'),
     'COMMITTED VERSION\n', "the project's own committed skill wins");
+  assert.equal(await readFile(join(wt, '.agents', 'skills', 'deploy', 'SKILL.md'), 'utf8'),
+    'COMMITTED AGENT VERSION\n', "the guarded rel's own committed skill wins (.agents/skills too)");
   assert.ok(!rc.injectedSkillNames.includes('deploy'));
   assert.ok(rc.injectedSkillNames.includes('other'), 'untracked names still mount');
+  assert.ok(existsSync(join(wt, '.agents', 'skills', 'other', 'SKILL.md')), 'untracked names mount in .agents/skills too');
   assert.ok(rc.warnings.some((w) => /deploy/.test(w) && /tracked/i.test(w)),
     `the skip is logged by name: ${JSON.stringify(rc.warnings)}`);
   assert.ok(!(rc.injectedPaths.k1 || []).some((e) => e.path.endsWith('deploy')),
@@ -556,7 +562,7 @@ test('§5.6: injectedPaths records source provenance + kind for every materializ
     members: [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: join(rr, 'repos', 'k1') }],
   }));
   assert.deepEqual(single.injectedPaths.k1, [{
-    path: join('.claude', 'skills', 'deploy'),
+    path: '.claude/skills/deploy',   // always `/`-form: the record is a git pathspec / sync exclude
     source: join(real, '.claude', 'skills', 'deploy'),
     kind: 'skill',
   }]);
@@ -569,7 +575,7 @@ test('§5.6: injectedPaths records source provenance + kind for every materializ
     members: [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: join(rr2, 'repos', 'k1') }],
   }));
   assert.deepEqual(ws.injectedPaths.runRoot, [{
-    path: join('.claude', 'skills', 'deploy'),
+    path: '.claude/skills/deploy',
     source: join(real, '.claude', 'skills', 'deploy'),
     kind: 'skill',
   }]);
@@ -1402,6 +1408,28 @@ test('re-assembly PRUNES a stale skill mount whose source disappeared (never com
     'an entry we no longer record is no longer pathspec-excluded, so it must not be left in the checkout');
   assert.ok(second.warnings.some((w) => /stale skill mount/.test(w) && /gone/.test(w)),
     JSON.stringify(second.warnings));
+});
+
+test('re-assembly after an upgrade: a previous skill record in the old backslash path form is not stale — the fresh mount survives', async () => {
+  const real = await writeTree(await tmp('worca-cc-rc-oldpath-'), {
+    '.claude/skills/keep/SKILL.md': '---\nname: keep\n---\nK\n',
+  });
+  const rr = await mkRunRoot('pidoldpath');
+  const wt = join(rr, 'repos', 'k1');
+  const members = [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: wt }];
+  const first = await withSettings({}, async () => assemble({ runRoot: rr, isWorkspace: false, members }));
+  assert.deepEqual(first.injectedSkillNames, ['keep']);
+  // A run.json written by the previous build recorded the mount with the platform separator (`\` on Windows).
+  const { readRunManifest, updateRunManifest } = await import('../src/core/run-manifest.mjs');
+  const manifest = await readRunManifest(rr);
+  const legacy = manifest.injectedPaths.k1.map((r) => ({ ...r, path: r.path.split('/').join('\\') }));
+  await updateRunManifest(rr, { injectedPaths: { ...manifest.injectedPaths, k1: legacy } });
+  assert.ok(legacy.some((r) => r.path === '.claude\\skills\\keep'), 'precondition: the old record form');
+  const second = await withSettings({}, async () => assemble({ runRoot: rr, isWorkspace: false, members }));
+  assert.ok(existsSync(join(wt, '.claude', 'skills', 'keep', 'SKILL.md')),
+    'the freshly mounted skill is not pruned as stale');
+  assert.ok(!second.warnings.some((w) => /stale skill mount/.test(w)), JSON.stringify(second.warnings));
+  assert.deepEqual(second.injectedPaths.k1.map((r) => r.path), ['.claude/skills/keep']);
 });
 
 test('§8.20 (resume shape): a member dir deleted BETWEEN assemblies degrades to worktree-only, never throws', async () => {

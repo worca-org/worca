@@ -301,9 +301,7 @@ function createProcess({ sessionId, model, cwd, emit, signal }) {
         subtype: 'error_during_execution', is_error: true, errors: ['mock failure'], result: 'mock failure',
         terminal_reason: 'api_error', stop_reason: null, ...(costUsd === undefined ? {} : { total_cost_usd: costUsd }),
       }));
-      const err = new Error('claude exited with code 1: mock failure');
-      err.errorClass = null;
-      throw err;
+      throw new Error('claude exited with code 1: mock failure');
     },
   };
 }

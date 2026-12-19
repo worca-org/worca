@@ -19,6 +19,7 @@ import { RECOVERY_MAX_AUTO_ATTEMPTS, markTerminal } from './failure-policy.mjs';
 import { sessionHostGuardSettings } from './session-host-guard.mjs';
 import { CODEX_RESUME_NOT_FOUND_RE } from './engines/codex.mjs';
 import { COPILOT_RESUME_NOT_FOUND_RE } from './engines/copilot.mjs';
+import { stampErrorClass } from './engines/spawn.mjs';
 
 /** v1 runs every session on the `turns` transport: one `--resume` process per dispatch (spec D4). */
 export const SESSION_TRANSPORT = 'turns';
@@ -686,9 +687,14 @@ export class SessionHost {
         if (err) this._log('warn', 'the main agent failed after the step finished; the step is kept', attr);
         emit({ type: 'result', text: done.report, sessionBooked: true });     // the harness logs it and books nothing (Task 42)
         return { text: done.report, exitCode: 0 };
-      case 'member-error':
+      case 'member-error': {
         // C41: a 529 retries as rate_limit, a usage limit pauses as usage_limit with its reset time, exactly as ungrouped.
-        throw Object.assign(new Error(done.errorText || 'the step failed'), { errorClass: classifyError(done.errorText || '') });
+        // Stamp the class only when the member's full error text yields one; absent means unclassified (fillable by a
+        // consumer with more evidence), never the explicit null that reserves a deliberate refusal.
+        const message = done.errorText || 'the step failed';
+        const cls = classifyError(done.errorText || '');
+        throw cls ? Object.assign(new Error(message), { errorClass: cls }) : new Error(message);
+      }
       case 'watchdog': {
         const e = new SessionHostError(verdict.code, WATCHDOG_TEXT[verdict.code] || 'the main agent did not dispatch as told', verdict.detail || {});
         // C30: a main agent that keeps misbehaving degrades its session; this dispatch still fails, its retry runs plain.
@@ -706,7 +712,15 @@ export class SessionHost {
       default:
         // C20: the adapter's error unchanged (message, errorClass, stream), so a --plugin-dir refusal reaches the executor's
         // sideload retry and an auth failure classifies as auth. Only a missing class takes the member's error class (C41).
-        if (err && err.errorClass == null && done?.isError) err.errorClass = classifyError(done.errorText || '');
+        // A stamp — including an explicit null — is authoritative (recoverable-error.mjs:24-27):
+        // only a MISSING class (undefined) may be filled from the member's error text. A strict
+        // check keeps a guard refusal (errorClass = null) from being re-sniffed into auth/rate_limit.
+        // Only a class the member's text actually yields is stamped: "found nothing" stays ABSENT
+        // (unclassified, so a consumer may sniff the message), never an explicit null refusal.
+        if (err && err.errorClass === undefined && done?.isError) {
+          const cls = classifyError(done.errorText || '');
+          if (cls) stampErrorClass(err, cls);
+        }
         throw err;
     }
   }

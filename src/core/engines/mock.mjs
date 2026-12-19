@@ -553,10 +553,9 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   if (fail || maxTurns || maxBudget) {
     // Probed on 2.1.239: these subtypes exit 1 with EMPTY stderr, so runClaudeProcess rejects with the
     // stdout `result` text (MOCK_FAIL) or 'no stderr' (the limits). turn.mjs (P2) reads the
-    // reducer's resultSubtype before classifying the rejection.
-    const err = new Error(`claude exited with code 1: ${fail ? 'mock failure' : 'no stderr'}`);
-    err.errorClass = null;
-    throw err;
+    // reducer's resultSubtype before classifying the rejection. No class was found here, so
+    // errorClass stays ABSENT (a consumer with more evidence may fill it; null is a refusal).
+    throw new Error(`claude exited with code 1: ${fail ? 'mock failure' : 'no stderr'}`);
   }
   return { text: replyText, exitCode: 0 };
 }

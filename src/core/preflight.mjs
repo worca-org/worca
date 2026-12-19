@@ -473,6 +473,12 @@ export function explainUnspawnableClaude(bin = 'claude', o = {}) {
  *  with 2.1.142). Without it a `-p` spawn's thinking blocks arrive with no text (display "omitted"). */
 export const CLAUDE_THINKING_DISPLAY_MIN = '2.1.142';
 
+/** The first Claude Code that reads a sub-agent system prompt from a file
+ *  (--append-subagent-system-prompt-file). Verified present in the shipped
+ *  binaries of 2.1.281, 2.1.294, 2.1.309 and 2.1.346; hidden from --help, so
+ *  it is floored by version, like --agents <file> (2.1.281). */
+export const CLAUDE_SUBAGENT_PROMPT_FILE_MIN = '2.1.281';
+
 export async function probeClaudeCapabilities(bin = 'claude') {
   const name = bin && String(bin).trim() ? String(bin).trim() : 'claude';
   const exe = resolveClaudeBin(name).bin; // same resolution as the runner's spawn (npm shim → native .exe)
@@ -487,7 +493,9 @@ export async function probeClaudeCapabilities(bin = 'claude') {
     forwardSubagentText: !!help && help.includes('--forward-subagent-text'),
     agentsFile: !!version && cmpVersions(version, '2.1.281') >= 0,
     // By version: the flag is hidden from --help, and an older CLI refuses it (the spawn would fail).
-    thinkingDisplay: !!version && cmpVersions(version, CLAUDE_THINKING_DISPLAY_MIN) >= 0 };
+    thinkingDisplay: !!version && cmpVersions(version, CLAUDE_THINKING_DISPLAY_MIN) >= 0,
+    // Same again for the file variant of a sub-agent system prompt: hidden from --help, refused when too old.
+    subagentPromptFile: !!version && cmpVersions(version, CLAUDE_SUBAGENT_PROMPT_FILE_MIN) >= 0 };
 }
 
 // ── Is the Claude Code CLI signed in? ─────────────────────────────────────────

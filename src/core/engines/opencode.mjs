@@ -84,9 +84,8 @@ import { join, relative } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, stampErrorClass, foldErrorClass } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
 import { envFlag, OPENCODE_ZEN_RE } from '../model-env.mjs';
 import { makeChatDescriptor, providerEnvPrefixes, providerListRates } from './chat-descriptor.mjs';
 import { chatSelfTest } from './chat-selftest.mjs';
@@ -948,7 +947,7 @@ export async function runOpencodeProcess({
       stdoutErrorDetail: () => normalizer.finish().error || '',
       classify: (m) => classifyOpencodeError(m),
       redactText: redactor ? (t) => redactor.text(t) : null,
-      spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
+      spawnError: (err, pfx) => stampErrorClass(new Error(`${pfx}: ${err.message}`), /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null),
       onDone: (code) => ({ code }),
       onStdoutLine: (line) => {
         for (const e of normalizer.push(line)) {
@@ -965,7 +964,7 @@ export async function runOpencodeProcess({
       if (err?.name !== 'AbortError') {
         const lead = f.error && /Unexpected server error/i.test(f.error) && sniffed.cause ? sniffed.cause : f.error;
         if (lead && !String(err.message).includes(lead)) err.message = `${bin}: ${lead}: ${err.message}`;
-        if (f.error) err.errorClass = strongestClass(err.errorClass ?? null, classifyOpencodeError({ name: f.errorName, type: f.errorType, statusCode: f.statusCode, message: f.error }));
+        if (f.error) foldErrorClass(err, classifyOpencodeError({ name: f.errorName, type: f.errorType, statusCode: f.statusCode, message: f.error }));
         if (/free tier can only be used/i.test(String(f.error)) && rules.permission.bash === 'deny') err.message += ` (${FREE_TIER_NOTE})`;
       }
       err.sawSession = sawSession;
@@ -975,7 +974,11 @@ export async function runOpencodeProcess({
     // Past `cap` steps the last one was OpenCode's forced text reply: the agent was stopped, not finished.
     if (((capped || (cap && final.steps > cap)) && !signal?.aborted) || final.error) abandon();
     if ((capped || (cap && final.steps > cap)) && !signal?.aborted) throw turnCap();
-    if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyOpencodeError({ name: final.errorName, type: final.errorType, statusCode: final.statusCode, message: final.error }), sawSession });
+    if (final.error) {
+      const err = stampErrorClass(new Error(`${bin}: ${final.error}`), classifyOpencodeError({ name: final.errorName, type: final.errorType, statusCode: final.statusCode, message: final.error }));
+      err.sawSession = sawSession;
+      throw err;
+    }
     return { final, exitCode: res.code };
   };
 

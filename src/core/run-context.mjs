@@ -397,12 +397,16 @@ function rewriteSkillName(text, name) {
 /** The skills folder an engine reads from its cwd: Claude Code's `.claude/skills`, codex's `.agents/skills`. */
 export const skillsRelFor = (engine) => (engine && engine !== 'claude' ? join('.agents', 'skills') : join('.claude', 'skills'));
 
+/** A run-relative path in `/` form: git prints forward slashes even on Windows, where `join` yields `\`. */
+const toPosixRel = (p) => String(p).split(sep).join('/').split('\\').join('/');
+
 /** Top-level entry names tracked under the skills folder `rel` in a checkout (§5.6 guard). */
 function trackedSkillNames(worktreeDir, rel = join('.claude', 'skills'), env = null) {
   if (!worktreeDir) return new Set();
-  const out = gitOut(worktreeDir, ['ls-files', '--', rel], env);
+  const relPosix = toPosixRel(rel);
+  const out = gitOut(worktreeDir, ['ls-files', '--', relPosix], env);
   if (!out) return new Set();
-  const prefix = `${rel}/`;
+  const prefix = `${relPosix}/`;
   return new Set(
     out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix))
       .map((l) => l.slice(prefix.length).split('/')[0]).filter(Boolean),
@@ -412,7 +416,7 @@ function trackedSkillNames(worktreeDir, rel = join('.claude', 'skills'), env = n
 /** P1 (S31): the top-level entry names under the skills folder `rel` that a FOLDER ships, from its copy-time manifest
  *  paths (`/`-separated) — a copy has no index to ask (trackedSkillNames' answer for a non-git member). Exported for testing. */
 export function shippedSkillNames(files = [], rel) {
-  const prefix = `${String(rel).split(sep).join('/').split('\\').join('/')}/`;
+  const prefix = `${toPosixRel(rel)}/`;
   return new Set((files || []).filter((p) => typeof p === 'string' && p.startsWith(prefix))
     .map((p) => p.slice(prefix.length).split('/')[0]).filter(Boolean));
 }
@@ -593,7 +597,7 @@ export async function assembleSkills({
     taken.add(effective);
     names.push(effective);
     records.push({
-      path: join(rel, effective),
+      path: `${toPosixRel(rel)}/${effective}`,
       source: cand.source,
       kind: 'skill',
       ...(asLink ? { mount: 'symlink' } : {}),
@@ -1442,9 +1446,10 @@ export async function assembleRunContext({
   const scope = isWorkspace ? 'runRoot' : primary?.projectKey;
   const baseDir = isWorkspace ? runRoot : primary?.worktreeDir;
   if (scope && baseDir && Array.isArray(previousRecords[scope])) {
-    const keep = new Set(skillsOut.records.map((r) => r.path));
+    const keep = new Set(skillsOut.records.map((r) => toPosixRel(r.path)));
     for (const old of previousRecords[scope]) {
-      if (old?.kind !== 'skill' || !old.path || keep.has(old.path)) continue;
+      // A run.json written before the records became `/`-form holds the platform separator (`\` on Windows).
+      if (old?.kind !== 'skill' || !old.path || keep.has(toPosixRel(old.path))) continue;
       // P3-D19: the previous records come from run.json, which an agent can rewrite — never remove past the checkout.
       if (!(await insideCheckout(baseDir, join(baseDir, old.path), { strict: !isWorkspace && primary?.workMode === 'none' }))) continue;
       try { await rm(join(baseDir, old.path), { recursive: true, force: true }); } catch { /* best-effort */ }

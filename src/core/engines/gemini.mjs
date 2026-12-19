@@ -27,9 +27,8 @@ import { CAPABILITY_KEYS } from './capabilities.mjs';
 import { writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { GEMINI_CLI, agyBinOf, isRetiredGeminiBin, RETIRED_GEMINI_HINT } from './cli-specs.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome, stampErrorClass, foldErrorClass } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
 import { AGY_FIXED_EFFORT_RE } from '../model-env.mjs';
 import {
   familySessionOf, commandRuleBody, mcpRuleParts, readMcpServers,
@@ -660,7 +659,7 @@ export async function runGeminiProcess({
         stdoutErrorDetail: () => normalizer.finish().error || '',
         classify: (m) => classifyGeminiError(m),
         redactText: redactor ? (t) => redactor.text(t) : null,
-        spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
+        spawnError: (err, pfx) => stampErrorClass(new Error(`${pfx}: ${err.message}`), /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null),
         onDone: (code) => ({ code }),
         onStdoutLine: (line) => {
           for (const e of normalizer.push(line)) {
@@ -681,14 +680,18 @@ export async function runGeminiProcess({
         const f = normalizer.finish();
         if (f.error && err?.name !== 'AbortError' && !String(err.message).includes(f.error)) {
           err.message = `${bin}: ${f.error}: ${err.message}`;
-          err.errorClass = strongestClass(err.errorClass ?? null, classifyGeminiError(f.error));
+          foldErrorClass(err, classifyGeminiError(f.error));
         }
         err.sawSession = sawSession;
         throw err;
       });
       const final = normalizer.finish();
       if (capped && !signal?.aborted) throw turnCap();
-      if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyGeminiError(final.error), sawSession });
+      if (final.error) {
+        const err = stampErrorClass(new Error(`${bin}: ${final.error}`), classifyGeminiError(final.error));
+        err.sawSession = sawSession;
+        throw err;
+      }
       return { text: final.text, exitCode: res.code };
     };
 

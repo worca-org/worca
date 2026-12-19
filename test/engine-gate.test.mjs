@@ -1286,6 +1286,73 @@ test('a project that ignores .claude/ still commits and stages: the memory exclu
   assert.deepEqual(tree(wt, 'HEAD'), ['.gitignore', 'a.txt', 'seed.txt']);
 });
 
+test('a literal exclude pathspec is stripped to its path before git rm --cached, and a tracked exclude is never deleted', async () => {
+  const { wt, base } = linkedWorktree();
+  mkdirSync(join(wt, '.claude'), { recursive: true });
+  writeFileSync(join(wt, '.claude', 'settings.json'), '{"hooks":{}}\n');
+  git(wt, ['add', '.claude/settings.json']);
+  git(wt, ['commit', '-qm', 'track settings']);
+  writeFileSync(join(wt, '.claude', 'settings.json'), '{"hooks":{},"permissions":{}}\n');   // Worca's D72 edit
+  git(wt, ['add', '.claude/settings.json']);   // already staged: the exclude pathspec alone never unstages it
+  mkdirSync(join(wt, 'setup-out'), { recursive: true });
+  writeFileSync(join(wt, 'setup-out', 'z.txt'), 'setup made this\n');
+  git(wt, ['add', 'setup-out/z.txt']);   // already in the index: the `:(exclude,literal)` rm left it there
+  writeFileSync(join(wt, 'a.txt'), 'agent work\n');
+  const o = harnessOn(wt, { engine: 'claude', base });
+  o._trySetupPaths = ['setup-out'];
+  o._tryPluginPaths = ['.claude/settings.json'];
+  const commit = await o._commitWork({ worktreeDir: wt, branch: 'feat/cursor' }, null,
+    { excludePathspecs: o._excludePathspecs('pk') });
+  assert.equal(commit.ok, true, JSON.stringify(commit));
+  assert.ok(!tree(wt, 'HEAD').includes('setup-out/z.txt'), 'the untracked setup path was dropped from the index, not committed');
+  assert.equal(git(wt, ['show', 'HEAD:.claude/settings.json']).trim(), '{"hooks":{}}',
+    'a tracked exclude stays at its committed version: not deleted, not Worca\'s edit');
+  assert.ok(tree(wt, 'HEAD').includes('a.txt'));
+});
+
+test('a tracked exclude directory: a staged-new file under it is dropped while the tracked file stays at HEAD', async () => {
+  const { wt, base } = linkedWorktree();
+  mkdirSync(join(wt, '.claude'), { recursive: true });
+  writeFileSync(join(wt, '.claude', 'settings.json'), '{"hooks":{}}\n');
+  git(wt, ['add', '.claude/settings.json']);
+  git(wt, ['commit', '-qm', 'track settings']);
+  writeFileSync(join(wt, '.claude', 'newfile'), 'agent staged this\n');
+  git(wt, ['add', '-f', '.claude/newfile']);   // not in HEAD, force-staged under the tracked dir
+  writeFileSync(join(wt, 'a.txt'), 'agent work\n');
+  const o = harnessOn(wt, { engine: 'claude', base });
+  o._tryPluginPaths = ['.claude'];
+  const commit = await o._commitWork({ worktreeDir: wt, branch: 'feat/cursor' }, null,
+    { excludePathspecs: o._excludePathspecs('pk') });
+  assert.equal(commit.ok, true, JSON.stringify(commit));
+  const files = tree(wt, 'HEAD');
+  assert.ok(!files.includes('.claude/newfile'), 'a staged-new file under a HEAD-tracked exclude dir is not committed');
+  assert.ok(files.includes('.claude/settings.json'), 'the tracked file is kept, not deleted');
+  assert.ok(files.includes('a.txt'));
+});
+
+test('an exclude path with glob characters is matched literally: a tracked look-alike is never removed', async () => {
+  const { wt, base } = linkedWorktree();
+  writeFileSync(join(wt, '.gitignore'), 'out1\n');
+  writeFileSync(join(wt, 'out1'), 'tracked\n');
+  git(wt, ['add', '.gitignore']);
+  git(wt, ['add', '-f', 'out1']);   // tracked but gitignored: a bare glob rm would not be re-added by add -A
+  git(wt, ['commit', '-qm', 'track out1']);
+  mkdirSync(join(wt, 'out[1]'), { recursive: true });
+  writeFileSync(join(wt, 'out[1]', 'x.txt'), 'setup made this\n');
+  git(wt, ['add', '-f', '--', ':(literal)out[1]/x.txt']);   // already in the index
+  writeFileSync(join(wt, 'a.txt'), 'agent work\n');
+  const o = harnessOn(wt, { engine: 'claude', base });
+  o._trySetupPaths = ['out[1]'];
+  const commit = await o._commitWork({ worktreeDir: wt, branch: 'feat/cursor' }, null,
+    { excludePathspecs: o._excludePathspecs('pk') });
+  assert.equal(commit.ok, true, JSON.stringify(commit));
+  const files = tree(wt, 'HEAD');
+  assert.ok(files.includes('out1'), 'the literal exclude out[1] did not glob-match the tracked out1');
+  assert.equal(git(wt, ['show', 'HEAD:out1']).trim(), 'tracked');
+  assert.ok(!files.includes('out[1]/x.txt'), 'the literal setup path was dropped from the index');
+  assert.ok(files.includes('a.txt'));
+});
+
 test('the engine gate refuses a Claude step with no model (roleUnset) in the job refusal\'s words; none listed: no refusal', () => {
   const o = orch();
   o.resolved = { nodeCtx: { n_impl: { kind: 'agent', key: 'implementer', nodeId: 'n_impl', engine: 'claude', meta: { displayName: 'Implementation' } } } };

@@ -862,6 +862,18 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.ok(Array.isArray(frames.at(-1).blocks), 'ask-error still carries the terminal blocks');
       assert.equal(frames.at(-1).blocks.filter((b) => b && b.kind === 'notice').length, 0);
     } },
+    { name: 'an explicit null stamp (a permanent refusal) is preserved on ask-error, never re-sniffed', run: async () => {
+      const s = seed();
+      const { turn, frames } = makeTurn(s, {}, {
+        runClaudeImpl: async () => {
+          // The size in the message reads as a 401 to classifyError; the null stamp must win anyway.
+          throw Object.assign(new Error('claude exited with code 1: command line too long: 401 chars'), { errorClass: null });
+        },
+      });
+      await turn.run();
+      assert.equal(frames.at(-1).type, 'ask-error');
+      assert.equal(frames.at(-1).errorClass, null, 'a null stamp is authoritative (recoverable-error.mjs:24-27)');
+    } },
   ]);
 });
 

@@ -39,7 +39,9 @@ export class ClassifierError extends Error {
    *  (recoverable-error.mjs), stamped so classifyError() reads it instead of sniffing
    *  the wrapped message: a rate_limit/network cause is retried and, if it outlasts
    *  the retries, the run falls back to the default workflow. Every other failure — a
-   *  timeout, an unusable reply — stays null and keeps the D17 error-pause. */
+   *  timeout, an unusable reply — stays explicitly null: an authoritative refusal to
+   *  classify (recoverable-error.mjs), which keeps the D17 error-pause (its detail
+   *  text would otherwise sniff as 'network'). */
   constructor(code, detail, issues = [], { costUsd = 0, usage = null, errorClass = null } = {}) {
     super(`${code === 'CLASSIFIER_TIMEOUT' ? 'the workflow classifier timed out' : 'the workflow classifier failed'}: ${detail}`);
     this.name = 'ClassifierError';

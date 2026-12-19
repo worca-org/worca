@@ -268,6 +268,7 @@ test('sweep: orphan dir removed, stale row dropped+git-pruned, both reported', a
   assert.equal(r.failed, 0);
   assert.deepEqual(listAskWorktrees(t.id), []);
   assert.ok(!existsSync(b.path));
+  assert.ok(!reg().includes(b.worktreeId), 'the orphan\'s registration was pruned in the source repo');
   // the stale row must be git-PRUNED in project_dir, not merely row-deleted
   // (dropping removeWorktree from the stale-row path survives without this):
   assert.ok(!reg().includes(a.worktreeId), 'the stale registration was pruned');

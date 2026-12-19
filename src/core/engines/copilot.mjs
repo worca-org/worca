@@ -53,9 +53,8 @@ import { join, dirname, resolve } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS, describeUnattachableMcp } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome, stampErrorClass, foldErrorClass } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
 import { mcpResultText } from './codex.mjs';
 import { storeProjectDirs } from './gemini-family.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
@@ -795,7 +794,7 @@ export async function runCopilotProcess({
     redactText: redactor ? (t) => redactor.text(t) : null,
     stdoutErrorDetail: () => normalizer.finish().error || '',
     classify: (m) => classifyCopilotError(m),
-    spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
+    spawnError: (err, pfx) => stampErrorClass(new Error(`${pfx}: ${err.message}`), /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null),
     onDone: (code) => ({ code }),
     onStdoutLine: (line) => {
       for (const e of normalizer.push(line)) {
@@ -820,7 +819,7 @@ export async function runCopilotProcess({
     // The session's own error (session.error on stdout) leads, and its class counts too.
     if (f.error && err?.name !== 'AbortError') {
       if (!String(err.message).includes(f.error)) err.message = `${bin}: ${f.error}: ${err.message}`;
-      err.errorClass = strongestClass(err.errorClass ?? null, classifyCopilotError({ errorType: f.errorType, message: f.error }));
+      foldErrorClass(err, classifyCopilotError({ errorType: f.errorType, message: f.error }));
     }
     throw redacted(err);
   });
@@ -833,8 +832,7 @@ export async function runCopilotProcess({
   if (capped && !signal?.aborted) { closeRoute(); throw redacted(Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true })); }
   if (final.error) {
     closeRoute();
-    const err = new Error(`${bin}: ${final.error}`);
-    err.errorClass = classifyCopilotError({ errorType: final.errorType, message: final.error });
+    const err = stampErrorClass(new Error(`${bin}: ${final.error}`), classifyCopilotError({ errorType: final.errorType, message: final.error }));
     throw redacted(err);
   }
   const out = redactor ? redactor.text(final.text) : final.text;

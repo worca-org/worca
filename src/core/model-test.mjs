@@ -148,7 +148,9 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
       : (err && err.message ? err.message : String(err));
     const errorClass = bridgeFailure && bridgeFailure.message
       ? classifyError(message)
-      : ((err && err.errorClass) || classifyError(message));
+      // A stamp — including an explicit null — is authoritative (recoverable-error.mjs:24-27):
+      // only a missing class is sniffed from the message, so a null stamp is never reclassified.
+      : (err && err.errorClass !== undefined ? err.errorClass : classifyError(message));
     // A bridged model whose provider is not usable (model-bridge-design.md
     // §8.5): resolveModelEnv fails fast with `bridgeReason`, and the hint
     // names the fix instead of the generic credential advice. A bridge failure

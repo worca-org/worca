@@ -290,6 +290,24 @@ test('runCodexProcess: a non-zero exit with only stderr surfaces stderr and its 
   assert.equal(err.errorClass, 'auth');
 });
 
+test('runCodexProcess: an unclassifiable failure leaves errorClass ABSENT, so the session host can fill it (C41)', POSIX, async () => {
+  // The final-error producer and the stream fold must stamp only a class they FOUND; an explicit
+  // null would read as a deliberate refusal and block the session host's borrow (session-host.mjs).
+  const dir = tmp();
+  const f = fakeCodex(dir, { fixture: new URL('turn-failed.jsonl', FIX).pathname, code: 0 });
+  const err = await runCodexProcess({ cwd: dir, bin: f.bin, prompt: 'P', onEvent: () => {}, usageDir: dir }).then(() => null, (e) => e);
+  assert.equal('errorClass' in err, false, 'unclassified final error stays absent, not null');
+  // The fold path: an unclassifiable stdout failure beside unclassifiable stderr stays absent too.
+  writeFileSync(join(dir, 'other.jsonl'), [
+    { type: 'thread.started', thread_id: 't-other' },
+    { type: 'turn.failed', error: { message: 'something went sideways' } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const f2 = fakeCodex(dir, { fixture: join(dir, 'other.jsonl'), code: 1, stderr: 'ERROR plain failure' });
+  const err2 = await runCodexProcess({ cwd: dir, bin: f2.bin, prompt: 'P', onEvent: () => {}, usageDir: dir }).then(() => null, (e) => e);
+  assert.equal('errorClass' in err2, false, 'the stream fold leaves an unclassified error unstamped');
+  assert.match(err2.message, /something went sideways/);
+});
+
 test('runCodexProcess: a stream retry followed by a completed turn resolves', POSIX, async () => {
   const dir = tmp();
   writeFileSync(join(dir, 'retry.jsonl'), [

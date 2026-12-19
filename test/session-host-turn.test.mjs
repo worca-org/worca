@@ -319,14 +319,33 @@ test('v2 — C20: only a RESUMED turn can vanish; the same text on a fresh host 
   await assert.rejects(h2.run(mkMember('x:n_a:1', []), member('n_a')), (e) => e.name === 'Error' && !e.code);
 });
 
-test('v2 — an adapter error with no class takes the member error\'s class; one with a class keeps it (C20, C41)', async () => {
+test('v2 — an adapter error with a MISSING class takes the member error\'s class; an explicit null or a class is kept (C20, C41)', async () => {
   const frames = (o) => okFrames({ agentType: /subagent_type "([^"]+)"/.exec(o.prompt)[1] }).slice(0, 2).concat([
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'T1', is_error: true, content: [{ type: 'text', text: 'API Error: 529 overloaded' }] }] } }]);
-  for (const [cls, want] of [[null, 'rate_limit'], [undefined, 'rate_limit'], ['network', 'network']]) {
+  // The production adapter error carries an errorClass ONLY when the producer FOUND a class
+  // (spawn.mjs): an unclassifiable exit reaches the host with NO key at all (the `undefined` row —
+  // the fixture then builds `{}`), and the member's 529 fills it (C41). null is a deliberate
+  // "permanent refusal, no class" stamp (the argv guard; recoverable-error.mjs:24-27), so it is
+  // authoritative and must NOT be replaced by the member's text.
+  for (const [cls, want] of [[null, null], [undefined, 'rate_limit'], ['network', 'network']]) {
     const t = framesTransport(frames, { fail: () => Object.assign(new Error('claude exited with code 1'), cls === undefined ? {} : { errorClass: cls }) });
     const host = createSessionHosts({ specs: [spec()], decisions: decisions(), port: fakePort(), transport: t.transport }).hostFor('n_a');
     await assert.rejects(host.run(mkMember('x:n_a:1', []), member('n_a')), (e) => e.errorClass === want && /exited with code 1/.test(e.message));
   }
+});
+
+test('v2 — an absent-stamp adapter error whose member text yields no class stays ABSENT, never an explicit null (C20, C41)', async () => {
+  // The production shape: the adapter found no class (absent stamp, never null) and the member's
+  // error text is unclassifiable too. The borrow must not mint an explicit null — that would turn
+  // "found nothing" into a deliberate refusal and block the message-sniff fall-through.
+  const frames = (o) => okFrames({ agentType: /subagent_type "([^"]+)"/.exec(o.prompt)[1] }).slice(0, 2).concat([
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'T1', is_error: true, content: [{ type: 'text', text: 'the step failed' }] }] } }]);
+  const t = framesTransport(frames, { fail: () => new Error('cursor: request timed out') });
+  const host = createSessionHosts({ specs: [spec()], decisions: decisions(), port: fakePort(), transport: t.transport }).hostFor('n_a');
+  const err = await host.run(mkMember('x:n_a:1', []), member('n_a')).then(() => null, (e) => e);
+  assert.ok(err, 'rejects');
+  assert.match(err.message, /timed out/);
+  assert.equal('errorClass' in err, false, 'no class found: the property stays absent, not an explicit null');
 });
 
 test('v2 — the host spawn: the dispatch line, the member\'s definition, background tasks forced off even over a modelEnv', async () => {

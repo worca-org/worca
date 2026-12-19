@@ -164,12 +164,35 @@ export function safeEmit(onEvent, e) {
   }
 }
 
+/** Stamp the recovery class a producer FOUND onto an error and return it. A
+ *  missing class (null/undefined) leaves the property ABSENT — "unclassified",
+ *  which a consumer holding more evidence may fill (the session host borrows the
+ *  member's class, C41, session-host.mjs). An explicit null is reserved for a
+ *  deliberate refusal (e.g. the argv guard), never for "found nothing". */
+export function stampErrorClass(err, cls) {
+  if (err && err.errorClass !== null && cls) err.errorClass = cls;
+  return err;
+}
+
+/** Fold a stream-borne recovery class into an error the supervisor produced.
+ *  A deliberate refusal (explicit null) is kept untouched; otherwise the
+ *  strongest class wins, and "no class found" stays ABSENT rather than turning
+ *  into the explicit null that blocks a consumer's fill. */
+export function foldErrorClass(err, cls) {
+  if (!err || err.errorClass === null) return err;
+  const next = strongestClass(err.errorClass, cls);
+  if (next) err.errorClass = next;
+  return err;
+}
+
 // Cap for the stderr detail embedded in a non-zero-exit Error message. The
 // audit trail and the UI error banner consume that message; an uncapped
 // stderrBuf (hundreds of KB of MCP/retry chatter) must not ride into them when
 // every stderr line was already streamed as its own warn event. Classification
 // does NOT ride on the capped message: recovery markers are classified line-by-
-// line as stderr streams (see rlErr) and stamped on the error as `errorClass`.
+// line as stderr streams (see rlErr) and stamped on the error as `errorClass`
+// when a class is found (an unclassified exit leaves it absent, so classifyError
+// falls through to sniffing the message — see the close handler below).
 const STDERR_DETAIL_MAX = 2000;
 
 // E3: every harness child leads its own process group on POSIX (`detached: true` = setsid), so a
@@ -208,8 +231,9 @@ export function signalTree(child, sig, { group = true, platform = process.platfo
  * Spawn one harness process and supervise it to the end. Resolves with
  * `onDone(code)` on exit 0; rejects with an AbortError after an abort, with
  * `spawnError(err, prefix)` when the process cannot start, and otherwise with
- * `"<displayBin> exited with code N: <detail>"` carrying `errorClass` (and
- * `stream:'err'` when the detail came from stderr).
+ * `"<displayBin> exited with code N: <detail>"` carrying `errorClass` when the
+ * stream/result evidence names one (absent when unclassified; an explicit null
+ * is a deliberate refusal) and `stream:'err'` when the detail came from stderr.
  * @param {object} o
  * @param {string} o.file                          the configured bin (an already-resolved absolute .exe is fine)
  * @param {object} [o.cli]                         the engine's CliSpec (cli-specs.mjs); `file` is resolved through it on Windows
@@ -422,14 +446,25 @@ export function superviseSpawn(o) {
         const err = new Error(`${displayBin} exited with code ${code}: ${detail}`);
         // The recovery class, judged on the FULL evidence: the per-line stream
         // class when stderr fed the detail, else the (already fully in-memory)
-        // stdout errorDetail. classifyError() returns this stamp verbatim, so
-        // the tail cap above can never starve recovery — or flip an early auth
-        // failure into 'network' because connection chatter filled the tail.
+        // stdout errorDetail. When a class was found it is stamped and
+        // classifyError() returns the stamp verbatim, so the tail cap above can
+        // never starve recovery — or flip an early auth failure into 'network'
+        // because connection chatter filled the tail.
         // A stream-borne API error (a 429 in the result) counts even when real
         // stderr chatter fed the message.
-        err.errorClass = fromStderr
+        //
+        // Stamp ONLY a class that was actually FOUND. An absent stamp means
+        // "unclassified": a consumer holding more evidence may fill it (the
+        // session host borrows the member's class, C41), and otherwise
+        // classifyError falls through to sniffing the message built below — whose
+        // exit code is evidence too, so an unclassified exit 401/429/500
+        // classifies from its code (pinned by test/engine-spawn.test.mjs). An
+        // explicit null stays reserved for a deliberate refusal (e.g. the argv
+        // guard). Collapsing both onto null is what disabled that recovery.
+        const cls = fromStderr
           ? strongestClass(stderrClass, streamDetail ? classify(streamDetail) : null)
           : classify(raw);
+        stampErrorClass(err, cls);
         // Mark the origin channel so the orchestrator can tag its `error` log
         // line with stream:'err' without sniffing the message. Absent when the
         // detail came from the stdout `result` envelope (the common case — see

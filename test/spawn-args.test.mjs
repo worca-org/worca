@@ -13,10 +13,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildClaudeArgs, runClaude, debugSpawnEnabled, redactArgvForLog, cleanRunEnv } from '../src/core/claude-runner.mjs';
+import { buildClaudeArgs, runClaude, debugSpawnEnabled, redactArgvForLog, cleanRunEnv, argvLength, SUBAGENT_PROMPT_INLINE_LIMIT, ARGV_FINAL_LIMIT, assertArgvWithinLimit, largestArgvToken } from '../src/core/claude-runner.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { classifyError } from '../src/core/recoverable-error.mjs';
 import { runOpts, builtinToolsFor, strictMcpFor, READ_WRITE_TOOLS, MEMORY_TOOLS } from '../src/core/phases.mjs';
 import { assembleRunContext } from '../src/core/run-context.mjs';
 
@@ -92,13 +94,19 @@ test('buildClaudeArgs: mcpServerGrants union into --allowedTools (de-duped; alon
 
 // ── runClaude -> runReal forwarding (the drop-at-runClaude guard) ─────────────
 
-/** A fake `claude` that appends its own argv (NUL-separated) to a file, then exits 0. */
+/** A fake `claude` that appends its own argv (NUL-separated) to a file, then exits 0.
+ *  When it is handed `--append-subagent-system-prompt-file <path>`, it also copies
+ *  that file's content to `<dir>/subagent.txt` (the file exists only while the child
+ *  runs — the staging dir is removed when the spawn ends). */
 async function fakeBin(dir, outFile) {
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(
     bin,
     '#!/bin/sh\n' +
-    `for a in "$@"; do printf '%s\\0' "$a" >> ${JSON.stringify(outFile)}; done\n` +
+    'prev=""; ' +
+    `for a in "$@"; do printf '%s\\0' "$a" >> ${JSON.stringify(outFile)}; ` +
+    `if [ "$prev" = "--append-subagent-system-prompt-file" ]; then cp "$a" ${JSON.stringify(join(dir, 'subagent.txt'))}; printf '%s' "$a" > ${JSON.stringify(join(dir, 'subagent-path.txt'))}; fi; ` +
+    'prev="$a"; done\n' +
     'exit 0\n',
     'utf8',
   );
@@ -1026,4 +1034,275 @@ test('#943 runOpts: --tools, --strict-mcp-config and autoMemoryEnabled:false rea
   assert.deepEqual(plain.tools, [...READ_WRITE_TOOLS, 'WebFetch', 'ToolSearch'], 'no fan-out: no sub-agent tool');
   assert.equal('strictMcpConfig' in plain, false, 'a legacy run keeps every MCP server it loads natively');
   assert.ok(!buildClaudeArgs(plain).includes('--strict-mcp-config'));
+});
+
+// ── oversized sub-agent system prompt (the memory block): staged to a file ────
+// Windows caps the whole CreateProcess command line at 32,767 chars; the memory
+// block is the one free-text token GH #380 staging left inline. Above
+// SUBAGENT_PROMPT_INLINE_LIMIT it is written to `<dir>/subagent-system-prompt.md`
+// and delivered with --append-subagent-system-prompt-file (Claude Code >= 2.1.281).
+
+test('a 40 KB memory block leaves the command line short: the block rides --append-subagent-system-prompt-file and its bytes ride the file', () => {
+  const BLOCK = 'x'.repeat(40_000);
+  const plan = planClaudeInvocation(
+    { ...BASE, appendSubagentSystemPrompt: BLOCK, subagentPromptFile: true },
+    { dir: '/stage' },
+  );
+  assert.equal(plan.staged, true);
+  assert.ok(!plan.args.includes('--append-subagent-system-prompt'),
+    `the inline block flag must be gone: ${JSON.stringify(plan.args)}`);
+  const i = plan.args.indexOf('--append-subagent-system-prompt-file');
+  assert.ok(i > -1, `--append-subagent-system-prompt-file present: ${JSON.stringify(plan.args)}`);
+  assert.equal(plan.args[i + 1], join('/stage', 'subagent-system-prompt.md'));
+  assert.equal(plan.args.filter((a) => a === '--append-subagent-system-prompt-file').length, 1);
+  const file = plan.files[plan.files.length - 1];
+  assert.equal(file.path, join('/stage', 'subagent-system-prompt.md'), 'the block file is pushed last');
+  assert.equal(file.content, BLOCK, 'byte-for-byte: no trim, no re-encode');
+  assert.ok(argvLength('claude', plan.args) < 30_000, `argv stays short: ${argvLength('claude', plan.args)}`);
+  assert.ok(plan.args.every((a) => a.length <= 1_000), 'no argv token is longer than 1000 chars');
+});
+
+test("a memory block under the inline limit keeps today's exact argv — inline and staged alike", async () => {
+  const SMALL = 'm'.repeat(500);
+  await checkRows([
+    { name: 'inline (short prompt): argv deep-equals buildClaudeArgs(opts); the block stays inline', run: () => {
+      const opts = { ...BASE, appendSubagentSystemPrompt: SMALL };
+      const plan = planClaudeInvocation(opts);
+      assert.deepEqual(plan.args, buildClaudeArgs(opts));
+      assert.equal(plan.args[plan.args.indexOf('--append-subagent-system-prompt') + 1], SMALL);
+      assert.ok(!plan.args.includes('--append-subagent-system-prompt-file'));
+    } },
+    { name: 'staged (30 KB prompt): the block still rides --append-subagent-system-prompt; the staged argv equals buildClaudeArgs with the same delivery', run: () => {
+      const opts = {
+        ...BASE,
+        prompt: 'x'.repeat(30_000),
+        systemPrompt: 'SYS',
+        permissionRules: { deny: ['Bash'] },
+        appendSubagentSystemPrompt: SMALL,
+      };
+      const plan = planClaudeInvocation(opts, { dir: '/stage' });
+      assert.equal(plan.staged, true);
+      assert.equal(plan.args[plan.args.indexOf('--append-subagent-system-prompt') + 1], SMALL);
+      assert.ok(!plan.args.includes('--append-subagent-system-prompt-file'));
+      assert.deepEqual(plan.args, buildClaudeArgs(opts, {
+        promptViaStdin: true,
+        systemPromptFile: join('/stage', 'system-prompt.md'),
+        settingsFile: join('/stage', 'settings.json'),
+      }));
+    } },
+  ]);
+});
+
+test('the inline limit boundary: exactly SUBAGENT_PROMPT_INLINE_LIMIT stays inline, one character more is staged', async () => {
+  await checkRows([
+    { name: `a block of exactly ${'SUBAGENT_PROMPT_INLINE_LIMIT'} chars stays inline`, run: () => {
+      const BLOCK = 'x'.repeat(SUBAGENT_PROMPT_INLINE_LIMIT);
+      const plan = planClaudeInvocation(
+        { ...BASE, appendSubagentSystemPrompt: BLOCK, subagentPromptFile: true },
+        { dir: '/stage' },
+      );
+      assert.equal(plan.staged, false);
+      assert.equal(plan.args[plan.args.indexOf('--append-subagent-system-prompt') + 1], BLOCK);
+      assert.ok(!plan.args.includes('--append-subagent-system-prompt-file'));
+    } },
+    { name: 'one character more is staged to the file', run: () => {
+      const BLOCK = 'x'.repeat(SUBAGENT_PROMPT_INLINE_LIMIT + 1);
+      const plan = planClaudeInvocation(
+        { ...BASE, appendSubagentSystemPrompt: BLOCK, subagentPromptFile: true },
+        { dir: '/stage' },
+      );
+      assert.equal(plan.staged, true);
+      assert.ok(plan.args.includes('--append-subagent-system-prompt-file'));
+      assert.ok(!plan.args.includes('--append-subagent-system-prompt'));
+    } },
+  ]);
+});
+
+test("a CLI that cannot read the file variant keeps today's inline argv", () => {
+  const BLOCK = 'x'.repeat(40_000);
+  const plan = planClaudeInvocation(
+    { ...BASE, appendSubagentSystemPrompt: BLOCK },   // subagentPromptFile absent
+    { dir: '/stage' },
+  );
+  assert.equal(plan.args[plan.args.indexOf('--append-subagent-system-prompt') + 1], BLOCK);
+  assert.ok(!plan.args.includes('--append-subagent-system-prompt-file'));
+});
+
+test('runClaude forwards subagentPromptFile to the engine: a 40 KB block is filed, never argved', POSIX_SHIM, async () => {
+  const dir = await tmp();
+  const out = join(dir, 'argv.txt');
+  const bin = await fakeBin(dir, out);
+  const BLOCK = 'x'.repeat(40_000);
+  const prevMock = process.env.WORCA_MOCK;
+  delete process.env.WORCA_MOCK;                       // must reach the real engine, not runMock
+  try {
+    await runClaude({
+      cwd: dir, bin, prompt: 'p', permissionMode: 'acceptEdits',
+      appendSubagentSystemPrompt: BLOCK, subagentPromptFile: true,
+    });
+  } finally {
+    if (prevMock === undefined) delete process.env.WORCA_MOCK;
+    else process.env.WORCA_MOCK = prevMock;
+  }
+  const argv = (await readFile(out, 'utf8')).split('\0').filter(Boolean);
+  assert.ok(argv.includes('--append-subagent-system-prompt-file'),
+    `the file flag reached the spawn (both GATE places named the field): ${JSON.stringify(argv)}`);
+  assert.ok(!argv.includes('--append-subagent-system-prompt'), 'the block never rides the command line');
+  assert.equal(await readFile(join(dir, 'subagent.txt'), 'utf8'), BLOCK, 'the file held the block while the child ran');
+  const stagedPath = await readFile(join(dir, 'subagent-path.txt'), 'utf8');
+  assert.ok(!existsSync(stagedPath), `staging dir cleaned up after the spawn: ${stagedPath}`);
+});
+
+// ── the final-argv guard: measure what spawn() actually gets ─────────────────
+// The block is filed when the CLI can read the file variant. This is the safety
+// net for everything else (an old CLI, a raised inline limit, the ungrouped
+// --agents JSON): over the OS cap the spawn is refused with a message naming the
+// offending flag and its size, never an opaque `spawn ENAMETOOLONG`.
+
+test('the final-argv guard refuses an oversized command line with a message naming the flag and its size', () => {
+  assert.equal(ARGV_FINAL_LIMIT, process.platform === 'win32' ? 30_000 : 100_000,
+    'the cap leaves headroom under the Windows 32,767-char CreateProcess limit; 100,000 elsewhere');
+  const big = ['-p', 'p', '--append-subagent-system-prompt', 'x'.repeat(40_000)];
+  assert.throws(() => assertArgvWithinLimit('claude', big, { limit: 1_000 }), (err) => {
+    const m = err.message;
+    return m.includes('too long') && m.includes('1000') && m.includes('--append-subagent-system-prompt') && m.includes('40000')
+      && m.includes(String(argvLength('claude', big)));
+  });
+  assertArgvWithinLimit('claude', ['-p', 'p'], { limit: 1_000 });   // under the limit: does not throw
+  // The catch-all names the JSON an ungrouped spawn carries, not the JSON's first key.
+  assert.deepEqual(largestArgvToken(['--agents', 'x'.repeat(5_000)]), { flag: '--agents', index: 1, length: 5_000 });
+  assert.deepEqual(largestArgvToken([]), { flag: null, index: -1, length: 0 });
+  // The largest token may itself be a flag: it names ITSELF, never the unrelated flag before it.
+  assert.deepEqual(largestArgvToken(['--output-format', 'stream-json', '--permission-mode', 'dontAsk']),
+    { flag: '--permission-mode', index: 2, length: '--permission-mode'.length });
+});
+
+test('the refusal names the flag that OWNS the largest token, and never interpolates a value that looks like a flag', () => {
+  // A larger argv where the biggest token is a flag: the message must not blame its neighbour.
+  let flagOwner = null;
+  try { assertArgvWithinLimit('claude', ['--output-format', 'stream-json', '--permission-mode', 'dontAsk'], { limit: 10 }); } catch (e) { flagOwner = e; }
+  assert.ok(flagOwner, 'a small limit refuses the argv');
+  assert.match(flagOwner.message, /--permission-mode/);
+  assert.doesNotMatch(flagOwner.message, /--output-format/, 'the flag before the largest token owns nothing');
+
+  // A VALUE that begins with `--` is not a flag name: the owner lookup must not accept it, and
+  // the refusal must never paste it into the log.
+  const valueLooksLikeFlag = ['--x', '--a-value-that-starts-with-dashes', 'z'.repeat(900)];
+  assert.deepEqual(largestArgvToken(valueLooksLikeFlag), { flag: null, index: 2, length: 900 });
+  let pasted = null;
+  try { assertArgvWithinLimit('claude', valueLooksLikeFlag, { limit: 100 }); } catch (e) { pasted = e; }
+  assert.ok(pasted, 'over the limit');
+  assert.doesNotMatch(pasted.message, /a-value-that-starts-with-dashes/);
+  assert.match(pasted.message, /an argument with no flag/);
+
+  // The builder's own argv: the memory block is owned by the flag that carries it, by construction.
+  const BLOCK = 'm'.repeat(40_000);
+  const built = buildClaudeArgs({ ...BASE, appendSubagentSystemPrompt: BLOCK });
+  assert.deepEqual(largestArgvToken(built),
+    { flag: '--append-subagent-system-prompt', index: built.indexOf('--append-subagent-system-prompt') + 1, length: BLOCK.length });
+});
+
+test('a configured effort flag (WORCA_EFFORT_FLAG) is a known flag, so the refusal can name it', () => {
+  const prev = process.env.WORCA_EFFORT_FLAG;
+  process.env.WORCA_EFFORT_FLAG = '--reasoning-effort';
+  try {
+    assert.deepEqual(largestArgvToken(['--reasoning-effort', 'x'.repeat(900)]),
+      { flag: '--reasoning-effort', index: 1, length: 900 });
+    assert.deepEqual(largestArgvToken(['--reasoning-effort', 'high', '--model', 'm']),
+      { flag: '--reasoning-effort', index: 0, length: '--reasoning-effort'.length });
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_EFFORT_FLAG;
+    else process.env.WORCA_EFFORT_FLAG = prev;
+  }
+});
+
+test('the final-argv guard measures Windows escaping: a quote-dense line the OS would refuse is refused', () => {
+  // Every embedded `"` costs one escaped character on the single CreateProcess line (and
+  // every backslash before a quote is doubled). A raw character count passes this argv while
+  // Windows, which escapes every `"`, sees a line over the cap — the exact opaque
+  // `spawn ENAMETOOLONG` this change exists to replace. The escaped measure must refuse it.
+  const quotes = '"'.repeat(16_000);
+  const argv = ['-p', 'p', '--append-subagent-system-prompt', quotes];
+  const raw = 6 + argv.reduce((n, a) => n + a.length + 3, 0);   // the OLD measure: raw chars only
+  assert.ok(raw < 30_000, `a raw character count alone would pass: ${raw}`);
+  assert.ok(argvLength('claude', argv) > 30_000, `the escaped form is over the cap: ${argvLength('claude', argv)}`);
+  assert.throws(() => assertArgvWithinLimit('claude', argv, { limit: 30_000 }), (err) => {
+    const m = err.message;
+    return m.includes('too long') && m.includes('30000')
+      && m.includes('--append-subagent-system-prompt') && m.includes('16000');
+  });
+
+  // Backslashes immediately before a quote are doubled too (escaped quotes in JSON/code).
+  const escapedQuotes = '\\"'.repeat(500);                  // 500 × `\` + `"` = 1000 chars
+  const baseline = 6 + ('--x'.length + 3) + (escapedQuotes.length + 3);
+  assert.equal(argvLength('claude', ['--x', escapedQuotes]) - baseline, 1_000,
+    'each `\\"` pair counts its quote and the backslash doubled before it');
+});
+
+test('the refusal ranks by the escaped measure, so a quote-dense block is named over a longer raw token', () => {
+  // Raw lengths rank the prompt (18,000) over the block (15,000); the escaped measure argvLength
+  // uses charges every `"` twice, so the block (30,000 after escaping) is the larger contributor.
+  const argv = ['-p', 'p'.repeat(18_000), '--append-subagent-system-prompt', '"'.repeat(15_000)];
+  assert.deepEqual(largestArgvToken(argv),
+    { flag: '--append-subagent-system-prompt', index: 3, length: 15_000 });
+  assert.throws(() => assertArgvWithinLimit('claude', argv, { limit: 30_000 }), (err) => {
+    const m = err.message;
+    return m.includes('--append-subagent-system-prompt')
+      && m.includes('15000 chars, 30000 after Windows escaping')
+      && !m.includes('The largest argument is -p');
+  });
+});
+
+test('the guard never names the offending value itself, caps what it interpolates, and is never reclassified', () => {
+  // A value that begins with `--` must not name itself: the scan starts BEFORE the largest token.
+  const selfMatch = '--' + 'x'.repeat(80_000);
+  assert.deepEqual(largestArgvToken(['--append-system-prompt', selfMatch]),
+    { flag: '--append-system-prompt', index: 1, length: selfMatch.length });
+
+  let thrown = null;
+  try { assertArgvWithinLimit('claude', ['--append-system-prompt', selfMatch], { limit: 1_000 }); } catch (e) { thrown = e; }
+  assert.ok(thrown, 'an over-cap argv is refused');
+  assert.ok(thrown.message.length < 500, `the refusal never pastes the value: ${thrown.message.length} chars`);
+  assert.ok(thrown.message.includes('--append-system-prompt'), 'it names the nearest flag');
+
+  // A permanent configuration error is stamped `errorClass = null`, so the classifier never sniffs
+  // a size that happens to read as 401/429/500 into a retryable class.
+  assert.equal(thrown.errorClass, null);
+  const sizeReadsAsAuth = (() => {
+    try { assertArgvWithinLimit('claude', ['--x', 'x'.repeat(401)], { limit: 1 }); } catch (e) { return e; }
+    return null;
+  })();
+  assert.equal(classifyError(sizeReadsAsAuth), null, 'a permanent refusal is never classified auth/rate_limit/network');
+});
+
+test('an over-cap spawn is refused before the child starts, and leaves nothing behind', async () => {
+  const tmproot = await tmp();
+  const before = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-'));
+  const prevMock = process.env.WORCA_MOCK;
+  delete process.env.WORCA_MOCK;                       // must reach the real engine, not runMock
+  try {
+    await assert.rejects(
+      runClaude({ cwd: tmproot, bin: join(tmproot, 'no-such-claude'), prompt: 'p',
+        appendSubagentSystemPrompt: 'x'.repeat(120_000), argvInlineLimit: 500_000 }),
+      (err) => /command line too long/.test(err.message)
+        && !/Failed to stage/.test(err.message)          // the staging prefix must not wrap the guard
+        && !/ENOENT/.test(err.message),                  // the guard ran BEFORE any spawn attempt
+    );
+    // A spawn that DID stage (a system prompt file on disk) and only then trips the
+    // guard still cleans the staging dir up: the throw is inside the existing catch.
+    // The ungrouped --agents JSON stays on the command line, so the guard must name it.
+    await assert.rejects(
+      runClaude({ cwd: tmproot, bin: join(tmproot, 'no-such-claude'), prompt: 'p',
+        systemPrompt: 'SYS',
+        agents: { big: { description: 'd', prompt: 'y'.repeat(120_000), tools: ['Read'] } } }),
+      (err) => /command line too long/.test(err.message)
+        && /--agents/.test(err.message)                  // the catch-all names the real token
+        && !/Failed to stage/.test(err.message),
+    );
+  } finally {
+    if (prevMock === undefined) delete process.env.WORCA_MOCK;
+    else process.env.WORCA_MOCK = prevMock;
+  }
+  const after = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-'));
+  assert.deepEqual(after.filter((n) => !before.includes(n)), [], 'no staging dir survives a refusal');
 });

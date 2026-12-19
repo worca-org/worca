@@ -389,7 +389,10 @@ test('a benign notice alone (no other evidence) is still reported rather than "n
   const bin = await fakeBin(dir, { code: 1, stderr: NOTICE });
   await assert.rejects(() => runClaude({ bin, prompt: 'hi', cwd: dir }), (err) => {
     assert.match(err.message, /unrecognized_model/);
-    assert.equal(err.errorClass, null);
+    // "No class found" is an ABSENT stamp, not the explicit null a deliberate refusal carries, so a
+    // consumer with more evidence (the session host, C41) may still fill it in.
+    assert.equal('errorClass' in err, false, 'an unclassified exit leaves no stamp');
+    assert.equal(classifyError(err), null);
     return true;
   });
 });
@@ -415,7 +418,11 @@ test('a bridged spawn with only the notice reports the bridge failure for its mo
   await assert.rejects(() => p, (err) => {
     assert.match(err.message, /refused \(403\) — only available on agentic harnesses/);
     assert.doesNotMatch(err.message, /unrecognized_model|not this one|nor this one/);
-    assert.equal(err.errorClass, null, 'a policy refusal is permanent');
+    // The refusal text names no recovery class, so the producer leaves the stamp absent and
+    // classifyError re-sniffs to null: the refusal is permanent (never retried), without minting
+    // the explicit null that means "a deliberate refusal" to the consumers.
+    assert.equal('errorClass' in err, false);
+    assert.equal(classifyError(err), null, 'a policy refusal is permanent');
     return true;
   });
 });
