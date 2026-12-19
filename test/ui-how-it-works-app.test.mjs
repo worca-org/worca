@@ -96,21 +96,16 @@ test('click opens that area\'s explainer; the steps and every close path work (R
   assert.equal(modal(doc), null, 'Skip closes on the first screen');
 });
 
-test('Chat keeps exactly one button whether its list shows or is folded: the list\'s, else the chat head\'s', async () => {
-  const { window, doc, show } = await boot();
+test('Chat keeps exactly one button: the chat head\'s (the chats are the sidebar\'s, which carries none)', async () => {
+  const { doc, show } = await boot();
   await show('chat');
-  const page = doc.querySelector('.chat-page');
-  const where = () => shownHowto(doc).map((b) => (b.closest('.chat-history') ? 'list' : b.closest('.chat-head') ? 'head' : 'elsewhere'));
-  const want = () => [page.dataset.history === 'open' ? 'list' : 'head'];
-  assert.deepEqual(where(), want());
-  click(window, doc.querySelector('.chat-history-toggle'));
-  assert.deepEqual(where(), want(), 'after a toggle');
-  click(window, doc.querySelector('.chat-history-toggle'));
-  assert.deepEqual(where(), want(), 'and back');
+  const where = () => shownHowto(doc).map((b) => (b.closest('.chat-history, #side-chats') ? 'list' : b.closest('.chat-head') ? 'head' : 'elsewhere'));
+  assert.deepEqual(where(), ['head']);
+  assert.equal(doc.querySelector('#side-chats .page-howto'), null, 'the sidebar is no page');
   await show('chat/new/design');
   assert.equal(window.location.hash, '#chat', 'precondition: #chat/new/design is the Chat home');
-  assert.deepEqual(shownHowto(doc).map((b) => b.title), ['How Chat works'], 'both follow the route');
-  assert.deepEqual([...doc.querySelectorAll('.chat-page .page-howto')].map((b) => b.dataset.howtoArea), ['chat', 'chat']);
+  assert.deepEqual(shownHowto(doc).map((b) => b.title), ['How Chat works'], 'the one button follows the route');
+  assert.deepEqual([...doc.querySelectorAll('.chat-page .page-howto')].map((b) => b.dataset.howtoArea), ['chat']);
 });
 
 test('#chat/new/design is the Chat home: its button opens the Chat guide; the Design guide follows a chat with a design only', async () => {

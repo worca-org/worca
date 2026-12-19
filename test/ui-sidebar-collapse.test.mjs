@@ -169,6 +169,70 @@ test('the rail toggle: boots expanded with nothing stored, collapses/expands wit
   ]);
 });
 
+test('the resize handle on the real app: inside the aside, a stored width boots painted, a drag snaps through the compact button\'s path and back', async () => {
+  const WKEY = 'worca-cc.sidebar.width';
+  const drag = (window, xs) => {
+    const aside = window.document.querySelector('.sidebar');
+    aside.getBoundingClientRect = () => ({ left: 0, right: 224, top: 0, bottom: 900, width: 224, height: 900 });
+    const handle = aside.querySelector('.side-resize');
+    const ev = (type, clientX, buttons) => new window.PointerEvent(type, { pointerId: 1, button: 0, buttons, clientX, bubbles: true, cancelable: true });
+    handle.dispatchEvent(ev('pointerdown', xs[0], 1));
+    return {
+      to: (x) => window.document.dispatchEvent(ev('pointermove', x, 1)),
+      up: () => window.document.dispatchEvent(ev('pointerup', 0, 0)),
+    };
+  };
+  await checkRows([
+    { name: '(a) the handle is the aside\'s last child, a separator, shown on desktop', run: async () => {
+      const { window } = await boot();
+      const aside = window.document.querySelector('#side-rail');
+      const handle = aside.lastElementChild;
+      assert.ok(handle.matches('div.side-resize[role="separator"][aria-controls="side-rail"]'));
+      assert.equal(handle.hidden, false);
+      assert.equal(aside.style.getPropertyValue('--side-w'), '');
+    } },
+    { name: '(b) a stored width boots painted; one that does not parse boots the default', run: async () => {
+      const a = await boot({ seed: { [WKEY]: '300' } });
+      assert.equal(a.window.document.querySelector('.sidebar').style.getPropertyValue('--side-w'), '300px');
+      const b = await boot({ seed: { [WKEY]: 'yes' } });
+      assert.equal(b.window.document.querySelector('.sidebar').style.getPropertyValue('--side-w'), '');
+    } },
+    { name: '(c) a drag under 140 folds the menu as the button does; back to 240 in the same drag unfolds it; the release stores 240', run: async () => {
+      const { window } = await boot({ poisonToggle: true });
+      const doc = window.document;
+      const d = drag(window, [224]);
+      d.to(100);
+      const btn = doc.querySelector('#side-toggle');
+      assert.equal(doc.querySelector('.sidebar').classList.contains('collapsed'), true);
+      assert.ok(doc.body.classList.contains('rail-collapsed'));
+      assert.equal(btn.getAttribute('aria-expanded'), 'false');
+      assert.equal(btn.getAttribute('aria-label'), 'Expand menu');
+      assert.equal(window.localStorage.getItem(KEY), '1');
+      assert.ok(doc.querySelector('.nav > button[data-nav][data-rail-title]'), 'the rail tooltips are written');
+      d.to(240);
+      assert.equal(doc.querySelector('.sidebar').classList.contains('collapsed'), false);
+      assert.equal(window.localStorage.getItem(KEY), '0');
+      assert.equal(btn.getAttribute('aria-label'), 'Collapse menu');
+      assert.equal(window.localStorage.getItem(WKEY), null, 'nothing stored mid-drag');
+      d.up();
+      assert.equal(window.localStorage.getItem(WKEY), '240');
+      assert.equal(doc.querySelector('.sidebar').style.getPropertyValue('--side-w'), '240px');
+    } },
+    { name: '(d) booted on the rail, a drag to 260 unfolds it and stores 260', run: async () => {
+      const { window } = await boot({ seed: { [KEY]: '1' } });
+      const doc = window.document;
+      assert.equal(doc.querySelector('.sidebar').classList.contains('collapsed'), true);
+      const d = drag(window, [60]);
+      d.to(150);
+      d.to(260);
+      d.up();
+      assert.equal(doc.querySelector('.sidebar').classList.contains('collapsed'), false);
+      assert.equal(window.localStorage.getItem(WKEY), '260');
+      assert.equal(window.localStorage.getItem(KEY), '0');
+    } },
+  ]);
+});
+
 test('storage that throws (private mode) boots expanded and still toggles', async () => {
   const { window, click } = await boot({ breakStorage: true });
   assert.equal(window.document.querySelector('.sidebar').classList.contains('collapsed'), false);
@@ -193,8 +257,10 @@ test('every collapsed nav button gains a tooltip, and loses it on expand', async
     'the rail shows the avatar alone: its tooltip says who and what it opens (spend lives in the spend card, never on the avatar)');
   assert.equal(doc.querySelector('.nav button[data-nav="workflows"]').title, 'Workflows',
     'the tooltip is the label span verbatim — index.html:55');
-  assert.equal(doc.querySelector('.nav button[data-nav="stats"]').title, 'Statistics',
-    'the tooltip is the SIDEBAR label, Statistics (index.html)');
+  assert.deepEqual(rows().map(([n]) => n), ['projects', 'workspaces', 'chat', 'runs', 'schedules', 'workflows'], 'the rail keeps its icons');
+  assert.equal(doc.querySelector('.nav button[data-nav="projects"]').title, 'Projects',
+    'the tooltip is the SIDEBAR label (index.html)');
+  assert.equal(doc.querySelector('.nav button[data-nav="stats"]'), null, 'Statistics moved into the account popup');
   assert.match(doc.querySelector('.nav button[data-nav="runs"]').title, /^Runs/,
     'Runs keeps the count tooltip updateNavCounts owns (set at boot by '
     + 'refreshAllCounts, app.js:14034)');
@@ -248,7 +314,51 @@ test('a row or the foot changing height repaints the hairlines (a ResizeObserver
   const ro = made.find((o) => o.targets.includes(band));
   assert.ok(ro, 'the scroll band is observed');
   assert.ok(ro.targets.includes(doc.querySelector('#side-scroll > .nav')), 'and the nav inside it (rows added or kept)');
+  assert.ok(ro.targets.includes(doc.getElementById('side-chats')), 'and the chats (they load, fold and page)');
   stubScroll(band, { scrollTop: 0, clientHeight: 300, scrollHeight: 640 });
   ro.cb([]);
   assert.equal(doc.querySelector('.sidebar').classList.contains('under-bottom'), true);
+});
+
+test('the quick strip shows once the main menu has scrolled out of the band, and hides on the way back (scroll, resize and the observer repaint it)', async () => {
+  const made = [];
+  class FakeResizeObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; made.push(this); }
+    observe(el) { this.targets.push(el); }
+    unobserve() {} disconnect() {}
+  }
+  const { window, click } = await boot({ resizeObserver: FakeResizeObserver });
+  const doc = window.document;
+  const band = doc.getElementById('side-scroll');
+  const nav = doc.querySelector('#side-scroll > .nav');
+  const strip = doc.getElementById('side-quick');
+  const m = stubScroll(band, { scrollTop: 0, clientHeight: 400, scrollHeight: 1400 });
+  // The boxes, as in a browser: the band starts under the 48px logo row; the menu's offsetTop (from <body>) is no measure.
+  const geo = { height: 260 };
+  band.getBoundingClientRect = () => ({ top: 48, bottom: 448 });
+  nav.getBoundingClientRect = () => ({ top: 48 - m.scrollTop, bottom: 48 - m.scrollTop + geo.height });
+  Object.defineProperty(nav, 'offsetTop', { configurable: true, get: () => 48 });
+  band.dispatchEvent(new window.Event('scroll'));
+  assert.equal(strip.hidden, true, 'the menu shows: no strip');
+  m.scrollTop = 200; band.dispatchEvent(new window.Event('scroll'));
+  assert.equal(strip.hidden, true, 'part of the menu still shows');
+  m.scrollTop = 259; band.dispatchEvent(new window.Event('scroll'));
+  assert.equal(strip.hidden, false, 'the menu\'s bottom reached the top (1px of slack)');
+  m.scrollTop = 30; band.dispatchEvent(new window.Event('scroll'));
+  assert.equal(strip.hidden, true, 'back up: hidden');
+  geo.height = 20;
+  made.find((o) => o.targets.includes(band)).cb([]);
+  assert.equal(strip.hidden, false, 'the observer repaints it (a level change shrank the menu)');
+  geo.height = 260;
+  window.dispatchEvent(new window.Event('resize'));
+  assert.equal(strip.hidden, true, 'a resize repaints it');
+  // Its buttons route like the menu's and light up with it.
+  const q = strip.querySelector('[data-nav="runs"]');
+  click('.side-quick [data-nav="runs"]');
+  window.dispatchEvent(new window.Event('hashchange'));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(window.location.hash, '#runs');
+  assert.equal(q.getAttribute('aria-current'), 'page');
+  assert.ok(q.classList.contains('active'));
+  assert.equal(doc.querySelector('.nav button[data-nav="runs"]').getAttribute('aria-current'), 'page');
 });

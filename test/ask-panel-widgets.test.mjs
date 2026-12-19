@@ -114,14 +114,9 @@ test('panel: the ctx reads the open chat, its attachments, and the widths', asyn
   assert.equal(wctx.view(), 'thread');
   assert.deepEqual(wctx.attachment(ATT.id), ATT);
   assert.equal(wctx.attachment('att_99999999'), null);
-  // jsdom lays nothing out: the widths read 0 until a box is faked.
-  const page = pageOf(ctx);
-  const hist = page.querySelector(':scope > [data-chat-history]');
-  hist.getBoundingClientRect = () => ({ width: 340, height: 0, top: 0, left: 0, right: 340, bottom: 0 });
+  // The Chat page has no Chats list (the chats are the sidebar's): nothing pushes the page, whatever is asked.
   ctx.panel.setHistoryOpen(true);
-  assert.equal(wctx.chatsPushWidth(), 340, 'the Chats list pushes at 1440px');
-  ctx.panel.setHistoryOpen(false);
-  assert.equal(wctx.chatsPushWidth(), 0);
+  assert.equal(wctx.chatsPushWidth(), 0, 'no list beside the page');
   ctx.panel.destroy();
 });
 
@@ -187,36 +182,32 @@ test('panel: destroy calls destroy', () => {
   assert.equal(ctx.widgets.count('destroy'), 1, 'once');
 });
 
-test('panel: opening the Chats overlay closes the sheet; closeChats closes only an overlay (Δ3)', async () => {
-  const ctx = rig({ innerWidth: 900 });
+test('panel: opening the side column\'s Chats dropdown closes the sheet; closeChats closes it; on the Chat page nothing opens and the sheet stays (Δ3)', async () => {
+  const ctx = rig({ innerWidth: 1440 });
   await openChat(ctx, CHAT_A);
   const page = pageOf(ctx);
   const wctx = ctx.widgets.log.mounts[0].ctx;
   ctx.widgets.sheet.open = true;
   ctx.panel.setHistoryOpen(true, { persist: false });
-  assert.equal(page.dataset.history, 'open', 'the overlay opened');
+  assert.equal(page.dataset.history, 'closed', 'the Chat page has no list to open');
+  assert.equal(ctx.widgets.count('closeSheet'), 0, 'and the sheet stays');
+  ctx.panel.setHost('dock');
+  ctx.panel.setHistoryOpen(true, { persist: false });
+  assert.equal(page.dataset.history, 'open', 'the dropdown opened');
   assert.equal(ctx.widgets.count('closeSheet'), 1, 'one overlay at a time: the sheet closes');
   wctx.closeChats();
-  assert.equal(page.dataset.history, 'closed', 'the sheet\'s open closes the Chats overlay');
+  assert.equal(page.dataset.history, 'closed', 'the sheet\'s open closes the dropdown');
   ctx.panel.destroy();
-  // At 1440 the Chats list pushes the page: opening it never closes the sheet, and closeChats leaves it open.
-  const wide = rig({ innerWidth: 1440 });
-  await openChat(wide, CHAT_A);
-  wide.widgets.sheet.open = true;
-  wide.panel.setHistoryOpen(true, { persist: false });
-  assert.equal(wide.widgets.count('closeSheet'), 0, 'a push column is no overlay');
-  wide.widgets.log.mounts[0].ctx.closeChats();
-  assert.equal(pageOf(wide).dataset.history, 'open', 'a pushing list stays');
-  wide.panel.destroy();
 });
 
-test('panel: Escape closes the sheet first, before the Chats overlay', async () => {
+test('panel: Escape closes the sheet first, before the side column\'s Chats dropdown', async () => {
   const ctx = rig({ innerWidth: 900 });
   await openChat(ctx, CHAT_A);
   ctx.panel.open();
+  ctx.panel.setHost('dock');
   const page = pageOf(ctx);
   ctx.panel.setHistoryOpen(true, { persist: false });
-  ctx.widgets.sheet.open = true;   // (in the app the sheet's open closed the overlay; both open here to prove the order)
+  ctx.widgets.sheet.open = true;   // (in the app the sheet's open closed the dropdown; both open here to prove the order)
   const before = ctx.widgets.count('closeSheet');
   const esc = () => {
     const e = new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -228,7 +219,7 @@ test('panel: Escape closes the sheet first, before the Chats overlay', async () 
   assert.equal(ctx.widgets.count('closeSheet'), before + 1, 'the sheet closed');
   assert.equal(page.dataset.history, 'open', 'one Escape closes one thing');
   esc();
-  assert.equal(page.dataset.history, 'closed', 'the next Escape closes the overlay');
+  assert.equal(page.dataset.history, 'closed', 'the next Escape closes the dropdown');
   ctx.panel.destroy();
 });
 
