@@ -381,6 +381,23 @@ test('a token minted for a dev server is refused once another Worca answers on i
   }
 });
 
+test('a preview answer never carries access-control-allow-credentials, even when the dev server sends it', async () => {
+  const up = http.createServer((q, s) => {
+    s.writeHead(q.method === 'OPTIONS' ? 204 : 200, { 'content-type': 'text/javascript', 'access-control-allow-origin': '*',
+      'access-control-allow-credentials': 'true' });
+    s.end();
+  });
+  await new Promise((r) => up.listen(0, '127.0.0.1', r));
+  closers.push(() => { up.closeAllConnections(); return new Promise((r) => up.close(r)); });
+  const { base: prefix } = await (await post('/api/preview/sessions', { port: up.address().port })).json();
+  for (const [method, extra] of [['GET', {}], ['OPTIONS', { 'access-control-request-method': 'GET' }]]) {
+    const r = await raw(method, `${prefix}a.js`, { origin: 'null', ...extra });
+    assert.ok(r.status === 200 || r.status === 204, `${method} ${r.status}`);
+    assert.equal(r.headers['access-control-allow-credentials'], undefined, method);
+    assert.equal(r.headers['access-control-allow-origin'], 'null', method);
+  }
+});
+
 test('a Next 16 dev server: the preview page\'s scripts and styles load; the same requests from another site are refused', async () => {
   const { startNextDevStub } = await import('./helpers/next-dev-rule.mjs');
   const C = '/_next/static/chunks/';

@@ -587,10 +587,10 @@ test('rewriteHtml: the app\'s own scripts and stylesheets become CORS requests; 
     assert.ok(tail.includes('<script crossorigin type="module" src="' + prefix + 'm.js">'));
     assert.ok(tail.includes('<script src="https://cdn.example/x.js">') && tail.includes('<script src="//cdn.example/y.js">'));
     assert.ok(tail.includes('<link rel="stylesheet" href="data:text/css,a{}">'));
-    assert.ok(tail.includes(`<script crossorigin="use-credentials" src="${prefix}d.js">`));
+    assert.ok(tail.includes(`<script crossorigin src="${prefix}d.js">`), 'use-credentials on the app\'s own loads as anonymous');
     assert.ok(tail.includes(`<link href="${prefix}e.css" CrossOrigin>`));
     assert.ok(tail.includes(`<img src="${prefix}i.png">`) && tail.includes('<script>x()</script>'));
-    assert.equal((tail.match(/crossorigin/gi) || []).length, 7, 'a, a.css, b.js, c.js, m.js, plus the page\'s own two');
+    assert.equal((tail.match(/crossorigin/gi) || []).length, 7, 'a, a.css, b.js, c.js, m.js, d.js (was use-credentials), plus the page\'s own on e.css');
   }
 });
 
@@ -618,13 +618,223 @@ test('the shim makes scripts and links a script adds under the prefix CORS reque
   const outside = d.createElement('script');
   outside.setAttribute('src', 'http://127.0.0.1:4317/other.js');
   assert.equal(outside.getAttribute('crossorigin'), null, 'same host, outside the prefix');
+  const creds = d.createElement('script');
+  creds.setAttribute('crossorigin', 'use-credentials');
+  creds.src = '/y.js';
+  assert.equal(creds.getAttribute('crossorigin'), 'anonymous', 'use-credentials on the app\'s own');
   const keep = d.createElement('script');
   keep.setAttribute('crossorigin', 'use-credentials');
-  keep.src = '/y.js';
-  assert.equal(keep.getAttribute('crossorigin'), 'use-credentials');
+  keep.src = 'https://cdn.example/y.js';
+  assert.equal(keep.getAttribute('crossorigin'), 'use-credentials', 'the page\'s own choice for another host');
+  const own = d.createElement('script');
+  own.setAttribute('crossorigin', 'anonymous');
+  own.src = '/z.js';
+  assert.equal(own.getAttribute('crossorigin'), 'anonymous');
   const img = d.createElement('img');
   img.src = '/a.png';
   assert.equal(img.getAttribute('crossorigin'), null);
+  w.close();
+});
+
+/** A shimmed preview window. */
+function shimmed() {
+  const prefix = previewPrefix(5173, TOK);
+  const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
+  dom.window.eval(previewShim(prefix, 5173));
+  return { prefix, w: dom.window, d: dom.window.document };
+}
+const links = (root) => [...root.querySelectorAll('link')];
+
+test('the shim gives markup set through innerHTML the same crossorigin as the served page (app\'s own only)', () => {
+  const { prefix, w, d } = shimmed();
+  const div = d.createElement('div');
+  div.innerHTML = '<link rel="stylesheet" href="/_next/static/chunks/a.css"><link rel="preload" as="style" href="/_next/static/chunks/p.css">'
+    + '<link rel="stylesheet" href="b.css"><link rel="stylesheet" crossorigin="anonymous" href="/c.css">'
+    + '<link rel="stylesheet" href="https://cdn.example/x.css"><link rel="stylesheet" href="//cdn.example/y.css">'
+    + '<link rel="stylesheet" href="/\\cdn.example/w.css"><link rel="stylesheet" href="#frag"><link rel="stylesheet" href="">'
+    + '<link rel="stylesheet" href="data:text/css,a{}"><img src="/i.png"><a href="/p">p</a>';
+  assert.equal(div.querySelector('a').getAttribute('crossorigin'), null, 'only scripts and links');
+  assert.deepEqual(links(div).map((l) => l.getAttribute('crossorigin')),
+    ['', '', '', 'anonymous', null, null, null, null, null, null]);
+  assert.deepEqual(links(div).slice(0, 2).map((l) => l.getAttribute('href')),
+    [`${prefix}_next/static/chunks/a.css`, `${prefix}_next/static/chunks/p.css`]);
+  assert.equal(links(div)[3].getAttribute('href'), `${prefix}c.css`);
+  assert.equal(div.querySelector('img').getAttribute('crossorigin'), null);
+  assert.match(previewShim(prefix, 5173), /^[\x00-\x7f]*$/);
+  w.close();
+});
+
+test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shadow root and a contextual fragment under the prefix, with crossorigin', () => {
+  const { prefix, w, d } = shimmed();
+  const link = (n) => `<link rel="stylesheet" href="/${n}.css">`;
+  const check = (root, n) => {
+    const l = root.querySelector(`link[href$="${n}.css"]`);
+    assert.ok(l, n);
+    assert.equal(l.getAttribute('href'), `${prefix}${n}.css`, n);
+    assert.equal(l.getAttribute('crossorigin'), '', n);
+  };
+  const host = d.createElement('div');
+  d.body.appendChild(host);
+  host.innerHTML = '<span id="o"></span><span id="i"><b></b></span>';
+  host.querySelector('#o').outerHTML = link('outer');
+  check(host, 'outer');
+  host.appendChild(d.createElement('textarea')).outerHTML = link('over');
+  check(host, 'over');
+  const i = host.querySelector('#i');
+  for (const pos of ['beforebegin', 'afterbegin', 'beforeend', 'AfterEnd']) {
+    i.insertAdjacentHTML(pos, link(pos));
+    check(host, pos);
+  }
+  const shadow = d.createElement('div').attachShadow({ mode: 'open' });
+  shadow.innerHTML = link('shadow');
+  check(shadow, 'shadow');
+  const range = d.createRange();
+  range.selectNodeContents(d.body);
+  check(range.createContextualFragment(link('frag')), 'frag');
+
+  // Text targets: the markup is text there, so nothing is put into it (the prefix pass stays as it was).
+  const js = 'var s="<link href=/x.css>"';
+  const moved = `var s="<link href=${prefix}x.css>"`;
+  for (const tag of ['script', 'style', 'textarea', 'title']) {
+    const el = d.createElement(tag);
+    el.innerHTML = js;
+    assert.equal(el.textContent, moved, `${tag}.innerHTML`);
+    el.textContent = '';
+    el.insertAdjacentHTML('beforeend', js);
+    assert.equal(el.textContent, moved, `${tag}.insertAdjacentHTML`);
+    const r = d.createRange();
+    r.selectNodeContents(el);
+    assert.equal(r.createContextualFragment(js).textContent, moved, `${tag} contextual fragment`);
+  }
+  const ta = d.createElement('textarea');
+  d.body.appendChild(ta);
+  ta.insertAdjacentHTML('afterend', link('beside'));
+  check(d.body, 'beside');
+
+  // null reaches the native sink as it is.
+  const el = d.createElement('div');
+  el.innerHTML = null;
+  assert.equal(el.innerHTML, '');
+  el.insertAdjacentHTML('beforeend', null);
+  assert.equal(el.textContent, 'null');
+  w.close();
+});
+
+test('the shim\'s markup pass agrees with rewriteHtml tag for tag', () => {
+  const { prefix, w, d } = shimmed();
+  const corpus = '<script src="/_next/static/chunks/a.js" async></script><link rel="stylesheet" href="/_next/static/chunks/a.css">'
+    + '<link rel="preload" as="script" href="/_next/static/chunks/b.js"><script src="c.js"></script>'
+    + '<script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script><link rel="stylesheet" href="data:text/css,a{}">'
+    + '<script crossorigin="use-credentials" src="/d.js"></script><link href="/e.css" CrossOrigin><img src="/i.png">'
+    + '<script>x()</script><script type="module" src="/m.js"></script>'
+    + '<script>if(!window.$)document.write("<script src=\'/js/jq.js\'><\\/script>")</script>'
+    + '<div id="d" data-tpl="<script src=\'/x.js\'></script>"></div>'
+    + '<link rel="stylesheet" href="b.css"><link rel="stylesheet" crossorigin="" href="/f.css"><link rel="stylesheet" href="#frag">'
+    + '<link data-x=" crossorigin=use-credentials" href="/g.css"><link crossorigin=USE-CREDENTIALS href="/h.css">'
+    + '<link href="/j.css" crossorigin=\'use-credentials\'data-a="1"><link href="/k.css" crossorigin="use-credentials"/>'
+    + '<link crossorigin="use-credentials" href="https://cdn.example/l.css">';
+  const list = (root) => [...root.querySelectorAll('*')].map((e) => [e.localName, e.getAttribute('src'), e.getAttribute('href'), e.getAttribute('crossorigin')]);
+  const served = new JSDOM(`<body>${rewriteHtml(corpus, { prefix, port: 5173, inject: false })}`);
+  const div = d.createElement('div');
+  div.innerHTML = corpus;
+  // The corpus starts with <script>, which a document parser puts in <head>.
+  assert.deepEqual(list(div), list(served.window.document).filter(([n]) => n !== 'head' && n !== 'body' && n !== 'html'));
+  w.close();
+});
+
+/** The first `>` is inside the quoted value, so the tag slice ends before the closing quote. Dropping the opening quote
+ *  would turn the value's text into markup. */
+const UNCLOSED = '<link href="a.css" crossorigin="use-credentials><script>alert(1)</script><p title="x">';
+
+test('rewriteHtml: an app\'s own use-credentials script or stylesheet loads as anonymous; a foreign one keeps it', () => {
+  const prefix = previewPrefix(5173, TOK);
+  for (const inject of [true, false]) {
+    const run = (html) => {
+      const out = rewriteHtml(html, { prefix, port: 5173, inject });
+      return inject ? out.slice(out.indexOf('<script type="importmap">')).replace(/^<script type="importmap">.*?<\/script>/, '') : out;
+    };
+    assert.equal(run('<script defer crossorigin="use-credentials" src="/a.js" id="a"></script>'),
+      `<script defer crossorigin src="${prefix}a.js" id="a"></script>`);
+    assert.equal(run("<link crossorigin='USE-CREDENTIALS' rel=stylesheet href=b.css>"), '<link crossorigin rel=stylesheet href=b.css>');
+    assert.equal(run('<script CrossOrigin = use-credentials src=/c.js></script>'), `<script crossorigin src=${prefix}c.js></script>`);
+    assert.equal(run('<link href="/k.css" crossorigin="use-credentials"/>'), `<link href="${prefix}k.css" crossorigin/>`);
+    assert.equal(run('<link href="/j.css" crossorigin="use-credentials"data-a="1">'), `<link href="${prefix}j.css" crossorigin data-a="1">`,
+      'no space after the value: one is kept between the attributes');
+    for (const same of [
+      '<script crossorigin="use-credentials" src="https://cdn.example/x.js"></script>',
+      '<link crossorigin="use-credentials" href="//cdn.example/x.css">',
+      '<link crossorigin="" href="c.css">',
+      '<link crossorigin="anonymous" href="c.css">',
+      '<link data-x=" crossorigin=use-credentials" href="e.css">',
+      UNCLOSED,
+    ]) assert.equal(run(same), same);
+  }
+});
+
+test('the shim treats an app\'s own use-credentials script or link as anonymous, whatever the order', () => {
+  const { w, d } = shimmed();
+  const make = (tag) => d.createElement(tag);
+  const attr = (e) => e.getAttribute('crossorigin');
+  const a = make('script');
+  a.setAttribute('crossorigin', 'use-credentials');
+  a.src = '/y.js';
+  assert.equal(attr(a), 'anonymous', 'attribute, then src');
+  for (const [tag, p] of [['script', 'src'], ['link', 'href']]) {
+    const b = make(tag);
+    b[p] = '/y';
+    b.crossOrigin = 'Use-Credentials';
+    assert.equal(attr(b), 'anonymous', `${tag}: ${p}, then crossOrigin`);
+    const c = make(tag);
+    c[p] = '/y';
+    c.setAttribute('crossOrigin', 'use-credentials');
+    assert.equal(attr(c), 'anonymous', `${tag}: ${p}, then setAttribute`);
+    const far = make(tag);
+    far[p] = 'https://cdn.example/y';
+    far.crossOrigin = 'use-credentials';
+    assert.equal(attr(far), 'use-credentials', `${tag}: cdn, URL first`);
+    far.setAttribute('crossorigin', 'use-credentials');
+    assert.equal(attr(far), 'use-credentials');
+    const later = make(tag);
+    later.crossOrigin = 'use-credentials';
+    assert.equal(attr(later), 'use-credentials', 'no URL yet');
+    later.setAttribute(p, '/y');
+    assert.equal(attr(later), 'anonymous', 'the URL is set');
+    const early = make(tag);
+    early.crossOrigin = 'use-credentials';
+    early[p] = 'https://cdn.example/y';
+    assert.equal(attr(early), 'use-credentials', `${tag}: cdn, attribute first`);
+  }
+  const div = make('div');
+  div.innerHTML = '<link crossorigin="use-credentials" href="/e.css">';
+  assert.equal(attr(div.firstChild), '');
+  div.innerHTML = UNCLOSED;
+  assert.equal(div.querySelectorAll('*').length, 1, 'the value stays a value');
+  assert.match(attr(div.firstChild), /^use-credentials><script>/);
+  const img = make('img');
+  img.src = '/a.png';
+  img.setAttribute('crossorigin', 'use-credentials');
+  assert.equal(attr(img), 'use-credentials');
+  w.close();
+});
+
+test('the markup passes stay linear on hostile input', () => {
+  const { prefix, w, d } = shimmed();
+  const N = 200_000;
+  const attrs = Array.from({ length: 20_000 }, (_, i) => `a${i}=1`).join(' ');
+  const inputs = ['<link '.repeat(N / 6), '<script crossorigin='.repeat(N / 20),
+    `<link href=a.css ${attrs} crossorigin=use-credentials>`, '<link href=a.css>'.repeat(N / 17)];
+  const div = d.createElement('template');
+  const plain = new JSDOM('').window;
+  const bare = plain.document.createElement('template');
+  const cpu = (fn) => { const t = process.cpuUsage(); fn(); const u = process.cpuUsage(t); return (u.user + u.system) / 1000; };
+  for (const html of inputs) {
+    const server = cpu(() => rewriteHtml(html, { prefix, port: 5173, inject: false }));
+    assert.ok(server < 2000, `rewriteHtml ${Math.round(server)} ms: ${html.slice(0, 40)}`);
+    const native = cpu(() => { bare.innerHTML = html; });   // jsdom's own parse of the same input, no shim
+    const shim = cpu(() => { div.innerHTML = html; });
+    assert.ok(shim < 2000 + 3 * native, `shim ${Math.round(shim)} ms, native ${Math.round(native)} ms: ${html.slice(0, 40)}`);
+  }
+  plain.close();
   w.close();
 });
 
@@ -658,5 +868,47 @@ test('real Chrome, the headless capture path: a Next-style page through the prox
     }
     assert.match(r.text, /\[A\]/);
     assert.match(r.text, /\[D rgb\(1, 2, 3\)\]/);
+  } finally { await cap.close(); }
+});
+
+test('real Chrome: stylesheets put in through innerHTML, outerHTML and insertAdjacentHTML, and use-credentials scripts of the app\'s own, load from a Next-style dev server', { skip: !chrome, timeout: 90_000 }, async () => {
+  const C = '/_next/static/chunks/';
+  // `<li'+'nk`: the served-page pass also reads inline script text, and would give a literal `<link` its crossorigin.
+  const sheet = (f) => `<li'+'nk rel="stylesheet" href="${C}${f}">`;
+  const stub = await startNextDevStub({ pages: {
+    '/': { type: 'text/html', body: '<!doctype html><html><head></head><body><div id="y">y </div><div id="h"></div><div id="o"></div><div id="i"></div>'
+      + `<script crossorigin="use-credentials" src="${C}u.js"></script><script>`
+      + `document.getElementById('h').innerHTML='${sheet('f.css')}';`
+      + `document.getElementById('o').outerHTML='${sheet('g.css')}';`
+      + `document.getElementById('i').insertAdjacentHTML('beforeend','${sheet('h.css')}');`
+      + `var s=document.createElement('script');s.src='${C}v.js';s.crossOrigin='use-credentials';document.head.appendChild(s);</script></body></html>` },
+    [`${C}u.js`]: { type: 'text/javascript', body: 'document.getElementById("y").textContent+="[U]";' },
+    [`${C}v.js`]: { type: 'text/javascript', body: 'setTimeout(function(){var y=document.getElementById("y"),c=getComputedStyle(y);y.textContent+="[V "+c.color+"|"+c.backgroundColor+"|"+c.borderTopColor+"]"},800);' },
+    [`${C}f.css`]: { type: 'text/css', body: '#y{color:rgb(1, 2, 3)}' },
+    [`${C}g.css`]: { type: 'text/css', body: '#y{background-color:rgb(4, 5, 6)}' },
+    [`${C}h.css`]: { type: 'text/css', body: '#y{border-top-color:rgb(7, 8, 9)}' },
+  } });
+  closers.push(() => stub.close());
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [stub.port] }), pageOrigins: (req) => [`http://${req.headers.host}`] });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  closers.push(async () => proxy.closeAll());
+  const origin = `http://127.0.0.1:${port}`;
+  const prefix = previewPrefix(stub.port, tokens.issue(stub.port));
+  const cap = createPageCapture();
+  try {
+    const r = await cap.capture({ url: origin + prefix, allow: (u) => u.startsWith(origin + prefix), viewport: { width: 640, height: 400 }, text: true });
+    assert.deepEqual(stub.refused.map((x) => x.url), [], 'Next refused nothing');
+    for (const f of ['f.css', 'g.css', 'h.css', 'u.js', 'v.js']) {
+      const got = stub.seen.filter((x) => x.url === C + f);
+      assert.ok(got.some((x) => x.status === 200), `${f} was served`);
+      for (const x of got) {
+        assert.equal(x.headers.origin, `http://localhost:${stub.port}`, `${f} origin`);
+        assert.equal(x.headers['sec-fetch-mode'], 'cors', `${f} mode`);
+      }
+    }
+    assert.match(r.text, /\[U\]/);
+    assert.match(r.text, /\[V rgb\(1, 2, 3\)\|rgb\(4, 5, 6\)\|rgb\(7, 8, 9\)\]/);
   } finally { await cap.close(); }
 });

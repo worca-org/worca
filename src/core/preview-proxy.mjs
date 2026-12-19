@@ -188,8 +188,9 @@ export function responseHeaders(h, { port, prefix, opaque = false }) {
 }
 
 /** The script injected first into every proxied HTML page: moves root-relative URLs the page builds in JS (WebSocket,
- *  fetch, XHR, EventSource, script/link/img src (scripts and links under the prefix also get crossorigin="anonymous"), setAttribute of a URL attribute, innerHTML, a <style>'s text,
- *  history.pushState) under the prefix, and tells the panel where the page is. Without the setAttribute, innerHTML and
+ *  fetch, XHR, EventSource, script/link/img src (scripts and links under the prefix also get crossorigin="anonymous", a use-credentials one too), setAttribute of a URL attribute, markup (innerHTML, outerHTML, insertAdjacentHTML, a
+ *  contextual fragment, setHTMLUnsafe; its scripts and links get the same crossorigin as the served page), a <style>'s text,
+ *  history.pushState) under the prefix, and tells the panel where the page is. Without the setAttribute, markup and
  *  style hooks the default Vite and Next templates lose their images, CSS backgrounds and fonts (React and Vue set
  *  `src` through setAttribute; Vite and style-loader put CSS in a <style> as text). */
 export function previewShim(prefix, port) {
@@ -205,19 +206,52 @@ export function previewShim(prefix, port) {
     + 'var F=window.fetch;if(F)window.fetch=function(i,o){if(typeof i==="string"||i instanceof URL)i=fix(i);'
     + 'else if(i&&i.url)i=new Request(fix(i.url),i);return F.call(this,i,o)};'
     + 'var O=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=fix(u);return O.apply(this,arguments)};'
-    + 'function co(el,u){try{if(!(el instanceof HTMLScriptElement||el instanceof HTMLLinkElement)||el.hasAttribute("crossorigin"))return;'
-    + 'var x=new URL(String(u),location.href);if(x.host===location.host&&x.pathname.indexOf(P)===0)SA.call(el,"crossorigin","anonymous")}catch(e){}}'
+    + 'function sl(el){return el instanceof HTMLScriptElement||el instanceof HTMLLinkElement}'
+    + 'function own(u){try{var x=new URL(String(u),location.href);return x.host===location.host&&x.pathname.indexOf(P)===0}catch(e){return false}}'
+    + 'function cred(v){return String(v).toLowerCase()==="use-credentials"}'
+    // The element's current URL is the app's own.
+    + 'function uc(el){if(!sl(el))return false;var u=el.getAttribute(el instanceof HTMLScriptElement?"src":"href");return u!==null&&own(u)}'
+    + 'function co(el,u){if(!sl(el))return;var c=el.getAttribute("crossorigin");if((c===null||cred(c))&&own(u))SA.call(el,"crossorigin","anonymous")}'
     + '[[window.HTMLScriptElement,"src"],[window.HTMLLinkElement,"href"],[window.HTMLImageElement,"src"]].forEach(function(p){'
     + 'if(!p[0])return;var d=Object.getOwnPropertyDescriptor(p[0].prototype,p[1]);if(!d||!d.set)return;'
     + 'Object.defineProperty(p[0].prototype,p[1],{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){var f=fix(v);co(this,f);d.set.call(this,f)}})});'
     + 'var AT={src:1,href:1,action:1,formaction:1,poster:1,data:1};function rr(v){return typeof v==="string"&&/^\\/(?![\\/\\\\])/.test(v)&&v.indexOf(P)!==0}'
     + 'var SA=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){var k=String(n).toLowerCase();if(AT[k]&&rr(v))v=fix(v);'
-    + 'if(k==="src"?this instanceof HTMLScriptElement:k==="href"&&this instanceof HTMLLinkElement)co(this,v);return SA.call(this,n,v)};'
+    + 'if(k==="src"?this instanceof HTMLScriptElement:k==="href"&&this instanceof HTMLLinkElement)co(this,v);'
+    + 'if(k==="crossorigin"&&cred(v)&&uc(this))v="anonymous";return SA.call(this,n,v)};'
+    + '[window.HTMLScriptElement,window.HTMLLinkElement].forEach(function(C){'
+    + 'var d=C&&Object.getOwnPropertyDescriptor(C.prototype,"crossOrigin");if(!d||!d.set)return;'
+    + 'Object.defineProperty(C.prototype,"crossOrigin",{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,cred(v)&&uc(this)?"anonymous":v)}})});'
     + 'function css(t){return String(t).replace(/(url\\(\\s*["\']?)\\/(?![\\/\\\\]|preview\\/)/gi,function(m,a){return a+P})}'
     + 'var TC=Object.getOwnPropertyDescriptor(Node.prototype,"textContent");Object.defineProperty(Node.prototype,"textContent",{configurable:true,enumerable:TC.enumerable,get:TC.get,set:function(v){TC.set.call(this,this instanceof HTMLStyleElement&&v!=null?css(v):v)}});'
     + 'var AC=Node.prototype.appendChild;Node.prototype.appendChild=function(c){if(this instanceof HTMLStyleElement&&c&&c.nodeType===3)c.data=css(c.data);return AC.call(this,c)};'
-    + 'function ht(t){return css(String(t).replace(/(\\s(?:src|href|action|formaction|poster|data)\\s*=\\s*["\']?)\\/(?![\\/\\\\]|preview\\/)/gi,function(m,a){return a+P}))}'
-    + 'var IH=Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML");if(IH&&IH.set)Object.defineProperty(Element.prototype,"innerHTML",{configurable:true,enumerable:IH.enumerable,get:IH.get,set:function(v){IH.set.call(this,v==null?v:ht(v))}});'
+    // hc is withCrossorigin (below) for markup set in the page: same tags, same URL test, same place, one linear scan.
+    // Like it, it reads tag text inside a <script> of that markup too (a string literal there can change).
+    + 'function px(v){v=v.trim();if(v.indexOf(P)===0)return true;'
+    + 'return !/^[a-z][a-z0-9+.-]*:/i.test(v)&&!/^(\\/[\\/\\\\]|#)/.test(v)&&v!==""}'
+    + `var CR=${CROSSORIGIN_ATTR_SOURCE};`
+    + 'function hc(t){var re=/<(script|link)(?=[\\s>\\/])/gi,out="",from=0,m;while((m=re.exec(t))){'
+    + 'var end=t.indexOf(">",m.index);if(end<0)break;re.lastIndex=end;var tag=t.slice(m.index,end);'
+    + 'var a=(m[1].toLowerCase()==="script"?/\\ssrc\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))/i'
+    + ':/\\shref\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))/i).exec(tag);'
+    + 'if(!a||!px(a[1]!==undefined?a[1]:a[2]!==undefined?a[2]:a[3]))continue;'
+    + 'if(/\\scrossorigin(?=[\\s=\\/]|$)/i.test(tag)){var c=CR(tag);if(!c||!cred(c.value))continue;'
+    + 'out+=t.slice(from,m.index+c.start)+"crossorigin"+(/^[^\\s\\/]/.test(tag.charAt(c.end))?" ":"");from=m.index+c.end}'
+    + 'else{var at=m.index+m[0].length;out+=t.slice(from,at)+" crossorigin";from=at}}'
+    + 'return from===0?t:out+t.slice(from)}'
+    // In these elements markup is text, so no attribute is put into it.
+    + 'function raw(n){return !!n&&/^(SCRIPT|STYLE|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES|NOSCRIPT|PLAINTEXT)$/.test(n.nodeName)}'
+    + 'function ht(t,text){var h=css(String(t).replace(/(\\s(?:src|href|action|formaction|poster|data)\\s*=\\s*["\']?)\\/(?![\\/\\\\]|preview\\/)/gi,function(m,a){return a+P}));return text?h:hc(h)}'
+    // Every way markup reaches a live document: setters and methods, each told which element parses it.
+    + 'function hs(C,n,ctx){var d=C&&Object.getOwnPropertyDescriptor(C.prototype,n);if(!d||!d.set)return;'
+    + 'Object.defineProperty(C.prototype,n,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,v==null?v:ht(v,raw(ctx(this))))}})}'
+    + 'function hm(C,n,i,ctx){var f=C&&C.prototype[n];if(!f)return;C.prototype[n]=function(){'
+    + 'if(arguments[i]!=null)arguments[i]=ht(arguments[i],raw(ctx(this,arguments)));return f.apply(this,arguments)}}'
+    + 'function self(x){return x}'
+    + 'hs(window.Element,"innerHTML",self);hs(window.ShadowRoot,"innerHTML",self);hs(window.Element,"outerHTML",function(x){return x.parentNode});'
+    + 'hm(window.Element,"setHTMLUnsafe",0,self);hm(window.ShadowRoot,"setHTMLUnsafe",0,self);'
+    + 'hm(window.Element,"insertAdjacentHTML",1,function(x,a){return /^(beforebegin|afterend)$/i.test(a[0])?x.parentNode:x});'
+    + 'hm(window.Range,"createContextualFragment",0,function(r){var n=r.startContainer;return n.nodeType===1?n:n.parentNode});'
     + 'function tell(rep){try{parent.postMessage({type:"worca-preview:location",href:location.href,title:document.title,replace:!!rep},"*")}catch(e){}}'
     + '["pushState","replaceState"].forEach(function(n){var f=history[n];history[n]=function(s,t,u){var r=f.call(this,s,t,u==null?u:fix(u));tell(n==="replaceState");return r}});'
     + 'addEventListener("popstate",function(){tell()});addEventListener("hashchange",function(){tell()});addEventListener("load",function(){tell()})})();';
@@ -264,6 +298,49 @@ const LINK_HREF_RE = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 const HAS_CROSSORIGIN_RE = /\scrossorigin(?=[\s=/]|$)/i;
 const SCRIPT_OR_LINK_RE = /<(script|link)(?=[\s>/])/gi;
 
+/** { start, end, value } of the first `crossorigin` attribute of one tag (`<name …`, without its `>`), or null. It
+ *  walks the attributes, so the word inside another attribute's value is not one. Null too when a quoted value does not
+ *  close inside the slice. Linear. The shim runs this same
+ *  source, so it is self-contained and ASCII. */
+function crossoriginAttr(tag) {
+  const space = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
+  const n = tag.length;
+  let i = 1;
+  while (i < n && !space(tag[i]) && tag[i] !== '/') i += 1;
+  while (i < n) {
+    if (space(tag[i]) || tag[i] === '/') { i += 1; continue; }
+    const start = i;
+    i += 1;
+    while (i < n && !space(tag[i]) && tag[i] !== '/' && tag[i] !== '=') i += 1;
+    const name = tag.slice(start, i).toLowerCase();
+    let end = i;
+    let value = '';
+    while (i < n && space(tag[i])) i += 1;
+    if (tag[i] === '=') {
+      i += 1;
+      while (i < n && space(tag[i])) i += 1;
+      const quote = tag[i] === '"' || tag[i] === "'" ? tag[i] : '';
+      let to = i;
+      if (quote) {
+        i += 1;
+        to = tag.indexOf(quote, i);
+        // Cut at a `>` inside the value: no edit is safe, dropping the opening quote would free the text as markup.
+        if (to < 0) return null;
+        value = tag.slice(i, to);
+        i = to + 1;
+      } else {
+        while (to < n && !space(tag[to])) to += 1;
+        value = tag.slice(i, to);
+        i = to;
+      }
+      end = i;
+    }
+    if (name === 'crossorigin') return { start, end, value };
+  }
+  return null;
+}
+const CROSSORIGIN_ATTR_SOURCE = crossoriginAttr.toString();
+
 /** Whether a URL in the rewritten page goes through the proxy: under the prefix, or relative to the page. */
 function proxiedUrl(value, prefix) {
   const v = String(value).trim();
@@ -271,7 +348,9 @@ function proxiedUrl(value, prefix) {
   return !SCHEME_RE.test(v) && !v.startsWith('//') && !v.startsWith('/\\') && !v.startsWith('#') && v !== '';
 }
 
-/** Every `<script src>` and `<link href>` tag of the app's own gets a bare `crossorigin`, unless the page set one. An
+/** Every `<script src>` and `<link href>` tag of the app's own gets a bare `crossorigin`, unless the page set one; a
+ *  `use-credentials` there becomes the bare word too, since the proxy never allows credentials and the browser would
+ *  block the answer. The dev server gets no cookie either way. An
  *  opaque-origin page sends such a request with no Origin and no Referer, which Next >= 15.2 answers with 403; as a CORS
  *  request it sends `Origin: null`, which the proxy already gives the app's own origin. The attribute goes right after
  *  the tag name, so it never lands inside a value. Linear: one index scan, and no `>` after a tag ends the pass. */
@@ -285,10 +364,18 @@ function withCrossorigin(html, prefix) {
     SCRIPT_OR_LINK_RE.lastIndex = end;
     const tag = html.slice(m.index, end);
     const a = (m[1].toLowerCase() === 'script' ? SCRIPT_SRC_RE : LINK_HREF_RE).exec(tag);
-    if (!a || HAS_CROSSORIGIN_RE.test(tag) || !proxiedUrl(a[1] ?? a[2] ?? a[3], prefix)) continue;
-    const at = m.index + m[0].length;
-    out += `${html.slice(from, at)} crossorigin`;
-    from = at;
+    if (!a || !proxiedUrl(a[1] ?? a[2] ?? a[3], prefix)) continue;
+    if (HAS_CROSSORIGIN_RE.test(tag)) {
+      const c = crossoriginAttr(tag);
+      if (!c || c.value.toLowerCase() !== 'use-credentials') continue;
+      const gap = /^[^\s/]/.test(tag.charAt(c.end)) ? ' ' : '';   // `"use-credentials"href=…`: keep the two apart
+      out += `${html.slice(from, m.index + c.start)}crossorigin${gap}`;
+      from = m.index + c.end;
+    } else {
+      const at = m.index + m[0].length;
+      out += `${html.slice(from, at)} crossorigin`;
+      from = at;
+    }
   }
   return from === 0 ? html : out + html.slice(from);
 }
