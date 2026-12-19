@@ -138,6 +138,26 @@ test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approva
   assert.equal(agyUserMcpStatus({ homeDir: home }).error, 'invalid JSON');
 });
 
+// Antigravity leaves `~/.gemini/config/mcp_config.json` as a 0-byte file after its config migration, and agy 1.5.31
+// runs normally with it (no servers). An empty or whitespace-only file defines no servers: no error, no warning.
+test('Antigravity mcp_config.json that is empty or whitespace-only defines no servers, in the home and the repository', async () => {
+  const home = await tmp('worca-agymcp-empty-home-');
+  await mkdir(join(home, '.gemini', 'config'), { recursive: true });
+  for (const text of ['', '  \n\t\r\n', '﻿', '﻿\n']) {
+    await writeFile(join(home, '.gemini', 'config', 'mcp_config.json'), text);
+    assert.deepEqual(agyUserMcpStatus({ homeDir: home }), { servers: [], error: null }, JSON.stringify(text));
+
+    const dir = await tmp('worca-agymcp-empty-');
+    git(dir, 'init', '-q');
+    await mkdir(join(dir, '.agents'), { recursive: true });
+    await writeFile(join(dir, '.agents', 'mcp_config.json'), text);
+    const st = await unapprovedAgyMcpStatus(dir, dir, { homeDir: home });
+    assert.equal(st.blocked, false, JSON.stringify(text));
+    assert.equal(st.error, null, JSON.stringify(text));
+    assert.deepEqual(await committedMcpStatus(dir, { homeDir: home }), { servers: [], canApprove: false, error: null }, JSON.stringify(text));
+  }
+});
+
 test('Antigravity approval is pinned to the entry: a .mcp.json approval or enableAllProjectMcpServers never counts, a changed entry needs approving again', async () => {
   const p = await project({ servers: { shared: { command: 'safe-server' } }, local: { enabledMcpjsonServers: ['shared'] } });
   await mkdir(join(p.dir, '.claude'), { recursive: true });
