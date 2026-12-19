@@ -930,7 +930,7 @@ const SLICE1_TYPE = new RegExp('(?:^|[\\s(,>+~])(?:' + [
   '\\.runs-', '\\.rd-', '\\.hd-', '\\.rg-', '\\.cost-pop', '\\.cost-bd-', '\\.artifact-', '\\.log(?![\\w-])',                  // Runs list, run page
   '\\.run-log-head', '\\.run-warn', '\\.label-(?:chip|more)',
   '\\.q(?:panel|text|opt|free|block|answered|tune)', '\\.af-', '\\.issue-',
-  '\\.wf-pop-', '\\.wf-preview-hint', '\\.agent-type-pill', '\\.sub-model-pill', '\\.skill-pill', '\\.graphify-pill',
+  '\\.wf-pop-', '\\.agent-type-pill', '\\.sub-model-pill', '\\.skill-pill', '\\.graphify-pill',
   '\\.gpage', '\\.feature-page', '\\.shape-', '\\.run-member', '\\.run-status', '\\.chat-rc-shaped', '\\.ask-mcard-',          // group, feature
   '\\.ask-shipcard-', '\\.plan-(?:body|meta|check-ok|tag|ground)', '\\.outline-est', '\\.ask-rp-shape-what', '\\.ask-md a\\.ask-ref-chip',
   '\\.chat-home', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home

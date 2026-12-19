@@ -4774,7 +4774,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const handle = renderAutoProposal({ ...card, reasoning: card.reasoning || card.note || '' }, {
       doc, order: proposed ? AUTO_PROPOSAL_ORDER_CARD : ['name', 'graph', 'loops'],
       editableName: editable, pick: editable, onName: (v) => { wf.name = v; },
-      canvas: true, descriptionOf: composerCards().describe, onExpand: wfOpenAction(block, card, wf, () => handle),
+      descriptionOf: composerCards().describe, onExpand: wfOpenAction(block, card, wf, () => handle),
     });
     if (!proposed) {
       const saved = make('div', 'ask-wfcard-saved');
@@ -6130,7 +6130,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (w !== c.lastW) {
         if (c.cancelAnim && !c.handle.well) { try { c.cancelAnim(); } catch { /* ignore */ } c.cancelAnim = null; }
         c.lastW = w;
-        if (typeof c.handle.relayout === 'function') c.handle.relayout(w);
+        if (typeof c.handle.relayout === 'function') c.handle.relayout();
       }
       // A canvas well's description footers fill in once the library behind them loads (ask-composer-cards describe):
       // text only — the footer heights are fixed, so no card moves and a running build keeps its hidden wires.

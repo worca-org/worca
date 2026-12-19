@@ -66,13 +66,13 @@ function withDescriptions(agents, tpl, of) {
  * @param {object} template      the workflow (manifestTemplate(manifest)); never mutated
  * @param {{doc?:Document, raf?:Function|null, viewport?:Function|null, portsFn:Function, agents?:object,
  *          band?:((node:object)=>object|null)|null, restack?:boolean, descriptionOf?:((key:string)=>string)|null,
- *          onExpand?:(()=>unknown)|null}} opts
+ *          onExpand?:(()=>unknown)|null, expandLabel?:string}} opts
  * @returns {{view:object, order:string[], template():object, height():number, relayout():void, fit():void,
  *            setDescriptions(of:(key:string)=>string):boolean, destroy():void}}
  */
 export function mountProposalGraph(hostEl, template, {
   doc = hostEl.ownerDocument, raf = null, viewport = null, portsFn, agents = {}, band = null,
-  restack = false, descriptionOf = null, onExpand = null,
+  restack = false, descriptionOf = null, onExpand = null, expandLabel = EXPAND_LABEL,
 } = {}) {
   const win = doc.defaultView || globalThis;
   const hasBand = typeof band === 'function';
@@ -178,7 +178,7 @@ export function mountProposalGraph(hostEl, template, {
   function buildNav() {
     nav = doc.createElement('div');
     nav.className = 'gv-nav';
-    const buttons = typeof onExpand === 'function' ? [...NAV_BTNS, ['expand', EXPAND_LABEL, EXPAND_GLYPH]] : NAV_BTNS;
+    const buttons = typeof onExpand === 'function' ? [...NAV_BTNS, ['expand', expandLabel, EXPAND_GLYPH]] : NAV_BTNS;
     for (const [key, label, glyph] of buttons) {
       const b = doc.createElement('button');
       b.type = 'button';

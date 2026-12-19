@@ -314,3 +314,11 @@ test('style.css: the well pans with a grab cursor and selects no text, its clust
   assert.doesNotMatch(css, /\.chat-convo \.ask-msg \.gv-well\{/, 'no rule widens a chat graph well past its card');
   assert.ok(css.includes('.ask-ccard{margin:6px 0;max-width:760px;'), 'the build card\'s text column keeps its width');
 });
+
+test('expandLabel names the Expand button', () => {
+  const lab = (o) => mount(LINE, o).host.querySelector('[data-nav="expand"]');
+  const a = lab({ onExpand: () => {}, expandLabel: 'Open a larger view' });
+  assert.equal(a.getAttribute('aria-label'), 'Open a larger view');
+  assert.equal(a.title, 'Open a larger view');
+  assert.equal(lab({ onExpand: () => {} }).getAttribute('aria-label'), EXPAND_LABEL);
+});

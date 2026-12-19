@@ -300,7 +300,7 @@ import { mintId } from '../../src/shared/graph/template.mjs';
 // its first caller.
 import { createGraphView } from './graph/view.mjs';
 import { manifestPortsFn, manifestTemplate, manifestAgents } from './graph/run-decor.mjs';
-import { FLOW_SCALE } from './graph/model.mjs';
+import { wellTemplate } from './graph/proposal-host.mjs';
 import { createThinkingOrb } from './thinking-orb.mjs';
 import { renderAutoProposal, proposalBands } from './auto-proposal.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
@@ -6714,7 +6714,10 @@ function renderWorkflowBody(r, panel, pq) {
   const costUsd = Math.max(classifyRows.reduce((sum, s) => sum + (Number(s.costUsd) || 0), 0), Number(w.costUsd) || 0);
   const body = document.createElement('div');
   body.className = 'qbody';
-  const handle = renderAutoProposal(w, { doc: document, order: ['name', 'warnings'], costUsd, rounds: w.round, onName: (v) => { wf.name = v; } });
+  const handle = renderAutoProposal(w, {
+    doc: document, order: ['name', 'graph', 'warnings'], costUsd, rounds: w.round, onName: (v) => { wf.name = v; },
+    expandLabel: 'Open a larger view', onExpand: () => openWorkflowPopup(w, wf, handle, handle.parts.graph.querySelector('[data-nav="expand"]')),
+  });
   wf.handle = handle;
   panel.__dispose = () => { handle.destroy(); wf.handle = null; };
   body.appendChild(handle.el);
@@ -6728,16 +6731,10 @@ function renderWorkflowBody(r, panel, pq) {
   // The name row reads "Workflow: <name>" (the label is this host's; the shared body and the chat card keep the bare name).
   const nameRowEl = handle.parts.name.querySelector('.ask-wfcard-namerow');
   if (nameRowEl) { const lab = document.createElement('span'); lab.className = 'wf-namelabel'; lab.textContent = 'Workflow:'; nameRowEl.prepend(lab); }
-  // ---- the workflow preview: always visible, the whole thing opens a large pan/zoom popup
   const agentCount = Object.keys(base).length;
-  const preview = document.createElement('button');
-  preview.type = 'button'; preview.className = 'wf-preview';
-  preview.setAttribute('aria-label', 'Open the workflow in a larger view');
-  preview.appendChild(handle.parts.graph);
-  const hint = document.createElement('span'); hint.className = 'wf-preview-hint'; hint.textContent = 'Enlarge';
-  preview.appendChild(hint);
-  preview.addEventListener('click', stopBubble((ev) => openWorkflowPopup(w, wf, handle, ev.currentTarget)));
-  handle.el.insertBefore(preview, handle.parts.warnings || null);
+  // The well is the preview: pan/zoom in place, Expand opens the large popup. Only click is stopped (as the old preview did):
+  // wheel and pointerdown must reach the chat transcript's scroll-intent listeners when this panel sits in the chat card.
+  handle.parts.graph.addEventListener('click', (e) => e.stopPropagation());
   // ---- Customize agents, then Why this? — plain rows, no chips
   const disclose = (title, nodes, { open = false } = {}) => {
     const els = nodes.filter(Boolean); if (!els.length) return null;
@@ -6805,10 +6802,8 @@ function renderWorkflowBody(r, panel, pq) {
   foot.append(cancel, revise, send, accept);
   body.appendChild(foot);
   panel.appendChild(body);
-  handle.relayout();                                        // measure now that the body is attached (0 => 702 default)
+  handle.relayout();                                        // measure now that the body is attached (a well with no width yet waits for its ResizeObserver)
 }
-
-const stopBubble = (fn) => (e) => { e.stopPropagation(); fn(e); };   // the run-detail delegates sit above the panel
 
 // The large workflow view: the same graph in monitor mode (drag to pan, ⌘/ctrl+scroll or the buttons to zoom).
 // Reads the tunables edited so far, so the chips match the table. Esc, the × or a click outside closes it.
@@ -6827,29 +6822,22 @@ function openWorkflowPopup(w, wf, handle, opener) {
   card.append(head, canvas, foot); ov.appendChild(card);
   document.body.appendChild(ov);
 
+  const portsFn = manifestPortsFn(m);
   const view = createGraphView(canvas, {
-    doc: document, mode: 'monitor', portsFn: manifestPortsFn(m), agents: manifestAgents(m), zoomMin: 0.3, zoomMax: 2.5,
-    scale: FLOW_SCALE, layout: 'flow', band: (n) => bands[n.id] || null, order: Array.isArray(w.order) && w.order.length ? [...w.order] : null,
+    doc: document, mode: 'monitor', portsFn, agents: manifestAgents(m), zoomMin: 0.3, zoomMax: 2.5, band: (n) => bands[n.id] || null,
   });
-  view.render(manifestTemplate(m), {});
+  view.render(wellTemplate(manifestTemplate(m), portsFn, { restack: true, band: true }), {});
   const nav = document.createElement('div'); nav.className = 'gv-nav';
   const btn = (label, glyph, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-icon gv-nav-btn'; b.setAttribute('aria-label', label); b.title = label; b.textContent = glyph; b.addEventListener('click', fn); nav.appendChild(b); };
   const zoom = (mult) => view.zoomAbout(view.getTransform().z * mult, canvas.clientWidth / 2, canvas.clientHeight / 2);
   // Centre the graph and let it grow to fill the popup (the shared fit never magnifies past 1x; here the point is a large view).
   const fit = () => {
-    const r = { width: canvas.clientWidth, height: canvas.clientHeight };   // the canvas box (the stage's own height follows the rows)
+    const r = { width: canvas.clientWidth, height: canvas.clientHeight };
     if (!(r.width > 0 && r.height > 0)) return;
-    const lay = view.relayout(r.width / 1.4);     // lay the rows out for a world 1.4x narrower, then scale up to fill
-    if (!lay) return;
-    // the card boxes come straight from the flow layout (world units), not from the DOM
-    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
-    for (const p of Object.values(lay.pos)) {
-      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + lay.cardW); y1 = Math.max(y1, p.y + p.h + lay.bottomBand);
-    }
-    if (!(x1 > x0)) return;
-    const pad = 32; const bw = x1 - x0 + 2 * pad; const bh = y1 - y0 + 2 * pad;
-    const z = Math.max(0.3, Math.min(r.width / bw, r.height / bh, 2.5));
-    view.setTransform({ x: (r.width - (x1 - x0) * z) / 2 - x0 * z, y: (r.height - (y1 - y0) * z) / 2 - y0 * z, z });
+    const b = view.bounds(32);
+    if (!b) return;
+    const z = Math.max(0.3, Math.min(r.width / b.w, r.height / b.h, 2.5));
+    view.setTransform({ x: (r.width - b.w * z) / 2 - b.x * z, y: (r.height - b.h * z) / 2 - b.y * z, z });
   };
   btn('Zoom in', '+', () => zoom(1.2)); btn('Zoom out', '\u2212', () => zoom(1 / 1.2)); btn('Fit workflow to view', '\u25a1', fit);
   canvas.appendChild(nav);
@@ -40693,8 +40681,8 @@ function paintRdQuestions(screen, r) {
     : '';
   // Un-hide BEFORE the rebuild: index.html ships .rd-questions hidden, and a workflow
   // body measures its graph host the moment it is attached (renderWorkflowBody's
-  // handle.relayout()). Inside a hidden host clientWidth is 0, so the flow would lay
-  // out at the 702 default and the ResizeObserver would re-lay it a frame later — a
+  // handle.relayout()). Inside a hidden host clientWidth is 0, so the well would place
+  // at width 0 and the ResizeObserver would re-place it a frame later — a
   // visible flash on top of the wr-rise entry. The card path already un-hides first.
   host.hidden = pq == null;                    // drives the wr-rise entry
   const head = host.querySelector('.rd-ask-head');

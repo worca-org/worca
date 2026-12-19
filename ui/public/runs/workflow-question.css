@@ -24,13 +24,7 @@
 .qtune-sw-t{font-size:var(--fs-body);color:var(--ink-2);}
 /* Disclosures on the workflow review panel: Why this? · Show graph · Customize agents */
 .wf-namelabel{flex:0 0 auto;font-weight:600;font-size:15px;line-height:1.35;color:var(--ink-3);}
-/* The preview: always visible, the whole card is one button that opens the large pan/zoom popup. */
-.wf-preview{display:block;position:relative;width:100%;margin:16px 0 0;padding:0;border:0;border-radius:var(--r-sm);background:transparent;font:inherit;text-align:left;cursor:zoom-in;}
-.wf-preview .ask-wfcard-graph{margin-top:0;transition:border-color .15s,height .24s cubic-bezier(.2,.7,.3,1);}
-.wf-preview:hover .ask-wfcard-graph{border-color:var(--hover-outline);}
-.wf-preview:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.wf-preview-hint{position:absolute;top:10px;right:10px;padding:3px 10px;border-radius:var(--r-xs);background:var(--panel);border:1px solid var(--line);color:var(--ink-2);font-size:var(--fs-meta);font-weight:600;opacity:0;transition:opacity .15s;pointer-events:none;}
-.wf-preview:hover .wf-preview-hint,.wf-preview:focus-visible .wf-preview-hint{opacity:1;}
+.qpanel-workflow .ask-wfcard-graph{margin-top:16px;}
 /* Why this? — three plain rows: label left, value right */
 .wf-facts{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0;font-size:13px;line-height:1.5;}
 .wf-facts dt{color:var(--ink-3);}
@@ -42,7 +36,7 @@
 .wf-pop-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);}
 .wf-pop-head h2{margin:0;font-size:var(--fs-section);font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .wf-pop-canvas{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;background:var(--canvas-2) radial-gradient(circle,var(--line-2) 1.1px,transparent 1.1px);background-size:22px 22px;}
-.wf-pop-canvas .gv-stage.gv-flow{position:absolute;inset:0;width:auto;height:100% !important;cursor:grab;}   /* the view sets an inline height from its rows; the popup's stage always fills the canvas */
+.wf-pop-canvas .gv-stage{position:absolute;inset:0;width:auto;height:100% !important;cursor:grab;}   /* the view sets an inline height from its rows; the popup's stage always fills the canvas */
 .wf-pop-canvas .gv-stage.panning,.wf-pop-canvas .gv-stage.panning *{cursor:grabbing !important;}
 .wf-pop-canvas .gv-nav{right:16px;bottom:16px;}
 .wf-pop-hint{padding:10px 20px;border-top:1px solid var(--line);font-size:var(--fs-meta);color:var(--ink-3);}
