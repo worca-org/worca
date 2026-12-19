@@ -54,6 +54,14 @@ test('board 3: a dialog with the search, the multi-select listbox "Jira projects
   assert.equal(m.$('.mk-tu-done').textContent, 'Done');
 });
 
+test('a key longer than 24 characters is whole and marked to wrap; a shorter one keeps its one piece', async () => {
+  const keys = ['SHOP', `acme/${'r'.repeat(19)}`, `acme/${'r'.repeat(20)}`, `acme-platform-engineering/${'r'.repeat(39)}`];
+  const m = mount({ picked: [], loader: async () => keys.map((value) => ({ value, label: value, name: 'r' })) });
+  await settle();
+  assert.deepEqual(m.rows().map((r) => { const k = r.querySelector('.mk-tu-key'); return [k.textContent, r.dataset.value, k.classList.contains('mk-tu-key-long')]; }),
+    keys.map((k, i) => [k, k, i > 1]));
+});
+
 test('toggles apply at once and the popover stays open; None picked; the search finds by key or name', async () => {
   const m = mount();
   await settle();

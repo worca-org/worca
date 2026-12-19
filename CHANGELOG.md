@@ -41,7 +41,7 @@
 ### A task source can ask for a longer op time limit
 
 - **New optional manifest key `taskSources[].timeoutMs`**, an integer from 5000 to 120000 (milliseconds): the time one operation of that source may run before its process is stopped, instead of 30 s. For a source whose sign-in renewal takes longer, such as a headless-browser SSO run.
-- Requirements import and export and the Ticket updates project list use their 60 s or the source's value, whichever is longer. Chat's task lookups (20 s), the Requirements capability probe (10 s) and attachment downloads (2 min) keep their own limits.
+- Requirements import and export, the Ticket updates and New run project lists, and `worca plugin exec` list ops use their 60 s or the source's value, whichever is longer. Chat's task lookups (20 s), the Requirements capability probe (10 s) and attachment downloads (2 min) keep their own limits.
 - A value out of range, or not an integer, is a warning and the default applies; `worca plugin validate --strict` makes it an error.
 - No plugin API change: an older Worca ignores the key with an unknown-field warning.
 - A hosted Worca behind Cloudflare still ends a request at 100 s (`HTTP 524`). See [Plugins](docs/plugins.md#tasks-from-your-tracker).

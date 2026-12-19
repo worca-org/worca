@@ -10,6 +10,8 @@ import { ghFetch } from './github-api.mjs';
 import { ghAuthToken } from './gh-cli.mjs';
 
 const PER_PAGE = 30;
+/** Pages of 100 repositories read for the Repository list and the projects: the 1,000 updated last. */
+const REPO_PAGES = 10;
 
 /** D1: GitHub Issues' statuses: open is to do, closed as completed done, closed as not planned cancelled; nothing is in
  *  progress. The values are the API's own (`state`, `state_reason`). */
@@ -26,9 +28,10 @@ export function statusOf(issue) {
   if (issue.state_reason === 'duplicate') return DUPLICATE;
   return STATUSES[1];
 }
-/** A repository as Worca keys it (decision 1): owner/repo in GitHub's own characters (an owner of 1 to 39 letters, digits or
- *  inner hyphens; a repo of 1 to 100 letters, digits, ".", "_" or "-", never "." or ".."), so it is never another path. */
-const REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+/** A repository as Worca keys it (decision 1): owner/repo in GitHub's own characters (an owner of 1 to 39 letters, digits,
+ *  inner hyphens or "_", which Enterprise Managed Users' logins carry; a repo of 1 to 100 letters, digits, ".", "_" or "-",
+ *  never "." or ".."), so it is never another path. Every repository that reaches a request URL passes it. */
+const REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 function repoKeyOf(project) {
   const key = String(project ?? '').trim();
   if (!key) throw Object.assign(new Error('a project is required'), { kind: 'plugin' });
@@ -39,7 +42,9 @@ function repoKeyOf(project) {
 /** 'owner/repo#123' -> { repo: 'owner/repo', number: 123 } */
 function parseId(id) {
   const m = /^([^\s#]+\/[^\s#]+)#(\d+)$/.exec(String(id || ''));
-  if (!m) throw Object.assign(new Error(`bad GitHub task id "${id}" (expected owner/repo#123)`), { kind: 'plugin' });
+  if (!m || !REPO_KEY.test(m[1])) {
+    throw Object.assign(new Error(`bad GitHub task id "${id}" (expected owner/repo#123)`), { kind: 'plugin' });
+  }
   return { repo: m[1], number: Number(m[2]) };
 }
 
@@ -66,18 +71,22 @@ export function parseFilter(filter) {
 /**
  * Search text that names one issue -> { repo, number }, else null. Accepts
  * `https://github.com/o/r/issues/123` (or /pull/123), `o/r#123`, and `#123` /
- * `123` against the selected repo.
+ * `123` against the selected repo. A pasted repository that is not owner/repo names no issue: the text is a title search.
  */
 export function parseIssueRef(search, selectedRepo) {
   const s = String(search || '').trim();
   let m = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^\s/#?]+\/[^\s/#?]+)\/(?:issues|pull)\/(\d+)(?:[/?#]\S*)?$/i.exec(s);
-  if (m) return { repo: m[1], number: Number(m[2]) };
-  m = /^([^\s#/]+\/[^\s#/]+)#(\d+)$/.exec(s);
-  if (m) return { repo: m[1], number: Number(m[2]) };
+  m ||= /^([^\s#/]+\/[^\s#/]+)#(\d+)$/.exec(s);
+  if (m) return REPO_KEY.test(m[1]) ? { repo: m[1], number: Number(m[2]) } : null;
   m = /^#?(\d+)$/.exec(s);
   if (m && selectedRepo) return { repo: selectedRepo, number: Number(m[1]) };
   return null;
 }
+
+/** A line of ours in a GitHub Markdown comment, as plain text: one line, nothing formatted. A zero-width space keeps "@name"
+ *  from notifying anybody and "#12" from linking an issue, which a backslash does not. */
+const plainText = (s) => String(s).replace(/\s+/g, ' ').replace(/[\\`*_~[\]<>&|$]/g, '\\$&')
+  .replace(/@/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b');
 
 function toSummary(repo, it) {
   return {
@@ -112,17 +121,30 @@ export default function createTaskSource(ctx, deps = {}) {
     return json.login;
   }
 
-  /** The token's repositories, the 100 most recently updated (as the Repository input has always listed them). */
-  const repoList = async () => (await ghFetch(gh, '/user/repos?per_page=100&sort=updated')).json;
+  /** The token's repositories, the most recently updated first, up to REPO_PAGES pages: one request at a time (GitHub asks
+   *  for that), the page counted here (a `Link` URL is never followed, so the token only goes to the fixed host). A page that
+   *  fails fails the list: a short one would look complete. */
+  async function repoList() {
+    const byName = new Map();   // the order can shift between two pages: each repository once
+    let more = true;
+    for (let page = 1; more && page <= REPO_PAGES; page += 1) {
+      const res = await ghFetch(gh, `/user/repos?per_page=100&sort=updated&page=${page}`);
+      for (const r of res.json) {
+        const name = String(r.full_name).toLowerCase();
+        if (!byName.has(name)) byName.set(name, r);
+      }
+      more = /rel="next"/.test(res.headers.get('link') || '');
+    }
+    if (more) ctx.log('info', 'github: more than 1,000 repositories; the 1,000 updated last are listed');
+    return [...byName.values()];
+  }
 
   // ---- Ticket updates: one move, before the comment (D11) ----
   /** GitHub's own words for a refusal, without a trailing full stop; "GitHub gave no reason" when it sends none. */
   const githubSaid = (e) => (String(e?.detail || '').trim() || 'GitHub gave no reason').replace(/\.+$/, '');
-  /** PR 1's rule for a refused move (its Deviation 3), in GitHub's terms: a 4xx other than 401 (auth) and 429, and not a
-   *  secondary rate limit (a 403 that says so), is a line; a 5xx, network error, timeout, refused token or rate limit throws,
-   *  so the write-back fails and can be retried. */
-  const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500 && e.status !== 429
-    && !/rate limit/i.test(e.detail || '');
+  /** PR 1's rule for a refused move (its Deviation 3), in GitHub's terms: a 4xx that ghFetch left as `plugin` is a line; a
+   *  5xx, network error, timeout, refused token or rate limit throws, so the write-back fails and can be retried. */
+  const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500;
   /** Answers { note, moved }. Any Done status closes as completed an issue that is open; a closed one (as not planned too)
    *  stays as it is. A status move sets that status: open reopens, completed and not_planned close with that reason. Reading
    *  the issue throws (decision 9). */
@@ -168,7 +190,8 @@ export default function createTaskSource(ctx, deps = {}) {
     },
 
     async listTasks({ inputs = {}, search, cursor } = {}) {
-      const repo = String(inputs.repo || '');
+      const picked = String(inputs.repo || '').trim();
+      const repo = picked ? repoKeyOf(picked) : '';
       // A pasted URL / o/r#N / #N names one issue: fetch it directly, ignoring
       // the Filter, so closed, foreign-assigned or deep-paged issues are reachable.
       const ref = parseIssueRef(search, repo);
@@ -257,7 +280,7 @@ export default function createTaskSource(ctx, deps = {}) {
         // then the outcome line last. Without a move (nothing saved in Worca) the old path below runs unchanged (D4).
         const out = await applyMove(repo, number, move);
         await ghFetch(gh, `/repos/${repo}/issues/${number}/comments`, { method: 'POST',
-          body: { body: out.note ? `${body.replace(/\s+$/, '')}\n\n${out.note}` : body } });
+          body: { body: out.note ? `${body.replace(/\s+$/, '')}\n\n${plainText(out.note)}` : body } });
         return { commented: true, moved: out.moved, note: out.note };
       }
       await ghFetch(gh, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body } });

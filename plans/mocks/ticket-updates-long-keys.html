@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket updates: long project keys wrap</title>
+<style>
+:root{
+  --bg:#f1f1ef;--panel:#fff;--field:#f6f6f4;--line:#ececea;--line-2:#e3e3e0;--ink:#19191b;--ink-2:#5c5c63;--red:#b03a2e;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#000;--panel:#151515;--field:#0d0d0d;--line:#2a2a2a;--line-2:#3a3a3a;--ink:#ededed;--ink-2:#b4b4b4;--red:#f08a7e;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Poppins,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:32px 24px 48px}
+h1{font-size:20px;font-weight:500;margin:0 0 4px}
+.lede{color:var(--ink-2);margin:0 0 20px;max-width:760px}
+.seg{display:flex;gap:6px;margin:0 0 20px}
+.seg button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line-2);border-radius:4px;padding:6px 12px;cursor:pointer}
+.seg button.on{background:var(--panel);border-color:var(--ink)}
+.stage{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+figure{margin:0;max-width:100%}
+figcaption{color:var(--ink-2);margin:0 0 8px}
+/* the sheet's body, as wide as in the app */
+.body{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 0;display:flex;flex-direction:column;gap:8px;overflow-x:auto}
+.body.sheet{width:552px;max-width:100%}
+.body.phone{width:358px;max-width:100%}
+h2{font-size:13px;font-weight:600;color:var(--ink-2);margin:4px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 4px 2px 10px;font-weight:500;background:var(--field);border-radius:4px}
+.phone .chip{min-height:36px}
+.key{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.name{min-width:0;overflow-wrap:anywhere}
+.x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;background:none;color:var(--ink-2)}
+.phone .x{width:32px;height:32px}
+.rules{border:1px solid var(--line-2);border-radius:6px}
+.rule{display:grid;grid-template-columns:minmax(0,1fr) 220px 32px;align-items:center;gap:4px 8px;padding:8px 12px}
+.rule+.rule{border-top:1px solid var(--line)}
+.rn{display:flex;align-items:baseline;gap:8px;min-width:0}
+.move{min-height:32px;padding:0 12px;border:1px solid var(--line-2);border-radius:4px;background:var(--field);display:flex;align-items:center;justify-content:space-between}
+.trash{text-align:center;color:var(--ink-2)}
+.phone .rule{grid-template-columns:minmax(0,1fr) 44px}
+.phone .move{grid-column:1 / -1;grid-row:2;min-height:44px}
+.phone .trash{grid-column:2;grid-row:1}
+.gone{grid-column:1 / -1;margin:0;font-size:12px;color:var(--red)}
+.pop{width:320px;max-width:100%;border:1px solid var(--line-2);border-radius:4px;padding:8px;background:var(--panel);box-shadow:0 8px 24px rgba(0,0,0,.18);overflow:auto}
+.phone .pop{width:342px}
+.prow{display:grid;grid-template-columns:16px auto minmax(0,1fr);align-items:center;gap:8px;min-height:32px;padding:4px}
+.phone .prow{min-height:44px}
+.box{width:16px;height:16px;border:1.5px solid var(--ink-2);border-radius:3px}
+/* Proposed: long keys wrap; short ones keep today's layout */
+.proposed .chips{min-width:0;max-width:100%}
+.proposed .chip{max-width:100%}
+.proposed .x{flex:none}
+.proposed .key.long{min-width:0;overflow-wrap:anywhere}
+.proposed .gone{overflow-wrap:anywhere}
+.proposed .prow{grid-template-columns:16px fit-content(60%) minmax(0,1fr)}
+.note{color:var(--ink-2);max-width:760px;margin:20px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Ticket updates: long project keys wrap</h1>
+<p class="lede">A GitHub project's key is <code>owner/repo</code> and can be longer than the sheet is wide. Proposed: it wraps, whole, in its chip, its rule row, the "status is gone" line and the projects popover. No ellipsis and no tooltip, so it stays readable on touch.</p>
+<div class="seg" role="group" aria-label="Version">
+  <button type="button" data-v="today">Today</button>
+  <button type="button" data-v="proposed" class="on">Proposed</button>
+</div>
+<div class="stage" id="stage"></div>
+<p class="note">The repository picker (New run's Repository input, and Add projects…) looks the same as today. It only lists more: up to the 1,000 repositories updated last, not 100.</p>
+</main>
+<script>
+const LONG='acme-platform-engineering/customer-notifications-delivery-service';
+const REPO='customer-notifications-delivery-service';
+const key=(k)=>`<span class="key${k.length>24?' long':''}">${k}</span>`;
+const chip=(k,n)=>`<span class="chip">${key(k)}<span class="name">${n}</span><button class="x" type="button" aria-label="Remove ${k}">×</button></span>`;
+const rule=(k,n,move,gone='')=>`<div class="rule"><div class="rn">${key(k)}<span class="name">${n}</span></div><div class="move"><span>${move}</span><span>⌄</span></div><span class="trash">🗑</span>${gone?`<p class="gone">${gone}</p>`:''}</div>`;
+const row=(k,n)=>`<div class="prow"><span class="box"></span>${key(k)}<span class="name">${n}</span></div>`;
+const gone=`${LONG} has no status named Released any more. Pick another; until then a run leaves ${LONG} tickets where they are and says so in its comment.`;
+const view=(cls,title,v)=>`<figure><figcaption>${title}</figcaption><div class="body ${cls} ${v}">
+  <h2>Projects you work on</h2><div class="chips">${chip('SHOP','Shop')}${chip(LONG,REPO)}</div>
+  <h2>When a run finishes successfully</h2><div class="rules">${rule('SHOP','Shop','Any Done status')}${rule(LONG,REPO,'Released',gone)}</div>
+  <h2>Add projects…</h2><div class="pop">${row('SHOP','Shop')}${row(LONG,REPO)}${row('acme/web','web')}</div>
+</div></figure>`;
+function paint(v){
+  document.getElementById('stage').innerHTML=view('sheet','The sheet, 552 px',v)+view('phone','A phone, 358 px',v);
+  for(const b of document.querySelectorAll('.seg button')) b.classList.toggle('on',b.dataset.v===v);
+}
+for(const b of document.querySelectorAll('.seg button')) b.addEventListener('click',()=>paint(b.dataset.v));
+paint('proposed');
+</script>
+</body>
+</html>

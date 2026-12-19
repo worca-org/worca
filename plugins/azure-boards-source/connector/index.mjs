@@ -79,26 +79,36 @@ export default function createTaskSource(ctx, deps = {}) {
    *  reach sentence would show as they are; auth, network and rate limit pass unchanged. */
   const ownWords = (e) => (e && e.kind === 'plugin' && e.status
     ? Object.assign(new Error(`Azure Boards refused the request: ${azureSaid(e)}.`), { kind: 'plugin', status: e.status }) : e);
-  /** Every state of the project's visible work item types once, by name, in Azure's order, with its category (D1). Disabled
-   *  types and the hidden ones (Code Review Request, Test Plan, …: Microsoft.HiddenCategory) add nothing. */
+  /** Every state of the project's visible work item types once, by name, in Azure's order. A name takes the category (D1) most
+   *  of those types give it, a tie the one met first. Disabled types and the hidden ones (Code Review Request, Test Plan, …:
+   *  Microsoft.HiddenCategory) add nothing; if the hidden ones cannot be read, the list still loads, with theirs too. */
   async function statesOfProject(project) {
     const p = enc(projectOf(project));
     const [types, cats] = await Promise.all([adoFetch(ado, `${base}/${p}/_apis/wit/workitemtypes`),
-      adoFetch(ado, `${base}/${p}/_apis/wit/workitemtypecategories`)]);
+      adoFetch(ado, `${base}/${p}/_apis/wit/workitemtypecategories`).catch((e) => {
+        ctx.log('warn', 'azure boards: could not read the hidden work item types, so their statuses are listed too: '
+          + String(e?.message || e).split('\n')[0]);
+        return null;
+      })]);
     const hiddenCat = (cats?.value || []).find((c) => c?.referenceName === 'Microsoft.HiddenCategory');
     const hidden = new Set((hiddenCat?.workItemTypes || []).map((t) => t?.name));
-    const seen = new Set();
-    const out = [];
+    const byName = new Map();   // lower-cased name -> the first spelling and how many types give it each category
     for (const t of types?.value || []) {
       if (!t || t.isDisabled || hidden.has(t.name)) continue;
+      const counted = new Set();   // a type votes once per name
       for (const s of Array.isArray(t.states) ? t.states : []) {
         const name = String(s?.name || '');
-        if (!name || seen.has(lc(name))) continue;
-        seen.add(lc(name));
-        out.push({ value: name, label: name, category: categoryOf(s) });
+        const key = lc(name);
+        if (!name || counted.has(key)) continue;
+        counted.add(key);
+        if (!byName.has(key)) byName.set(key, { name, votes: new Map() });
+        const { votes } = byName.get(key);
+        votes.set(categoryOf(s), (votes.get(categoryOf(s)) || 0) + 1);
       }
     }
-    return out;
+    // a Map keeps the order the categories were met in, so only a larger count replaces the first
+    return [...byName.values()].map(({ name, votes }) => ({ value: name, label: name,
+      category: [...votes].reduce((best, v) => (v[1] > best[1] ? v : best))[0] }));
   }
   /** PR 1's rule for a refused move (its Deviation 3), in Azure's terms: a 4xx other than 401 (auth, as 203) and 429 (rate
    *  limit) is a line; a 5xx, network error, timeout, refused token or rate limit throws, so the write-back can be retried. */

@@ -9,10 +9,13 @@ import { fakeGithubIssues } from './helpers/fake-github-issues.mjs';
 
 function site(o = {}) {
   const gh = fakeGithubIssues(o);
-  const ctx = { apiVersion: 1, config: { token: 'tok', closeOnComplete: o.close ?? 'no' }, log: () => {},
-    state: { get: async () => null, set: async () => {} } };
-  return { gh, src: createTaskSource(ctx, { fetch: gh.fetch }) };
+  const logs = [];
+  const ctx = { apiVersion: 1, config: { token: 'tok', closeOnComplete: o.close ?? 'no' },
+    log: (level, msg) => { logs.push(`${level} ${msg}`); }, state: { get: async () => null, set: async () => {} } };
+  return { gh, logs, src: createTaskSource(ctx, { fetch: gh.fetch }) };
 }
+/** `n` repositories, the most recently updated first. */
+const repos = (n) => Array.from({ length: n }, (_, i) => ({ full_name: `Acme/r${i + 1}` }));
 
 test('capabilities: ticketUpdates; write-back as before', () => {
   assert.deepEqual(site().src.capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true });
@@ -25,6 +28,36 @@ test('listProjects: the repos, each with its name alone (D5); listRepos unchange
   assert.deepEqual(await src.listRepos(), [{ value: 'Acme/API', label: 'Acme/API' }, { value: 'Acme/web-site', label: 'Acme/web-site' }]);
   const manifest = JSON.parse(readFileSync(new URL('../plugins/github-source/worca-cc-plugin.json', import.meta.url), 'utf8'));
   assert.equal(manifest.taskSources[0].inputs.find((i) => i.key === 'repo').optionsFrom, 'listProjects');
+});
+
+test('the repositories are paged through, in the updated order, and every request goes to the fixed host', async () => {
+  const { src, gh, logs } = site({ repos: repos(250) });
+  const listed = (await src.listProjects()).map((p) => p.value);
+  assert.deepEqual(listed, repos(250).map((r) => r.full_name));
+  assert.equal(listed[100], 'Acme/r101');
+  assert.deepEqual(gh.requests.map((r) => [r.origin, r.path, r.query.per_page, r.query.sort, r.query.page]),
+    ['1', '2', '3'].map((page) => ['https://api.github.com', '/user/repos', '100', 'updated', page]));
+  assert.equal(logs.length, 0);
+  assert.equal((await src.listRepos()).length, 250);
+});
+
+test('a repository seen on two pages is listed once; past 1,000 it stops after ten requests and says so', async () => {
+  // the order shifted between the two requests: r100 came back on page 2, in another case
+  const shifted = site({ repos: [...repos(100), { full_name: 'ACME/R100' }, { full_name: 'Acme/last' }] });
+  assert.deepEqual((await shifted.src.listProjects()).map((p) => p.value), [...repos(100).map((r) => r.full_name), 'Acme/last']);
+  const whole = site({ repos: repos(1000) });
+  assert.equal((await whole.src.listProjects()).length, 1000);
+  assert.deepEqual([whole.gh.requests.length, whole.logs.length], [10, 0], 'exactly 1,000 is the whole list');
+  const capped = site({ repos: repos(1001) });
+  assert.equal((await capped.src.listProjects()).length, 1000);
+  assert.equal(capped.gh.requests.length, 10);
+  assert.deepEqual(capped.logs, ['info github: more than 1,000 repositories; the 1,000 updated last are listed']);
+});
+
+test("a failing later page fails the list with that page's error: a short list would look complete", async () => {
+  const { src, gh } = site({ repos: repos(250), failPage: { page: 2, status: 429 } });
+  await assert.rejects(src.listProjects(), (e) => e.kind === 'rate-limit');
+  assert.equal(gh.requests.length, 2);
 });
 
 test('legacyMove (D4): closeOnComplete yes is Any Done status, no or unset is nothing', () => {
@@ -48,8 +81,9 @@ test('listStatuses (D1): open is to do, closed as completed done, closed as not 
 test("statusOf: an issue's status; reopened is open, a close without a reason completed, a duplicate cancelled", () => {
   assert.deepEqual([{ state: 'open' }, { state: 'open', state_reason: 'reopened' }, { state: 'closed', state_reason: null },
     { state: 'closed', state_reason: 'completed' }, { state: 'closed', state_reason: 'not_planned' }, { state: 'closed', state_reason: 'duplicate' }]
-    .map((i) => [statusOf(i).label, statusOf(i).category]), [['Open', 'todo'], ['Open', 'todo'], ['Closed', 'done'], ['Closed', 'done'],
-    ['Closed as not planned', 'cancelled'], ['Closed as duplicate', 'cancelled']]);
+    .map((i) => [statusOf(i).value, statusOf(i).label, statusOf(i).category]), [['open', 'Open', 'todo'], ['open', 'Open', 'todo'],
+    ['completed', 'Closed', 'done'], ['completed', 'Closed', 'done'], ['not_planned', 'Closed as not planned', 'cancelled'],
+    ['duplicate', 'Closed as duplicate', 'cancelled']]);
 });
 
 test("getTask: meta.project is the issue's repository as GitHub names it, whatever case the id was typed in (D6)", async () => {
@@ -90,6 +124,11 @@ test('a status move: closed as not planned, reopened, completed from not planned
   assert.deepEqual([np.patches, np.out.note], [[{ state: 'closed', state_reason: 'not_planned' }], 'Moved to Closed as not planned.']);
   const reopen = await report({ status: 'open', name: 'Open' }, { state: 'closed', reason: 'completed' });
   assert.deepEqual([reopen.patches, reopen.out.moved], [[{ state: 'open' }], { from: 'Closed', to: 'Open' }]);
+  assert.equal(reopen.issue.state_reason, 'reopened');
+  const open = site({ issues: [{ repo: 'Acme/API', number: 7, state: 'open' }] });
+  await open.gh.fetch('https://api.github.com/repos/Acme/API/issues/7',
+    { method: 'PATCH', headers: { authorization: 'Bearer tok' }, body: JSON.stringify({ state: 'open' }) });
+  assert.equal(open.gh.issue('Acme/API', 7).state_reason, null, 'an open issue was not reopened');
   const fix = await report({ status: 'completed', name: 'Closed' }, { state: 'closed', reason: 'not_planned' });
   assert.deepEqual([fix.patches, fix.out.note], [[{ state: 'closed', state_reason: 'completed' }], 'Moved to Closed.']);
   assert.equal((await report({ status: 'open', name: 'Open' })).out.note, 'Already in Open.');
@@ -103,13 +142,44 @@ test("a 4xx refusal of the move is a line with GitHub's reason and the comment i
   assert.equal(r.comment.split('\n').at(-1), r.out.note);
   assert.equal((await report({ category: 'done' }, { refusePatch: { status: 422, body: {} } })).out.note,
     'Not moved: GitHub refused the move to Closed: GitHub gave no reason.');
-  for (const [refusal, kind] of [[{ status: 401, body: { message: 'Bad credentials' } }, 'auth'], [{ status: 429, body: {} }, 'plugin'],
+  for (const [refusal, kind] of [[{ status: 401, body: { message: 'Bad credentials' } }, 'auth'], [{ status: 429, body: {} }, 'rate-limit'],
     [{ status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0' } }, 'rate-limit'],
-    [{ status: 403, body: { message: 'You have exceeded a secondary rate limit.' } }, 'plugin'], [{ status: 502, body: {} }, 'plugin']]) {
+    [{ status: 403, body: { message: 'You have exceeded a secondary rate limit.' } }, 'rate-limit'],
+    [{ status: 403, body: { message: 'Forbidden' }, headers: { 'retry-after': '60' } }, 'rate-limit'],
+    [{ status: 403, body: { message: 'You have triggered an abuse detection mechanism.' } }, 'rate-limit'],
+    [{ status: 502, body: {} }, 'plugin']]) {
     const s = site({ issues: [{ repo: 'Acme/API', number: 7, state: 'open' }], refusePatch: refusal });
     await assert.rejects(s.src.reportResult('Acme/API#7', { ...RESULT, move: { category: 'done' } }), (e) => e.kind === kind, JSON.stringify(refusal));
     assert.deepEqual(s.gh.issue('Acme/API', 7).comments, [], `${refusal.status}: no comment, so the write-back fails and can be retried`);
   }
+});
+
+test('a refused 404 is a line and the comment is posted', async () => {
+  const r = await report({ category: 'done' }, { refusePatch: { status: 404, body: { message: 'Not Found' } } });
+  assert.equal(r.out.note, 'Not moved: GitHub refused the move to Closed: Not Found.');
+  assert.equal(r.comment.split('\n').at(-1), r.out.note);
+});
+
+test('a task id whose repository is not owner/repo is refused before any request; an owner with "_" works', async () => {
+  const { src, gh } = site({ issues: [{ repo: 'mona_acme/repo', number: 7, state: 'open' }] });
+  for (const id of ['a/b/c#1', '../x#1', 'a/..#1', '-a/b#1']) {
+    const bad = (e) => e.kind === 'plugin' && e.message === `bad GitHub task id "${id}" (expected owner/repo#123)`;
+    await assert.rejects(src.getTask(id), bad, id);
+    await assert.rejects(src.reportResult(id, { ...RESULT, move: { category: 'done' } }), bad, id);
+    await assert.rejects(src.reportResult(id, RESULT), bad, id);
+  }
+  assert.equal(gh.requests.length, 0);
+  assert.equal((await src.getTask('mona_acme/repo#7')).meta.project, 'mona_acme/repo');
+  assert.equal((await src.listStatuses({ project: 'mona_acme/repo' })).length, 3);
+});
+
+test('a status name is plain text in the comment: no Markdown, mention, issue link or second line; the note stays raw', async () => {
+  const name = '**Done** `x` [a](b) _c_ ~d~ <e> & f|g $h$ \\i\n@someone #12';
+  const r = await report({ status: 'wontfix', name });
+  assert.equal(r.out.note, `Not moved: Acme/API has no status named ${name} any more.`);
+  const Z = '\u200b';
+  assert.equal(r.comment.split('\n').at(-1), 'Not moved: Acme/API has no status named \\*\\*Done\\*\\* \\`x\\` \\[a\\](b) \\_c\\_ '
+    + `\\~d\\~ \\<e\\> \\& f\\|g \\$h\\$ \\\\i @${Z}someone #${Z}12 any more.`);
 });
 
 test("Don't move: no read, no move, no line; a run that did not finish passes none and only comments", async () => {

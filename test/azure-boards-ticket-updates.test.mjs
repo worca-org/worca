@@ -43,6 +43,38 @@ test("listStatuses: every state of the project's visible types once, in Azure's 
     'a hidden type (Code Review Request) and a disabled one add nothing');
 });
 
+test('a name shared by several types gets the category most of them use; a tie keeps the first in Azure order', async () => {
+  const type = (name, category, more = {}) => ({ name: `${name}`, states: [{ name: 'Review', category }], ...more });
+  const listed = async (types, hidden = []) => (await site({ types: { Shop: types }, hidden: { Shop: hidden } })
+    .src.listStatuses({ project: 'Shop' }));
+  assert.deepEqual(await listed([
+    { name: 'A', states: [{ name: 'Review', category: 'Proposed' }, { name: 'Closed', category: 'Completed' }] },
+    { name: 'B', states: [{ name: 'review', category: 'InProgress' }] }, type('C', 'InProgress')]),
+  [{ value: 'Review', label: 'Review', category: 'in_progress' }, { value: 'Closed', label: 'Closed', category: 'done' }],
+  'the first spelling at its first position');
+  const only = async (types, hidden) => (await listed(types, hidden)).map((s) => s.category);
+  assert.deepEqual(await only([type('A', 'Proposed'), type('B', 'Completed')]), ['todo']);
+  assert.deepEqual(await only([type('A', 'Completed'), type('B', 'Proposed')]), ['done']);
+  assert.deepEqual(await only([type('A', 'Completed'), type('B', 'InProgress'), type('C', 'Resolved')]), ['in_progress'],
+    'InProgress and Resolved count together');
+  assert.deepEqual(await only([type('A', 'Completed'), type('Hid', 'InProgress'), type('Off', 'InProgress', { isDisabled: true })], ['Hid']),
+    ['done'], 'hidden and disabled types do not vote');
+});
+
+test('a failed categories read still lists the statuses, with one warning; a failed types read still rejects', async () => {
+  for (const failCategories of [{ status: 500 }, { status: 401 }, { network: true }]) {
+    const { src, logs } = site({ failCategories });
+    const names = (await src.listStatuses({ project: 'Shop' })).map((s) => s.value);
+    assert.ok(names.includes('Closed') && names.includes('Requested'), 'no type is treated as hidden');
+    assert.equal(names.includes('Parked'), false, 'a disabled type still adds nothing');
+    assert.equal(logs.length, 1, JSON.stringify(failCategories));
+    assert.match(logs[0], /^warn azure boards: could not read the hidden work item types, so their statuses are listed too: [^\n]+$/);
+  }
+  await assert.rejects(site({ failTypes: { status: 500 } }).src.listStatuses({ project: 'Shop' }),
+    (e) => e.kind === 'plugin' && e.message === 'Azure Boards refused the request: no.');
+  await assert.rejects(site({ failTypes: { status: 401 } }).src.listStatuses({ project: 'Shop' }), (e) => e.kind === 'auth');
+});
+
 test("listStatuses: a refusal says Azure's own words, not the REST URL; a bad token stays auth; a project is never a path", async () => {
   const { src, ado } = site();
   await assert.rejects(src.listStatuses({ project: 'Nope' }), (e) => e.kind === 'plugin'
@@ -119,6 +151,18 @@ test("a 4xx refusal of the move is a line with Azure's reason and the comment is
     await assert.rejects(s.src.reportResult('acme/Shop#12', { ...RESULT, move: { category: 'done' } }), (e) => e.kind === kind, String(status));
     assert.deepEqual(s.ado.items.get(12).comments, [], `${status}: no comment, so the write-back fails and can be retried`);
   }
+});
+
+test('a work item that cannot be read throws, with no move and no comment', async () => {
+  const s = site();
+  await assert.rejects(s.src.reportResult('acme/Shop#99', { ...RESULT, move: { category: 'done' } }), (e) => e.status === 404);
+  assert.deepEqual(s.ado.requests.map((r) => r.method), ['GET']);
+});
+
+test('a network error on the move throws kind network, with no comment', async () => {
+  const s = site({ items: [{ id: 12, project: 'Shop', type: 'Bug', state: 'Active' }], refusePatch: { network: true } });
+  await assert.rejects(s.src.reportResult('acme/Shop#12', { ...RESULT, move: { category: 'done' } }), (e) => e.kind === 'network');
+  assert.deepEqual(s.ado.items.get(12).comments, []);
 });
 
 test("Don't move: no read, no move, no line; a run that did not finish passes none and only comments", async () => {

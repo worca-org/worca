@@ -93,7 +93,9 @@ Azure Boards › Settings › **Ticket updates**: the projects you work on and, 
 of that project's states). The plugin answers `capabilities()` with `ticketUpdates: true` and:
 
 - **listStatuses** — every state of the project's work item types once (disabled and hidden types left out), with Worca's
-  category: Proposed is to do, In Progress and Resolved in progress, Completed done, Removed cancelled.
+  category: Proposed is to do, In Progress and Resolved in progress, Completed done, Removed cancelled. A name that types
+  give different categories gets the one most of them use (a tie: the first in Azure's order). If the work item type
+  categories cannot be read, the list still loads, hidden types' states included.
 - **legacyMove** — what **Close work item on completion** means (Yes: Any Done status), so the section starts from it.
 - **reportResult with a move** — the state first, then one comment: the run summary, its links, and a last line saying what
   happened. **Any Done status** is the item type's first Completed state (Agile `Closed`, Scrum and Basic `Done`), never

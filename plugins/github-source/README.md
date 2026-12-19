@@ -49,8 +49,8 @@ GitHub Issues › Settings › **Ticket updates**). A repository is a project (`
 repositories, and New run's **Repository** list shows only those. The plugin answers `capabilities()` with
 `ticketUpdates: true` and:
 
-- **listProjects** — the Repository input's list (the 100 repositories updated last), each with its name for the chips.
-  `listRepos`, its old name, still answers.
+- **listProjects** — the Repository input's list (up to the 1,000 repositories updated last, read 100 at a time), each with
+  its name for the chips. `listRepos`, its old name, still answers.
 - **listStatuses** — the same three for every repository: Open (to do), Closed (done) and Closed as not planned
   (cancelled). An issue closed as a duplicate counts as cancelled. Projects (v2) status fields are not used.
 - **legacyMove** — what **Close issue on completion** means (Yes: Any Done status), so the section starts from it.
@@ -58,11 +58,14 @@ repositories, and New run's **Repository** list shows only those. The plugin ans
   saying what happened. **Any Done status** closes an open issue as completed; a closed issue stays as it is (one closed as
   not planned is never turned into completed). A rule may also pick Closed as not planned, or Open to reopen. Last lines:
   - `Moved to Closed.` / `Moved to Closed as not planned.` / `Moved to Open.` / `Already in Closed as not planned.`
-  - `Not moved: GitHub refused the move to Closed: <GitHub's message>.` — a 4xx other than 401, 429 and a rate limit;
+  - `Not moved: GitHub refused the move to Closed: <GitHub's message>.` — a 4xx other than 401 and a rate limit;
     `GitHub gave no reason` when GitHub sends no message.
 
   In every case above the comment is still posted. A refused token, a rate limit, a server error (5xx), a network error or a
   timeout fails the write-back, so it can be tried again.
+
+A rate limit is a 429, or a 403 with no requests left, with a `retry-after`, or whose message names a rate limit or abuse
+detection. Every operation reports it as one, so a scheduled start waits and tries again.
 
 Until Ticket updates is saved, write-back works as before: a comment, and with `closeOnComplete: yes` the issue is closed.
 
@@ -76,7 +79,8 @@ Pasting an issue reference into the search box skips the Filter and fetches
 that one issue, whatever its state or assignee: a full URL
 (`https://github.com/owner/repo/issues/123`), `owner/repo#123`, or `#123` /
 `123` against the selected repo. A pull request or a missing issue shows no
-results.
+results. A pasted repository that is not a real `owner/repo` is ordinary search
+text, and a task id or Repository value like that is refused before any request.
 
 ## Publishing
 
