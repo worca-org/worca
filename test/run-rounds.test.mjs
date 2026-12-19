@@ -116,3 +116,11 @@ test('continuedRoundOf: null for another project, an archived or branchDeleted r
   assert.equal(continuedRoundOf({ projectKey: null, head: 'feat/f', text }), null, 'no project');
   assert.equal(continuedRoundOf({ projectKey: 'pk-f', head: 'feat/f', baseBranch: 'feat/f', text }), null, 'the default branch is shared, not a run head');
 });
+
+test('continuedRoundOf: null on a head that another run used as its source (a shared base such as main)', () => {
+  const text = 'Merge dev into main and resolve conflicts';
+  seedPipelineRow({ id: 'abab0001', projectKey: 'pk-g', status: 'done', startedAt: '2026-01-01T00:00:00Z', branch: { source: 'main', sameAsSource: true } });
+  assert.equal(continuedRoundOf({ projectKey: 'pk-g', head: 'main', baseBranch: 'dev', text }).pipelineId, 'abab0001', 'sanity: alone it matches');
+  seedPipelineRow({ id: 'abab0002', projectKey: 'pk-g', status: 'done', startedAt: '2026-01-02T00:00:00Z', branch: { source: 'main', feature: 'feat/g' } });
+  assert.equal(continuedRoundOf({ projectKey: 'pk-g', head: 'main', baseBranch: 'dev', text }), null, 'main is the base of feat/g');
+});

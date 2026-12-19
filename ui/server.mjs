@@ -473,7 +473,7 @@ import {
 import { latestChecklist, checklistMarkdown, CHECKLIST_PR_MARKER } from '../src/shared/review/checklist.mjs';
 import { attachRoleReviews } from '../src/shared/review/role-review.mjs';
 import { PLAN_ASK_KIND } from '../src/shared/ask-kinds.mjs';
-import { roundsOf, roundOrigin, nextRound, setRoundOutcome, continuedRoundOf, isConflictFixText } from '../src/core/run-rounds.mjs';
+import { roundsOf, roundOrigin, nextRound, releaseRound, setRoundOutcome, continuedRoundOf, isConflictFixText } from '../src/core/run-rounds.mjs';
 import { defaultRunChangesDeps } from '../src/core/ask/run-changes-deps.mjs';
 import { runChangesCheck, runLandingFacts, runThreadFacts } from '../src/core/run-changes.mjs';
 import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, pickEngine } from '../src/core/workspace-scan-run.mjs';
@@ -3145,11 +3145,19 @@ const startRunHandler = async (req, res) => {
     // A hand- or Chat-started conflict fix on an earlier run's head branch is that run's next round (by: 'resolve').
     const continues = !resolveOf && !sched && !noProject && !hasWorkspace && hasProjectDir && execProjectDir && typeof body.rerunOf !== 'string' && !internal?.ticket?.resumePipelineId
       && !req._automation && !req._prWatchRunId && startedBy !== 'pr-watch' && !workflowTest && !scanTarget && !memoryScope;
-    const cfText = [body.title, body.prompt].filter((x) => typeof x === 'string').join('\n');
-    const roundOf = (req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null)
-      || (continues ? continuedRoundOf({ projectKey: projectKey(execProjectDir), head: (body.sameAsSource === true ? body.sourceBranch : body.featureBranch)?.trim?.(),
+    // Only the start's headline asks for a conflict fix (its title, else the prompt's first line): a spec that merely
+    // mentions merge conflicts further down is new work, not a round.
+    const cfText = (typeof body.title === 'string' && body.title.trim()) || String(typeof body.prompt === 'string' ? body.prompt : '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+    const givenRound = req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null;
+    const inferredRound = givenRound ? null : (continues ? continuedRoundOf({ projectKey: projectKey(execProjectDir), head: (body.sameAsSource === true ? body.sourceBranch : body.featureBranch)?.trim?.(),
         // a shared base branch says nothing about continuing a run: never match the project's default branch
         baseBranch: isConflictFixText(cfText) ? (await defaultBranchRef(execProjectDir))?.branch : undefined, text: cfText }) : null);
+    const roundOf = givenRound || inferredRound;
+    if (inferredRound) {
+      // The number is held from here; a start refused below gives it back, so the next start does not skip it.
+      const json = res.json.bind(res);
+      res.json = (payload) => { if ((res.statusCode || 200) >= 300) releaseRound(inferredRound.pipelineId, inferredRound.round); return json(payload); };
+    }
     // A6 D15: a requirements start's ticket (Report back). Set in-process by invokeStartRun only, never from HTTP, like _roundOf.
     const reportTo = req._reportTo && typeof req._reportTo === 'object' && typeof req._reportTo.plugin === 'string'
       && typeof req._reportTo.taskId === 'string' ? req._reportTo : null;
@@ -3158,7 +3166,7 @@ const startRunHandler = async (req, res) => {
     // A Workspace scan or a memory defragment lands no work: the flag does not apply there.
     const sameAsSource = body.sameAsSource === true && !scanTarget && !memoryScope;
     // PR when the run finishes: these runs never open one through the finisher (src/shared/pr-auto.mjs PR_EXEMPT); a test try never does.
-    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : roundOf ? 'round' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
+    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : givenRound ? 'round' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
     // Smart run naming: a title that was given is kept (typed, or suggested on the form); read at start and at fire time.
     const smartNamingOn = flagEnabled('smartRunNaming');
     const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan;   // D9: a plan's title is kept

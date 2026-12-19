@@ -50,14 +50,16 @@ export function nextRound(origin, now = Date.now()) {
   return n;
 }
 
-/** True when a start's text asks for a merge-and-resolve conflict fix (a conflict word plus a merge/rebase/resolve word). */
+/** True when a start's text asks for a merge-and-resolve conflict fix (a conflict word plus a merge/rebase/resolve word).
+ *  Callers pass the start's headline (its title, else the prompt's first line), never a whole spec. */
 export function isConflictFixText(text) {
   const t = String(text || '').slice(0, 4000);
   return /\bconflict(s|ed|ing)?\b/i.test(t) && /\b(merg\w*|rebas\w*|resolv\w*)\b/i.test(t);
 }
 
 /** A conflict fix started by hand on an earlier run's head branch is that run's next round (by: 'resolve').
- *  `baseBranch` is the project's default branch: a head equal to it never continues a run (many runs share it).
+ *  `baseBranch` is the project's default branch: a head equal to it never continues a run (many runs share it), nor
+ *  does a head that another run used as its source (a shared base such as main or a release branch).
  *  @returns {{pipelineId: string, round: number, request: string, by: 'resolve'} | null} */
 export function continuedRoundOf({ projectKey, head, baseBranch, text, now = Date.now() }) {
   if (typeof projectKey !== 'string' || typeof head !== 'string' || !head || head === baseBranch || !isConflictFixText(text)) return null;
@@ -65,7 +67,10 @@ export function continuedRoundOf({ projectKey, head, baseBranch, text, now = Dat
     const rows = getDb().prepare(`SELECT id, branch FROM pipelines
       WHERE project_key = ? AND target = 'project' AND archived_at IS NULL AND is_test IS NULL
       ORDER BY started_at DESC LIMIT 50`).all(projectKey);
-    const hit = rows.find((r) => { const b = j(r.branch); return b && roundHead(b) === head && !b.branchDeleted; });
+    const branches = rows.map((r) => ({ id: r.id, b: j(r.branch) }));
+    // A branch other runs started from (main, a release branch) is shared, like the default branch: it continues no run.
+    if (branches.some(({ b }) => b && !b.sameAsSource && b.source === head)) return null;
+    const hit = branches.find(({ b }) => b && roundHead(b) === head && !b.branchDeleted);
     if (!hit) return null;
     const origin = roundOrigin(hit.id);
     const first = String(text).trim().split('\n').find(Boolean) || '';

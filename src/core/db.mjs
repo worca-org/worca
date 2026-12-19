@@ -2405,7 +2405,8 @@ function applySchemaV69(db) {
 
 /** v119: an old conflict-resolve run (branch.resolves.runId, no branch.roundOf) becomes a by:'resolve' round of the
  *  run it fixes (the origin: one hop, as roundOrigin). Numbers continue after the origin's highest round, in start
- *  order. A row that has any roundOf, valid or not, is never touched; idempotent. Gated + fenced like V69. */
+ *  order. A row that has any roundOf, valid or not, is never touched; idempotent. Gated + fenced like V69, and per row:
+ *  a row that throws is skipped and the rest are still backfilled (the ladder stamps 119 once, so there is no retry). */
 function applySchemaV119(db) {
   if (!hasSqliteTable(db, 'pipelines')) return;
   const cols = new Set(db.prepare('PRAGMA table_info(pipelines)').all().map((c) => c.name));
@@ -2419,7 +2420,7 @@ function applySchemaV119(db) {
     const stored = db.prepare(`SELECT branch FROM pipelines WHERE ${ROUND_OF_EXPR} = ?`);
     const write = db.prepare(`UPDATE pipelines SET branch = json_set(branch, '$.roundOf', json(?)) WHERE id = ? AND json_type(${G}, '$.roundOf') IS NULL AND json_valid(${G})`);
     const assigned = new Map();
-    for (const c of cands) {
+    for (const c of cands) try {   // one row that fails is skipped, never the rest: the version is stamped once
       const b = parse(c.branch);
       const parent = String(b?.resolves?.runId);
       if (parent === c.id) continue;
@@ -2439,7 +2440,7 @@ function applySchemaV119(db) {
       const marker = { pipelineId: origin, round: max + 1, request, by: 'resolve' };
       write.run(JSON.stringify(marker), c.id);
       assigned.set(c.id, marker);
-    }
+    } catch { /* skip this row */ }
   } catch { /* never fail the migration on the backfill */ }
 }
 

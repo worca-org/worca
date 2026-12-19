@@ -84,3 +84,15 @@ test('archived rows are included', () => {
   remigrate(db);
   assert.deepEqual(roundOf(db, 'A'), { pipelineId: 'O', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' });
 });
+
+test('a row that throws is skipped; later rows are still backfilled', () => {
+  const db = fresh();
+  add(db, 'O', '2026-01-01T00:00:00Z', 'origin', { name: 'x' });
+  add(db, 'A', '2026-01-02T00:00:00Z', 'Resolve conflicts with dev: O', { resolves: { runId: 'O' } });
+  add(db, 'B', '2026-01-03T00:00:00Z', 'Resolve conflicts with dev: O', { resolves: { runId: 'O' } });
+  // A trigger stands in for any per-row failure: the update of A aborts.
+  db.exec("CREATE TRIGGER boom BEFORE UPDATE ON pipelines WHEN NEW.id = 'A' BEGIN SELECT RAISE(ABORT, 'boom'); END");
+  remigrate(db);
+  assert.equal(roundOf(db, 'A'), undefined);
+  assert.deepEqual(roundOf(db, 'B'), { pipelineId: 'O', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' });
+});

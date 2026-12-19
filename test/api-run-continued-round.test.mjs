@@ -101,6 +101,17 @@ test('no marker: a non-conflict title, a rerunOf start, a workspace start, an un
   await noMarker({ featureBranch: 'feat/plain', title: 'Add a conflict dialog' });
   await noMarker({ featureBranch: 'feat/plain', title: 'Resolve the conflicts with dev', rerunOf: 'c0nt0003' });
   await noMarker({ featureBranch: 'feat/unrelated', title: 'Resolve the conflicts with dev' });
+  // only the headline counts: a spec that mentions merge conflicts further down is new work
+  await noMarker({ featureBranch: 'feat/plain', title: '', prompt: 'Add the conflict banner\nWhen a merge leaves conflicts, resolve the banner text from the file list.' });
+});
+
+test('a refused conflict-fix start gives its round number back', { timeout: 120000 }, async () => {
+  await seed('c0nt0006', { source: 'dev', feature: 'feat/refused' });
+  const r = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', featureBranch: 'feat/refused', title: 'Resolve the conflicts with dev', sourceBranch: 'no-such-branch-x' });
+  assert.ok(r.status >= 400, `refused (${r.status})`);
+  await r.arrayBuffer();
+  const branch = await start({ featureBranch: 'feat/refused', title: 'Resolve the conflicts with dev' });
+  assert.equal(branch.roundOf?.round, 2, 'the refused start held no number');
 });
 
 test('no marker on the project\'s default branch, and none for a scheduled start', { timeout: 120000 }, async () => {
