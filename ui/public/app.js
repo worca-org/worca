@@ -20665,6 +20665,7 @@ function catalogueData() {
     models: list(d.models), plugin: list(d.plugin), policy: list(d.policy),
     predefined: list(d.predefined), codex: list(d.codex), copilot: list(d.copilot),
     uses: obj(d.uses), hiddenBuiltins: obj(d.hiddenBuiltins),
+    agyVariants: list(mvState.agyVariants),
     providers: mvState.providers ?? null,
     legacy: pp ? list(state.config?.customModels) : [],
     projectName: pp ? pp.split('/').pop() : '',
@@ -21374,8 +21375,8 @@ async function readModelsView(seq) {
   try {
     // A selected project's team policy decides what its pickers hide (hiddenBuiltins): the catalogue asks for it.
     const pp = selectedProjectPath();
-    const [res, pres] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials()]);
-    const [data, pdata] = await Promise.all([safeJson(res), safeJson(pres)]);
+    const [res, pres, , ares] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials(), fetch('/api/models/agy-variants').catch(() => null)]);
+    const [data, pdata, adata] = await Promise.all([safeJson(res), safeJson(pres), ares && ares.ok ? safeJson(ares) : null]);
     if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
     // The Providers tab's payload first, so a failed catalogue read still lets that tab draw. A failed read
     // says so on the tab's own line and leaves the payload null (the tab then draws no card).
@@ -21384,6 +21385,7 @@ async function readModelsView(seq) {
     else setProvidersMsg('');
     if (!res.ok) { setModelsMsg(data.error || `HTTP ${res.status}`, 'err-inline'); return true; }
     mvState.data = data;
+    mvState.agyVariants = adata && Array.isArray(adata.groups) ? adata.groups : [];
     renderModelsViewBody();
     // The Jobs tab's pickers list /api/config and its Test buttons read the catalogue's testable ids: it re-reads (a
     // window focus re-reads the catalogue there), with no readiness preflight.
@@ -22685,6 +22687,10 @@ function redrawCatalogue(find) {
  *  its harness, its More opens the group menu, a sub-group's fix goes where the fix is, a row opens its side panel (the
  *  same row again closes it). */
 function onModelsToolbarClick(t) {
+  if (t.classList.contains('mdl-agy-merge-go') && t.dataset.base) {
+    void mergeAgyVariantsFlow(t.dataset);
+    return true;
+  }
   if (t.classList.contains('filter-chip') && t.closest('.mv-filters')) {
     const key = t.dataset.filter || 'all';
     mvState.cat.filter = key;
@@ -22796,6 +22802,26 @@ function onModelPanelClick(ev) {
     } else if (act === 'duplicate') void duplicateModelFlow(id);
     else if (act === 'copy') void editPluginCopyFlow(panel.plugin, id);
     else if (act === 'promote') void promoteModelFlow(id);
+  }
+}
+
+/** Merge an Antigravity model's effort-variant entries into one (POST /api/models/agy-merge) after a confirmation. */
+async function mergeAgyVariantsFlow({ base, name, count, uses, efforts, loses }) {
+  const n = Number(uses) || 0;
+  const ok = await confirmModal({
+    title: 'Merge Antigravity entries',
+    message: `Merge ${count} ${name} entries into one model "${base}" with efforts ${efforts}?${n ? ` ${n} job${n === 1 ? '' : 's'} that use them keep their effort.` : ''}${loses ? ` ${loses}` : ''}`,
+    confirmLabel: 'Merge',
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch('/api/models/agy-merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base }) });
+    const body = await safeJson(res);
+    if (!res.ok) { setModelsMsg(body.error || `HTTP ${res.status}`, 'err-inline'); return; }
+    await loadModelsView();   // the reload clears the message line, so the result is set after it
+    setModelsMsg(`Merged into ${body.base}: ${body.removed.length} entries removed, ${body.rewrittenPicks} job${body.rewrittenPicks === 1 ? '' : 's'} moved.`, '');
+  } catch (e) {
+    setModelsMsg(e.message, 'err-inline');
   }
 }
 

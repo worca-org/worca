@@ -280,6 +280,8 @@ models](#gemini-and-qwen-models)). Anthropic-compatible has no list. A provider
 that needs a key or a sign-in says so, with **Set key** or **Sign in**. **Enter
 an id instead** opens the model form for the same provider.
 
+A sign-in's list works the same way. **Antigravity (AGY)** lists one row per model, with the efforts agy lists for it; ticking `gemini-4-carbon` adds one model whose *Efforts* are exactly those ([Antigravity (AGY)](#antigravity-agy)).
+
 **The model form** registers any model id (a proxy, a fine-tune, an alternative
 provider). It is step 2 for a sign-in, a custom endpoint and *Enter an id
 instead*, and it is what **Edit** and **Duplicate** open:
@@ -1299,7 +1301,9 @@ Verified on `agy 1.5.30`.
 2. Sign in once in a terminal: `agy login`. `agy login --status` reports your sign-in status, and worca runs it during preflight and readiness checks. At run start, if explicit Antigravity models are chosen, worca also compares them with `agy models` and warns in the run log about any it does not list. It warns rather than refusing because agy also accepts a listed id without its effort suffix (`gemini-4-hydrogen` with an effort) and custom models from its own settings, which the list does not show; an id agy does not know, agy refuses itself when the step starts. Nothing is checked if `agy models` cannot be read.
 3. Pick Antigravity (AGY) per run on New run (`--engine gemini`), or as a default with **Default for new runs** (Models › Catalogue or Models › Jobs).
 
-**Models.** worca ships no built-in Antigravity models. Use **Add model** › *A sign-in* › **Antigravity (AGY)** to import models directly from `agy models`, or add a slug manually. These models take no env and no endpoint. Models that accept `--effort` offer `none`, `low`, `medium`, `high`, `xhigh` and `max`; fixed-effort slugs (such as `*-low`, `*-high`, `gemini-pro-orchestrator*`) omit `--effort` automatically.
+**Models.** worca ships no built-in Antigravity models. Use **Add model** › *A sign-in* › **Antigravity (AGY)** to import models directly from `agy models`, or add a slug manually. The list shows one row per model (`gemini-4-carbon`), with the efforts agy lists for it (`low · medium · high`); agy itself lists one id per effort (`gemini-4-carbon-low`, `-high`), and worca folds them into one. These models take no env and no endpoint. A job picks the model and, if it wants one, an effort from that model's own list. worca sends it as `--effort`, kept within the model's efforts: a pick agy would refuse (a role effort `max` on a model that stops at `high`) runs at the nearest listed effort, and the run log says so. A pick with no effort sends no `--effort`, and agy uses its own default. A model with no effort list (`gemini-pro-orchestrator`), or an entry that still carries its effort in its id (`*-low`, `*-high`), never gets `--effort`.
+
+**Merge.** Entries imported before this change are still one per effort. On Models › Catalogue, the Antigravity group shows a banner for each such model (*Gemini Carbon is in the catalogue 3 times, once per effort*) with a **Merge** button. Merge creates the one model (or adds the efforts to the one you already have, keeping its label and price), moves every job that used a variant onto the model with that effort (roles, steps, helper jobs, project steps and workflow nodes, Chat, Away mode's decider and the workspace scan) and then removes the variants. Nothing is merged until you click it.
 
 **Cost & usage limits.** Antigravity reports token usage (`input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`) without billing amounts, so run cost shows as *cost unknown* unless you price the model on the Models page. Account quota usage is polled via `agy usage --json` (5-hour session and 7-day weekly windows) and refreshed immediately when a turn hits a quota limit.
 

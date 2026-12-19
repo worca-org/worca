@@ -1094,7 +1094,7 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
   root.dataset.source = 'gemini';
   root.appendChild(h(doc, 'h3', 'mv-editor-title', 'Import from Antigravity (AGY)'));
   root.appendChild(h(doc, 'small', 'hint',
-    'The models your installed Antigravity CLI (`agy models`) can run. Each is added under the Antigravity (AGY) harness with the exact id `agy --model` takes.'));
+    'The models your installed Antigravity CLI (`agy models`) can run, one row per model. Its efforts are the ones agy lists for it; pick one per job.'));
   if (!list.length) {
     root.appendChild(h(doc, 'div', 'hist-empty', 'agy lists no models.'));
   } else {
@@ -1105,7 +1105,7 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
     const all = h(doc, 'input', 'mvi-all'); all.type = 'checkbox'; all.title = 'Select all importable';
     allTh.appendChild(all);
     hr.appendChild(allTh);
-    for (const t of ['Model', 'Vendor', 'Status']) hr.appendChild(h(doc, 'th', null, t));
+    for (const t of ['Model', 'Vendor', 'Efforts', 'Status']) hr.appendChild(h(doc, 'th', null, t));
     thead.appendChild(hr);
     tbl.appendChild(thead);
     const tbody = h(doc, 'tbody');
@@ -1126,8 +1126,11 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
       nameTd.appendChild(nameRow);
       tr.appendChild(nameTd);
       tr.appendChild(h(doc, 'td', null, m.provider || '—'));
+      tr.appendChild(h(doc, 'td', 'mvi-efforts', Array.isArray(m.efforts) && m.efforts.length ? m.efforts.join(' · ') : '—'));
       const status = [];
       if (m.inCatalog) status.push('In catalogue');
+      const nVar = Array.isArray(m.variantsInCatalog) ? m.variantsInCatalog.length : 0;
+      if (nVar) status.push(`In catalogue as ${nVar} variant${nVar === 1 ? '' : 's'} · Merge on Catalogue`);
       tr.appendChild(h(doc, 'td', 'mvi-status', status.join(' · ') || '—'));
       tbody.appendChild(tr);
     }

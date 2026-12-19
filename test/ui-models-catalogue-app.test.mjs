@@ -702,3 +702,19 @@ test('5c: the hide switch never takes the keyboard back from a control you moved
   assert.equal(group(doc, 'codex').querySelector('.mv-hide-builtin[data-engine="codex"]').checked, true, 'the refresh drew the saved switch');
   assert.equal(doc.activeElement, search, 'the keyboard stays in the search');
 });
+
+test('Merge on the Antigravity group confirms (with what is lost), POSTs the base and reports the result', async () => {
+  const groups = [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'high'], variants: [{ id: 'gemini-4-carbon-low' }, { id: 'gemini-4-carbon-high' }], uses: 2, loses: 'Their labels are replaced by "Gemini Carbon (AGY)".' }];
+  const { window, doc, posts } = await boot({ hash: 'models', arms: [
+    ['GET', '/api/models/agy-variants', ok({ groups })],
+    ['POST', '/api/models/agy-merge', ok({ base: 'gemini-4-carbon', created: true, removed: ['gemini-4-carbon-low', 'gemini-4-carbon-high'], rewrittenPicks: 2, models: [] })],
+  ] });
+  if (!doc.querySelector('#models-list .mdl-grp[data-engine="gemini"] .mdl-agy-merge')) press(window, toggle(doc, 'gemini'));
+  press(window, doc.querySelector('#models-list .mdl-agy-merge-go'));
+  await settle();
+  assert.equal(dialogText(window).message, 'Merge 2 Gemini Carbon entries into one model "gemini-4-carbon" with efforts low · high? 2 jobs that use them keep their effort. Their labels are replaced by "Gemini Carbon (AGY)".');
+  await confirmDialog(window);
+  await settle(12);
+  assert.deepEqual(posts.filter((p) => p.url === '/api/models/agy-merge').map((p) => p.body), [{ base: 'gemini-4-carbon' }]);
+  assert.match(`${doc.getElementById('models-msg')?.textContent} ${lastToast(doc)?.title} ${lastToast(doc)?.body ?? ''}`, /Merged into gemini-4-carbon: 2 entries removed, 2 jobs moved\./);
+});

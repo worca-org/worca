@@ -146,6 +146,7 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-sub-h > .mdl-hide{flex:none;margin-left:auto;gap:10px;font-weight:500;}
 .mdl-sub-h > .mdl-st ~ .mdl-hide{margin-left:10px;}
 .mdl-note{display:flex;align-items:center;min-height:40px;padding:0 12px 0 20px;border-top:1px solid var(--line);font-size:var(--fs-meta);color:var(--ink-2);}
+.mdl-agy-merge{justify-content:space-between;gap:12px;}
 .mdl-row{min-height:44px;}
 .mdl-grp-body > .mdl-row{padding:0 12px 0 20px;border-top:1px solid var(--line);border-radius:0;}
 .mdl-grp-body > .mdl-row.mdl-sel{background:var(--row-selected);}

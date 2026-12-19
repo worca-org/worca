@@ -2124,3 +2124,105 @@ export async function removeGlobalModelAndRefs(id) {
   await removeGlobalModel(id); // throws on unknown id — AFTER the idempotent purge
   return { clearedSteps, clearedNodes, predefinedShadow: refs.predefinedShadow, ...(refs.memoryDefrag ? { clearedMemoryDefrag: true } : {}) };
 }
+
+/** Rewrites, in place, every `{ model }` object under `node` whose model is a key of `map` (lower-cased id →
+ *  `{ model, effort? }`) to the target (its effort too, when the target has one). Cycle-safe by depth; returns the count. */
+function rewritePicksDeep(node, map, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 12) return 0;
+  let n = 0;
+  if (!Array.isArray(node) && typeof node.model === 'string') {
+    const to = map.get(node.model.trim().toLowerCase());
+    if (to) { node.model = to.model; if (to.effort) node.effort = to.effort; n += 1; }
+  }
+  for (const v of Array.isArray(node) ? node : Object.values(node)) n += rewritePicksDeep(v, map, depth + 1);
+  return n;
+}
+
+/** Stored JSON columns (not per-project) that carry picks: saved runs, sequence members, presets, workflow graphs. */
+const PICK_JSON_COLUMNS = [
+  ['schedules', 'request'], ['scheduled_runs', 'request'], ['run_sequence_members', 'request'],
+  ['run_presets', 'setup'], ['workflows', 'graph'],
+];
+
+/**
+ * Rewrites every project-level pick whose model is a key of `map` (lower-cased id → `{ model, effort? }`) to the target
+ * (the effort too, when it has one): step picks (project_config.steps), a project's own harness picks
+ * (project_config.extra.settings stepModels / utilityModels / askModels), workflow node picks and per-role picks
+ * (config_workflow_nodes), each project's Away decider (project_config.extra.nightMode), and the stored JSON of saved
+ * runs, sequence members, presets and workflow graphs. A project whose legacy customModels carries the id keeps its picks
+ * (refsForModelId's carve-out). One transaction; idempotent.
+ * @param {Map<string, {model: string, effort?: string}>} map
+ * @returns {{steps:number, nodes:number, deciders:number, settings:number, saved:number}}
+ */
+export function rewriteProjectModelPicks(map) {
+  const counts = { steps: 0, nodes: 0, deciders: 0, settings: 0, saved: 0 };
+  const target = (model) => (typeof model === 'string' ? map.get(model.trim().toLowerCase()) : null) || null;
+  const mentions = (text) => { const lc = String(text || '').toLowerCase(); return [...map.keys()].some((k) => lc.includes(k)); };
+  const rows = allProjectConfigRows();
+  tx(() => {
+    for (const r of rows) {
+      const legacy = new Set(r.customModels.map((m) => m.id.toLowerCase()));
+      const keeps = (model) => legacy.has(String(model).toLowerCase());
+      // A project that keeps the id as its own legacy custom model keeps every pick of it.
+      const own = new Map([...map].filter(([id]) => !legacy.has(id)));
+      let stepsChanged = false;
+      const steps = {};
+      for (const [k, v] of Object.entries(r.steps)) {
+        const to = !keeps(v?.model) ? target(v?.model) : null;
+        if (to) { steps[k] = { ...v, model: to.model, ...(to.effort ? { effort: to.effort } : {}) }; stepsChanged = true; counts.steps += 1; } else steps[k] = v;
+      }
+      if (stepsChanged) prepare('UPDATE project_config SET steps = ? WHERE project_key = ?').run(JSON.stringify(steps), r.projectKey);
+      const extraRow = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(r.projectKey);
+      const extra = extraRow ? parseJson(extraRow.extra, {}) : {};
+      let extraChanged = false;
+      const night = extra[NIGHT_MODE_KEY];
+      const to = night && typeof night === 'object' && !keeps(night.deciderModel) ? target(night.deciderModel) : null;
+      if (to) {
+        night.deciderModel = to.model;
+        if (to.effort) night.deciderEffort = to.effort;
+        counts.deciders += 1;
+        extraChanged = true;
+      }
+      const own_ = extra[PROJECT_SETTINGS_KEY];
+      if (own.size && own_ && typeof own_ === 'object') {
+        const n = rewritePicksDeep(own_, own);
+        if (n) { counts.settings += n; extraChanged = true; }
+      }
+      if (extraChanged) prepare('UPDATE project_config SET extra = ? WHERE project_key = ?').run(JSON.stringify(extra), r.projectKey);
+    }
+    for (const n of prepare('SELECT project_key, workflow_id, node_id, model, roles FROM config_workflow_nodes WHERE model IS NOT NULL OR roles IS NOT NULL').all()) {
+      const row = rows.find((r) => r.projectKey === n.project_key);
+      const legacy = new Set((row?.customModels || []).map((m) => m.id.toLowerCase()));
+      const own = new Map([...map].filter(([id]) => !legacy.has(id)));
+      const to = n.model ? target(n.model) : null;
+      if (to && !legacy.has(n.model.toLowerCase())) {
+        counts.nodes += prepare(to.effort
+          ? 'UPDATE config_workflow_nodes SET model = ?, effort = ? WHERE project_key = ? AND workflow_id = ? AND node_id = ?'
+          : 'UPDATE config_workflow_nodes SET model = ? WHERE project_key = ? AND workflow_id = ? AND node_id = ?')
+          .run(...(to.effort ? [to.model, to.effort] : [to.model]), n.project_key, n.workflow_id, n.node_id).changes;
+      }
+      if (own.size && mentions(n.roles)) {
+        const roles = parseJson(n.roles, null);
+        const hit = rewritePicksDeep(roles, own);
+        if (hit) {
+          counts.nodes += hit;
+          prepare('UPDATE config_workflow_nodes SET roles = ? WHERE project_key = ? AND workflow_id = ? AND node_id = ?')
+            .run(JSON.stringify(roles), n.project_key, n.workflow_id, n.node_id);
+        }
+      }
+    }
+    for (const [table, col] of PICK_JSON_COLUMNS) {
+      let found;
+      try { found = prepare(`SELECT rowid AS rid, ${col} AS body FROM ${table}`).all(); } catch { continue; }   // a table an older DB lacks
+      for (const f of found) {
+        if (!mentions(f.body)) continue;
+        const doc = parseJson(f.body, null);
+        const hit = rewritePicksDeep(doc, map);
+        if (!hit) continue;
+        prepare(`UPDATE ${table} SET ${col} = ? WHERE rowid = ?`).run(JSON.stringify(doc), f.rid);
+        counts.saved += hit;
+      }
+    }
+  });
+  return counts;
+}

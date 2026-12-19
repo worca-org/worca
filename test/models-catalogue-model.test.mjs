@@ -404,3 +404,12 @@ test('the input is never changed', () => {
   assert.equal(JSON.stringify(d), before);
   assert.equal(d.predefined[0].engine, undefined);
 });
+
+test('an Antigravity group lists the effort-variant models it can merge; no other group does', () => {
+  const agyVariants = [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'medium', 'high'], variants: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], uses: 2 }];
+  const d = { ...plus('models', { id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' }), agyVariants };
+  const cat = build(d);
+  assert.deepEqual(group(cat, 'gemini').agyMerge, [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', count: 3, uses: 2, efforts: ['low', 'medium', 'high'], loses: '' }]);
+  assert.equal('agyMerge' in group(cat, 'claude'), false);
+  assert.equal('agyMerge' in group(build(plus('models', { id: 'gemini-x', engine: 'gemini' })), 'gemini'), false);
+});

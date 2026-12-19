@@ -10,7 +10,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import {
   buildGeminiArgs, agyUserMessage, createGeminiNormalizer, geminiRulePlan, agyExactPath, unenforcedRules, partialRules,
   agySettingsDoc, agyMcpServers, agyMcpProblems, parseAgyModels, agyModels, classifyGeminiError, geminiPreflight,
-  isOlderAgyVersion, AGY_VERIFIED_VERSION,
+  isOlderAgyVersion, AGY_VERIFIED_VERSION, collapseAgyModels, agyVariantBase, geminiEffortFor,
   runGeminiProcess, geminiCapabilities, GEMINI_SESSION_PREFIX, GEMINI_INSTRUCTION_FILES,
 } from '../src/core/engines/gemini.mjs';
 import { agyBinOf, isRetiredGeminiBin } from '../src/core/engines/cli-specs.mjs';
@@ -477,5 +477,115 @@ test('Antigravity MCP approval (#1940): unapproved repo .agents/mcp_config.json 
   } finally {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     if (prevBin === undefined) delete process.env.WORCA_AGY_BIN; else process.env.WORCA_AGY_BIN = prevBin;
+  }
+});
+
+const AGY_1_5_31_STDOUT = [
+  'gemini-4-carbon-medium\tGemini Carbon (Medium)', 'gemini-4-carbon-high\tGemini Carbon (High)', 'gemini-4-carbon-low\tGemini Carbon (Low)',
+  'gemini-4-neon-high\tGemini Neon (High)', 'gemini-4-neon-xhigh\tGemini Neon (Extra High)', 'gemini-4-neon-medium\tGemini Neon (Medium)',
+  'gemini-4-neon-low\tGemini Neon (Low)', 'gemini-4-hydrogen-high\tGemini Hydrogen (High)', 'gemini-4-hydrogen-low\tGemini Hydrogen (Low)',
+  'gemini-4-argon-high\tGemini Argon (High)', 'gemini-4-argon-low\tGemini Argon (Low)', 'gemini-pro-orchestrator\tOrchestrator', '',
+].join('\n');
+
+test('collapseAgyModels merges effort variants into one base model', () => {
+  const out = collapseAgyModels(parseAgyModels(AGY_1_5_31_STDOUT));
+  assert.deepEqual(out.find((m) => m.id === 'gemini-4-carbon'),
+    { id: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'medium', 'high'],
+      variants: ['gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low'] });
+  assert.deepEqual(out.find((m) => m.id === 'gemini-4-neon').efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(out.find((m) => m.id === 'gemini-4-neon').name, 'Gemini Neon');
+  assert.deepEqual(out.find((m) => m.id === 'gemini-pro-orchestrator'),
+    { id: 'gemini-pro-orchestrator', name: 'Orchestrator', efforts: [], variants: ['gemini-pro-orchestrator'] });
+  assert.equal(out.length, 5);
+  assert.equal(out[0].id, 'gemini-4-carbon');
+});
+
+test('collapseAgyModels keeps a lone suffixed row as listed', () => {
+  assert.deepEqual(collapseAgyModels([{ id: 'foo-high', name: 'Foo (High)' }]),
+    [{ id: 'foo-high', name: 'Foo (High)', efforts: [], variants: ['foo-high'] }]);
+});
+
+test('collapseAgyModels folds a listed base id into its variants', () => {
+  const out = collapseAgyModels([{ id: 'g-low', name: 'G (Low)' }, { id: 'g', name: 'G' }, { id: 'g-high', name: 'G (High)' }]);
+  assert.deepEqual(out, [{ id: 'g', name: 'G', efforts: ['low', 'high'], variants: ['g-low', 'g', 'g-high'] }]);
+});
+
+test('agyVariantBase', () => {
+  assert.deepEqual(agyVariantBase('gemini-4-neon-xhigh', 'Gemini Neon (Extra High)'),
+    { base: 'gemini-4-neon', baseName: 'Gemini Neon', effort: 'xhigh' });
+  assert.equal(agyVariantBase('gemini-pro-orchestrator'), null);
+});
+
+test('geminiEffortFor keeps the pick within the model\'s own efforts', () => {
+  const efforts = ['low', 'medium', 'high'];
+  assert.equal(geminiEffortFor('gemini-4-carbon', 'high', { efforts }), 'high');
+  assert.equal(geminiEffortFor('gemini-4-carbon', 'max', { efforts }), 'high');
+  assert.equal(geminiEffortFor('gemini-4-carbon', 'none', { efforts }), 'low');
+  assert.equal(geminiEffortFor('gemini-4-carbon', null, { efforts }), null);
+  assert.equal(geminiEffortFor('gemini-4-carbon-low', 'high', { efforts: [] }), null);
+  assert.equal(geminiEffortFor('gemini-pro-orchestrator', 'high'), null);
+  assert.equal(geminiEffortFor('custom-agy-model', 'xhigh'), 'xhigh');
+});
+
+test('runGeminiProcess sends --effort within the catalogue entry\'s efforts and none for no pick', POSIX, async () => {
+  const prevAllow = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+  const prevHome = process.env.HOME;
+  process.env.HOME = tmp();
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  try {
+  await addGlobalModel({ id: 'gemini-4-carbon', label: 'Gemini Carbon (AGY)', engine: 'gemini', efforts: ['low', 'medium', 'high'] });
+  const dir = tmp();
+  const fake = fakeGemini(dir, 'ok');
+  const events = [];
+  await runGeminiProcess({ cwd: dir, bin: fake.bin, prompt: 'p', model: 'gemini-4-carbon', effort: 'max', noGit: true, onEvent: (e) => events.push(e) });
+  const a = fake.args();
+  assert.equal(a[a.indexOf('--effort') + 1], 'high');
+  assert.equal(events.filter((e) => e.type === 'stderr' && /does not take effort "max"; running at "high"/.test(e.text)).length, 1);
+  const dir2 = tmp();
+  const fake2 = fakeGemini(dir2, 'ok');
+  await runGeminiProcess({ cwd: dir2, bin: fake2.bin, prompt: 'p', model: 'gemini-4-carbon', effort: undefined, noGit: true });
+  assert.equal(fake2.args().includes('--effort'), false);
+  } finally {
+    if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+    else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+  }
+});
+
+test('geminiModelsForImport / importGeminiModels / renderGeminiSheet work on merged base models', POSIX, async () => {
+  const stub = async () => parseAgyModels(AGY_1_5_31_STDOUT);
+  const prevAllow = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+  const prevHome = process.env.HOME;
+  process.env.HOME = tmp();
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  try {
+    const rows = await geminiModelsForImport({ listModels: stub });
+    assert.deepEqual(rows.find((r) => r.id === 'gemini-4-carbon').efforts, ['low', 'medium', 'high']);
+    assert.equal(rows.some((r) => r.id === 'gemini-4-carbon-low'), false);
+    const added = [];
+    const res = await importGeminiModels(['gemini-4-carbon'], { add: async (e) => added.push(e), listModels: stub });
+    assert.deepEqual(added, [{ id: 'gemini-4-carbon', label: 'Gemini Carbon (AGY)', engine: 'gemini', efforts: ['low', 'medium', 'high'] }]);
+    assert.deepEqual(res.created, ['gemini-4-carbon']);
+    // An old variant id is still importable as listed.
+    const old = [];
+    await importGeminiModels(['gemini-4-carbon-low'], { add: async (e) => old.push(e), listModels: stub });
+    assert.deepEqual(old, [{ id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' }]);
+
+    await addGlobalModel({ id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' });
+    const carbon = (await geminiModelsForImport({ listModels: stub })).find((r) => r.id === 'gemini-4-carbon');
+    assert.equal(carbon.inCatalog, false);
+    assert.deepEqual(carbon.variantsInCatalog, ['gemini-4-carbon-low']);
+
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const sheet = renderGeminiSheet([carbon, { id: 'gemini-pro-orchestrator', name: 'Orchestrator', efforts: [], variantsInCatalog: [] }], { doc });
+    assert.deepEqual([...sheet.querySelectorAll('thead th')].map((t) => t.textContent), ['', 'Model', 'Vendor', 'Efforts', 'Status']);
+    const cells = (id) => [...sheet.querySelector(`tr[data-id="${id}"]`).querySelectorAll('td')].map((t) => t.textContent);
+    assert.equal(cells('gemini-4-carbon')[3], 'low · medium · high');
+    assert.equal(cells('gemini-4-carbon')[4], 'In catalogue as 1 variant · Merge on Catalogue');
+    assert.equal(cells('gemini-pro-orchestrator')[3], '—');
+  } finally {
+    if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+    else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
 });
