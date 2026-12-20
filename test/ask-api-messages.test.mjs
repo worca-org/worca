@@ -334,6 +334,26 @@ test('attachments: stored + block on the user message; caps enforced', async () 
 });
 
 const b64 = (x) => Buffer.from(x).toString('base64');
+test('an empty file is accepted: stored as a 0-byte text/plain attachment, listed on the message with bytes 0, downloads with an empty body', async () => {
+  const t = await newThread();
+  const { ws, msgs, opened } = openWs(`?threadId=${t.id}`);
+  await opened;
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [{ name: 'empty.md', dataBase64: '' }] });
+  assert.equal(r.status, 202, await r.clone().text());
+  await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done'));
+  const snap = await snapshot(t.id);
+  assert.equal(snap.attachments.length, 1);
+  assert.deepEqual([snap.attachments[0].name, snap.attachments[0].mime, snap.attachments[0].bytes], ['empty.md', 'text/plain', 0]);
+  const user = snap.messages.find((m) => m.role === 'user');
+  assert.ok(user.blocks.some((b) => b.kind === 'attachment' && b.name === 'empty.md' && b.bytes === 0));
+  const dl = await fetch(`${base}/api/ask/threads/${t.id}/attachments/${snap.attachments[0].id}`);
+  assert.equal(dl.status, 200);
+  assert.equal(await dl.text(), '');
+  const txt = await (await fetch(`${base}/api/ask/threads/${t.id}/attachments/${snap.attachments[0].id}?as=text`)).json();
+  assert.equal(txt.text, '');
+  ws.close();
+});
+
 test('any file type is accepted: .py text, .zip generic binary, mislabelled .png; the generic body downloads as an attachment', async () => {
   const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 1, 2, 3]);
   const t = await newThread();

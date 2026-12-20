@@ -9,6 +9,7 @@ import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { chooseSyncRefusal } from './branch-sync.mjs';
 import { formatInstant } from '../../src/shared/schedule/recurrence.mjs';
 import { createThreadModel } from './ask-model.mjs';
+import { fmtBytes } from './run-telemetry-view.mjs';
 import { credentialBadge } from './credential-badges.mjs';
 import { createMarkdownRenderer } from './ask-markdown.mjs';
 import { createRefChips } from './ask-ref-chips.mjs';
@@ -672,7 +673,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         img.src = `data:${f.mime};base64,${f.dataBase64}`;
         chip.appendChild(img);
       }
-      chip.appendChild(make('span', 'ask-chip-name', f.name));
+      const nameEl = make('span', 'ask-chip-name', f.name);
+      nameEl.title = `${f.name} · ${fmtBytes(f.bytes) || '0 B'}`;   // New run's tooltip, same formatter
+      chip.appendChild(nameEl);
       const x = make('button', 'ask-chip-x');
       x.append(icon(doc, 'x', 12));
       x.type = 'button';
@@ -759,7 +762,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const replaced = held().filter((p) => p === target || sameFile(p, f));
       const rest = held().filter((p) => !replaced.includes(p));
       const name = replaced.length ? replaced[0].name : addedExtrasName(rest.map((p) => p.name), v.name);
-      const files = [...rest, { name, pickedName: f.name, file: f, bytes: f.size, lastModified: f.lastModified, dataBase64, attKind: v.attKind, mime: v.mime }];
+      const item = { name, pickedName: f.name, file: f, bytes: f.size, lastModified: f.lastModified, dataBase64, attKind: v.attKind, mime: v.mime };
+      // A re-pick keeps its chip's place: the new item takes the first replaced chip's index, the other replaced ones go.
+      const at = replaced.length ? held().indexOf(replaced[0]) : -1;
+      const files = at === -1 ? [...rest, item] : [...held().slice(0, at).filter((p) => !replaced.includes(p)), item,
+        ...held().slice(at + 1).filter((p) => !replaced.includes(p))];
       if (here()) st.pendingFiles = files;
       else drafts.put(owner, { ...drafts.get(owner), files });
     }

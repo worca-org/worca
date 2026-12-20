@@ -91,6 +91,15 @@ test('an empty attachment arrives as a 0-byte file; an item without data is igno
   assert.equal(statSync(paths[1]).size, 0);
 });
 
+test('an attachment whose name is over 255 bytes is written under its cut name and the run starts', async () => {
+  const r = await send({ extras: [body(`${'あ'.repeat(85)}.md`, 'A')] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [p] = runs.get(r.runId).orch.opts.extras;
+  const name = basename(p);
+  assert.ok(Buffer.byteLength(name) <= 255 && name.endsWith('.md'), name);
+  assert.equal(readFileSync(p, 'utf8'), 'A');
+});
+
 test('a name with folders is reduced to its base name', async () => {
   const r = await send({ extras: [body('../../x.md', 'x')] });
   const [p] = runs.get(r.runId).orch.opts.extras;

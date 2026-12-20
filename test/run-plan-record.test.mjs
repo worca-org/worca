@@ -158,3 +158,17 @@ test('createPipeline: a missing extra is returned in extrasFailed and the others
   assert.ok(existsSync(join(p.dir, 'extras', 'spec.md')));
   assert.deepEqual(JSON.parse(getDb().prepare('SELECT extras_names FROM pipelines WHERE id = ?').get(p.id).extras_names), ['spec.md']);
 });
+
+test('createPipeline: an upload named like the plan copy never stands in for it', async () => {
+  const { projectDir, extras } = await staged();
+  const [copy, spec] = extras;
+  const other = await mkdtemp(join(tmpdir(), 'worca-run-plan-record-other-'));
+  dirs.push(other);
+  await writeFile(join(other, COPY), 'not the plan');
+  const ref = { from: 'text', name: 'plan.md', bytes: 4, sha256: SHA };
+  const p = await createPipeline(projectDir, { prompt: '', extras: [join(other, COPY), spec, copy], planRef: ref });
+  assert.equal(await readFile(join(p.dir, 'extras', COPY), 'utf8'), PLAN);
+  assert.equal(await readFile(join(p.dir, 'extras', 'spec.md'), 'utf8'), 'the spec\n');
+  assert.equal(await readFile(join(p.dir, 'extras', COPY.replace('.md', '-2.md')), 'utf8'), 'not the plan');
+  assert.deepEqual(kinds(p.id).filter((r) => r.kind === 'plan'), [{ kind: 'plan', rel_path: `extras/${COPY}` }]);
+});

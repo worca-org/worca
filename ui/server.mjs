@@ -10114,7 +10114,7 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
       try {
         await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'), { flag: 'wx' });
       } catch (e) {
-        throw new Error(`Could not save the attached file "${usable[k].name}" (${e && (e.code || e.message)}).`);
+        throw new Error(`Could not save the attached file "${finals[k]}" (${e && (e.code || e.message)}).`);
       }
       out.push(dest);
     }

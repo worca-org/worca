@@ -61,9 +61,49 @@ test('an extension so long that suffix plus ext is over 255 bytes shortens the w
   assert.notEqual(extrasNameKey(out[1]), extrasNameKey(name));
 });
 
-test('a first name over 255 bytes is returned unchanged', () => {
-  const name = `${'a'.repeat(300)}.md`;
+test('a first ASCII name over 255 bytes is cut to 255 bytes and keeps .md', () => {
+  const out = uniqueExtrasNames([`${'a'.repeat(300)}.md`]);
+  assert.deepEqual(out, [`${'a'.repeat(252)}.md`]);
+  assert.equal(bytes(out[0]), 255);
+});
+
+test('a CJK name of 85 characters plus .md (258 bytes) is cut on a whole character and keeps .md', () => {
+  const name = `${'あ'.repeat(85)}.md`;
+  assert.equal(bytes(name), 258);
+  const [out] = uniqueExtrasNames([name]);
+  assert.equal(out, `${'あ'.repeat(84)}.md`);
+  assert.ok(bytes(out) <= 255);
+});
+
+test('two long names that cut to the same name: the second gets -2, both <= 255 bytes', () => {
+  const [a, b] = uniqueExtrasNames([`${'a'.repeat(300)}.md`, `${'a'.repeat(301)}.md`]);
+  assert.equal(a, `${'a'.repeat(252)}.md`);
+  assert.equal(b, `${'a'.repeat(250)}-2.md`);
+  assert.ok(bytes(a) <= 255 && bytes(b) <= 255);
+});
+
+test('a long name with no extension is cut from its end', () => {
+  assert.deepEqual(uniqueExtrasNames(['b'.repeat(400)]), ['b'.repeat(255)]);
+});
+
+test('a name of exactly 255 bytes is unchanged', () => {
+  const name = `${'a'.repeat(252)}.md`;
   assert.deepEqual(uniqueExtrasNames([name]), [name]);
+});
+
+test('a generated -2 avoids a cut name, not the uncut original', () => {
+  const cut = `${'a'.repeat(252)}.md`;
+  const out = uniqueExtrasNames([cut, `${'a'.repeat(300)}.md`]);
+  assert.equal(out[0], cut);
+  assert.equal(out[1], `${'a'.repeat(250)}-2.md`);
+});
+
+test('reserved names are not cut', () => {
+  const reserved = `${'a'.repeat(300)}.md`;
+  const out = uniqueExtrasNames([`${'a'.repeat(300)}.md`], [reserved]);
+  assert.equal(out.length, 1);
+  assert.notEqual(out[0], reserved);
+  assert.ok(bytes(out[0]) <= 255);
 });
 
 test('reserved names are never taken, and a generated name avoids later real names', () => {
@@ -81,6 +121,9 @@ test('identity invariant', () => {
     [['a.md', 'a.md', 'A.md', 'a-2.md'], ['a.md']],
     [['notes.md', 'notes.md.', 'x'], []],
     [[`${'a'.repeat(252)}.md`, `${'a'.repeat(252)}.md`], []],
+    [[`${'a'.repeat(300)}.md`, `${'a'.repeat(301)}.md`], []],
+    [[`${'あ'.repeat(85)}.md`, `${'あ'.repeat(86)}.md`], []],
+    [['b'.repeat(400), 'b'.repeat(401)], []],
   ];
   for (const [a, r] of cases) {
     const once = uniqueExtrasNames(a, r);

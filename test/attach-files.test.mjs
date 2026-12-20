@@ -25,6 +25,13 @@ test('the tables and caps mirror the server (artifact-kinds allowlists, ASK_LIMI
   assert.equal(extOf('README'), '');
 });
 
+test('checkAttachment: a 0-byte .pdf in a Codex chat is accepted as text; a non-empty one is still refused', () => {
+  const empty = checkAttachment({ name: 'empty.pdf', size: 0 }, { engine: 'codex' });
+  assert.equal(empty.ok, true);
+  assert.deepEqual([empty.attKind, empty.mime], ['text', null]);
+  assert.equal(checkAttachment({ name: 'spec.pdf', size: 1 }, { engine: 'codex' }).ok, false);
+});
+
 test('checkAttachment: Ask\'s checks in Ask\'s order, with its messages; a same-name file replaces its pending one', () => {
   assert.deepEqual(checkAttachment({ name: 'Spec.MD', size: 10 }), { ok: true, name: 'Spec.MD', ext: '.md', mime: null, attKind: 'text', others: [] });
   assert.equal(checkAttachment({ name: 'shot.PNG', size: 10 }).attKind, 'image');

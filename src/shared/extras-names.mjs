@@ -44,14 +44,29 @@ function suffixed(name, i) {
   return fit(core, `-${i}`);
 }
 
+/** `name` cut to at most 255 bytes: the extension stays and whole graphemes go from the end of the stem; with no extension,
+ *  or none that leaves room for a stem grapheme, the whole name is cut from its end. */
+function fitName(name) {
+  if (byteLen(name) <= MAX_BYTES) return name;
+  const core = name.replace(/[. ]+$/, '') || name;
+  const dot = core.lastIndexOf('.');
+  if (dot > 0) {
+    const ext = core.slice(dot);
+    const stem = fit(core.slice(0, dot), ext);
+    if (stem !== ext) return stem;
+  }
+  return fit(name, '');
+}
+
 /**
  * Distinct names for same-name attachments: the first claim of a name keeps it, later ones get -2, -3, … before the
- * last dot. `reserved` names reach the same folder too: a name is renamed, never replaced by them.
+ * last dot, and every name is cut to 255 bytes first. `reserved` names reach the same folder too: a name is renamed, never replaced by them.
  */
 export function uniqueExtrasNames(names, reserved = []) {
-  const real = new Set([...names, ...reserved].map(extrasNameKey));
+  const cut = names.map(fitName);
+  const real = new Set([...cut, ...reserved].map(extrasNameKey));
   const taken = new Set(reserved.map(extrasNameKey));
-  return names.map((name) => {
+  return cut.map((name) => {
     let pick = name;
     if (taken.has(extrasNameKey(pick))) {
       for (let i = 2; ; i += 1) {

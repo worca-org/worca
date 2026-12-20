@@ -87,6 +87,24 @@ test('ask-panel-composer: attachment chips — a re-pick of the same file replac
       await ctx.tick(); await ctx.tick();
       assert.equal(ctx.doc.querySelectorAll('.ask-chip').length, 1);
     } },
+    { name: 'ask-panel-composer: a re-picked file keeps its chip\'s position', run: async () => {
+      const ctx = makePanel({ fetchHandler: apiHandler() });
+      ctx.panel.open();
+      injectFiles(ctx, [mkFile(ctx, 'a.md', 'first')]);
+      await ctx.tick(); await ctx.tick();
+      injectFiles(ctx, [mkFile(ctx, 'b.md', 'second')]);
+      await ctx.tick(); await ctx.tick();
+      injectFiles(ctx, [mkFile(ctx, 'a.md', 'first')]);
+      await ctx.tick(); await ctx.tick();
+      assert.deepEqual([...ctx.doc.querySelectorAll('.ask-chip .ask-chip-name')].map((n) => n.textContent), ['a.md', 'b.md']);
+    } },
+    { name: 'ask-panel-composer: a chip\'s name has New run\'s tooltip: name and size', run: async () => {
+      const ctx = makePanel({ fetchHandler: apiHandler() });
+      ctx.panel.open();
+      injectFiles(ctx, [mkFile(ctx, 'notes.md', 'twelve bytes'), mkFile(ctx, 'empty.md', '')]);
+      await ctx.tick(); await ctx.tick(); await ctx.tick();
+      assert.deepEqual([...ctx.doc.querySelectorAll('.ask-chip .ask-chip-name')].map((n) => n.title), ['notes.md · 12 B', 'empty.md · 0 B']);
+    } },
     { name: 'ask-panel-composer: bad extension and oversize rejected inline; the × removes a chip', run: async () => {
       const ctx = makePanel({ fetchHandler: apiHandler() });
       ctx.panel.open();

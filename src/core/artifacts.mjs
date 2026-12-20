@@ -1313,7 +1313,7 @@ export async function createPipeline(projectDir, opts = {}) {
     // Names: the plan's files (beside its copy, as stageRunPlan writes them) keep theirs; every other extra gets a name
     // of its own, so two sources with one name each reach extras/ and none replaces another.
     const sources = extras.filter(Boolean).map((ex) => resolveAgainst(projectDir, ex));
-    const copySrc = planRef ? sources.find((src) => basename(src) === planCopyName(planRef.sha256)) : null;
+    const copySrc = planRef ? sources.findLast((src) => basename(src) === planCopyName(planRef.sha256)) : null;
     const isPlanFile = (src) => !!copySrc && dirname(src) === dirname(copySrc);
     const otherNames = uniqueExtrasNames(sources.filter((src) => !isPlanFile(src)).map((src) => basename(src)),
       sources.filter(isPlanFile).map((src) => basename(src)));

@@ -71,7 +71,8 @@ export function checkAttachment(file, { pending = [], engine = null, limits = AS
   const ext = extOf(name);
   const binMime = ATTACH_BINARY[ext];
   const isText = ATTACH_TEXT_EXT.includes(ext);
-  const refused = attachRefusal({ ext, engine });
+  const empty = file.size === 0;   // an empty file is sent as text whatever its extension, so no engine refuses it as an image or PDF
+  const refused = empty ? null : attachRefusal({ ext, engine });
   if (refused) return { ok: false, error: `${refused}: ${name}` };
   const cap = isText ? L.maxTextBytes : L.maxBinaryBytes;
   if (file.size > cap) return { ok: false, error: L.tooBig(name, cap) };
@@ -80,8 +81,8 @@ export function checkAttachment(file, { pending = [], engine = null, limits = AS
   if (others.length >= L.maxFiles) return { ok: false, error: L.tooMany(L.maxFiles, name) };
   const pendingBytes = others.reduce((n, p) => n + p.bytes, 0);
   if (pendingBytes + file.size > L.maxTotalBytes) return { ok: false, error: L.totalTooBig(L.maxTotalBytes, name) };
-  const attKind = isText ? 'text' : binMime ? (binMime.startsWith('image/') ? 'image' : 'binary') : 'binary';
-  return { ok: true, name, ext, mime: binMime || null, attKind, others };
+  const attKind = isText || empty ? 'text' : binMime ? (binMime.startsWith('image/') ? 'image' : 'binary') : 'binary';
+  return { ok: true, name, ext, mime: empty ? null : binMime || null, attKind, others };
 }
 
 /** The Requirements page's files (plans/requirements-a8-design.md D7): any file, 10 files, 25 MB each, 100 MB per upload. */
