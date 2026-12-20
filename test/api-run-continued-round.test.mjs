@@ -126,3 +126,20 @@ test('no marker on the project\'s default branch, and none for a scheduled start
   const real = await start({ featureBranch: 'feat/sched', title: 'Resolve the conflicts with dev' });
   assert.equal(real.roundOf?.round, 2, 'the scheduled start took no round number');
 });
+
+test('an inferred conflict-fix round keeps the run\'s PR choice; it is not PR-exempt', { timeout: 120000 }, async () => {
+  await seed('c0nt0007', { source: 'dev', feature: 'feat/prkeep' });
+  const r = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', featureBranch: 'feat/prkeep',
+    title: 'Resolve the conflicts with dev', pr: { open: 'draft' } });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const entry = runs.get((await r.json()).runId);
+  const t0 = Date.now();
+  let st = entry.orch.getState();
+  while (!(st.branch && st.id) && Date.now() - t0 < 30000) { await new Promise((x) => setTimeout(x, 50)); st = entry.orch.getState(); }
+  assert.equal(st.branch?.roundOf?.pipelineId, 'c0nt0007', 'still folded as a round');
+  const { readRunPrAuto } = await import('../src/core/pr-auto.mjs');
+  let pa = readRunPrAuto(st.id);
+  while (!pa && Date.now() - t0 < 30000) { await new Promise((x) => setTimeout(x, 50)); pa = readRunPrAuto(st.id); }
+  assert.equal(pa?.exempt, undefined, JSON.stringify(pa));
+  assert.equal(pa?.open, 'draft');
+});
