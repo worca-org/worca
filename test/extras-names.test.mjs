@@ -106,6 +106,29 @@ test('reserved names are not cut', () => {
   assert.ok(bytes(out[0]) <= 255);
 });
 
+test('one grapheme longer than a name: cut by code point, never empty, . or .., unique and unchanged by a second pass', () => {
+  const big = `a${'\u0301'.repeat(200)}`;   // one grapheme, 401 bytes
+  const marks = (k) => `a${'\u0301'.repeat(k)}`;
+  assert.deepEqual(uniqueExtrasNames([big]), [marks(127)]);
+  assert.deepEqual(uniqueExtrasNames([`${big}.txt`]), [`${marks(125)}.txt`]);
+  assert.deepEqual(uniqueExtrasNames([`.${big}`]), [`.${marks(126)}`]);
+  assert.deepEqual(uniqueExtrasNames([`..${big}`]), [`..${marks(126)}`]);
+  assert.deepEqual(uniqueExtrasNames([big, big]), [marks(127), `${marks(126)}-2`]);
+  const all = [big, big, `${big}.txt`, `${big}.txt`, `.${big}`, `.${big}`, `..${big}`, `..${big}`, '.'.repeat(300), '', '.', '..', '..'];
+  const out = uniqueExtrasNames(all);
+  assert.equal(new Set(out.map(extrasNameKey)).size, all.length);
+  for (const n of out) {
+    assert.ok(n && n !== '.' && n !== '..', JSON.stringify(n));
+    assert.ok(bytes(n) <= 255);
+    assert.equal(strict.decode(new TextEncoder().encode(n)), n);
+  }
+  assert.deepEqual(uniqueExtrasNames(out), out);
+});
+
+test('a name with nothing left but dots is extra-N', () => {
+  assert.deepEqual(uniqueExtrasNames(['a.md', '.'.repeat(300), '..']), ['a.md', 'extra-2', 'extra-3']);
+});
+
 test('reserved names are never taken, and a generated name avoids later real names', () => {
   assert.deepEqual(uniqueExtrasNames(['a.md'], ['A.md']), ['a-2.md']);
   assert.deepEqual(uniqueExtrasNames(['a.md', 'a.md', 'a-2.md']), ['a.md', 'a-3.md', 'a-2.md']);

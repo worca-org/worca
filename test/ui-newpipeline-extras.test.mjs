@@ -218,6 +218,19 @@ test('an edited file picked again replaces its earlier pick; a second notes.md i
   assert.deepEqual(posts[0].extras, [{ name: 'notes.md', dataBase64: b64('new') }, { name: 'notes-2.md', dataBase64: b64('b') }]);
 });
 
+test('a name of one overlong grapheme shows on its pill as the name the run gets', async () => {
+  const { window, posts } = await boot({ project: true });
+  startForm(window);
+  const big = `a${'\u0301'.repeat(200)}`;
+  pickFiles(window, [big, `.${big}`]);
+  await settle();
+  const shown = [`a${'\u0301'.repeat(127)}`, `.a${'\u0301'.repeat(126)}`];
+  assert.deepEqual(pillNames(window), shown);
+  submit(window);
+  await settle();
+  assert.deepEqual(posts[0].extras.map((e) => e.name), shown);
+});
+
 test('picks are applied in order while a check is pending, and a Start pressed meanwhile sends the finished list', async () => {
   const { window, posts } = await boot({ project: true });
   startForm(window);

@@ -11,6 +11,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { getTicket, scheduleStageDir } from '../src/core/scheduler.mjs';
+import { addedExtrasName, extrasUploadName } from '../src/shared/extras-names.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
 useTempHome(after, 'worca-server-run-extras-');
@@ -98,6 +99,19 @@ test('an attachment whose name is over 255 bytes is written under its cut name a
   const name = basename(p);
   assert.ok(Buffer.byteLength(name) <= 255 && name.endsWith('.md'), name);
   assert.equal(readFileSync(p, 'utf8'), 'A');
+});
+
+test('names of one overlong grapheme are written as the names the form shows', async () => {
+  const big = Array(40).fill('\u{1F469}').join('\u200D');   // one grapheme, 277 bytes (macOS writes no name with 200 combining marks)
+  const picked = [big, big, `.${big}`, `..${big}`];
+  const shown = picked.reduce((held, name, i) => [...held, addedExtrasName(held, extrasUploadName(name, i))], []);   // as the form adds them
+  for (const names of [picked, shown]) {
+    const r = await send({ extras: names.map((name, i) => body(name, `f${i}`)) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const paths = runs.get(r.runId).orch.opts.extras;
+    assert.deepEqual(paths.map((p) => basename(p)), shown);
+    assert.deepEqual(paths.map((p) => readFileSync(p, 'utf8')), ['f0', 'f1', 'f2', 'f3']);
+  }
 });
 
 test('a name with folders is reduced to its base name', async () => {

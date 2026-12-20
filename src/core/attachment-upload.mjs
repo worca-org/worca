@@ -63,7 +63,7 @@ export function validateAttachmentUploads(list, { maxFiles, maxBytesPerFile, max
   for (const a of list) {
     const raw = a && typeof a.dataBase64 === 'string' ? a.dataBase64 : '';
     const v = validateAttachmentBuffer(nameOf(a), raw ? Buffer.from(raw, 'base64') : Buffer.alloc(0),
-      { maxBytesPerFile, maxBytesPerBinaryFile, refuse, messages, allowEmpty: allowEmpty && a.dataBase64 === '' });
+      { maxBytesPerFile, maxBytesPerBinaryFile, refuse, messages, allowEmpty: allowEmpty && a?.dataBase64 === '' });
     if (!v.ok) return v;
     files.push({ ...v.file, ...digest(v.file.data) });
   }

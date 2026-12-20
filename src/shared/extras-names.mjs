@@ -4,6 +4,7 @@
 const MAX_BYTES = 255;
 const utf8 = new TextEncoder();
 const byteLen = (s) => utf8.encode(s).length;
+const isFolderName = (name) => !name || name === '.' || name === '..';
 
 /** The comparison key: NFC, lower-case, trailing dots and spaces dropped. Only the key changes, never the name. */
 export function extrasNameKey(name) {
@@ -17,7 +18,7 @@ export function extrasNameKey(name) {
  */
 export function extrasUploadName(raw, idx) {
   const name = String(raw || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop();
-  return !name || name === '.' || name === '..' ? `extra-${idx + 1}` : name;
+  return isFolderName(name) ? `extra-${idx + 1}` : name;
 }
 
 function graphemes(s) {
@@ -27,11 +28,24 @@ function graphemes(s) {
   return Array.from(s);
 }
 
-/** `stem` cut from its end, whole graphemes at a time, until `stem + tail` fits in 255 bytes. */
+/** The leading `parts` that fit in `room` bytes. */
+function leading(parts, room) {
+  let out = '';
+  let used = 0;
+  for (const p of parts) {
+    used += byteLen(p);
+    if (used > room) break;
+    out += p;
+  }
+  return out;
+}
+
+/** `stem` cut from its end until `stem + tail` fits in 255 bytes: whole graphemes, or code points when that leaves
+ *  nothing but dots (one grapheme can be longer than a whole name). */
 function fit(stem, tail) {
-  const parts = graphemes(stem);
-  while (parts.length && byteLen(parts.join('') + tail) > MAX_BYTES) parts.pop();
-  return parts.join('') + tail;
+  const room = MAX_BYTES - byteLen(tail);
+  const whole = leading(graphemes(stem), room);
+  return (extrasNameKey(whole) ? whole : leading(Array.from(stem), room)) + tail;
 }
 
 function suffixed(name, i) {
@@ -44,18 +58,19 @@ function suffixed(name, i) {
   return fit(core, `-${i}`);
 }
 
-/** `name` cut to at most 255 bytes: the extension stays and whole graphemes go from the end of the stem; with no extension,
- *  or none that leaves room for a stem grapheme, the whole name is cut from its end. */
-function fitName(name) {
-  if (byteLen(name) <= MAX_BYTES) return name;
-  const core = name.replace(/[. ]+$/, '') || name;
-  const dot = core.lastIndexOf('.');
-  if (dot > 0) {
-    const ext = core.slice(dot);
-    const stem = fit(core.slice(0, dot), ext);
-    if (stem !== ext) return stem;
+/** `name` cut to at most 255 bytes: the extension stays and the stem is cut from its end; with no extension, or none that
+ *  leaves room for a stem, the whole name is cut from its end. `extra-N` when that leaves no name. */
+function fitName(name, idx) {
+  let cut = name;
+  if (byteLen(name) > MAX_BYTES) {
+    const core = name.replace(/[. ]+$/, '') || name;
+    const dot = core.lastIndexOf('.');
+    const ext = dot > 0 ? core.slice(dot) : '';
+    cut = fit(core.slice(0, core.length - ext.length), ext);
+    if (cut === ext) cut = fit(core, '');
+    if (!extrasNameKey(cut)) cut = '';
   }
-  return fit(name, '');
+  return isFolderName(cut) ? `extra-${idx + 1}` : cut;
 }
 
 /**

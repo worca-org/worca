@@ -354,6 +354,15 @@ test('an empty file is accepted: stored as a 0-byte text/plain attachment, liste
   ws.close();
 });
 
+test('an attachment entry that is null or not an object is refused with 400', async () => {
+  const t = await newThread();
+  for (const bad of [null, 'x', 7, {}]) {
+    const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [bad] });
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.match((await r.json()).error, /^attachment is empty or not valid base64/);
+  }
+});
+
 test('any file type is accepted: .py text, .zip generic binary, mislabelled .png; the generic body downloads as an attachment', async () => {
   const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 1, 2, 3]);
   const t = await newThread();
