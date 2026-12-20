@@ -228,7 +228,8 @@ The sequence decides its pull requests, from its `pr` (`open`: `none`, `draft` o
   (at most 600 characters), or "Skipped." for a run that was skipped. The other runs show the same pull request, and
   Watch PR is turned on for it.
 - **A pull request per run** (`mode: "stacked"`). Each run opens its own pull request as it finishes, based on the run
-  before it until that one merges.
+  before it until that one merges. A run's pull request body is its last code review summary (at most 600
+  characters), or the run's title when it has none.
 - **No pull request** (`open: "none"`). Nothing is opened, and no run logs why.
 
 Every run starts from the branch of the run before it, so the last run's branch holds the work of all of them. When

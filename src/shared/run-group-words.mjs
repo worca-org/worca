@@ -289,7 +289,7 @@ export function groupCard(row, ctx = {}) {
       const num = number != null ? `PR #${number}` : 'The pull request';
       const base = facts.pr && facts.pr.base ? ` into ${facts.pr.base}` : '';
       const merged = state === 'merged';
-      const title = prs >= 2 ? `${prs} pull requests ${merged ? 'merged' : 'in review'}` : `${num}${merged ? ' merged' : ''}${base}`;
+      const title = prs >= 2 ? groupPrWords(prs, merged) : `${num}${merged ? ' merged' : ''}${base}`;
       const checks = facts.pr && facts.pr.checks ? `Checks ${facts.pr.checks}` : '';
       const watch = facts.pr && facts.pr.watch ? 'Watch is on' : '';
       act(merged ? 'merged' : 'review', title, merged ? '' : [checks, watch].filter(Boolean).join(' · '), ['open-pr'],
@@ -414,4 +414,9 @@ export function memberLine(row, mb, ctx = {}) {
       if (mb.canceled) return { ...base, mark: 'canceled', status: 'Canceled', muted: true };
       return { ...base, mark: 'done', status: 'Done' };
   }
+}
+
+/** The words for several pull requests of one group: "2 pull requests in review" / "3 pull requests merged". */
+export function groupPrWords(count, merged) {
+  return `${count} pull requests ${merged ? 'merged' : 'in review'}`;
 }

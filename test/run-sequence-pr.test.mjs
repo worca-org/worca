@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { sequencePrBody, sequencePrHead, keptForPr } from '../src/core/run-sequence-pr.mjs';
+import { sequencePrBody, sequencePrHead, keptForPr, lastReviewSummary, runSummary } from '../src/core/run-sequence-pr.mjs';
 
 useTempHome(after, 'worca-run-sequence-pr-');
 useSandboxHome(after);
@@ -234,4 +234,27 @@ test('the route module: the ended event and Cancel the rest reach the PR finishe
     assert.deepEqual(calls, ['seq_0123456789ab', id]);
   } finally { finish.setPrAutoFinisher(was); }
   assert.equal(typeof routes.noteSequenceStatesNow, 'function');
+});
+
+test('lastReviewSummary: the highest impl cycle with a summary; plan reviews and empty summaries are skipped', () => {
+  const reviews = [{ kind: 'impl', cycle: 1, summary: 'first' }, { kind: 'impl', cycle: 2, summary: 'second' }, { kind: 'impl', cycle: 3, summary: '' }, { kind: 'plan', cycle: 4, summary: 'no' }];
+  assert.equal(lastReviewSummary(() => ({ reviews }), 'p'), 'second');
+});
+
+test('lastReviewSummary: a reader that throws or returns nothing reads as none', () => {
+  assert.equal(lastReviewSummary(() => { throw new Error('db'); }, 'p'), '');
+  assert.equal(lastReviewSummary(() => null, 'p'), '');
+});
+
+test('runSummary: trimmed and cut to 600 characters; whitespace only is none', () => {
+  assert.equal(runSummary(() => ({ reviews: [{ kind: 'impl', cycle: 1, summary: `  ${'x'.repeat(650)}` }] }), 'p'), 'x'.repeat(600));
+  assert.equal(runSummary(() => ({ reviews: [{ kind: 'impl', cycle: 1, summary: '   ' }] }), 'p'), '');
+});
+
+test('openSequencePr: the body takes each run\'s last impl summary, uncut by the reader', async () => {
+  const view = { id: 'seq_0123456789ab', title: 'T', sourceBranch: 'main', members: [{ position: 1, title: 'A', state: 'done', run: 'b1' }] };
+  const w = fakes({ states: { b1: kept('b1') }, reviews: { b1: [{ kind: 'impl', cycle: 1, summary: 'y'.repeat(650) }] } });
+  await seqPr.openSequencePr(view, {}, w.deps);
+  assert.ok(w.created[0].description.endsWith('y'.repeat(600)));
+  assert.ok(!w.created[0].description.includes('y'.repeat(601)));
 });

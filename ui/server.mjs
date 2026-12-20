@@ -445,6 +445,7 @@ import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION 
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
+import { runSummary } from '../src/core/run-sequence-pr.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher, commitFailedReason, noWorkReason, uncommittedMember, NO_WORK } from '../src/core/pr-auto-finish.mjs';
 import { SEQUENCE_ID_RE, readRunSequence } from '../src/core/run-sequences.mjs';
 import { memberRunNumber } from '../src/shared/run-sequence-words.mjs';
@@ -7138,7 +7139,8 @@ async function openMemberPr(pipelineId, { actor = null, draft = false, onDraftFa
   if (target.error || !target.repoDir || !target.feature) return { ok: false, status: 409, error: target.error || 'the run has no branch to ship' };
   const base = stackedBaseFor(pipelineId, target);
   if (!base) return { ok: false, status: 409, error: 'the run has no base branch' };
-  const out = await createPrWithDraftRetry(createRunPr, { id: pipelineId, state, target, base, actor, draft }, onDraftFallback);
+  const summary = runSummary(readPipelineExtras, pipelineId);
+  const out = await createPrWithDraftRetry(createRunPr, { id: pipelineId, state, target, base, actor, draft, ...(summary ? { description: summary } : {}) }, onDraftFallback);
   if (!out.ok) appendAuditById(pipelineId, `Could not create the run's PR: ${out.error}`);
   return out;
 }

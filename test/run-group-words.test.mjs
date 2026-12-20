@@ -285,3 +285,9 @@ test('a ready sequence with a stored reason carries it as action.why; a chain an
   const chain = groupRow({ id: 'c1', groupKind: 'chain', title: 'T', members: [1, 2].map((i) => ({ position: i, title: `Run ${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: true })) }, { now: NOW });
   assert.equal(groupCard(chain, { now: NOW, facts }).action.why, undefined);
 });
+
+test('groupPrWords: 2 in review, 3 merged', async () => {
+  const { groupPrWords } = await import('../src/shared/run-group-words.mjs');
+  assert.equal(groupPrWords(2, false), '2 pull requests in review');
+  assert.equal(groupPrWords(3, true), '3 pull requests merged');
+});

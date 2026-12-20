@@ -7,15 +7,9 @@ import { forgeOfPrUrl } from '../../../src/core/forge.mjs';
 import { byActor } from '../../../src/core/identity.mjs';
 import { setWatch } from '../../../src/core/pr-watch.mjs';
 import { NO_WORK } from '../../../src/core/pr-auto-finish.mjs';
-import { sequencePrBody, sequencePrHead } from '../../../src/core/run-sequence-pr.mjs';
+import { lastReviewSummary, sequencePrBody, sequencePrHead } from '../../../src/core/run-sequence-pr.mjs';
 import { createPrWithDraftRetry } from '../../../src/core/workspace-prs.mjs';
 import { broadcast, createRunPr, kickPrWatch, prTargetFor, prWatchFrame } from '../../server.mjs';
-
-/** A finished run's summary: its last implementation review's, the highest cycle with one (as earlierSliceChanges reads it). */
-function summaryOf(readExtras, pipelineId) {
-  const last = (readExtras(pipelineId)?.reviews || []).filter((v) => v.kind === 'impl' && v.summary).sort((a, b) => a.cycle - b.cycle).at(-1);
-  return last ? last.summary : '';
-}
 
 /**
  * One pull request for a whole sequence: its head is the last done member whose branch is kept, its base the sequence's
@@ -34,7 +28,7 @@ export async function openSequencePr(view, { actor = null, draft = false, onDraf
   const state = states.get(head.run);
   const target = x.prTargetFor(state);
   if (target.error || !target.repoDir || !target.feature) return { ok: false, error: target.error || 'the last run has no branch to ship' };
-  const summaries = Object.fromEntries(done.map((m) => [m.position, summaryOf(x.readPipelineExtras, m.run)]));
+  const summaries = Object.fromEntries(done.map((m) => [m.position, lastReviewSummary(x.readPipelineExtras, m.run)]));
   const out = await x.createPrWithDraftRetry(x.createRunPr, { id: head.run, state, target, base: view.sourceBranch, title: title || view.title,
     description: description || sequencePrBody(view, summaries), draft, actor, preamble: false }, onDraftFallback);
   if (!out.ok) return { ok: false, error: out.error };

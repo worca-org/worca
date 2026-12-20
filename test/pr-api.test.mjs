@@ -1864,6 +1864,54 @@ test('sequence ship, stacked: one PR per run that kept a branch; a skipped run g
   assert.equal(seqPrUrl(s.id), null, 'a manual ship never writes run_sequences.pr_url');
 });
 
+const reviewOf = async (id, cycle, summary) => {
+  const { writeReview } = await import('../src/core/artifacts.mjs');
+  await writeReview(id, 'impl', cycle, { issues: [], summary, checklist: [] });
+};
+const bodiesOf = (seen) => prCreates(seen).map((c) => argOf(c, '--body'));
+
+test('sequence ship, stacked: each PR\'s body is its run\'s last code review summary (the last cycle with one wins)', async () => {
+  const s = await seqShip('sb', { branches: ['worca-cc/sb1', 'worca-cc/sb2'] });
+  await reviewOf(s.ids[0], 1, 'old one');
+  await reviewOf(s.ids[0], 2, 'Run one done.');
+  await reviewOf(s.ids[1], 1, 'Run two done.');
+  const seen = [];
+  stubForkRepo(seen, { create: nth, ahead: '1' });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(bodiesOf(seen), ['Run one done.', 'Run two done.']);
+});
+
+test('sequence ship, stacked: a run without a summary keeps the title as its body', async () => {
+  const s = await seqShip('sn', { branches: ['worca-cc/sn1', 'worca-cc/sn2'] });
+  const seen = [];
+  stubForkRepo(seen, { create: nth, ahead: '1' });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(bodiesOf(seen), ['sn1', 'sn2']);
+});
+
+test('sequence ship, stacked: a summary over 600 characters is cut', async () => {
+  const s = await seqShip('sl', { branches: ['worca-cc/sl1', 'worca-cc/sl2'] });
+  await reviewOf(s.ids[0], 1, 'z'.repeat(650));
+  const seen = [];
+  stubForkRepo(seen, { create: nth, ahead: '1' });
+  const r = await shipChain(s.id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(bodiesOf(seen), ['z'.repeat(600), 'sl2']);
+});
+
+test('chain ship, stacked: each run\'s PR carries its summary', async () => {
+  const { r1, r2, id } = await chain2('cb');
+  await reviewOf(r1, 1, 'First run.');
+  await reviewOf(r2, 1, 'Second run.');
+  const seen = [];
+  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/cb1\n`, create: nth });
+  const r = await shipChain(id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(bodiesOf(seen), ['First run.', 'Second run.']);
+});
+
 test('sequence ship, stacked: a run whose commit failed refuses the ship before any PR', async () => {
   const s = await seqShip('sf');
   getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'worca-cc/sf1', feature: 'worca-cc/sf2', branchKept: true,
