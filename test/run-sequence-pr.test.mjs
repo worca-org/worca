@@ -251,6 +251,29 @@ test('runSummary: trimmed and cut to 600 characters; whitespace only is none', (
   assert.equal(runSummary(() => ({ reviews: [{ kind: 'impl', cycle: 1, summary: '   ' }] }), 'p'), '');
 });
 
+const summaryOfText = (summary) => runSummary(() => ({ reviews: [{ kind: 'impl', cycle: 1, summary }] }), 'p');
+
+test('runSummary: a code fence the cut leaves open goes, whole fences stay', () => {
+  const whole = 'Done.\n\n```js\na();\n```\n\nMore.';
+  assert.equal(summaryOfText(whole), whole);
+  assert.equal(summaryOfText(`${whole}\n\n\`\`\`js\n${'x'.repeat(700)}\n\`\`\``), whole, 'cut inside the second fence');
+  assert.equal(summaryOfText(`Done.\n\n~~~\n\`\`\`\n${'x'.repeat(700)}\n~~~`), 'Done.', 'another mark does not close it');
+  assert.equal(summaryOfText(`Done.\n\n- \`\`\`\n  a\n  \`\`\`\n\nMore.`), 'Done.\n\n- ```\n  a\n  ```\n\nMore.', 'a fence in a list item');
+  assert.equal(summaryOfText(`\`\`\`\n${'x'.repeat(700)}\n\`\`\``), '', 'nothing but a cut fence is no summary');
+});
+
+test('runSummary: the cut never splits a surrogate pair', () => {
+  assert.equal(summaryOfText(`${'x'.repeat(599)}\u{1F600}y`), 'x'.repeat(599));
+  assert.equal(summaryOfText(`${'x'.repeat(598)}\u{1F600}y`), `${'x'.repeat(598)}\u{1F600}`);
+});
+
+test('sequencePrBody: a fence cut open in one run\'s section does not swallow the next section', () => {
+  const view = { title: 'T', members: [{ position: 1, title: 'A', state: 'done', run: 'b1' }, { position: 2, title: 'B', state: 'done', run: 'b2' }] };
+  const body = sequencePrBody(view, { 1: `One.\n\n\`\`\`\n${'x'.repeat(700)}\n\`\`\``, 2: 'Two.' });
+  assert.ok(!body.includes('```'));
+  assert.match(body, /\nOne\.\n\n## 2\. B\n\nTwo\.$/);
+});
+
 test('openSequencePr: the body takes each run\'s last impl summary, uncut by the reader', async () => {
   const view = { id: 'seq_0123456789ab', title: 'T', sourceBranch: 'main', members: [{ position: 1, title: 'A', state: 'done', run: 'b1' }] };
   const w = fakes({ states: { b1: kept('b1') }, reviews: { b1: [{ kind: 'impl', cycle: 1, summary: 'y'.repeat(650) }] } });

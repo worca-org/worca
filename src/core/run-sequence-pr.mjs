@@ -7,9 +7,25 @@ import { memberRunNumber } from '../shared/run-sequence-words.mjs';
 /** A summary is cut to this many characters, as the feature's one PR cuts each slice's. */
 const SUMMARY_MAX = 600;
 
-/** The cut of one run's summary. */
+const FENCE = /^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(`{3,}(?!.*`)|~{3,})/;
+const FENCE_CLOSE = /^[ \t>]*(`{3,}|~{3,})\s*$/;
+
+/** `text` up to a code fence it never closes, so what follows it in a body (the issue line, the checklist) is not code. */
+function beforeOpenFence(text) {
+  let open = null;
+  let at = 0;
+  for (const line of text.split('\n')) {
+    const mark = (open ? FENCE_CLOSE : FENCE).exec(line)?.[1];
+    if (mark && !open) open = { mark, at };
+    else if (mark && mark[0] === open.mark[0] && mark.length >= open.mark.length) open = null;
+    at += line.length + 1;
+  }
+  return open ? text.slice(0, open.at) : text;
+}
+
+/** The cut of one run's summary: at most SUMMARY_MAX, no half of a surrogate pair at its end and no open code fence. */
 function cutSummary(text) {
-  return String(text || '').trim().slice(0, SUMMARY_MAX);
+  return beforeOpenFence(String(text || '').trim().slice(0, SUMMARY_MAX).replace(/[\uD800-\uDBFF]$/, '')).trim();
 }
 
 /**

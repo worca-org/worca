@@ -1912,6 +1912,19 @@ test('chain ship, stacked: each run\'s PR carries its summary', async () => {
   assert.deepEqual(bodiesOf(seen), ['First run.', 'Second run.']);
 });
 
+test('chain ship, stacked: the issue line stays outside a code fence that the summary\'s cut left open', async () => {
+  const r1 = await seedIssueRun({ feature: 'worca-cc/cf1' });
+  const r2 = await seedIssueRun({ feature: 'worca-cc/cf2' });
+  markTicketFired(createTicket({ projectDir: betaRepo, title: 'next', request: { projectDir: betaRepo, prompt: 'next' },
+    after: { kind: 'pipeline', id: r1 }, sourceFromPrevious: true }).id, { pipelineId: r2 });
+  await reviewOf(r1, 1, `Run one done.\n\n\`\`\`js\n${'x'.repeat(700)}\n\`\`\`\n\nMore.`);
+  const seen = [];
+  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/cf1\n`, create: nth });
+  const r = await shipChain(`p:${r1}`, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.match(bodiesOf(seen)[0], /^Run one done\.\n\nCloses (up\/repo)?#42$/);
+});
+
 test('sequence ship, stacked: a run whose commit failed refuses the ship before any PR', async () => {
   const s = await seqShip('sf');
   getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'worca-cc/sf1', feature: 'worca-cc/sf2', branchKept: true,

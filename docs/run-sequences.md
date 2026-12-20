@@ -225,7 +225,7 @@ The sequence decides its pull requests, from its `pr` (`open`: `none`, `draft` o
   the run sequence opens one pull request when every run is done." When every run is done or skipped, Worca opens one
   pull request from the branch of the last run that finished (and kept its branch) into the sequence's source branch,
   pushed as the person who started the sequence. Its body has a section per run: the run's last code review summary
-  (at most 600 characters), or "Skipped." for a run that was skipped. The other runs show the same pull request, and
+  (at most 600 characters, without a code block the cut would leave open), or "Skipped." for a run that was skipped. The other runs show the same pull request, and
   Watch PR is turned on for it.
 - **A pull request per run** (`mode: "stacked"`). Each run opens its own pull request as it finishes, based on the run
   before it until that one merges. A run's pull request body is its last code review summary (at most 600

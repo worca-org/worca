@@ -399,6 +399,23 @@ test('the footer Pull request: two stacked PRs read as the card does, in review'
   assert.equal(prFact(root).querySelector('.gpage-fact-v').textContent, '2 pull requests in review');
 });
 
+test('the footer Pull request: one merged and one open PR still read in review', () => {
+  const root = mount('failed', { facts: prFacts, row: prFactRow('failed', [GH(9, { state: 'MERGED' }), GH(10)]) }).root;
+  assert.equal(prFact(root).querySelector('.gpage-fact-v').textContent, '2 pull requests in review');
+});
+
+test('the footer Pull request: a sequence set to open none reads none until it has a PR, then the PR', () => {
+  const facts = { sourceBranch: 'dev', pr: { open: 'none', mode: 'one' } };
+  const m = mount('failed', { facts });
+  const value = () => prFact(m.root).querySelector('.gpage-fact-v');
+  assert.equal(value().textContent, 'none');
+  m.paint({ row: prFactRow('failed', [GH(9)]) });
+  assert.equal(value().querySelector('a.runs-pr .runs-pr-num').textContent, 'PR #9');
+  assert.ok(!/none/.test(value().textContent));
+  m.paint({ row: prFactRow('failed', [GH(9), GH(10)]) });
+  assert.equal(value().textContent, '2 pull requests in review');
+});
+
 test('the footer Pull request: two merged PRs read 2 pull requests merged', () => {
   const root = mount('failed', { facts: prFacts, row: prFactRow('failed', [GH(9, { state: 'MERGED' }), GH(10, { state: 'MERGED' })]) }).root;
   assert.equal(prFact(root).querySelector('.gpage-fact-v').textContent, '2 pull requests merged');
