@@ -451,18 +451,24 @@ test('fixed branch gone: 400 source-branch-fixed-missing, and nothing is queued'
 // Merge review cycle 1, M1: a branch that is only on the project's sync remote (a fresh clone that never checked out
 // `release/x`) starts, as POST /api/run accepts it (the harness makes the local branch). Both doors share prepare's
 // branch check: a Fixed branch the gate filled on the card's door, a branch named on the API door.
+// The test has a project of its own (`rdir`): the runs it stops may still be writing that repository's .git/config
+// (a tracking branch), so the shared project never gets the `origin` remote and the cleanup deletes the folder
+// instead of running git in it (a `git remote remove` there met a held config.lock on CI).
 test('a branch only on the remote starts: the Fixed branch on the card door, a named one on the API door; a nowhere branch is still refused', async () => {
   const bare = await mkdtemp(join(tmpdir(), 'worca-cc-seq-card-origin-'));
+  const rdir = gitDir('seq-card-remote');
+  const { addProject } = await import('../src/core/projects.mjs');
+  const rKey = (await addProject({ name: 'Remote app', path: rdir })).find((p) => p.name === 'Remote app').key;
   const ticketIds = [];
   try {
     execFileSync('git', ['init', '-q', '--bare', bare]);
-    execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: dir });
-    for (const name of ['release/x', 'release/y']) execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${name}`], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: rdir });
+    for (const name of ['release/x', 'release/y']) execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${name}`], { cwd: rdir });
     for (const name of ['release/x', 'release/y']) {
-      assert.equal(execFileSync('git', ['branch', '--list', name], { cwd: dir, encoding: 'utf8' }).trim(), '', `${name} is not a local branch`);
+      assert.equal(execFileSync('git', ['branch', '--list', name], { cwd: rdir, encoding: 'utf8' }).trim(), '', `${name} is not a local branch`);
     }
-    fixedMode('release/x');
-    const link = sequenceCard();
+    writeProjectSettings({ projectDir: rdir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'release/x' });
+    const link = sequenceCard({ projectKey: rKey, projectName: 'Remote app', projectDir: rdir });
     const r = await door(link);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(seqRow(r.body.id).source_branch, 'release/x');
@@ -472,7 +478,7 @@ test('a branch only on the remote starts: the Fixed branch on the card door, a n
     assert.ok(runs.get(t1), "member 1's ticket fired: the start accepted the remote-only branch");
     assert.equal(cardOf(link).state, 'started');
 
-    const api = { title: 'Remote base', projectKey: gitKey, workflowId: 'wf_default', mock: true,
+    const api = { title: 'Remote base', projectKey: rKey, workflowId: 'wf_default', mock: true,
       members: [{ title: 'One', prompt: 'One' }, { title: 'Two', prompt: 'Two', dependsOn: [1] }] };
     const named = await door({ ...api, sourceBranch: 'release/y' });
     assert.equal(named.status, 201, JSON.stringify(named.body));
@@ -485,23 +491,10 @@ test('a branch only on the remote starts: the Fixed branch on the card door, a n
     assert.deepEqual(counts(), before, 'nothing is staged or queued');
   } finally {
     await stopAndSettle(runs, (e) => ticketIds.includes(e.id));
-    writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null });
-    await gitWhenConfigFree(['remote', 'remove', 'origin'], dir);
-    for (const name of ['release/x', 'release/y']) { try { execFileSync('git', ['branch', '-D', name], { cwd: dir, stdio: 'ignore' }); } catch { /* never made locally */ } }
     await rmWithRetry(bare);
+    await rmWithRetry(rdir);
   }
 });
-
-/** git in `cwd`, retried for a few seconds while another git (a stopped run's branch setup) still holds .git/config.lock. */
-async function gitWhenConfigFree(args, cwd, { timeoutMs = 10_000 } = {}) {
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    try { return execFileSync('git', args, { cwd, stdio: 'pipe' }); } catch (err) {
-      if (!/could not lock config file/.test(String(err.stderr || '')) || Date.now() > until) throw err;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-}
 
 /** The install default set to Permissive (an install from before v81) for one block. */
 async function permissiveDefault(fn) {
