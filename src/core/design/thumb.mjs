@@ -18,6 +18,7 @@ import { thumbStillCss } from './kinds.mjs';
 import { designWorkDir, distDir, thumbFile } from './paths.mjs';
 import { designChrome, RENDER_TIMEOUTS, renderQueue, runChrome, staticDoc } from './render.mjs';
 import { getDesign } from './store.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 /** After a failed render the same dist waits this long before another try. */
 const FAIL_WAIT_MS = 600_000;
@@ -26,7 +27,6 @@ const NO_CHROME_WAIT_MS = 60_000;
 /** The width when a plan has none; a valid plan always has one (`validatePlan`). */
 const DEFAULT_WIDTH = 1440;
 
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
 /** The stat of `file` when it is a regular file, else null. Never throws (a bad design id is null too). */
 function fileStat(file) {
@@ -154,11 +154,11 @@ export function createThumbs({
       Promise.resolve(job)
         .catch((e) => {
           failedAt.set(id, { at: now(), dist });
-          console.warn(`[worca-design] thumbnail of ${id} failed: ${messageOf(e)}`);
+          console.warn(`[worca-design] thumbnail of ${id} failed: ${errText(e)}`);
         })
         .finally(() => inFlight.delete(id));
     } catch (e) {
-      console.warn(`[worca-design] thumbnail check failed: ${messageOf(e)}`);
+      console.warn(`[worca-design] thumbnail check failed: ${errText(e)}`);
     }
   }
 

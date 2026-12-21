@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { readFile, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { evaluatePac } from './pac-eval.mjs';
-import { loadUndici } from './env-proxy.mjs';
+import { loadUndici, noProxyEntries } from './env-proxy.mjs';
 import { upstreamEnv } from './proxy-credentials.mjs';
 
 export const DETECT_TARGET = 'https://api.anthropic.com/';
@@ -207,7 +207,7 @@ function fromEnv(env, names = {}) {
   const [name, raw] = pick(...[names.https, names.http].filter(Boolean), ...STANDARD_VARS) || [];
   const hp = raw ? httpHostPort(raw) : null;
   if (!hp) return null;
-  const bypass = String(env.no_proxy || env.NO_PROXY || '').split(',');
+  const bypass = noProxyEntries(env);
   return { found: true, source: 'env', host: hp.host, port: hp.port, noProxy: usableBypass(bypass), also: [],
     line: `From the ${name.toUpperCase()} Worca started with.` };
 }

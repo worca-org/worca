@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, appendFileSync, rmSync, symlinkSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
@@ -278,4 +279,33 @@ test('follow never splits a record that is mid-append when read', { timeout: 150
   assert.equal(code, 0, text);
   const recs = text.split('\n').filter((l) => l.startsWith('{'));
   assert.deepEqual(recs, [line('orchestrator', 'info', 'whole'), rec], 'each record printed once, whole');
+});
+
+test('a link or a pipe planted at the log is no log: neither printed nor waited on, at the start or while following', { timeout: 30000, skip: process.platform === 'win32' }, async () => {
+  const secret = join(home, 'credentials.json');
+  writeFileSync(secret, line('x', 'info', 'canary') + '\n' + line('x', 'info', 'canary') + '\n');
+  const plant = { link: (log) => symlinkSync(secret, log), pipe: (log) => assert.equal(spawnSync('mkfifo', [log]).status, 0) };
+  await checkRows(Object.entries(plant).flatMap(([kind, put], i) => [
+    { name: `a ${kind} at the start`, run: async () => {
+      const id = `4444000${i}`;
+      const log = join(seedLog(id, []), RUN_LOG_FILE);
+      rmSync(log); put(log);
+      const child = spawnFollow(['logs', id]);
+      const done = collect(child);
+      await printed(child, /No log yet/);
+      assert.doesNotMatch((await done).text, /canary/);
+    } },
+    { name: `a ${kind} swapped in while following`, run: async () => {
+      const id = `4444001${i}`;
+      const log = join(seedLog(id, [line('orchestrator', 'info', 'first line')]), RUN_LOG_FILE);
+      const child = spawnFollow(['logs', id, '-f', '--json']);
+      const done = collect(child);
+      await printed(child, /first line/);
+      rmSync(log); put(log);
+      await new Promise((r) => setTimeout(r, 600));                       // four ticks over what was planted
+      getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(id);
+      await printed(child, new RegExp(`run ${id} done`));
+      assert.doesNotMatch((await done).text, /canary/);
+    } },
+  ]));
 });

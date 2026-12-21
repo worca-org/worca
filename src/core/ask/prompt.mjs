@@ -10,6 +10,7 @@ import { WORKSPACE_KEY_RE } from '../workspaces.mjs';
 import { CHAT_SOURCE_BRANCH_LABELS } from '../../shared/chat-source-branch.mjs';
 import { tabAddress } from '../../shared/preview-url.mjs';
 import { ASK_LIMITS } from './limits.mjs';
+import { redactAskText } from './redact.mjs';
 import { GIT_ONLY_ASK_TOOLS } from './tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../auto/recipes.mjs';
 import { MODEL_PICK_POLICY, compareFacts, factsLine } from '../model-tiers.mjs';   // prompt DATA: names stages, never agent keys
@@ -18,6 +19,7 @@ import { isValidTimeZone, formatInstant } from '../../shared/schedule/recurrence
 import { chatDescriptor } from '../engines/chat.mjs';   // a locked-down chat's words for its engine (engines/chat-descriptor.mjs)   // prompt DATA (D23 — recipes.mjs is the ONE Auto module naming agents; it has zero imports)
 import { engineLabel, chatAttachRefusal } from '../../shared/engine-switch.mjs';   // #943: the handoff transcript's words
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
+import { CARD_TYPES } from '../../shared/chat-card-types.mjs';
 
 // The engines E2B runs, in words (rule 3): "Claude, Codex, Copilot or Cursor", from the catalog.
 const REMOTE_ENGINE_WORDS = REMOTE_ENGINES.length > 1 ? `${REMOTE_ENGINES.slice(0, -1).map(engineLabel).join(', ')} or ${engineLabel(REMOTE_ENGINES.at(-1))}` : engineLabel(REMOTE_ENGINES[0]);
@@ -162,7 +164,8 @@ export function codexMemoryLine(memoryDir) {
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const byProp = (k) => (a, b) => cmp(String(a[k] ?? ''), String(b[k] ?? ''));
-const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t; };
+// Titles, names and errors are stored text: redacted before the cut, which could leave half a token no pattern matches.
+const clip = (s, n) => { const t = redactAskText(s); return t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t; };
 
 // One push = exactly one line. Everything interpolated into a rendered prompt is
 // authored outside this module — plugin-shipped workflow and agent names reach
@@ -781,10 +784,7 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
       // workflowId once the user saved it; a run card keeps its pre-P3 line byte for byte.
       const one = (c) => (c.type === 'workflow'
         ? `workflow ${label(c.id)} ${label(c.state)} "${clip(c.name || '', titleMax)}"${c.workflowId ? ` → ${label(c.workflowId)}` : ''} (on ${clip(c.targetName, titleMax)})`
-        : c.type === 'metrics' || c.type === 'policy' || c.type === 'schedule' || c.type === 'clone' || c.type === 'web' || c.type === 'workspace' || c.type === 'actions' || c.type === 'mcp' || c.type === 'away' || c.type === 'proxy' || c.type === 'environment'
-          || c.type === 'canvas-edit' || c.type === 'workflow-build' || c.type === 'agent-draft' || c.type === 'script-draft'
-          || c.type === 'receipt' || c.type === 'run-stop' || c.type === 'pull-request' || c.type === 'ship' || c.type === 'changes' || c.type === 'route' || c.type === 'req-change' || c.type === 'sequence-stop'
-          || c.type === 'scope-switch' || c.type === 'project' || c.type === 'design-round' || c.type === 'design-questions' || c.type === 'design-sound' || c.type === 'run-question'
+        : CARD_TYPES.has(c.type)
           ? `${c.type} ${label(c.id)} ${label(c.state)} "${clip(c.summary || '', titleMax)}"${c.type === 'workflow-build' && c.workflowId ? ` → ${label(c.workflowId)}` : ''}`
           : c.type === 'run-sequence'   // 05-5 (C15): several runs in a row
           ? (c.plansFirst === true   // chat flow C16: one planning run, then the build
@@ -925,9 +925,11 @@ export function buildTurnPrompt(header, text, inlined = [], chatContext = '', at
     // name is flattened AND counted when sizing the fence. `flatten` is the same
     // scrub the catalog and the header use: the C0-only class below let U+2028/
     // U+2029/U+0085 through onto the info line. The id rides the same line.
-    const name = flatten(a.name).replace(/[` \u0000-\u001f\u007f]/g, ' ');
-    const f = fenceFor(`${name}\n${a.text}`);
-    out += `\n\n${f} attachment ${flatten(a.id)} ${name}\n${a.text}\n${f}`;
+    // A file's text is redacted, as read_attachment shows it; the words the person typed are not.
+    const name = flatten(redactAskText(a.name)).replace(/[` \u0000-\u001f\u007f]/g, ' ');
+    const text = redactAskText(a.text);
+    const f = fenceFor(`${name}\n${text}`);
+    out += `\n\n${f} attachment ${flatten(a.id)} ${name}\n${text}\n${f}`;
   }
   return out;
 }
@@ -937,7 +939,7 @@ export function buildTurnPrompt(header, text, inlined = [], chatContext = '', at
 // run holds it, every quoted line starts with "| " (a forged "From:" or "Note:" line cannot start at the margin), and
 // both delimiters it could forge ([worca context], [chat context]) are neutralised in every interpolated value.
 const CHAT_CONTEXT_TAG_RE = /\[\/?chat context\]/gi;
-const chatCtxLine = (s) => flatten(String(s ?? '')).replace(CHAT_CONTEXT_TAG_RE, '(chat context)');
+const chatCtxLine = (s) => flatten(redactAskText(s)).replace(CHAT_CONTEXT_TAG_RE, '(chat context)');
 const CHAT_PLATFORM_NAMES = Object.freeze({ discord: 'Discord', slack: 'Slack', telegram: 'Telegram', teams: 'Microsoft Teams' });
 const chatPlatformName = (p) => (typeof p === 'string' && Object.hasOwn(CHAT_PLATFORM_NAMES, p) ? CHAT_PLATFORM_NAMES[p] : 'the chat app');
 
@@ -950,7 +952,7 @@ export function renderChatContextPrompt(block) {
     : `${chatCtxLine(f.name)} (${chatCtxLine(f.note)})`)).join('; ');
   const message = (q) => {
     lines.push(`From: ${chatCtxLine(q.author)} · ${chatCtxLine(q.at)}${q.link ? ` · ${chatCtxLine(q.link)}` : ''}`);
-    for (const l of String(q.text ?? '').split(/\r\n|\r|\n/)) lines.push(`| ${chatCtxLine(l)}`);
+    for (const l of redactAskText(q.text).split(/\r\n|\r|\n/)) lines.push(`| ${chatCtxLine(l)}`);
     if (Array.isArray(q.files) && q.files.length) lines.push(`Files: ${fileList(q.files)}`);
   };
   if (block.replyTo) { lines.push('The message the user replied to:'); message(block.replyTo); }
@@ -972,7 +974,7 @@ export function renderChatContextPrompt(block) {
 export function renderAttachedRequirementsPrompt(blocks) {
   const specs = (Array.isArray(blocks) ? blocks : [])
     .filter((b) => b && b.kind === 'feature' && typeof b.markdown === 'string' && b.markdown)
-    .map((b) => b.markdown.replace(CONTEXT_TAG_RE, '(worca context)'));
+    .map((b) => redactAskText(b.markdown).replace(CONTEXT_TAG_RE, '(worca context)'));
   if (!specs.length) return '';
   return `## Attached requirements\n\nThe user attached these started requirements to this message. They are the specs to work from.\n\n${specs.join('\n\n')}`;
 }
@@ -980,7 +982,8 @@ export function renderAttachedRequirementsPrompt(blocks) {
 /**
  * DB-replay fallback (spec §6.2.7): the newest messages that fit in `maxChars`,
  * rendered chronologically inside a fence, then the turn prompt. The newest
- * message is always included (clipped from the end if it alone overflows).
+ * message is always included (clipped from the end if it alone overflows). A
+ * replay is stored text, so every row is redacted, before the cut.
  */
 export function buildRestoredPrompt(messages, turnPrompt, { maxChars = ASK_LIMITS.restoredMaxChars } = {}) {
   const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m.text === 'string' && m.text.trim());
@@ -989,7 +992,7 @@ export function buildRestoredPrompt(messages, turnPrompt, { maxChars = ASK_LIMIT
   for (let i = list.length - 1; i >= 0; i--) {
     const m = list[i];
     const role = m.role === 'assistant' ? 'Assistant' : m.role === 'system' ? 'System' : 'User';
-    const entry = `${role}: ${m.text.trim()}`;
+    const entry = `${role}: ${redactAskText(m.text).trim()}`;
     if (used + entry.length + 2 > maxChars) {
       if (entries.length === 0) entries.unshift(entry.slice(0, maxChars));
       break;
@@ -1054,7 +1057,8 @@ function handoffEntry(m, to) {
   // The [worca context] delimiters are neutralised as in every interpolated value (CONTEXT_TAG_RE above): an earlier
   // message must never plant a block the system prompt tells the model to trust. Line breaks stay: this is prose, but
   // every line after the first is indented, so only a real speaker line starts at the margin (a forged "User:" cannot).
-  const text = typeof m.text === 'string' ? m.text.trim().replace(CONTEXT_TAG_RE, '(worca context)').replace(/\r?\n/g, '\n  ') : '';
+  // Redacted, as every replayed row is.
+  const text = typeof m.text === 'string' ? redactAskText(m.text).trim().replace(CONTEXT_TAG_RE, '(worca context)').replace(/\r?\n/g, '\n  ') : '';
   const lines = (Array.isArray(m.blocks) ? m.blocks : []).map((b) => handoffBlockLine(b, to)).filter(Boolean);
   if (!text && !lines.length) return '';
   const by = m.role === 'assistant' ? [m.engine ? engineLabel(m.engine) : null, m.model || null].filter(Boolean).join(', ') : '';

@@ -8,7 +8,8 @@
 import { PERSPECTIVES, splitSections } from './perspectives.mjs';
 
 export const CHECKLIST_ID_RE = /^R-([a-z]+)-([1-9]\d*)$/;
-const ITEM_RE = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*$/;
+// The text ends at its last character that is no space: spaces inside and after it are read once.
+const ITEM_RE = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]+(\S+)(?:[ \t]+(?![ \t])(.*[^ \t\r\n\u2028\u2029]|))?[ \t]*$/;
 const CHECKLIST_HEAD_RE = /^###[ \t]+checklist[ \t]*$/i;
 const ANY_HEAD_RE = /^#{1,3}[ \t]/;
 const PERSPECTIVE_BY_PREFIX = new Map(PERSPECTIVES.filter((p) => p.checklist).map((p) => [p.checklist, p.key]));

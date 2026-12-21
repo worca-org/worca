@@ -25,13 +25,12 @@ import { selectExecEnv } from '../core/exec-env/index.mjs';
 import {
   addProject,
   listProjects,
-  removeProject,
   normalizeProjectPath,
   getProjectByPath,
   enclosingRepoOf,
   nestedInRepoMessage,
 } from '../core/projects.mjs';
-import { projectKey, isNoProjectKey, noProjectWorkDir, isNoProjectWorkDir } from '../core/store.mjs';
+import { projectKey, isNoProjectWorkDir } from '../core/store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { normaliseTags } from '../shared/run-tags.mjs';
 import { formatExecLine, formatGateHeader, formatRunSummary, formatWorkflowProposal, formatResumeHints } from './render.mjs';
@@ -73,6 +72,7 @@ import { workModeOfRow, workModeForStart, effectiveWorkMode } from '../core/proj
 import { compactLogText } from '../../ui/public/log-line.mjs';
 import { superviseUi } from '../core/ui-supervisor.mjs';
 import { SUPERVISOR_ENV, DRY_RUN_ENV, runNpmInstall, readUpdateRecord, writeUpdateRecord } from '../core/ui-update.mjs';
+import { envOptIn, isMockEnv } from '../core/model-env.mjs';
 
 // ── node:sqlite runtime guard + warning filter ──────────────────────────────────
 // Drop ONLY the one-time ExperimentalWarning emitted by node:sqlite (the module is
@@ -1089,7 +1089,7 @@ async function uiStart(a) {
       writeRecord: (r) => writeUpdateRecord(r),
       log: (s) => out(s),
       signal: ac.signal,
-      dryRun: /^(1|true|yes|on)$/i.test(String(process.env[DRY_RUN_ENV] || '')),
+      dryRun: envOptIn(DRY_RUN_ENV),
     });
   } finally { unhook(); }
 }
@@ -1232,10 +1232,8 @@ async function cmdAddClone(clone, positionalName) {
     const { project } = await cloneProject({ url: clone.url, branch: clone.branch, name: clone.name || positionalName || null },
       { projectsRoot: getProjectsRoot(), listProjects, addProject });
     out(`Added project "${project.name}" -> ${project.path}`);
-    try {
-      const m = await import('../core/metrics/sync.mjs');
-      await m.discoverProject(project.path, { force: true });
-    } catch { /* metrics never block `worca add` */ }
+    const { projectAddedWork } = await import('../core/project-added.mjs');   // the app's post-add work; it never throws
+    await projectAddedWork(project.path, { vcs: getProjectByPath(project.path)?.vcs });
     await teamMemoryHint(project.path);
     return 0;
   } catch (err) {
@@ -1254,12 +1252,11 @@ async function cmdAdd(argv) {
   try {
     await addProject({ name, path: target });
     out(`Added project "${name}" -> ${target}`);
-    // CLI-only machines have no hourly loop (decision 25): warm the discovery cache now
-    // so a teammate's team-metrics branch is seen without waiting on the UI server.
-    try {
-      const m = await import('../core/metrics/sync.mjs');
-      await m.discoverProject(target, { force: true });
-    } catch { /* metrics never block `worca add` */ }
+    // What the app runs after an add (team metrics and policy discovery for a Git project, its readiness), awaited:
+    // CLI-only machines have no hourly loop, and a teammate's team branches must be seen without the UI server.
+    // It never throws, so nothing here blocks `worca add`.
+    const { projectAddedWork } = await import('../core/project-added.mjs');
+    await projectAddedWork(target, { vcs: getProjectByPath(target)?.vcs });
     await teamMemoryHint(target);
     return 0;
   } catch (err) {
@@ -1378,13 +1375,28 @@ async function cmdList() {
 async function cmdRemove(argv) {
   const name = (argv[0] || '').trim();
   if (!name) fail('Usage: worca remove <name>');
-  const before = await listProjects();
-  const after = await removeProject(name);
-  if (after.length === before.length) {
+  // The app's rule (src/core/project-remove.mjs): refused while a run of the project is going or parked (a paused run
+  // whose project is gone can never be resumed), and its schedules go with it. A folder Worca made is removed in the
+  // app, whose confirm names the folder it deletes.
+  const { removeProjectChecked } = await import('../core/project-remove.mjs');
+  let removed;
+  try {
+    removed = await removeProjectChecked(name);
+  } catch (err) {
+    if (err?.code === 'PROJECT_BUSY') { process.stderr.write(`worca: ${err.message}\n`); return 1; }
+    if (err?.code === 'DELETE_FOLDER_REQUIRED') {
+      process.stderr.write(`worca: Worca made the folder of "${err.row.name}" (${err.row.path}), and removing the project deletes it with every `
+        + 'file in it. Remove it in the app (Projects), which asks you to confirm.\n');
+      return 1;
+    }
+    throw err;
+  }
+  if (!removed.row) {
     out(`No project named "${name}"`);
     return 1;
   }
   out(`Removed project "${name}"`);
+  if (removed.cancelled) out(`Its schedules and scheduled runs were cancelled (${removed.cancelled}).`);
   return 0;
 }
 
@@ -1759,36 +1771,16 @@ async function cmdResume(argv) {
     return 1;
   }
 
-  // Resolve projectDir: workspace runs carry dirs in workspace_meta; single-project
-  // runs map project_key back through the registry (mirrors ui/server.mjs /api/resume),
-  // falling back to the current directory — the default run flow needs no registration,
-  // so the `worca resume <id>` hint it prints must work for bare-cwd runs too.
-  let projectDir = null;
-  let workspace;
-  if (saved.row.target === 'workspace' && saved.row.workspace_meta) {
-    const meta = JSON.parse(saved.row.workspace_meta);
-    projectDir = meta.projects?.[0]?.projectDir || null;
-    workspace = meta.workspaceId
-      ? {
-          id: meta.workspaceId,
-          key: saved.row.workspace_key,
-          name: meta.workspaceName,
-          description: meta.workspaceDescription || '',
-          projects: meta.projects || [],
-        }
-      : undefined;
-  } else if (isNoProjectKey(saved.row.project_key)) {
-    projectDir = noProjectWorkDir(saved.row.id);   // P3: the run's own work folder, never the registry or the cwd
-  } else {
-    const list = await listProjects();
-    for (const p of list) if (p.key === saved.row.project_key) { projectDir = p.path; break; }   // the stored key first (A-m7)
-    if (!projectDir) for (const p of list) if (projectKey(p.path) === saved.row.project_key) { projectDir = p.path; break; }
-    if (!projectDir && projectKey(resolve(process.cwd())) === saved.row.project_key) {
-      projectDir = process.cwd();
-    }
-  }
-  if (!projectDir) {
-    process.stderr.write('project for this pipeline is not onboarded (worca add)\n');
+  // Where the run resumes: the server's rule (src/core/run-resume.mjs), so what the app refuses (a workspace run whose
+  // workspace or a member is gone) is refused here too. The cwd fallback is the CLI's own: the default run flow needs
+  // no registration, so the `worca resume <id>` hint it prints must work for bare-cwd runs too.
+  const { ResumeError, resumeTargetDirs } = await import('../core/run-resume.mjs');
+  let projectDir; let workspace;
+  try {
+    ({ projectDir, workspace } = await resumeTargetDirs(saved, { cwdFallback: true, cwd: process.cwd() }));
+  } catch (err) {
+    if (!(err instanceof ResumeError)) throw err;
+    process.stderr.write(`worca resume: ${err.body.error || err.message}\n`);
     return 1;
   }
 
@@ -3980,7 +3972,7 @@ async function main() {
   // The mock runner routes EVERY dontAsk spawn to the Ask Worca mock (claude-runner.mjs
   // runMock), which writes no pipeline artifact — a mock pipeline under dontAsk dies
   // at its first artifact read with no hint why. Refuse the PAIR, not the mode.
-  if (flags.permissionMode === 'dontAsk' && /^(1|true|yes|on)$/i.test(String(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK ?? ''))) {
+  if (flags.permissionMode === 'dontAsk' && isMockEnv()) {
     fail('--permission-mode dontAsk cannot be combined with --mock: the mock runner reserves it for the Chat assistant.');
   }
 

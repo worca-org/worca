@@ -2,11 +2,13 @@
 // One append-only NDJSON file per session, `<pipelineDir>/sessions/<sid>/trace.ndjson`: ids, names, counts, tokens, costs
 // and times only, never a prompt, brief, report or tool I/O (`docs/run-telemetry.md`). Always on, independent of the
 // runTelemetry flag. The live summary (`state.sessionHosts[sid]`) and the one rebuilt from the file are the same fold.
-import { appendFile, lstat, mkdir, open, readFile, readdir, realpath } from 'node:fs/promises';
-import { constants as fsc, readFileSync } from 'node:fs';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { SESSION_ID_RE } from '../shared/graph/constants.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { appendRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
 
 export const TRACE_VERSION = 1;
 export const TRACE_FILE = 'trace.ndjson';
@@ -107,12 +109,12 @@ export function parseTrace(text) {
 }
 
 export async function readTrace(file) {
-  try { return parseTrace(await readFile(file, 'utf8')); } catch (err) { if (err?.code === 'ENOENT') return EMPTY(); throw err; }
+  try { return parseTrace(await readRegularText(file)); } catch (err) { if (err?.code === 'ENOENT') return EMPTY(); throw err; }
 }
 
 /** The synchronous twin (the restore in Task 47 is synchronous, critique minor 1). */
 export function readTraceSync(file) {
-  try { return parseTrace(readFileSync(file, 'utf8')); } catch (err) { if (err?.code === 'ENOENT') return EMPTY(); throw err; }
+  try { return parseTrace(readRegularTextSync(file)); } catch (err) { if (err?.code === 'ENOENT') return EMPTY(); throw err; }
 }
 
 /** The seq of the last parseable line with an integer seq (a reopened trace continues after it). */
@@ -135,12 +137,11 @@ export function createSessionTrace({ pipelineDir, sid, runId, now = () => new Da
   let seq = 0;
   let tornTail = false;
   try {
-    const text = readFileSync(path, 'utf8');                 // once, at creation
+    const text = readRegularTextSync(path);                  // once, at creation; a pipe an agent planted is no trace
     seq = lastSeqOf(text);
     tornTail = text.length > 0 && !text.endsWith('\n');      // the next record starts on a line of its own
   } catch { /* a new trace */ }
   let chain = Promise.resolve();
-  let dirReady = false;
   let dropped = 0;
   let writeErrors = 0;
   const drop = () => { dropped += 1; };
@@ -161,8 +162,8 @@ export function createSessionTrace({ pipelineDir, sid, runId, now = () => new Da
       const written = JSON.parse(line);                       // the record as the file holds it (NaN → null, undefined dropped)
       seq = rec.seq;
       chain = chain.then(async () => {
-        if (!dirReady) { await mkdir(dirname(path), { recursive: true }); dirReady = true; }
-        await appendFile(path, `${tornTail ? '\n' : ''}${line}\n`, 'utf8');
+        // The agent can write in the pipeline dir: a link it plants at the file or a folder above it fails the write.
+        await inRealFolder(pipelineDir, dirname(path), (dir) => appendRegularFile(dir.at(TRACE_FILE), `${tornTail ? '\n' : ''}${line}\n`));
         tornTail = false;                                     // only a write that landed ends the torn line (v4)
       }).catch(() => { writeErrors += 1; tornTail = true; });  // it may have landed a fragment; at worst one blank line
       return written;

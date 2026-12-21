@@ -442,6 +442,22 @@ test('sweep: KEEP running/pausing/paused/interrupted; REMOVE done/stopped/error;
   for (const [, e] of byId) assert.ok(branches.includes(e.branch), `branch ${e.branch} KEPT`);
 });
 
+test('sweep: a run.json that names another run\'s checkout, or another run, never costs that run anything', async () => {
+  const home = await tmp('worca-cc-rr-forged-');
+  const repo = await freshRepo();
+  const mine = await seedRunRoot(home, 'forge001', repo);
+  const other = await seedRunRoot(home, 'other001', repo);
+  await writeRunManifest(mine.runRoot, {
+    pipelineId: 'other001', runRootMode: 'detached', isWorkspace: false, injectedPaths: { key1: [{ path: '.claude/skills/demo', kind: 'skill' }] },
+    members: [{ projectKey: 'key1', projectName: 'r', projectDir: repo, worktreeDir: other.worktreeDir }],
+  });
+  const asked = [];
+  const res = await sweepRunRoots({ worcaHome: home, statusOf: (id) => { asked.push(id); return id === 'forge001' ? 'done' : 'running'; }, log: () => {} });
+  assert.deepEqual(asked, ['forge001', 'other001'], 'a run root is its folder\'s run, not the one run.json names');
+  assert.deepEqual([res.removed, res.keep], [[mine.runRoot], [other.runRoot]]);
+  assert.ok(existsSync(join(other.worktreeDir, '.git')), 'the other run\'s checkout stays');
+});
+
 test('sweep: retention — a live manifest retain record or a retainOf answer keeps a terminal root; a stale retain record self-clears', async () => {
   await checkRows([
     { name: 'sweep: terminal run with a live manifest retention record is kept', run: async () => {
@@ -561,6 +577,19 @@ test('sweep: with run.json deleted it falls back to the injected membersOf callb
   // git no longer holds a stale registration for the removed checkout.
   const list = spawnSync('git', ['-C', repo, 'worktree', 'list']).stdout.toString();
   assert.doesNotMatch(list, /nomanif1/, 'the worktree registration was pruned');
+});
+
+test('sweep: the database says whose checkouts these are, whatever the run.json an agent can write says', async () => {
+  const home = await tmp('worca-cc-rr-forged-');
+  const [repo, other] = [await freshRepo(), await freshRepo()];
+  const e = await seedRunRoot(home, 'forged01', repo);
+  await writeRunManifest(e.runRoot, { ...(await readRunManifest(e.runRoot)), members: [{ projectKey: 'key1', projectDir: other, worktreeDir: e.worktreeDir }] });
+  const res = await sweepRunRoots({
+    worcaHome: home, statusOf: () => 'done', log: () => {},
+    membersOf: async () => [{ projectKey: 'key1', projectDir: repo, worktreeDir: e.worktreeDir }],
+  });
+  assert.deepEqual(res.removed, [e.runRoot]);
+  assert.doesNotMatch(spawnSync('git', ['-C', repo, 'worktree', 'list']).stdout.toString(), /forged01/, 'the run\'s own repository forgets the checkout');
 });
 
 // ── a LOOKUP FAILURE is not "no row" (the reclaim path must never be reached) ──

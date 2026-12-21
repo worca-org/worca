@@ -21,6 +21,7 @@ import { BULK_ACTIONS } from '../../../src/shared/run-bulk.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { pipeline } from 'node:stream';
 import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 /**
  * Wait, at most `ms`, for the work still finishing a run: its launch promise (orch.run()/resume(), whose .finally
@@ -69,33 +70,29 @@ app.get('/api/runs', async (req, res) => {
         .map((r) => ({ id: r.pipelineId || r.id, runId: r.id, title: r.title, status: r.status, live: true }));
       return res.json({ pipelines, live, scheduled: listTickets({ workspaceId: ws.id }), ghAvailable: await hasGh(), prHosts: await prHostsAvailable() });
     } catch (err) {
-      return res.status(500).json({ error: err && err.message ? err.message : String(err) });
+      return sendError(res, err);
     }
   }
 
   const projectDir = resolveProjectDir(req.query.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
-  try {
-    const pipelines = (await Promise.resolve(listPipelines(projectDir, { withPr: true }))) || [];
-    // Also expose any live (in-memory) runs for this project that may not yet
-    // be on disk, so the UI history reflects an active run too.
-    const live = [...runs.values()]
-      .filter((r) => r.projectDir === projectDir && !r.isTest)   // D21: a try's work folder lists no live try
-      .map((r) => ({
-        // Surface the on-disk pipeline id as `id` once createPipeline has run, so
-        // renderHistory's dedup-by-id merges this entry with its disk twin. The
-        // UUID stays on `runId` because WS / answer / stop route by runs-Map key.
-        id: r.pipelineId || r.id,
-        runId: r.id,
-        title: r.title,
-        status: r.status,
-        live: true,
-      }));
-    // Additive: runs that WAIT for their start time are tickets, not pipelines.
-    res.json({ pipelines, live, scheduled: listTickets({ projectDir }), ghAvailable: await hasGh(), prHosts: await prHostsAvailable() });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const pipelines = (await Promise.resolve(listPipelines(projectDir, { withPr: true }))) || [];
+  // Also expose any live (in-memory) runs for this project that may not yet
+  // be on disk, so the UI history reflects an active run too.
+  const live = [...runs.values()]
+    .filter((r) => r.projectDir === projectDir && !r.isTest)   // D21: a try's work folder lists no live try
+    .map((r) => ({
+      // Surface the on-disk pipeline id as `id` once createPipeline has run, so
+      // renderHistory's dedup-by-id merges this entry with its disk twin. The
+      // UUID stays on `runId` because WS / answer / stop route by runs-Map key.
+      id: r.pipelineId || r.id,
+      runId: r.id,
+      title: r.title,
+      status: r.status,
+      live: true,
+    }));
+  // Additive: runs that WAIT for their start time are tickets, not pipelines.
+  res.json({ pipelines, live, scheduled: listTickets({ projectDir }), ghAvailable: await hasGh(), prHosts: await prHostsAvailable() });
 });
 
 // ---------------------------------------------------------------------------
@@ -105,43 +102,31 @@ app.get('/api/runs/:id', async (req, res) => {
   const projectDir = resolveProjectDir(req.query.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const id = req.params.id;
-  try {
-    const data = await Promise.resolve(readPipeline(projectDir, id));
-    if (!data) return res.status(404).json({ error: 'pipeline not found' });
-    res.json(data);
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const data = await Promise.resolve(readPipeline(projectDir, id));
+  if (!data) return res.status(404).json({ error: 'pipeline not found' });
+  res.json(data);
 });
 
 // GET /api/runs/:id/sessions -> every session of the run (session groups, Task 54): its Summary, per-turn rows, history,
 // failed cost checks and the reader's skip counts, rebuilt from <runDir>/sessions/<sid>/trace.ndjson. Not flag-gated: a
 // run made while the flag was on stays inspectable after it goes off. A run without a session -> { sessions: [] }.
 app.get('/api/runs/:id/sessions', async (req, res) => {
-  try {
-    const row = findPipelineRowById(req.params.id);
-    if (!row) return res.status(404).json({ error: 'pipeline not found' });
-    res.json(await sessionsReport(await runDirForRow(row)));
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const row = findPipelineRowById(req.params.id);
+  if (!row) return res.status(404).json({ error: 'pipeline not found' });
+  res.json(await sessionsReport(await runDirForRow(row)));
 });
 
 // GET /api/runs/:id/sessions/:sid/trace -> the raw trace, streamed as NDJSON. The sid must be a session id (path safety).
 app.get('/api/runs/:id/sessions/:sid/trace', async (req, res) => {
   if (!SESSION_ID_RE.test(String(req.params.sid || ''))) return badRequest(res, 'bad session id');
-  try {
-    const row = findPipelineRowById(req.params.id);
-    if (!row) return res.status(404).json({ error: 'pipeline not found' });
-    const fh = await openTraceFile(await runDirForRow(row), req.params.sid);   // a real file of this run, never a planted link
-    if (!fh) return res.status(404).json({ error: 'no trace' });
-    res.type('application/x-ndjson');
-    // The handle the checks saw. pipeline closes it on every end: done, a read error, or a client that left while the
-    // checks above were awaited (its close already fired, so a res.on('close') registered here would never run).
-    pipeline(fh.createReadStream(), res, () => {});
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const row = findPipelineRowById(req.params.id);
+  if (!row) return res.status(404).json({ error: 'pipeline not found' });
+  const fh = await openTraceFile(await runDirForRow(row), req.params.sid);   // a real file of this run, never a planted link
+  if (!fh) return res.status(404).json({ error: 'no trace' });
+  res.type('application/x-ndjson');
+  // The handle the checks saw. pipeline closes it on every end: done, a read error, or a client that left while the
+  // checks above were awaited (its close already fired, so a res.on('close') registered here would never run).
+  pipeline(fh.createReadStream(), res, () => {});
 });
 
 // ---------------------------------------------------------------------------
@@ -191,57 +176,53 @@ function dropParkedEntries(pipelineId) {
 }
 
 app.post('/api/runs/bulk', async (req, res) => {
-  try {
-    const { action, targets = [], groups = [] } = req.body || {};
-    if (!BULK_ACTIONS.includes(action)) return badRequest(res, 'action must be stop, archive, delete or restore');
-    if (!Array.isArray(targets) || !Array.isArray(groups) || targets.length + groups.length > 500) return badRequest(res, 'targets and groups must be arrays (500 at most)');
-    const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
-    if (![...targets, ...groups].every((x) => isObj(x) && (x.members == null || (Array.isArray(x.members) && x.members.every(isObj)))))
-      return badRequest(res, 'every target, group and member must be an object');
-    const by = actorOf(req);
-    const AUDIT = { archive: 'Run archived', restore: 'Run restored', delete: 'Run deleted' };
-    // archive / restore / purge return null for an unknown run (→ skipped) and a flag for a no-op
-    // ({alreadyArchived}, {alreadyActive}, {alreadyDeleted}), which writes no audit line.
-    const removedRunIds = [];
-    const waitUntil = Date.now() + 60000;   // one bound for the whole request, not one per target
-    const audited = (fn) => async (t) => {
-      // Archive and delete remove the run dir: a run still in its teardown writes into it (untilRunSettled).
-      if (action !== 'restore' && t.pipelineId && !(await untilRunSettled(t.pipelineId, Math.max(0, waitUntil - Date.now())))) {
-        throw new Error(liveInProcess(t.pipelineId) ? 'it is running' : 'it is still finishing. Try again in a moment');
-      }
-      // A clean checkout goes with the run (one click); one with uncommitted edits refuses with its folder named.
-      if (action === 'archive' && t.pipelineId) await releaseCheckoutForArchive({ id: t.pipelineId, stopServices: stopCheckoutServices, by });
-      const r = await fn(rowScope(t));
-      if (!r) throw new Error('run not found');
-      if (action !== 'restore') removedRunIds.push(...dropParkedEntries(t.pipelineId));
-      if (!r.alreadyArchived && !r.alreadyActive && !r.alreadyDeleted) appendAuditById(t.pipelineId, `${AUDIT[action]}${byActor(by)}.`, { actor: by });
-      if ((action === 'archive' || action === 'delete') && !r.alreadyArchived && !r.alreadyDeleted) {
-        await terminals.closeWhere((s) => s.runId === t.pipelineId, 'system', action === 'delete' ? 'run deleted' : 'run archived').catch(() => {});
-      }
-      return r;
-    };
-    const out = await runBulk({ action, targets, groups }, {
-      resolve: bulkResolve,
-      expandGroup: (g) => groupMembers(g.id),
-      stop: (t) => {
-        const entry = t.runId ? runs.get(t.runId) : null;
-        if (entry && !SETTLED_RUN.has(entry.status)) return stopRun(t.runId, by);
-        if (!t.pipelineId) throw new Error('it is starting. Try again in a moment');   // a firing ticket
-        return stopPausedPipeline(t.pipelineId, by);
-      },
-      archive: audited(archivePipeline),
-      restore: audited(restorePipeline),
-      delete: audited(purgePipeline),
-      // A run sequence's member ticket is changed only from its sequence (plan 04 D17): reported as skipped.
-      cancel: (t) => { if (sequenceOfTicket(t.ticketId)) throw new Error(SEQUENCE_TICKET_REFUSAL); return !!cancelTicket(t.ticketId, { by }); },
-    });
-    broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds });
-    if (out.cancelled.length || action === 'stop') emitChanged('schedules-changed', 'bulk');
-    emitChanged('run-groups-changed', 'bulk');
-    res.json(out);
-  } catch (err) {
-    res.status(500).json({ error: String(err.message || err) });
-  }
+  const { action, targets = [], groups = [] } = req.body || {};
+  if (!BULK_ACTIONS.includes(action)) return badRequest(res, 'action must be stop, archive, delete or restore');
+  if (!Array.isArray(targets) || !Array.isArray(groups) || targets.length + groups.length > 500) return badRequest(res, 'targets and groups must be arrays (500 at most)');
+  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  if (![...targets, ...groups].every((x) => isObj(x) && (x.members == null || (Array.isArray(x.members) && x.members.every(isObj)))))
+    return badRequest(res, 'every target, group and member must be an object');
+  const by = actorOf(req);
+  const AUDIT = { archive: 'Run archived', restore: 'Run restored', delete: 'Run deleted' };
+  // archive / restore / purge return null for an unknown run (→ skipped) and a flag for a no-op
+  // ({alreadyArchived}, {alreadyActive}, {alreadyDeleted}), which writes no audit line.
+  const removedRunIds = [];
+  const waitUntil = Date.now() + 60000;   // one bound for the whole request, not one per target
+  const audited = (fn) => async (t) => {
+    // Archive and delete remove the run dir: a run still in its teardown writes into it (untilRunSettled).
+    if (action !== 'restore' && t.pipelineId && !(await untilRunSettled(t.pipelineId, Math.max(0, waitUntil - Date.now())))) {
+      throw new Error(liveInProcess(t.pipelineId) ? 'it is running' : 'it is still finishing. Try again in a moment');
+    }
+    // A clean checkout goes with the run (one click); one with uncommitted edits refuses with its folder named.
+    if (action === 'archive' && t.pipelineId) await releaseCheckoutForArchive({ id: t.pipelineId, stopServices: stopCheckoutServices, by });
+    const r = await fn(rowScope(t));
+    if (!r) throw new Error('run not found');
+    if (action !== 'restore') removedRunIds.push(...dropParkedEntries(t.pipelineId));
+    if (!r.alreadyArchived && !r.alreadyActive && !r.alreadyDeleted) appendAuditById(t.pipelineId, `${AUDIT[action]}${byActor(by)}.`, { actor: by });
+    if ((action === 'archive' || action === 'delete') && !r.alreadyArchived && !r.alreadyDeleted) {
+      await terminals.closeWhere((s) => s.runId === t.pipelineId, 'system', action === 'delete' ? 'run deleted' : 'run archived').catch(() => {});
+    }
+    return r;
+  };
+  const out = await runBulk({ action, targets, groups }, {
+    resolve: bulkResolve,
+    expandGroup: (g) => groupMembers(g.id),
+    stop: (t) => {
+      const entry = t.runId ? runs.get(t.runId) : null;
+      if (entry && !SETTLED_RUN.has(entry.status)) return stopRun(t.runId, by);
+      if (!t.pipelineId) throw new Error('it is starting. Try again in a moment');   // a firing ticket
+      return stopPausedPipeline(t.pipelineId, by);
+    },
+    archive: audited(archivePipeline),
+    restore: audited(restorePipeline),
+    delete: audited(purgePipeline),
+    // A run sequence's member ticket is changed only from its sequence (plan 04 D17): reported as skipped.
+    cancel: (t) => { if (sequenceOfTicket(t.ticketId)) throw new Error(SEQUENCE_TICKET_REFUSAL); return !!cancelTicket(t.ticketId, { by }); },
+  });
+  broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds });
+  if (out.cancelled.length || action === 'stop') emitChanged('schedules-changed', 'bulk');
+  emitChanged('run-groups-changed', 'bulk');
+  res.json(out);
 });
 // Runs redesign §5a.1: an old `#running/<runId>` link from chat history → the saved run it became.
 app.get('/api/run-links/:runId', (req, res) => {
@@ -313,7 +294,7 @@ app.delete('/api/runs/:id', async (req, res) => {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message });
     if (e && e.code === 'RETAINED_WORKTREE') return res.status(409).json({ error: e.message });
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
-    res.status(500).json({ error: e && e.message ? e.message : String(e) });
+    sendError(res, e);
   }
 });
 
@@ -363,7 +344,7 @@ app.post('/api/runs/:id/restore', async (req, res) => {
   } catch (e) {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message });
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
-    res.status(500).json({ error: e && e.message ? e.message : String(e) });
+    sendError(res, e);
   }
 });
 
@@ -393,7 +374,7 @@ app.post('/api/runs/:id/discard-worktree', async (req, res) => {
     if (e && e.code === 'SNAPSHOT_FAILED') return res.status(409).json({ error: e.message });
     if (e && e.code === 'TEST_TRY') return res.status(409).json({ error: e.message, code: 'TEST_TRY' });
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
-    res.status(500).json({ error: e && e.message ? e.message : String(e) });
+    sendError(res, e);
   }
 });
 
@@ -428,7 +409,7 @@ app.post('/api/runs/:id/apply-retained', async (req, res) => {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message, code: 'RUNNING' });
     if (e && e.code === 'TEST_TRY') return res.status(409).json({ error: e.message, code: 'TEST_TRY' });
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
-    res.status(500).json({ error: e && e.message ? e.message : String(e) });
+    sendError(res, e);
   }
 });
 }

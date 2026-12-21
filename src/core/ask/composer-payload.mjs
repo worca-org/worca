@@ -5,6 +5,7 @@
 import { normalizeTemplate } from '../../shared/graph/template.mjs';
 import { KINDS, NODE_ID_RE } from '../../shared/graph/constants.mjs';
 import { MARKER_RE } from '../../shared/graph/canvas-summary.mjs';
+import { redactHead, redactProse } from './redact.mjs';
 
 export const COMPOSER_SESSION_RE = /^cs_[a-z0-9]{8}$/;
 export const COMPOSER_DOC_RE = /^d_[a-z0-9]{8}$/;
@@ -110,7 +111,7 @@ export function composerHeaderCard(b) {
   const d = isObj(c.draft) ? c.draft : {};
   const name = c.type === 'canvas-edit' ? c.summary : c.type === 'workflow-build' ? c.name : ((isObj(d.meta) && d.meta.displayName) || d.key);
   // A model-written name never spells a block marker: this line sits just before the real [composer canvas] block.
-  return { id: b.id, type: c.type, state: b.state, summary: str(name, 160).replace(MARKER_RE, '($1)'),
+  return { id: b.id, type: c.type, state: b.state, summary: str(redactProse(name), 160).replace(MARKER_RE, '($1)'),
     // Ask's graph card, once saved: the workflow its event turn proposes a run with.
     ...(c.type === 'workflow-build' && typeof b.workflowId === 'string' && b.workflowId ? { workflowId: b.workflowId } : {}) };
 }
@@ -122,7 +123,7 @@ export function composerCardPatch(card, fromState, body) {
   if (!all.includes(next)) return { ok: false, status: 400, error: `state must be one of ${all.join(', ')}` };
   if (!(TRANSITIONS[card.type][fromState] || []).includes(next)) return { ok: false, status: 409, error: `card is ${fromState}` };
   const patch = { state: next };
-  if (next === 'failed') patch.error = typeof body.error === 'string' && body.error.trim() ? body.error.trim().slice(0, 300) : 'failed';
+  if (next === 'failed') patch.error = typeof body.error === 'string' && body.error.trim() ? redactHead(body.error.trim(), 300) : 'failed';
   const sub = {};
   if (isObj(body.card) && typeof body.card.savedKey === 'string' && KEY_RE.test(body.card.savedKey)) sub.savedKey = body.card.savedKey;
   if (isObj(body.card) && body.card.added === true) sub.added = true;

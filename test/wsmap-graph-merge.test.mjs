@@ -2,14 +2,15 @@
 // neighbourhood, streaming, and the enrich hook through joinMap (wsmap P7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { loadMemberGraph, mergeWorkspaceGraph, pruneWorkspaceGraph, workspaceGraphEnricher } from '../src/core/workspace-map/graph.mjs';
 import { joinMap } from '../src/core/workspace-map/join.mjs';
 import { LIMITS } from '../src/shared/workspace-map/limits.mjs';
 import { entryId } from '../src/shared/workspace-map/ids.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { edge, makeGraphWorkspace } from './helpers/wsmap-graphs.mjs';
 import { git, makeRepos, writeFiles } from './helpers/wsmap-p1-repos.mjs';
 
@@ -17,6 +18,8 @@ const fx = await makeGraphWorkspace();
 after(() => fx.ws.cleanup());
 const { dir, members, E1, E2, E4, mapOf, out } = fx;
 const readJson = async (p) => JSON.parse(await readFile(p, 'utf8'));
+/** The temp files beside the outputs: the writer leaves none, whatever their names were. */
+const temps = () => readdirSync(dirname(out('x'))).filter((f) => f.endsWith('.tmp'));
 
 test('full merge: graphify-compatible JSON, every link endpoint a node, one bridge per non-rejected edge (killer: bridges)', async () => {
   const map = mapOf();
@@ -78,8 +81,7 @@ test('none: no fresh graph, no edges, or an empty neighbourhood — and nothing 
   const noSymbols = [edge('a', 'c', 'pkg', 'pkg:npm:c', [{ file: 'package.json', line: 1, match: 'x' }], [])];
   assert.equal((await mergeWorkspaceGraph(mapOf(noSymbols), { members, outPath: out('n3.json'), limits: { ...LIMITS, GRAPH_FULL_MAX_NODES: 1 } })).mode, 'none');
   await assert.rejects(stat(out('n3.json')));
-  await assert.rejects(stat(out('n3.json.tmp')), 'the temp file is removed');
-  await assert.rejects(stat(out('n3.json.links.tmp')), 'the links side file is removed');
+  assert.deepEqual(temps(), [], 'the temp file and the links side file are removed');
 });
 
 test('mergeWorkspaceGraph loads member graphs one at a time, in key order (killer: memory bound)', async () => {
@@ -108,12 +110,62 @@ test('an unwritable output → mode none with an error, never a throw', async ()
 
 test('a failure inside the writer\'s own setup leaves no temp file (killer: writer cleanup)', async () => {
   const outPath = out('blocked.json');
-  await mkdir(`${outPath}.links.tmp`); // the links side file cannot be opened
-  const r = await mergeWorkspaceGraph(mapOf(), { members, outPath });
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await mkdir(tmpNames.links); // the links side file cannot be opened
+  const r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames });
   assert.equal(r.mode, 'none');
   assert.match(r.error, /E[A-Z]+/);
-  await assert.rejects(stat(`${outPath}.tmp`), 'the node temp file is removed');
+  await rm(tmpNames.links, { recursive: true });
+  assert.deepEqual(temps(), [], 'the node temp file is removed');
   await assert.rejects(stat(outPath));
+});
+
+test('a link planted at either temp name is refused, never written through', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const outPath = out('planted.json');
+  const victim = out('victim.txt');
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await writeFile(victim, 'mine');
+  for (const planted of Object.values(tmpNames)) {
+    await symlink(victim, planted);
+    const r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames });
+    assert.equal(r.mode, 'none', planted);
+    assert.match(r.error, /EEXIST/, planted);
+    assert.equal(await readFile(victim, 'utf8'), 'mine', planted);
+    assert.deepEqual(temps().map((f) => join(dirname(outPath), f)), [planted], 'only what was planted is left');
+    await rm(planted);
+  }
+});
+
+test('a file swapped for a link while the graph is written never ends up in the graph', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const outPath = out('swapped.json');
+  const secret = out('secret.txt');
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await writeFile(secret, '"canary"');
+  // The links go to a side file and are read back at the end: swap it for a link between the two.
+  const restore = patchFs('open', (orig) => async (path, ...rest) => {
+    const handle = await orig(path, ...rest);
+    if (String(path) === tmpNames.links) { await rm(tmpNames.links); await symlink(secret, tmpNames.links); }
+    return handle;
+  });
+  let r;
+  try { r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames }); } finally { restore(); }
+  assert.equal(r.mode, 'full', r.error);
+  const doc = await readJson(outPath);
+  assert.ok(doc.links.some((l) => l.relation === 'cross_repo_uses'), 'the graph holds the links that were written');
+  assert.ok(!(await readFile(outPath, 'utf8')).includes('canary'));
+  assert.deepEqual(temps(), []);
+
+  // The stored graph a member removal rewrites, swapped between the check and the read.
+  const stored = out('stored.json');
+  await writeFile(stored, await readFile(outPath, 'utf8'));
+  const elsewhere = out('elsewhere.json');
+  await writeFile(elsewhere, JSON.stringify({ graph: {}, nodes: [{ id: 'a::x', repo: 'a', label: 'canary' }], links: [] }));
+  const undo = patchFs('lstat', (orig) => async (path, ...rest) => {
+    const st = await orig(path, ...rest);
+    if (String(path) === stored) { await rm(stored); await symlink(elsewhere, stored); }
+    return st;
+  });
+  try { assert.equal(await pruneWorkspaceGraph(stored, { keep: ['a'], outPath: out('stored-out.json') }), null); } finally { undo(); }
 });
 
 /** Two members built the way graphify writes them: p has all its code under src/, so graphify's
@@ -242,8 +294,6 @@ test('pruneWorkspaceGraph returns null and writes nothing for a missing, garbage
   await writeFile(out('only-c.json'), JSON.stringify({ directed: false, multigraph: false, graph: { members: ['c'] }, nodes: [{ id: 'c::1', repo: 'c' }], links: [] }));
   assert.equal(await pruneWorkspaceGraph(out('only-c.json'), { keep: ['a'], outPath: out('o3.json') }), null);
   assert.equal(await pruneWorkspaceGraph(out('only-c.json'), { keep: ['c'], outPath: out('o4.json'), maxBytes: 10 }), null);
-  for (const o of ['o1.json', 'o2.json', 'o3.json', 'o4.json']) {
-    assert.equal(existsSync(out(o)), false, `${o} not left behind`);
-    assert.equal(existsSync(`${out(o)}.tmp`), false, `${o}.tmp not left behind`);
-  }
+  for (const o of ['o1.json', 'o2.json', 'o3.json', 'o4.json']) assert.equal(existsSync(out(o)), false, `${o} not left behind`);
+  assert.deepEqual(temps(), [], 'no temp file either');
 });

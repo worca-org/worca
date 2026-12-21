@@ -81,12 +81,14 @@ import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { OPENCODE_CLI } from './cli-specs.mjs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit } from './spawn.mjs';
+import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { envFlag, OPENCODE_ZEN_RE } from '../model-env.mjs';
 import { makeChatDescriptor, providerEnvPrefixes, providerListRates } from './chat-descriptor.mjs';
 import { chatSelfTest } from './chat-selftest.mjs';
@@ -663,6 +665,12 @@ const V2_ERROR_CLASSES = Object.freeze({
   'provider.timeout': 'network',
 });
 
+/** OpenCode's own failure words for the shared classifier. */
+const OPENCODE_ERRORS = Object.freeze({
+  auth: /\b401\b|unauthori[sz]ed|api key is (?:missing|invalid)|invalid api key|authentication (?:required|failed)/i,
+  usageLimit: /hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i,
+});
+
 /** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyOpencodeError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
@@ -674,13 +682,10 @@ export function classifyOpencodeError(err) {
   const msg = String((err && typeof err === 'object' ? err.message : err) || '');
   if (/free tier can only be used/i.test(msg)) return null;   // a request OpenCode Zen refuses (no shell tool), not a sign-in
   if (name === 'ProviderAuthError' || status === 401 || status === 403) return 'auth';
-  if (status === 429) return /quota|billing/i.test(msg) ? 'quota' : 'rate_limit';
-  if (/\b401\b|unauthori[sz]ed|api key is (?:missing|invalid)|invalid api key|authentication (?:required|failed)/i.test(msg)) return 'auth';
-  if (/hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i.test(msg)) return 'usage_limit';
-  if (/insufficient_quota|quota|billing|payment required/i.test(msg)) return 'quota';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)/i.test(msg)) return 'network';
-  return null;
+  // A structured 429 is read with its words by the shared rule, as the same failure in plain text is: only an empty
+  // account (insufficient_quota) pauses; any other 429, a per-minute "quota" included, waits and retries.
+  if (status === 429) return classifyEngineError(`429 ${msg}`, OPENCODE_ERRORS);
+  return classifyEngineError(msg, OPENCODE_ERRORS);
 }
 
 /** `opencode providers list` output -> {credentials, env} counts, or null when it says neither. */
@@ -830,7 +835,7 @@ export async function runOpencodeProcess({
   const serverNames = {};   // a chat's per-spawn server name -> the server's own
   if (mcpConfigPath) {
     let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
     let servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
     if (ask) {
       // The chat's MCP child gets the spawn env (the command bridge token, SSH_AUTH_SOCK, the web search key) by
@@ -907,8 +912,9 @@ export async function runOpencodeProcess({
   }
   // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
   const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(refEnv).length ? { runEnv: refEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
-  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
+  // The run env stays out of this child's env (only the MCP servers' {env:…} values join it), but the run's scratch
+  // folders and the git ceiling of a run without a project must reach the agent.
+  carryRunScratch(env, runSpawnEnv);
   // OpenCode takes its project folder from PWD, not from its process cwd: an inherited PWD (worca's own) would put the
   // agent in the wrong folder.
   Object.assign(env, { PWD: cwd, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_SHARE: '1' },
@@ -1039,7 +1045,7 @@ export async function runOpencodeProcess({
         throw err;
       } else {
         // A resumed session OpenCode no longer knows (before any event): one fresh attempt, said out loud.
-        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: session ${session.slice(0, 16)}… is gone; starting a fresh one` });
+        safeEmit(onEvent, sessionGoneEvent('opencode', session, { keep: 16 }));
         session = null;
         out = await attempt(null);
       }

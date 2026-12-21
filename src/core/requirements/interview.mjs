@@ -43,6 +43,7 @@ const DEFAULTS = Object.freeze({
 
 // Keys of the user settings' `env` block that sign Claude Code in or route its traffic (A1.1 D6).
 import { userClaudeSignIn } from '../claude-user-settings.mjs';
+import { errText } from '../../shared/error-text.mjs';
 export { userClaudeSignIn };
 
 let signInLogged = false;
@@ -97,7 +98,6 @@ export function holdSlot() {
 /** Resolves when the feature's current job (if any) has finished. Tests and the routes' callers await it. */
 export const settled = (seq) => jobs.get(Number(seq)) || Promise.resolve();
 
-const message = (err) => (err && err.message ? err.message : String(err));
 export const scratchDir = () => { const d = join(worcaHome(), 'tmp', 'requirements'); mkdirSync(d, { recursive: true }); return d; };
 
 /** `job.kind` says what is running ('look' or 'round'): an error turn records it so retry re-runs the right thing.
@@ -110,8 +110,8 @@ function startJob(seq, d, fn, by, kind = 'round', { waiting = false } = {}) {
     const job = { kind };
     try { await fn(job); }
     catch (err) {
-      try { failTurn(seq, { code: err?.code || 'FAILED', message: message(err), job: job.kind, docsUrl: err?.docsUrl ?? null, engine: err?.engine ?? null, notices: err?.notices ?? null }, by, failedStatus(seq, job.kind)); }
-      catch (e) { console.error('requirements: could not record the failure:', message(e)); }
+      try { failTurn(seq, { code: err?.code || 'FAILED', message: errText(err), job: job.kind, docsUrl: err?.docsUrl ?? null, engine: err?.engine ?? null, notices: err?.notices ?? null }, by, failedStatus(seq, job.kind)); }
+      catch (e) { console.error('requirements: could not record the failure:', errText(e)); }
     } finally {
       jobs.delete(seq);
       waitingReads.delete(seq);
@@ -129,7 +129,7 @@ function startJob(seq, d, fn, by, kind = 'round', { waiting = false } = {}) {
 
 function notify(d, seq) {
   try { d.onChange(seq); }
-  catch (e) { console.error('requirements: onChange failed:', message(e)); }
+  catch (e) { console.error('requirements: onChange failed:', errText(e)); }
 }
 
 const isArchived = (seq) => getFeature(seq)?.status === 'archived';
@@ -356,7 +356,7 @@ async function orient(f, d, brief = null) {
       costKind: r.costKind, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
   } catch (err) {
     if (err?.code === 'NOT_READY') throw Object.assign(err, { engine });   // D13: never a silent switch; the job records the NOT_READY error turn
-    return { summary: '', files: [], skipped: 'failed', error: message(err), model, costUsd: Number(err?.costUsd) || 0, engine,
+    return { summary: '', files: [], skipped: 'failed', error: errText(err), model, costUsd: Number(err?.costUsd) || 0, engine,
       notices: err?.notices || null, costKind: err?.costKind, inputTokens: null, outputTokens: null };
   } finally {
     clearTimeout(timer);
@@ -453,7 +453,7 @@ async function runRound(seq, d, by, { final = false, followUp = null, followUpFi
       cost += Number(err?.costUsd) || 0;
       if (err?.costKind) addPart({ costUsd: Number(err.costUsd) || 0, costKind: err.costKind });
       for (const n of err?.notices || []) if (!notices.includes(n)) notices.push(n);
-      fail(err?.code || 'FAILED', message(err), { docsUrl: err?.docsUrl ?? null });
+      fail(err?.code || 'FAILED', errText(err), { docsUrl: err?.docsUrl ?? null });
       return;
     }
   }

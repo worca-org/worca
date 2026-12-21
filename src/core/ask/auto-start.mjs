@@ -5,6 +5,7 @@
 import { runBodyFromCard } from '../../shared/run-card-body.mjs';
 import { RUN_START_LIMITS, runStartVerdict } from '../../shared/chat-run-start.mjs';
 import { SEQUENCE_CARD_TYPE } from './sequence-proposal.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 const HOUR_MS = 3_600_000;
 const REFUSED = 'Not started by itself: ';
@@ -14,7 +15,6 @@ const FILE_GONE = 'An attached file is no longer in this chat.';
 const TOO_LONG = 'it took too long';
 const TIMED_OUT = Symbol('timed out');
 
-const errText = (err) => (err && err.message ? String(err.message) : String(err));
 
 /**
  * The requirements a run card carries when the person starts it (the browser's requirementsForCard,

@@ -7,11 +7,12 @@
 // settings env to its tools: probe m10env). (M6): every file is replaced through a temp file and a rename, so a hardlink's
 // other name (possibly outside the checkout) keeps its content.
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { parseDocument, stringify } from 'yaml';
 import { isAskpassKey, isTryStrippedKey } from './try-guard-env.mjs';
 import { updateRunManifest } from '../run-manifest.mjs';
+import { readRegularBytes, readRegularText } from '../regular-file.mjs';
 
 export const PROJECT_SETTINGS_FILES = Object.freeze(['.claude/settings.json', '.claude/settings.local.json']);
 export const STRIPPED_SETTINGS_KEYS = Object.freeze(['hooks', 'enabledPlugins', 'extraKnownMarketplaces']);
@@ -335,7 +336,7 @@ async function stripTree(dir, tree, match, { changed, links, unparsed }, wrote =
   await walkTree(dir, tree, match, found, treeLinks, deep);
   for (const l of treeLinks) { await rm(abs(dir, l), { force: true }); links.push(l); }
   for (const rel of found) {
-    const r = strippedFrontmatterBytes(await readFile(abs(dir, rel)));
+    const r = strippedFrontmatterBytes(await readRegularBytes(abs(dir, rel)));
     if (r === null) continue;
     await replaceFile(abs(dir, rel), r.bytes);   // N-I1: written even when unsure (as far as Worca could strip it)
     changed.push(rel);
@@ -438,7 +439,7 @@ export async function stripProjectClaudeSettings(checkoutDir, { git = null, walk
       try { fst = await lstat(file); } catch { continue; }
       if (fst.isSymbolicLink()) { await rm(file, { force: true }); links.push(rel); continue; }
       if (!fst.isFile()) continue;
-      const next = settingsStrip(await readFile(file, 'utf8'));
+      const next = settingsStrip(await readRegularText(file));
       if (next === null) continue;
       await replaceFile(file, next.text);
       changed.push(rel);

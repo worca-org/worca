@@ -5,11 +5,13 @@
 // channel between nodes (a file copied from another session's scratch tree, 6c9cf587) is on record
 // (E9). Best effort throughout: nothing here can fail an execution.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { appendFile, mkdir } from 'node:fs/promises';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { appendRegularFile, readRegularTextSync } from '../regular-file.mjs';
 
+import { redactHead } from '../ask/redact.mjs';
 import { isWithin } from '../fs-scope.mjs';
 import { worcaHome } from '../projects.mjs';
 
@@ -21,7 +23,7 @@ const MAX_RECORD_PATHS = 50;    // notable paths a scope record carries onto run
 const MAX_MEMORY_FILES = 500;
 
 const sha = (text) => (text == null ? null : createHash('sha256').update(String(text)).digest('hex'));
-const fileSha = (p) => { try { return sha(readFileSync(p)); } catch { return null; } };
+const fileSha = (p) => { try { return sha(readRegularTextSync(p, { follow: true })); } catch { return null; } };
 
 /** Every file under `dir` (relative path → sha256), bounded. The memory rules copy a node loaded. */
 function treeHashes(dir) {
@@ -286,11 +288,11 @@ export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, 
     },
     memory: memoryRecord(ctx),
     outside, outsideExpected,
-    outcome, ...(error ? { error: String(error?.code || error?.message || error).slice(0, 300) } : {}),
+    outcome, ...(error ? { error: redactHead(error?.code || error?.message || error, 300) } : {}),
   };
   try {
     await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, EXEC_MANIFEST_FILE), JSON.stringify(line) + '\n', 'utf8');
+    await appendRegularFile(join(dir, EXEC_MANIFEST_FILE), JSON.stringify(line) + '\n');
   } catch { /* best effort */ }
 }
 

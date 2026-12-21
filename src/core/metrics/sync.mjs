@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
 import { join, dirname, basename, resolve, sep } from 'node:path';
+import { readGitPointer } from '../git-pointer.mjs';
 import { randomBytes } from 'node:crypto';
 import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
@@ -1141,9 +1142,9 @@ export async function pruneMetricsWorktreesFor(projectPath) {
   const removed = [];
   for (const name of await readdir(reposDir)) {
     const dir = join(reposDir, name);
-    const gitFile = await readFile(join(dir, '.git'), 'utf8').catch(() => '');
-    const m = /^gitdir:\s*(.+?)\s*$/m.exec(gitFile);
-    const worktreeGitDir = m ? resolve(dir, m[1]) : null;
+    let pointer = null;
+    try { pointer = readGitPointer(join(dir, '.git')); } catch { /* no worktree of ours */ }
+    const worktreeGitDir = pointer ? resolve(dir, pointer) : null;
     // <common>/worktrees/<name> → <common>
     const owned = worktreeGitDir && safeReal(dirname(dirname(worktreeGitDir))) === want;
     if (!owned) continue;

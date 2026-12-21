@@ -13,7 +13,7 @@
 // with urlSecret set. The transport is one of a fixed list (TRANSPORTS); any other text becomes "unsupported", so a
 // file cannot put words into it. Free text (description, instructions, trust …) is never read.
 import { realpathSync } from 'node:fs';
-import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
+import { stat as fsStat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -21,6 +21,7 @@ import { parseJsonc } from '../workspace-import.mjs';
 import { SECRET_NAME_RE, QUERY_SECRET_RE, hasTokenShape } from '../mcp-secrets.mjs';
 import { looksLikeSecret } from '../policy/registry.mjs';
 import { detectDeployment } from '../deployment.mjs';
+import { readRegularText } from '../regular-file.mjs';
 
 export const DISCOVER_TOOLS = Object.freeze({
   'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', vscode: 'VS Code', codex: 'Codex', gemini: 'Antigravity (AGY)',
@@ -294,7 +295,7 @@ function claudeJsonGroups(doc, projects) {
  * @returns {Promise<{servers:object[], files:object[]}>}
  */
 export async function discoverMcpConfigs({ home = homedir(), platform = process.platform, env = process.env, projects = [], homeScope = true,
-  fs = { stat: fsStat, readFile: fsReadFile } } = {}) {
+  fs = { stat: fsStat, readFile: (p) => readRegularText(p, { follow: true }) } } = {}) {
   const shown = (p) => (p === home || p.startsWith(home + sep) ? `~${p.slice(home.length)}` : p);
   const servers = []; const files = [];
   for (const src of discoverySources({ home, platform, env, projects, homeScope })) {

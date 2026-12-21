@@ -7,9 +7,10 @@ import { mkdir } from 'node:fs/promises';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv } from './config.mjs';
-import { safeParseJson } from './protocol.mjs';
+import { outerBraces, safeParseJson } from './protocol.mjs';
 import { AUX_EFFORT } from './model-env.mjs';
 import { requireJobModel } from './model-roles.mjs';
+import { redactHead } from './ask/redact.mjs';
 
 export const PINPOINT_QUOTE_MAX = 4000;
 export const PINPOINT_CONTEXT_MAX = 12000;
@@ -50,9 +51,9 @@ export function validatePinpointInput(body) {
     value: {
       action: b.action,
       quote: b.quote.trim(),
-      context: String(b.context ?? '').slice(0, PINPOINT_CONTEXT_MAX),
+      context: redactHead(b.context, PINPOINT_CONTEXT_MAX),
       surface,
-      source: String(b.source ?? '').replace(/\s+/g, ' ').trim().slice(0, PINPOINT_SOURCE_MAX),
+      source: redactHead(String(b.source ?? '').replace(/\s+/g, ' ').trim(), PINPOINT_SOURCE_MAX),
     },
   };
 }
@@ -92,8 +93,7 @@ const TONES = new Set(['ok', 'warn', 'bad']);
 export function parseAlternatives(text) {
   let parsed = safeParseJson(text);
   if (!parsed || typeof parsed !== 'object') {
-    const m = /\{[\s\S]*\}/.exec(String(text ?? ''));
-    parsed = m ? safeParseJson(m[0]) : null;
+    parsed = safeParseJson(outerBraces(String(text ?? '')));
   }
   const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.alternatives) ? parsed.alternatives : []);
   const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);

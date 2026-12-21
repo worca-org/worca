@@ -12,6 +12,7 @@ import { budgetStatus } from '../cost-budget.mjs';
 import { worcaHome } from '../projects.mjs';
 import { judgeSystemPrompt, fenceTag, SUBJECT_MAX, CONTEXT_MAX, clipText, judgePrompt, parseJudgeReply, proofFound, mockJudgement,
   pairSystemPrompt, pairPrompt, parsePairReply } from './judge-prompt.mjs';
+import { firstLine as firstErrLine } from '../../shared/error-text.mjs';
 
 export const JUDGE_TIMEOUT_MS = 120_000;
 /** D88: an empty folder of Part 4's own, so no project's settings, skills or CLAUDE.md load into a call. */
@@ -20,7 +21,8 @@ export function judgeScratch() {
   mkdirSync(d, { recursive: true });
   return d;
 }
-export const firstLine = (e) => String((e && e.message) || e).split(/\r?\n/)[0].slice(0, 300);
+/** A failed call's detail: its first non-blank line, at most 300 characters. */
+export const firstLine = (e) => firstErrLine(e, 300);
 /** Fix round 3 (B): a stop before a call makes none (nothing spent, nothing booked); the criterion is left 'failed' as any stop leaves it. */
 const STOPPED = Object.freeze({ error: 'failed', detail: 'stopped' });
 const aborted = (signal) => !!(signal && signal.aborted);

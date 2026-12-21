@@ -1,13 +1,18 @@
 // src/core/folder-copy.mjs — Folder runs (Projects, any way, P1 Task 3): copy a folder with a sha1 manifest,
 // measure it (the size guard), scan the copy's changes and build a git-style patch in JS (npm `diff`).
 // Never runs git. Paths in every file this module writes are `/`-separated on every OS.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { constants as fsc, realpathSync } from 'node:fs';
-import { readdir, lstat, stat, mkdir, readlink, symlink, writeFile, rename, rm, open } from 'node:fs/promises';
+import { readdir, lstat, stat, mkdir, readlink, symlink, open } from 'node:fs/promises';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { worcaHome } from './projects.mjs';
 import { samePath } from './project-kind.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { readAtMost, readRegularText } from './regular-file.mjs';
+
+export { readAtMost, readRegularText };
 
 export const FOLDER_COPY_LIMITS = Object.freeze({ files: 50_000, bytes: 1_000_000_000 });
 export const FOLDER_SIZE_SCAN_CEILING = 250_000;                 // entries walked before the guard stops counting
@@ -404,18 +409,11 @@ export async function copyFolder(root, dest, { limits = folderCopyLimits(), home
   return { manifest, files: nFiles, bytes: nBytes };
 }
 
-// A random temp name created exclusively: a link planted at a fixed `<file>.tmp` in the pipeline dir (writable by the
-// agent's uid under hosted isolation) is never written through; the rename replaces a link at `path` itself.
-async function writeAtomic(path, text) {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await writeFile(tmp, text, { flag: 'wx' });
-    await rename(tmp, path);
-  } catch (err) {
-    await rm(tmp, { force: true });
-    throw err;
-  }
+// The pipeline dir is writable by the agent's uid under hosted isolation, so no link planted there is written through:
+// every folder from `base` (the run's pipeline dir) down to the file is a real one (a member's file sits two levels
+// below it), and the text goes to a random temp name whose rename replaces a link at the file itself.
+async function writeAtomic(path, text, base = dirname(path)) {
+  await inRealFolder(base, dirname(path), (dir) => writeFileAtomic(dir.at(basename(path)), text));
 }
 
 /** A path from the manifest or the scan: relative, `/`-separated, no `.`, `..` or empty segment, no NUL (on win32 no
@@ -425,34 +423,8 @@ export function safeRelPath(p, platform = process.platform) {
   return !p.split('/').some((s) => s === '' || s === '.' || s === '..' || (platform === 'win32' && s.includes('\\')));
 }
 
-/** A file of the pipeline dir as text: a regular file only, never through a link at its own name (O_NOFOLLOW; the lstat
- *  stands in on win32) and never blocking on a FIFO — the agent's uid can plant either there under hosted isolation. */
-export async function readRegularText(path, { maxBytes = null } = {}) {
-  const notFile = () => Object.assign(new Error(`not a regular file: ${path}`), { code: 'EINVAL' });
-  if (!(await lstat(path)).isFile()) throw notFile();
-  const fh = await open(path, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
-  try {
-    if (!(await fh.stat()).isFile()) throw notFile();
-    if (maxBytes == null) return await fh.readFile('utf8');
-    const buf = await readAtMost(fh, maxBytes + 1);
-    if (buf.length > maxBytes) throw Object.assign(new Error(`over ${maxBytes} bytes: ${path}`), { code: 'EFBIG' });
-    return buf.toString('utf8');
-  } finally { await fh.close(); }
-}
-
-/** At most `limit` bytes of an open handle from offset 0, however large the file is or grows while it is read. */
-export async function readAtMost(fh, limit) {
-  const buf = Buffer.allocUnsafe(limit);
-  let got = 0;
-  while (got < limit) {
-    const { bytesRead } = await fh.read(buf, got, limit - got, got);
-    if (!bytesRead) break;
-    got += bytesRead;
-  }
-  return buf.subarray(0, got);
-}
-
-export async function writeFolderManifest(path, manifest) { await writeAtomic(path, JSON.stringify(manifest) + '\n'); }
+/** `files` is folderFiles(dir) or folderMemberFiles(pipelineDir, key), here and in the writers below. */
+export async function writeFolderManifest(files, manifest) { await writeAtomic(files.manifest, JSON.stringify(manifest) + '\n', files.base); }
 // The manifest is agent input (the pipeline dir is agent-writable under hosted isolation): one key naming a path that
 // leaves the folder refuses the WHOLE manifest — never dropped — so no scan, patch or Apply reads it. Its `root` is never
 // read: callers pass the run record's real folder.
@@ -644,15 +616,15 @@ export async function buildChangesPatch({ realRoot, copyDir, manifest, files, co
   return { patch: parts.join(''), numstat, truncated };
 }
 
-/** changes.json alone, temp + rename (Discard: the patch is never read back). `files` is folderFiles(dir). */
+/** changes.json alone, temp + rename (Discard: the patch is never read back). */
 export async function writeChangesJson(files, changes) {
-  await writeAtomic(files.changes, JSON.stringify(changes, null, 2) + '\n');
+  await writeAtomic(files.changes, JSON.stringify(changes, null, 2) + '\n', files.base);
 }
 
-/** changes.json + changes.patch, each temp + rename. `files` is folderFiles(dir). */
+/** changes.json + changes.patch, each temp + rename. */
 export async function writeChangesFiles(files, changes, patch) {
   await writeChangesJson(files, changes);
-  await writeAtomic(files.patch, patch ?? '');
+  await writeAtomic(files.patch, patch ?? '', files.base);
 }
 
 export async function readChangesFile(path) {

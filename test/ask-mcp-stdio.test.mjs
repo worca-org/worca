@@ -28,6 +28,7 @@ const FAKE_TOOLS = {
     if (name === 'echo') {
       if (input.text === 'boom') throw new AskToolError('echo: boom');
       if (input.text === 'crash') throw new TypeError('unexpected');
+      if (input.text === 'leak') throw new TypeError('no list at https://svc:q0pw@git.example.test/v1');
       return { echoed: input.text };
     }
     throw new AskToolError(`unknown tool: ${name}`);
@@ -62,6 +63,14 @@ test('handshake: initialize echoes a supported protocolVersion, falls back other
   assert.deepEqual(msgs[1], { jsonrpc: '2.0', id: 1, result: {} });
   assert.equal(msgs[2].result.protocolVersion, '2025-06-18');
   assert.equal(out.length, 3);
+});
+
+test('a crash is logged redacted: the stack repeats what the tool threw', async () => {
+  const { server, logs } = harness();
+  await server.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'leak' } } }));
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /echo failed: TypeError: no list at https:\/\/\*\*\*@git\.example\.test\/v1\n\s+at /);
+  assert.equal(logs[0].includes('q0pw'), false);
 });
 
 test('tools/list, tools/call success, tool errors as isError text, crashes logged, protocol errors as JSON-RPC errors', async () => {

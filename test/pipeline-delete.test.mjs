@@ -1,10 +1,10 @@
 // test/pipeline-delete.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, rm, readdir, chmod, rename } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rm, readdir, chmod, rename, lstat, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { deletePipeline, discardRetainedWorktrees, purgePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
@@ -523,6 +523,9 @@ test('deleting a LEGACY run touches no run root (there is none) and still succee
   }
 });
 
+/** What sits beside `out` under its own name. Its folder is the shared temp dir, so only names that start with it count. */
+const besides = async (out) => (await readdir(dirname(out))).filter((f) => f !== basename(out) && f.startsWith(basename(out)));
+
 test('snapshotWorktreePatch writes the patch to the given file (no in-memory string)', async () => {
   const repo = await freshRepo();
   const wt = await createWorktree({
@@ -535,8 +538,29 @@ test('snapshotWorktreePatch writes the patch to the given file (no in-memory str
   assert.equal(res.file, out);
   assert.ok(res.bytes > 0);
   assert.match(await readFile(out, 'utf8'), /x\.bin/);
-  assert.equal(existsSync(`${out}.part`), false, 'no temp file left behind');
+  assert.deepEqual(await besides(out), [], 'no temp file left behind');
   await rm(out, { force: true });
+});
+
+test('snapshotWorktreePatch never writes through a link planted at <out>.part', {
+  skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false,
+}, async () => {
+  const repo = await freshRepo();
+  const wt = await createWorktree({
+    projectDir: repo, pipelineId: 'snaplink1', sourceBranch: 'main', featureBranch: 'worca-cc/snaplink1',
+  });
+  await writeFile(join(wt.worktreeDir, 'x.txt'), 'work\n');
+  const dir = tmpDir('worca-snap-link-');
+  const victim = join(dir, 'victim');
+  const out = join(dir, 'run.patch');
+  await writeFile(victim, 'mine');
+  await symlink(victim, `${out}.part`);
+  const res = await snapshotWorktreePatch(wt.worktreeDir, out);
+  assert.equal(res.ok, true);
+  assert.equal(await readFile(victim, 'utf8'), 'mine');
+  assert.ok((await lstat(out)).isFile(), 'the patch is a regular file');
+  assert.match(await readFile(out, 'utf8'), /x\.txt/);
+  assert.deepEqual(await besides(out), ['run.patch.part'], 'only the planted link is left');
 });
 
 test('snapshotWorktreePatch on a clean tree is success with no file (discard-after-manual-commit must not fail)', async () => {
@@ -549,6 +573,7 @@ test('snapshotWorktreePatch on a clean tree is success with no file (discard-aft
   assert.equal(res.ok, true);
   assert.equal(res.file, null);
   assert.equal(existsSync(out), false, 'no 0-byte patch is left behind');
+  assert.deepEqual(await besides(out), [], 'no temp file either');
 });
 
 test('discard reports the truth when a checkout survives removal (and keeps its stamp + run root)', POSIX_SHIM, async () => {

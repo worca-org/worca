@@ -42,6 +42,8 @@ import { effectiveSyncSettings } from '../../../src/core/project-sync.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { AGENTS_DIR, DRAIN, DRAIN_REFUSAL, ResumeError, attachAskFollower, badRequest, broadcast, emitChanged, flipCard, liveProbe, liveAskOf, projectDirForKey, resumeRun,
   runEngineOpts, scheduledStartRefusal, schedulerTick, serverMockMode, storedDefaultTags } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError } from '../http.mjs';
 
 export { SEQUENCE_TICKET_REFUSAL } from '../../../src/core/run-sequences.mjs';
 export { openSequencePr } from './sequence-pr.mjs';
@@ -158,7 +160,7 @@ const prepareDeps = () => ({
   // assertRunnableWorkflow does), never the draft row (C15).
   readWorkflow: (id) => readRunTemplate(id),
   // The start's own workflow gate (assertRunnableWorkflow: archived, a disabled plugin's, an invalid graph) runs on every fire.
-  runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return { error: err && err.message ? err.message : String(err), code: err && err.code }; } },
+  runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return { error: errText(err), code: err && err.code }; } },
   scopePrOpen: async (projectDir) => (await scopePrSetting({ projectDir })).open.value,
   // C15 / C16: whether a plansFirst's planning workflow leaves a plan index: the catalog's reader (workflowLeavesPlans over
   // the agent registry's ports), the one the chat's validators use.
@@ -415,7 +417,7 @@ async function answerStop(req, res, verb) {
     res.json({ ok: true, view: readRunSequence(id, { live: liveAskOf, isLive }) });
   } catch (err) {
     if (err instanceof ResumeError) return res.status(err.status).json(err.body);
-    if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) });
+    sendError(res, err);
   } finally { sequencesBusy.delete(id); }
 }
 
@@ -426,18 +428,16 @@ export function sequenceTicketRefused(ticketId) {
 
 export function register(app) {
 app.post('/api/run-sequences', async (req, res) => {
-  try {
-    if (DRAIN.on) return res.status(503).json(DRAIN_REFUSAL);
-    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-    if (cardDoor(b)) return await startFromCard(req, res, b);
-    for (const k of Object.keys(b)) if (!DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
-    const shared = Object.fromEntries(SHARED_KEYS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
-    const who = resolveIdentity(req);
-    const r = await prepareRunSequence({ title: b.title, projectKey: b.projectKey, sourceBranch: b.sourceBranch, pr: b.pr,
-      workflowId: b.workflowId, shared, members: b.members, plansFirst: b.plansFirst, actor: who.name, actorSource: who.source }, prepareDeps());
-    if (!r.ok) return refuse(res, r);
-    await created(res, createPreparedSequence(r.prepared));
-  } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }
+  if (DRAIN.on) return res.status(503).json(DRAIN_REFUSAL);
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  if (cardDoor(b)) return await startFromCard(req, res, b);
+  for (const k of Object.keys(b)) if (!DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
+  const shared = Object.fromEntries(SHARED_KEYS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+  const who = resolveIdentity(req);
+  const r = await prepareRunSequence({ title: b.title, projectKey: b.projectKey, sourceBranch: b.sourceBranch, pr: b.pr,
+    workflowId: b.workflowId, shared, members: b.members, plansFirst: b.plansFirst, actor: who.name, actorSource: who.source }, prepareDeps());
+  if (!r.ok) return refuse(res, r);
+  await created(res, createPreparedSequence(r.prepared));
 });
 
 app.get('/api/run-sequences/:id', (req, res) => {

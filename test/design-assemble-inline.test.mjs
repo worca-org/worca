@@ -2,7 +2,7 @@
 // Plan Task 11: standalone export and inline assets (SPEC C-7), and the classifyRef / scanCssUrls helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { assembleDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
@@ -195,4 +195,11 @@ test('inline:true embeds for build and run too; the bridge is added after, untou
   assert.ok(r.html.includes(B));
   assert.ok(r.html.includes(`src="data:image/png;base64,${B64}"`));
   assert.equal(assembleDesign({ workDir: work, plan: PLAN, mode: 'run' }).html.includes('src="assets/logo.png"'), true, 'off by default');
+});
+
+test('standalone: a work folder typed in another Unicode form than on disk keeps its pictures', { skip: process.platform !== 'darwin' && 'only macOS opens a name in another Unicode form' }, () => {
+  const work = world({ ...BASE, 'sections/hero/index.html': '<section data-section="hero"><img src="assets/logo.png" alt="z"></section>', 'assets/logo.png': PNG });
+  const stored = join(dirname(work), 'E\u0301te\u0301');
+  renameSync(work, stored);
+  assert.match(assembleDesign({ workDir: stored.normalize('NFC'), plan: PLAN, mode: 'standalone' }).html, new RegExp(`src="data:image/png;base64,${B64}"`));
 });

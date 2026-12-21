@@ -4,12 +4,16 @@
 // that says which of those files is worca's, and the info/exclude line that keeps them out of every commit and diff.
 // The harness (run-harness.mjs _registerEngineConfig, _injectedFor, _engineConfigState) reads ALL_PROJECT_FILES and
 // worcaOwnsProjectFile, so a file an earlier segment of a run wrote on another engine is still cleaned up.
-import { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, appendFileSync, chmodSync, existsSync, readdirSync, statSync, lstatSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, existsSync, readdirSync, realpathSync, statSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { join, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, join, dirname, resolve, sep } from 'node:path';
+import { writeFileAtomicSync } from '../fs-atomic.mjs';
+import { inRealFolderSync } from '../real-folder.mjs';
+import { trustedAbove } from '../mount-folder.mjs';
+import { appendRegularFileSync, readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
-import { gitAvailable } from '../git-available.mjs';
+import { SYNC_GIT_LIMIT, gitAvailable } from '../git-available.mjs';
 import { guardedGitEnvSync } from '../git-guard.mjs';
 
 /** Per engine: the dir its files sit in, the files (relative to the cwd), and its display name. */
@@ -31,12 +35,33 @@ const engineOf = (name) => {
 /** The engine whose project file `rel` is, or null. */
 const engineOfFile = (rel) => Object.keys(ENGINES).find((k) => ENGINES[k].files.includes(rel)) ?? null;
 
-const git = (cwd, args) => { if (!gitAvailable()) return null; try { return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: guardedGitEnvSync(cwd) }).trim(); } catch { return null; } };
+const git = (cwd, args) => { if (!gitAvailable()) return null; try { return execFileSync('git', args, { ...SYNC_GIT_LIMIT, cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: guardedGitEnvSync(cwd) }).trim(); } catch { return null; } };
 const excludeNote = (engine) => `# worca: ${engineOf(engine).label} engine config written into run checkouts (engines/project-files.mjs)`;
 /** Whether `dir` or a parent holds a `.git` (so a failed `git rev-parse` is a git failure, not "no repository"). */
 const gitAbove = (dir) => { for (let d = resolve(dir); ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return true; if (dirname(d) === d) return false; } };
 /** The info/exclude line for `rel` under the cwd's work-tree prefix: anchored, with gitignore glob characters escaped. */
 export const excludeLine = (prefix, rel) => `/${`${prefix}${rel}`.replace(/[\\[\]*?!#]/g, '\\$&')}`;
+
+/** The repository's own info/exclude, as git names it for `cwd`; null when git names none. */
+export function gitExcludeFile(cwd) {
+  const file = git(cwd, ['rev-parse', '--git-path', 'info/exclude']);
+  return file ? resolve(cwd, file) : null;
+}
+
+/**
+ * Adds `text` to the end of `file` (gitExcludeFile's answer), its folder made where missing. An agent can put a link or a
+ * pipe there, and worca writes as the server's user: a link counts only while it stays inside the repository's git
+ * folder, and a pipe is never waited on. Throws for anything else.
+ */
+export function appendGitExclude(cwd, file, text) {
+  const common = git(cwd, ['rev-parse', '--git-common-dir']);
+  if (!common) throw new Error(`cannot find the git folder around ${cwd}`);
+  const root = realpathSync(resolve(cwd, common));
+  let at = join(root, 'info', basename(file));
+  try { at = realpathSync(file); } catch (err) { if (err?.code !== 'ENOENT') throw err; }   // none yet; a link that leads nowhere is refused below
+  if (!at.startsWith(root + sep)) throw new Error(`${file} leads out of the repository's git folder`);
+  inRealFolderSync(root, dirname(at), (to) => appendRegularFileSync(to(basename(at)), text));
+}
 
 // ── ownership: worca touches only an engine file it wrote ───────────────────
 // "Untracked" is not "worca's": outside git it is every file (the model test's cwd may be $HOME, holding the user's
@@ -51,7 +76,7 @@ const LEDGER_PRUNE_AGE_MS = 3_600_000;
 /** True when `abs` is absent (nothing to protect) or holds exactly what worca last wrote there for `engine`. */
 export function projectFileOwned(engine, abs) {
   let text;
-  try { text = readFileSync(abs, 'utf8'); } catch (err) { return err?.code === 'ENOENT'; }
+  try { text = readRegularTextSync(abs, { follow: true }); } catch (err) { return err?.code === 'ENOENT'; }
   try { return JSON.parse(readFileSync(ownedEntry(engine, abs), 'utf8')).sha256 === sha(text); } catch { return false; }
 }
 
@@ -75,6 +100,8 @@ function recordOwned(engine, abs, text) {
   writeFileSync(ownedEntry(engine, abs), JSON.stringify({ path: resolve(abs), sha256: sha(text) }), { mode: 0o600 });
 }
 const forgetOwned = (engine, abs) => rmSync(ownedEntry(engine, abs), { force: true });
+/** Removes what stands at `abs` (a folder an agent put there too), never through a link in the engine dir's or the cwd's place. */
+const dropFile = (cwd, abs) => { if (existsSync(dirname(abs))) inRealFolderSync(trustedAbove(cwd), dirname(resolve(abs)), (at) => rmSync(at(basename(abs)), { recursive: true, force: true }), { create: false }); };
 
 /**
  * Make `cwd`'s project files of `engine` (ENGINE_PROJECT_FILES) match `files` ({'.cursor/cli.json': text, …}).
@@ -102,7 +129,7 @@ export function writeProjectFiles(engine, cwd, files, { git: useGit = true } = {
   const stale = linked ? [] : known.filter((rel) => !(rel in files) && existsSync(join(cwd, rel)));
   for (const rel of stale) {
     const abs = join(cwd, rel);
-    if (projectFileOwned(engine, abs)) { rmSync(abs, { force: true }); forgetOwned(engine, abs); }
+    if (projectFileOwned(engine, abs)) { dropFile(cwd, abs); forgetOwned(engine, abs); }
   }
   if (!entries.length) return;
   if (linked) throw new Error(`${join(cwd, dir)} is a symlink; worca will not write ${label}'s config through it (it may point outside the checkout)`);
@@ -118,36 +145,35 @@ export function writeProjectFiles(engine, cwd, files, { git: useGit = true } = {
   const foreign = entries.map(([rel]) => rel).filter((rel) => !projectFileOwned(engine, join(cwd, rel)));
   if (foreign.length) throw new Error(`${foreign.join(' and ')} already exists in ${cwd} and worca did not write it; worca will not overwrite it (move it away to run this on ${label})`);
   if (inTree) {
-    const prefix = git(cwd, ['rev-parse', '--show-prefix']) ?? '';
-    const exclude = git(cwd, ['rev-parse', '--git-path', 'info/exclude']);
+    const prefix = git(cwd, ['rev-parse', '--show-prefix']);
+    if (prefix === null) throw new Error(`git gave no answer in ${cwd}; worca will not write ${label}'s config where git would stage it`);
+    const exclude = gitExcludeFile(cwd);
     // The exclude line is what keeps these files out of every `git add -A` (the harness's commit included: it uses no
     // exclude pathspec for them, because git refuses one that names an ignored path). No line, no write.
     if (!exclude) throw new Error(`cannot find the repository's info/exclude around ${cwd}; worca will not write ${label}'s config where git would stage it`);
-    const path = isAbsolute(exclude) ? exclude : join(cwd, exclude);
     let cur = '';
-    try { cur = readFileSync(path, 'utf8'); } catch { /* none yet */ }
+    try { cur = readRegularTextSync(exclude, { follow: true }); } catch { /* none yet, or none worca may read: the append below says so */ }
     const have = new Set(cur.split('\n'));
     const want = entries.map(([rel]) => excludeLine(prefix, rel)).filter((l) => !have.has(l));
     if (want.length) {
       const note = excludeNote(engine);
-      mkdirSync(dirname(path), { recursive: true });
-      appendFileSync(path, `${cur && !cur.endsWith('\n') ? '\n' : ''}${have.has(note) ? '' : `${note}\n`}${want.join('\n')}\n`);
+      try { appendGitExclude(cwd, exclude, `${cur && !cur.endsWith('\n') ? '\n' : ''}${have.has(note) ? '' : `${note}\n`}${want.join('\n')}\n`); }
+      catch (err) { throw new Error(`worca will not write ${label}'s config where git would stage it: ${err.message}. Add ${want.join(' and ')} to ${exclude} yourself to run this on ${label}`); }
     }
   }
   for (const [rel, text] of entries) {
     const file = join(cwd, rel);
     let cur = null;
-    try { cur = readFileSync(file, 'utf8'); } catch { /* new */ }
+    try { cur = readRegularTextSync(file, { follow: true }); } catch { /* new */ }
     if (cur === text) continue;                // owned and unchanged (projectFileOwned passed above)
-    if (mkdirSync(dirname(file), { recursive: true })) chmodSync(dirname(file), 0o755);   // only a dir worca created
+    const made = !existsSync(dirname(file));
     recordOwned(engine, file, text);
-    const tmp = `${file}.worca-${process.pid}-${Date.now().toString(36)}`;
     try {
-      writeFileSync(tmp, text, { mode: 0o644 });
-      chmodSync(tmp, 0o644);                   // the umask may have narrowed it
-      renameSync(tmp, file);
+      inRealFolderSync(trustedAbove(cwd), dirname(resolve(file)), (at) => {
+        if (made) chmodSync(at('.'), 0o755);   // only a dir worca created
+        writeFileAtomicSync(at(basename(file)), text, { mode: 0o644 });
+      });
     } catch (err) {
-      rmSync(tmp, { force: true });
       if (cur === null) forgetOwned(engine, file); else recordOwned(engine, file, cur);   // the file still holds worca's old content
       throw err;
     }
@@ -164,13 +190,13 @@ export function writeProjectFiles(engine, cwd, files, { git: useGit = true } = {
 export function restoreProjectFiles(engine, cwd, files, opts) {
   const { dir, label } = engineOf(engine);
   const changed = Object.entries(files).filter(([rel, text]) => {
-    try { return !lstatSync(join(cwd, rel)).isFile() || readFileSync(join(cwd, rel), 'utf8') !== text; } catch { return true; }
+    try { return readRegularTextSync(join(cwd, rel)) !== text; } catch { return true; }
   }).map(([rel]) => rel);
   if (!changed.length) return changed;
   let linked = false;
   try { linked = lstatSync(join(cwd, dir)).isSymbolicLink(); } catch { /* absent: written again below */ }
   if (linked) throw new Error(`${join(cwd, dir)} became a symlink; worca will not restore ${label}'s config through it`);
-  for (const rel of changed) { const abs = join(cwd, rel); rmSync(abs, { recursive: true, force: true }); forgetOwned(engine, abs); }
+  for (const rel of changed) { const abs = join(cwd, rel); dropFile(cwd, abs); forgetOwned(engine, abs); }
   writeProjectFiles(engine, cwd, files, opts);
   return changed;
 }

@@ -23,6 +23,7 @@ import {
   TEAM_MARKER_KEY, MemoryError,
 } from './memory-store.mjs';
 import { withStoreLock } from './memory-sync.mjs';
+import { inRealFolder } from './real-folder.mjs';
 import {
   runGit, orphanCommit, identityArgs, gitUserName, isNonFastForward, pushHint, MISSING_REMOTE_REF,
   withQueuedLock, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, commitToTeamBranch,
@@ -86,7 +87,7 @@ async function jsonFiles(dir) {
 /** A note's CONTENT identity across machines — what tracking compares and the gate checked. The local-only fields
  *  (`source`, `updated`, the marker, other extras) are not in it, so a re-stamp never reads as an edit. */
 export function contentHash(meta, body) {
-  return hashText(JSON.stringify([String(meta?.name || ''), String(meta?.description || ''), (meta?.paths || []).join(', '), String(body ?? '').replace(/\s+$/, '')]));
+  return hashText(JSON.stringify([String(meta?.name || ''), String(meta?.description || ''), (meta?.paths || []).join(', '), String(body ?? '').trimEnd()]));
 }
 /** The file a note becomes on the branch: content fields + `updated`, + `author` at push time. Never `source` (a local
  *  run or chat id) and never this machine's extras (the marker among them). */
@@ -1144,21 +1145,24 @@ export async function teamMountNotes(projectKey) {
     .map((name) => ({ name, text: snap.notes[name].text }));
 }
 /** Make `dir` hold exactly `notes` (*.md): per-file atomic writes, other *.md removed, sub-directories and another
- *  writer's in-flight temp files untouched. A file that cannot be written keeps its previous copy. */
-export async function writeTeamDir(dir, notes, { dirMode, fileMode } = {}) {
-  await mkdir(dir, { recursive: true, mode: dirMode });
-  const keep = new Set();
-  for (const n of notes) {
-    const target = join(dir, `${n.name}.md`);
-    keep.add(`${n.name}.md`);
-    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-    try { await writeFile(tmp, n.text, { encoding: 'utf8', mode: fileMode }); await rename(tmp, target); }
-    catch { await rm(tmp, { force: true }).catch(() => {}); }
-  }
-  for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    if (!e.isFile() || keep.has(e.name) || /\.md\.tmp-\d+-\d+$/.test(e.name)) continue;
-    await rm(join(dir, e.name), { force: true });
-  }
+ *  writer's in-flight temp files untouched. A file that cannot be written keeps its previous copy. `base`: as in
+ *  refreshMount — a link at any level below it throws, with nothing written or removed behind it. */
+export async function writeTeamDir(dir, notes, { base = dir, dirMode, fileMode } = {}) {
+  await inRealFolder(base, dir, async (folder) => {
+    const keep = new Set();
+    for (const n of notes) {
+      const target = folder.at(`${n.name}.md`);
+      keep.add(`${n.name}.md`);
+      const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+      // `wx`: an agent writes in its mount too, and a link it planted at this name would be written through.
+      try { await writeFile(tmp, n.text, { encoding: 'utf8', mode: fileMode, flag: 'wx' }); await rename(tmp, target); }
+      catch { await rm(tmp, { force: true }).catch(() => {}); }
+    }
+    for (const e of await readdir(folder.at(), { withFileTypes: true }).catch(() => [])) {
+      if (!e.isFile() || keep.has(e.name) || /\.md\.tmp-\d+-\d+$/.test(e.name)) continue;
+      await rm(folder.at(e.name), { force: true });
+    }
+  }, { mode: dirMode });
 }
 /**
  * What one project LOADS (team-memory-load-choice.md): `local` (off: its local notes) · `both` (its local notes, and the
@@ -1198,10 +1202,10 @@ export async function memoryLoadPlans(dirs) {
 /**
  * Write the team folder(s) of a READ-ONLY rules copy (decision D2) for every opted-in project dir in `dirs`; a project
  * that is off gets its folder emptied if one exists. Called after refreshTeamLayer; never fetches. `plans`
- * (memoryLoadPlans, the ones the local copies were mounted with) — read here when not given.
+ * (memoryLoadPlans, the ones the local copies were mounted with) — read here when not given. `base`: as in refreshMount.
  * @returns {Promise<Array<{key:string, rel:string, count:number, load:string}>>} one entry per opted-in project
  */
-export async function mountTeamLayer({ rules, dirs, plans = null, modes = {}, role = null }) {
+export async function mountTeamLayer({ rules, base = rules, dirs, plans = null, modes = {}, role = null }) {
   const out = [];
   for (const d of dirs || []) {
     if (d.scope?.kind !== 'project') continue;
@@ -1211,10 +1215,10 @@ export async function mountTeamLayer({ rules, dirs, plans = null, modes = {}, ro
     // One workspace member that cannot be mounted (a disk error) never costs the next one its team notes.
     try {
       const plan = plans?.get(key) ?? (plans ? null : await memoryLoadPlan(key));
-      if (!plan || plan.load === 'local') { if (existsSync(target)) await writeTeamDir(target, [], modes); continue; }
+      if (!plan || plan.load === 'local') { if (existsSync(target)) await writeTeamDir(target, [], { ...modes, base }); continue; }
       // `role` (#943): as refreshMount — a team note kept for other roles stays out of this mount.
       const notes = role ? plan.team.filter((n) => { const r = rolesOf(parseMemoryFile(n.text).meta); return !r.length || r.includes(role); }) : plan.team;
-      await writeTeamDir(target, notes, modes);
+      await writeTeamDir(target, notes, { ...modes, base });
       out.push({ key, rel, count: notes.length, load: plan.load });
     } catch (err) {
       console.warn(`[worca] team memory: ${key}: team notes not mounted (${err?.code || err?.message || err})`);

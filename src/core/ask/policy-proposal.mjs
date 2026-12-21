@@ -10,6 +10,7 @@
 // direct tool. Continuing past a team cap is deliberately NOT a kind: that override carries a
 // person's reason and stays on the pause banner.
 import { ASK_LIMITS } from './limits.mjs';
+import { holdsHidingMark } from './mask-guard.mjs';
 import { FIELDS, fieldMeta, normalizeEntry, normalizePolicyDoc, KINDS } from '../policy/registry.mjs';
 import { fmtValue } from '../policy/effective.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
@@ -52,6 +53,7 @@ export const POLICY_ERRORS = Object.freeze({
   duplicate: (key) => `${key} is changed twice in one card`,
   title: `title must be a string of at most ${TITLE_MAX} characters`,
   notes: `notes must be a string of at most ${NOTES_MAX} characters`,
+  masked: (what) => `${what} holds a redacted value (***, <redacted>) in place of the stored one — leave ${what} out to keep it, or ask the user to change it on the Team policy page`,
   noChange: 'nothing changes — the policy already says exactly this',
   homeNotMember: (key) => `homeProjectKey "${key}" is not a member of this workspace`,
   homeNoPolicy: (name) => `${name} has no team policy of its own and follows none, so it cannot be the policy home — enable it first`,
@@ -104,6 +106,7 @@ export function normalizeEditOps(raw, doc) {
     if (seen.has(id)) { errors.push(POLICY_ERRORS.duplicate(key)); return; }
     seen.add(id);
     const cur = doc?.[block]?.[key] || (block === 'workspaceRuns' ? doc?.fields?.[key] : null) || null;
+    if (holdsHidingMark(op.value, cur?.value)) { errors.push(POLICY_ERRORS.masked(key)); return; }
     let kind = str(op.kind);
     if (kind === 'hard') { errors.push(POLICY_ERRORS.hard(key)); return; }
     if (!kind) {
@@ -137,10 +140,12 @@ export function normalizeEditOps(raw, doc) {
   });
   if (raw.title !== undefined && raw.title !== null) {
     if (typeof raw.title !== 'string' || raw.title.length > TITLE_MAX) errors.push(POLICY_ERRORS.title);
+    else if (holdsHidingMark(raw.title, doc?.title)) errors.push(POLICY_ERRORS.masked('title'));
     else ops.title = clip(raw.title, TITLE_MAX).trim();
   }
   if (raw.notes !== undefined && raw.notes !== null) {
     if (typeof raw.notes !== 'string' || raw.notes.length > NOTES_MAX) errors.push(POLICY_ERRORS.notes);
+    else if (holdsHidingMark(raw.notes, doc?.notes)) errors.push(POLICY_ERRORS.masked('notes'));
     else ops.notes = String(raw.notes).replace(/\r\n?/g, '\n').slice(0, NOTES_MAX);
   }
   if (errors.length) return { errors };

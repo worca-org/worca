@@ -1,13 +1,15 @@
 // src/core/actions/registry.mjs — every running action process Worca started, one per
 // instance id (D16). Emits 'line' and 'status'; the server turns them into action-* frames.
 import { EventEmitter } from 'node:events';
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import net from 'node:net';
 import { spawnSync } from 'node:child_process';
+import { writeFileAtomicSync } from '../fs-atomic.mjs';
 import { spawnActionProcess, stopProcess, actionBaseEnv } from './spawn.mjs';
 import { allocatePort, DEFAULT_PORT_RANGE } from './ports.mjs';
 import { expandPlaceholders, resolveCwd } from './model.mjs';
+import { redactAskLines } from '../ask/redact.mjs';
 
 export const instanceIdFor = (runId, member, actionId) => `act:${runId}:${member}:${actionId}`;
 const ACTIVE = new Set(['starting', 'running', 'ready']);
@@ -209,7 +211,7 @@ export class ActionRegistry extends EventEmitter {
   _line(instanceId, stream, text) {
     const slot = this.instances.get(instanceId);
     if (slot) {
-      slot.tail.push({ stream, text: String(text).slice(0, TAIL_LINE_CHARS) });
+      slot.tail.push({ stream, text: String(text) });   // whole: _tailOf masks a line before it is cut
       if (slot.tail.length > TAIL_LINES) slot.tail.splice(0, slot.tail.length - TAIL_LINES);
       this._scheduleStateWrite();
     }
@@ -223,17 +225,22 @@ export class ActionRegistry extends EventEmitter {
     this._stateTimer.unref?.();
   }
 
+  /** An instance's last lines for Chat: masked together (a private key stands on several), then each one cut. */
+  _tailOf(slot) {
+    const shown = redactAskLines(slot.tail.map((l) => l.text));
+    return slot.tail.map((l, i) => ({ stream: l.stream, text: shown[i].slice(0, TAIL_LINE_CHARS) }));
+  }
+
   /** Every active instance plus the newest finished ones, each with its log tail (Ask Worca, readActionsState). */
   _writeStateFile() {
     if (!this.stateFile) return;
     if (this._stateTimer) { clearTimeout(this._stateTimer); this._stateTimer = null; }
     const all = [...this.instances.values()];
     const done = all.filter((i) => TERMINAL.has(i.snap.status)).sort((a, b) => (b.snap.endedAt || 0) - (a.snap.endedAt || 0)).slice(0, STATE_FINISHED_KEEP);
-    const rows = [...all.filter((i) => !TERMINAL.has(i.snap.status)), ...done].map((i) => ({ ...i.snap, tail: i.tail.slice() }));
+    const rows = [...all.filter((i) => !TERMINAL.has(i.snap.status)), ...done].map((i) => ({ ...i.snap, tail: this._tailOf(i) }));
     try {
       mkdirSync(dirname(this.stateFile), { recursive: true });
-      writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({ ownerPid: process.pid, updatedAt: this.now(), instances: rows }));
-      renameSync(`${this.stateFile}.tmp`, this.stateFile);
+      writeFileAtomicSync(this.stateFile, JSON.stringify({ ownerPid: process.pid, updatedAt: this.now(), instances: rows }));
     } catch { /* best-effort: only Chat reads it */ }
   }
 
@@ -243,8 +250,7 @@ export class ActionRegistry extends EventEmitter {
       .map((i) => ({ pid: i.child.pid, ownerPid: process.pid, instanceId: i.snap.instanceId, startedAt: i.snap.startedAt }));
     try {
       mkdirSync(dirname(this.pidFile), { recursive: true });
-      writeFileSync(`${this.pidFile}.tmp`, JSON.stringify(rows));
-      renameSync(`${this.pidFile}.tmp`, this.pidFile);
+      writeFileAtomicSync(this.pidFile, JSON.stringify(rows));
     } catch { /* best-effort: the exit reaper still covers a live server */ }
   }
 }
@@ -273,7 +279,7 @@ export async function reapOrphans({ pidFile, isAlive = defaultAlive, isGroupLead
       if (isAlive(r.pid) && await isGroupLeader(r.pid)) { kill(r.pid); n++; }
     } else keep.push(r);
   }
-  try { writeFileSync(pidFile, JSON.stringify(keep)); } catch { /* best-effort */ }
+  try { writeFileAtomicSync(pidFile, JSON.stringify(keep)); } catch { /* best-effort */ }
   return n;
 }
 

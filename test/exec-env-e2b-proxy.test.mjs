@@ -31,6 +31,19 @@ test('e2bProxy: NO_PROXY or loopback for the API or the sandbox host goes direct
   assert.equal(e2bProxy({ ...CLOUD, E2B_API_URL: 'https://api.e2b.corp.example', E2B_SANDBOX_URL: 'https://sb.lan', NO_PROXY: 'sb.lan' }), null);
 });
 
+test('e2bProxy: NO_PROXY means what it means for worca\'s own calls: a bare name covers subdomains, both variables count, a port limits its entry', () => {
+  const self = { ...CLOUD, E2B_DOMAIN: 'example.com' };   // the API is api.example.com
+  assert.equal(e2bProxy({ ...self, NO_PROXY: 'example.com' }), null);
+  assert.equal(e2bProxy({ ...self, no_proxy: 'other.org', NO_PROXY: 'example.com' }), null);
+  assert.equal(e2bProxy({ ...self, no_proxy: 'example.com', NO_PROXY: 'other.org' }), null);
+  assert.equal(e2bProxy({ ...self, NO_PROXY: 'example.com:443' }), null, 'the port https uses');
+  assert.equal(e2bProxy({ ...self, NO_PROXY: 'example.com:8443' }), PROXY);
+  const http80 = { HTTP_PROXY: PROXY, E2B_API_URL: 'http://e2b.example.com', E2B_SANDBOX_URL: 'http://sb.example.com:3002' };
+  assert.equal(e2bProxy({ ...http80, NO_PROXY: 'e2b.example.com:80' }), null, 'the port http uses');
+  assert.equal(e2bProxy({ ...http80, NO_PROXY: 'sb.example.com:3002' }), null, 'the port of the URL');
+  assert.equal(e2bProxy({ ...http80, NO_PROXY: 'example.com:443' }), PROXY);
+});
+
 let sdk = null;
 try { sdk = await import('e2b'); } catch { /* optional dependency */ }
 

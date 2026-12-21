@@ -5,6 +5,7 @@
 // other engine's is GET /api/engines/<engine>/setup, which setupStatusLine words.
 import { engineSetup, engineSetupDocs } from '../../src/shared/engine-setup.mjs';
 import { pickerEngineLabel } from './ask-engine.mjs';
+import { h as el } from './dom.mjs';
 
 /** The dialog's title for `engine`: "Connect Claude Code", "Connect OpenAI Codex", … (the picker's engine names). */
 export const setupTitle = (engine) => `Connect ${pickerEngineLabel(engine)}`;
@@ -24,12 +25,6 @@ export function inlineParts(text) {
   return out;
 }
 
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined) n.textContent = text;
-  return n;
-}
 function link(doc, href, text) {
   const a = el(doc, 'a', null, text);
   a.href = href;

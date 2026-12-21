@@ -9,6 +9,7 @@ import { realpathSync, renameSync, symlinkSync, rmSync } from 'node:fs';
 import { _testing } from '../../src/core/folder-copy.mjs';
 
 const fspCjs = createRequire(import.meta.url)('node:fs/promises');
+const fsCjs = createRequire(import.meta.url)('node:fs');
 
 export async function withFlipper({ folder = null, target = null, paths = [] }, fn) {
   const { lstat: origLstat, open: origOpen, readlink: origReadlink } = fspCjs;
@@ -36,4 +37,31 @@ export async function withFlipper({ folder = null, target = null, paths = [] }, 
     if (prev) _testing.setFdPaths(prev);
     fspCjs.lstat = origLstat; fspCjs.open = origOpen; fspCjs.readlink = origReadlink; syncBuiltinESMExports();
   }
+}
+
+/** The same swap, for every open below `folder` and nothing else: any check of the path before the open or after it sees the
+ *  real folder, only the open goes through the link. Resolves { result, flips }. */
+export async function swappedWhileOpened({ folder, target }, fn) {
+  const { open } = fspCjs; const { openSync } = fsCjs;
+  let flips = 0;
+  // On Linux worca opens through a handle (`/proc/self/fd/<n>/name`): what counts is the folder that handle holds.
+  const real = (p) => { const [fd] = /^\/proc\/self\/fd\/\d+/.exec(p) ?? []; if (!fd) return p; try { return realpathSync(fd) + p.slice(fd.length); } catch { return p; } };
+  const tops = [folder, realpathSync(folder)];
+  const below = (p) => tops.some((top) => real(String(p)) === top || real(String(p)).startsWith(`${top}/`));
+  const swap = () => { renameSync(folder, `${folder}-real`); symlinkSync(target, folder); flips++; };
+  const back = () => { rmSync(folder); renameSync(`${folder}-real`, folder); };
+  // The swap and the open are one step here: a second open below the folder waits for the first.
+  let last = Promise.resolve();
+  fspCjs.open = (p, ...rest) => {
+    if (!below(p)) return open(p, ...rest);
+    const run = last.then(async () => { swap(); try { return await open(p, ...rest); } finally { back(); } });
+    last = run.catch(() => {});
+    return run;
+  };
+  fsCjs.openSync = (p, ...rest) => {
+    if (!below(p)) return openSync(p, ...rest);
+    swap(); try { return openSync(p, ...rest); } finally { back(); }
+  };
+  syncBuiltinESMExports();
+  try { return { result: await fn(), flips }; } finally { fspCjs.open = open; fsCjs.openSync = openSync; syncBuiltinESMExports(); }
 }

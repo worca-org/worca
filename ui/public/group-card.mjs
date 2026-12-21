@@ -5,10 +5,7 @@
 import { syncActions } from './run-status-card.mjs';
 import { paintRunsLine, watchRunsLine } from './runs-line.mjs';
 import { paintStatusDot } from './status-dot.mjs';
-
-const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const setHidden = (e, h) => { if (e.hidden !== h) e.hidden = h; };
+import { h as el, setText, setHidden } from './dom.mjs';
 
 // Verbs the model's own buttons carry; every other verb is groupHead's (the sequence answers, Create PR, View PR).
 const MODEL_VERBS = new Set(['answer', 'resume', 'start-now', 'cancel', 'retry', 'report']);

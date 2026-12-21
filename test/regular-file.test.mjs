@@ -1,0 +1,145 @@
+// test/regular-file.test.mjs
+// Files in a folder an agent can write in: a pipe planted at a name Worca reads never holds the reader.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, constants as fsc, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { appendRegularFile, appendRegularFileSync, copyRegularFile, openFolderIn, readRegularBytes, readRegularText, readRegularTextSync, regularFileUnder } from '../src/core/regular-file.mjs';
+import { gitPointerIn } from '../src/core/git-pointer.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+
+const POSIX = { skip: process.platform === 'win32' };
+const mkfifo = (p) => assert.equal(spawnSync('mkfifo', [p]).status, 0);
+
+test('a file swapped for a pipe after the check is refused, not waited on', POSIX, async () => {
+  const p = join(tmpDir('worca-regular-'), 'log');
+  writeFileSync(p, 'x');
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.lstat;
+  fsp.lstat = async (path, ...a) => {
+    const st = await real(path, ...a);
+    if (path === p) { rmSync(p); mkfifo(p); }
+    return st;
+  };
+  syncBuiltinESMExports();
+  let timer;
+  try {
+    const read = readRegularBytes(p).then(() => 'read', (err) => err.code);
+    assert.equal(await Promise.race([read, new Promise((r) => { timer = setTimeout(r, 3000, 'waited'); })]), 'EINVAL');
+  } finally {
+    clearTimeout(timer);
+    fsp.lstat = real;
+    syncBuiltinESMExports();
+    closeSync(openSync(p, fsc.O_RDWR | fsc.O_NONBLOCK));   // lets a reader that did wait go, or the process never ends
+  }
+});
+
+test('regularFileUnder: the file itself, never one behind a link at any level below the base', POSIX, () => {
+  const base = tmpDir('worca-regular-');
+  mkdirSync(join(base, 'a'));
+  writeFileSync(join(base, 'a', 'f'), 'x');
+  symlinkSync(join(base, 'a'), join(base, 'linked'));
+  symlinkSync(join(base, 'a', 'f'), join(base, 'f'));
+  assert.equal(regularFileUnder(base, 'a/f').size, 1);
+  for (const rel of ['linked/f', 'f', 'a', 'none', '../x']) assert.equal(regularFileUnder(base, rel), null, rel);
+});
+
+test('a file added to is the file itself, never one behind a link; a copy takes the mode only when asked', POSIX, async () => {
+  const dir = tmpDir('worca-regular-');
+  const at = (n) => join(dir, n);
+  writeFileSync(at('theirs'), 'x');
+  symlinkSync(at('theirs'), at('link'));
+  await assert.rejects(appendRegularFile(at('link'), 'y'), { code: 'ELOOP' });
+  assert.throws(() => appendRegularFileSync(at('link'), 'y'), { code: 'ELOOP' });
+  await assert.rejects(readRegularBytes(at('link')), { code: 'EINVAL' });
+  assert.equal(String(await readRegularBytes(at('link'), { follow: true })), 'x', 'asked for: a file of the person\'s own checkout');
+  await appendRegularFile(at('log'), 'a');
+  appendRegularFileSync(at('log'), 'b');
+  assert.deepEqual([readFileSync(at('theirs'), 'utf8'), readFileSync(at('log'), 'utf8')], ['x', 'ab']);
+  chmodSync(at('theirs'), 0o700);
+  await copyRegularFile(at('theirs'), at('plain'));
+  await copyRegularFile(at('theirs'), at('kept'), { keepMode: true });
+  assert.deepEqual([statSync(at('plain')).mode & 0o100, statSync(at('kept')).mode & 0o777], [0, 0o700]);
+  writeFileSync(at('empty'), '');
+  writeFileSync(at('over'), 'older text');
+  await copyRegularFile(at('empty'), at('over'));
+  assert.equal(readFileSync(at('over'), 'utf8'), '', 'an empty file is copied as one, over what was there');
+});
+
+// One read of each kind the server makes while nothing else can run: a pipe there would stop Worca for everybody.
+test('a synchronous read never waits on a pipe an agent put in its place', POSIX, () => {
+  const dir = tmpDir('worca-regular-pipes-');
+  const src = (m) => JSON.stringify(new URL(`../src/core/${m}`, import.meta.url).href);
+  const pipe = join(dir, 'pipe');
+  mkfifo(pipe);
+  mkdirSync(join(dir, 'repo'));
+  mkfifo(join(dir, 'repo', '.git'));
+  const code = `
+    const pipe = ${JSON.stringify(pipe)}, repo = ${JSON.stringify(join(dir, 'repo'))};
+    const say = async (name, fn) => { let r; try { r = await fn(); } catch (err) { r = 'threw'; } console.log(name + ':' + JSON.stringify(r)); };
+    const { readMcpServers } = await import(${src('engines/gemini-family.mjs')});
+    const { projectFileOwned } = await import(${src('engines/project-files.mjs')});
+    const { worktreeIsOwnCheckout } = await import(${src('git-guard.mjs')});
+    const { gitMarkerTargetOk } = await import(${src('store.mjs')});
+    const { readGitPointer } = await import(${src('git-pointer.mjs')});
+    await say('mcp', () => readMcpServers(pipe, 'x'));
+    await say('project file', () => projectFileOwned('cursor', pipe));
+    await say('own checkout', () => worktreeIsOwnCheckout(repo, '..'));
+    await say('marker', () => gitMarkerTargetOk(JSON.stringify([repo, 0, 1])));
+    await say('pointer', () => readGitPointer(repo + '/.git'));
+    process.exit(0);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, WORCA_HOME: dir, HOME: dir } });
+  assert.deepEqual(r.stdout.trim().split('\n'), ['mcp:"threw"', 'project file:false', 'own checkout:false', 'marker:false', 'pointer:"threw"'], `waited after the last line; ${r.stderr}`);
+});
+
+// Every such read goes through the guarded one: the module table above covers a kind each, this covers the sites.
+test('no plain synchronous read of an MCP config or a .git file is left', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const root = new URL('../src/', import.meta.url).pathname;
+  const plain = [];
+  for (const e of readdirSync(root, { recursive: true })) {
+    if (!String(e).endsWith('.mjs')) continue;
+    readFileSync(join(root, String(e)), 'utf8').split('\n').forEach((line, i) => {
+      if (/readFile(?:Sync)?\((?:rc\.|this\.)?mcpConfigPath|readFile(?:Sync)?\((?:dotGit|join\([^)]*'\.git'\)|join\([^)]*'commondir'\)|cd),?/.test(line)) plain.push(`${e}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(plain, []);
+});
+
+test('a .git pointer is read as git reads it, in one pass: `gitdir: ` at the start, only the line ends taken off', () => {
+  assert.equal(gitPointerIn('gitdir: ../.git/modules/m\r\n'), '../.git/modules/m');
+  assert.equal(gitPointerIn('gitdir: /repo/.git/worktrees/x \n'), '/repo/.git/worktrees/x ', 'the space belongs to the name');
+  for (const none of ['', 'gitdir:', 'gitdir: \n', ' gitdir: x', 'gitdir:\tx', 'ref: x\ngitdir: y']) assert.equal(gitPointerIn(none), null, JSON.stringify(none));
+  const started = performance.now();
+  gitPointerIn(`gitdir: x${' '.repeat(200_000)}y`);
+  assert.ok(performance.now() - started < 1000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('with a root, what counts is where the opened file is: a folder swapped for a link only while it is opened leads nowhere', POSIX, async () => {
+  const base = realpathSync(tmpDir('worca-regular-'));
+  const [root, vault, out] = [join(base, 'project'), join(base, 'vault'), join(base, 'copy')];
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(vault);
+  writeFileSync(join(root, 'docs', 'a.md'), 'IN');
+  writeFileSync(join(vault, 'a.md'), 'SECRET');
+  symlinkSync('docs/a.md', join(root, 'link.md'));
+  symlinkSync(join(vault, 'a.md'), join(root, 'out.md'));
+  const file = join(root, 'docs', 'a.md');
+  const code = (fn) => Promise.resolve().then(fn).then(() => 'read', (err) => err.code);
+  assert.equal(await readRegularText(file, { root }), 'IN');
+  assert.equal(await readRegularText(join(root, 'link.md'), { root, follow: true }), 'IN', 'a link that stays in the folder');
+  assert.equal(await code(() => readRegularText(join(root, 'out.md'), { root, follow: true })), 'EOUTSIDE');
+  assert.equal(await code(() => readRegularTextSync(join(root, 'out.md'), { root, follow: true })), 'EOUTSIDE');
+  assert.equal(await code(() => readRegularText(file, { root: '' })), 'EOUTSIDE', 'no folder holds nothing');
+  assert.equal(await code(() => readRegularText(file, { root: join(root, 'doc') })), 'EOUTSIDE', 'a name that only starts the same');
+  const { result, flips } = await swappedWhileOpened({ folder: join(root, 'docs'), target: vault }, async () => [
+    await readRegularText(file), await code(() => readRegularText(file, { root })), await code(() => readRegularTextSync(file, { root })),
+    await code(() => copyRegularFile(file, out, { root })), await code(() => openFolderIn(root, join(root, 'docs'))),
+  ]);
+  assert.deepEqual(result, ['SECRET', 'EOUTSIDE', 'EOUTSIDE', 'EOUTSIDE', 'EOUTSIDE'], 'without a root the swap is read, so the rows prove something');
+  assert.equal(flips, 5);
+  assert.equal(existsSync(out), false);
+});

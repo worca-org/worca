@@ -222,7 +222,7 @@ test('propose_environment_spec_change: normalizeEnvSpec validates; the card show
   const v = validators({ spec: { version: 1, tools: [{ name: 'node', version: '22.11.0' }], apt: [], hash: 'sha256:x' } });
   const r = await v.validateSpecChange({ projectKey: 'api-0000abcd', apt: ['jq', 'git'] });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(r.card.change, { clear: false, spec: { version: 1, tools: [{ name: 'node', version: '22.11.0' }], apt: ['git', 'jq'] } });
+  assert.deepEqual(r.card.change, { clear: false, expect: 'sha256:x', spec: { version: 1, tools: [{ name: 'node', version: '22.11.0' }], apt: ['git', 'jq'] } });
   assert.deepEqual(r.card.changes, [{ label: 'Tools', before: 'node 22.11.0', after: 'node 22.11.0' }, { label: 'Apt packages', before: 'none', after: 'git, jq' }]);
   assert.equal(r.card.type, 'environment');
   assert.match((await v.validateSpecChange({ projectKey: 'api-0000abcd', tools: [{ name: 'node', version: 'latest' }] })).errors[0], /must be pinned/);
@@ -230,7 +230,7 @@ test('propose_environment_spec_change: normalizeEnvSpec validates; the card show
   assert.match((await v.validateSpecChange({ projectKey: 'notes-0000abcd', apt: ['jq'] })).errors[0], /Folder project/);
   assert.match((await v.validateSpecChange({ projectKey: 'nope-0000abcd', apt: ['jq'] })).errors[0], /unknown project/);
   const c = await v.validateSpecChange({ projectKey: 'api-0000abcd', clear: true });
-  assert.deepEqual([c.ok, c.card.change], [true, { clear: true }]);
+  assert.deepEqual([c.ok, c.card.change], [true, { clear: true, expect: 'sha256:x' }]);
   assert.match((await validators().validateSpecChange({ projectKey: 'api-0000abcd', clear: true })).errors[0], /no environment spec to clear/);
 });
 
@@ -273,6 +273,14 @@ test('Apply: spec, clear, build and config go through the routes\' own code; bui
   const spec = (await v.validateSpecChange({ projectKey: 'api-0000abcd', apt: ['git'] })).card;
   assert.equal((await applyEnvironmentChange(spec, io)).ok, true);
   assert.deepEqual(done.at(-1), ['set', 'api-0000abcd', { version: 1, tools: [], apt: ['git'] }]);
+  // The spec was changed after the card was made: neither the set nor the clear undoes that.
+  const newer = { ...io, validators: validators({ spec: { version: 1, tools: [], apt: ['jq', 'make'], hash: 'sha256:y' } }) };
+  const n = done.length;
+  for (const input of [{ apt: ['git'] }, { clear: true }]) {
+    const { card } = await v.validateSpecChange({ projectKey: 'api-0000abcd', ...input });
+    await assert.rejects(applyEnvironmentChange(card, newer), { code: 'STALE', message: 'the environment spec of api changed since this card was made; ask the chat again' });
+  }
+  assert.equal(done.length, n, 'nothing written');
   await applyEnvironmentChange({ kind: 'spec', projectKey: 'api-0000abcd', change: { clear: true } }, io);
   assert.deepEqual(done.at(-1), ['clear', 'api-0000abcd']);
   const build = (await v.validateBuild({ projectKey: 'api-0000abcd', backend: 'docker' })).card;

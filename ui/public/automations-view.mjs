@@ -5,6 +5,7 @@
 // app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
 // DevOps (titles, logins) goes through textContent.
 import { makeSwitch } from './switch.mjs';
+import { h } from './dom.mjs';
 import { icon, setRunButton } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
 import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from './ship-words.mjs';
@@ -38,12 +39,6 @@ const REASONS = Object.freeze({
   comment: 'a comment asked for another round',
 });
 
-function h(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 function btn(doc, label, cls, onClick) {
   const b = h(doc, 'button', cls || 'btn btn-sm', label);
   b.type = 'button';

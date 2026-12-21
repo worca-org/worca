@@ -5,8 +5,8 @@
 // graphify graph's presence and freshness. Never throws: a crash yields failedExtract(), where
 // every member is 'none' and the survey investigates everything (D2).
 
-import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { LIMITS, MAP_VERSION } from '../../shared/workspace-map/limits.mjs';
 import { DIRS, KINDS, NEEDS } from '../../shared/workspace-map/schema.mjs';
@@ -14,6 +14,7 @@ import { normKey, remoteSlug } from '../../shared/workspace-map/keys.mjs';
 import { redactLines, redactSecrets } from '../../shared/workspace-map/redact.mjs';
 import { mapWithCap } from '../fanout.mjs';
 import { gitOutput, isTestPath, listMemberFiles, readText } from './files.mjs';
+import { openRegularFile } from '../regular-file.mjs';
 import { DETECTORS } from './detectors/index.mjs';
 import { aliasTier } from './alias-tiers.mjs';
 
@@ -203,34 +204,26 @@ function classify(x) {
  *  built_at_commit === HEAD. Big graphs are not parsed here (only their tail is read). */
 async function probeGraph(dir, head) {
   const path = join(dir, 'graphify-out', 'graph.json');
-  let st;
-  // lstat (C10): a symlinked graph.json is never followed out of the member.
-  try { st = await lstat(path); } catch { return null; }
-  if (!st.isFile()) return null;
-  // C10: lstat checks the last component only — a symlinked graphify-out/ directory is refused here.
-  const [top, real] = await Promise.all([realpath(dir), realpath(path)]).catch(() => [null, null]);
-  const back = top && real ? relative(top, real) : '';
-  if (!back || back === '..' || back.startsWith(`..${sep}`) || isAbsolute(back)) return null;
+  // C10: neither a symlinked graph.json nor a symlinked graphify-out/ is followed out of the member.
+  const fh = await realpath(dir).then((root) => openRegularFile(path, { root })).catch(() => null);
+  if (!fh) return null;
+  let bytes = 0;
   let built = null;
   let nodes = null;
   try {
-    if (st.size <= GRAPH_PARSE_MAX_BYTES) {
-      const g = JSON.parse(await readFile(path, 'utf8'));
+    bytes = (await fh.stat()).size;
+    if (bytes <= GRAPH_PARSE_MAX_BYTES) {
+      const g = JSON.parse(await fh.readFile('utf8'));
       nodes = Array.isArray(g?.nodes) ? g.nodes.length : null;
       built = typeof g?.built_at_commit === 'string' ? g.built_at_commit : null;
     } else {
-      const fh = await open(path, 'r');
-      try {
-        const len = Math.min(GRAPH_TAIL_BYTES, st.size);
-        const buf = Buffer.alloc(len);
-        await fh.read(buf, 0, len, st.size - len);
-        built = /"built_at_commit"\s*:\s*"([0-9a-fA-F]{7,64})"/.exec(buf.toString('utf8'))?.[1] ?? null;
-      } finally {
-        await fh.close();
-      }
+      const len = Math.min(GRAPH_TAIL_BYTES, bytes);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, bytes - len);
+      built = /"built_at_commit"\s*:\s*"([0-9a-fA-F]{7,64})"/.exec(buf.toString('utf8'))?.[1] ?? null;
     }
-  } catch { /* unreadable graph: present, not fresh */ }
-  return { path, bytes: st.size, nodes, fresh: !!built && !!head && built === head };
+  } catch { /* unreadable graph: present, not fresh */ } finally { await fh.close(); }
+  return { path, bytes, nodes, fresh: !!built && !!head && built === head };
 }
 
 /** members: Member[] (sorted by key). Pool of EXTRACT_POOL members; per-detector try/catch +

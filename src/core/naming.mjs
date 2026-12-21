@@ -7,6 +7,8 @@ import { sanitizeBranchName, suggestBranchName, deriveBranchSlug, listLocalBranc
 import { renderBranch, normalizeType } from '../shared/naming/pattern.mjs';
 import { modelFacts } from './model-tiers.mjs';
 import { modelForJob } from './model-roles.mjs';
+import { outerBraces } from './protocol.mjs';
+import { redactHead } from './ask/redact.mjs';
 import { listModels } from './config.mjs';
 
 const shortOf = (id) => String(id || '').slice(0, 8) || 'run';
@@ -69,9 +71,9 @@ const SYSTEM = (types) => [
 
 /** Parse the model's reply; null when it is not a usable object. */
 export function parseSuggestion(raw, types) {
-  const m = /\{[\s\S]*\}/.exec(String(raw || ''));
-  if (!m) return null;
-  let o; try { o = JSON.parse(m[0]); } catch { return null; }
+  const json = outerBraces(String(raw || ''));
+  if (!json) return null;
+  let o; try { o = JSON.parse(json); } catch { return null; }
   if (!o || typeof o !== 'object') return null;
   const whole = sanitizeTitle(String(o.title || ''));
   if (whole && isRefusalTitle(whole)) return null;
@@ -114,7 +116,7 @@ export async function suggestNames({ prompt, title = '', projectDir, signal, moc
       branch: sanitizeBranchName(renderBranch({ ...cfg, addRunId: false }, { type: s.type, slug, id: '' })),
     };
   } catch (err) {
-    return { source: 'fallback', error: err?.name === 'AbortError' ? 'cancelled' : String(err?.message || err).slice(0, 200) };
+    return { source: 'fallback', error: err?.name === 'AbortError' ? 'cancelled' : redactHead(err?.message || err, 200) };
   }
 }
 
@@ -140,9 +142,9 @@ export function groupNamePrompt(chats, { of = 'chats' } = {}) {
 
 /** The name in the model's reply ('' when unusable). */
 export function parseGroupName(raw) {
-  const m = /\{[\s\S]*\}/.exec(String(raw || ''));
-  if (!m) return '';
-  let o; try { o = JSON.parse(m[0]); } catch { return ''; }
+  const json = outerBraces(String(raw || ''));
+  if (!json) return '';
+  let o; try { o = JSON.parse(json); } catch { return ''; }
   const name = sanitizeTitle(String((o && o.name) || '')).slice(0, 60).trim();
   return name && !isRefusalTitle(name) ? capTitleWords(name) : '';
 }
@@ -159,7 +161,7 @@ export async function suggestGroupName({ chats, of = 'chats', signal }, deps = {
     const name = parseGroupName(out);
     return name ? { source: 'model', name, model: model || null } : { source: 'fallback', error: 'the model did not return a usable name' };
   } catch (err) {
-    return { source: 'fallback', error: err?.name === 'AbortError' ? 'cancelled' : String(err?.message || err).slice(0, 200) };
+    return { source: 'fallback', error: err?.name === 'AbortError' ? 'cancelled' : redactHead(err?.message || err, 200) };
   }
 }
 

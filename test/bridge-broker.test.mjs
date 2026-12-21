@@ -198,4 +198,15 @@ test('the guard accepts remote endpoints a slot pins, and flags secret headers a
   assert.match(f, /"bad": upstream\.baseUrl other\.example has no credential slot/);
   assert.match(f, /"bad": upstream\.headers X-Api-Key/);
   assert.ok(!/X-Title/.test(f));
+  // A public address written as an IPv6 literal is a remote endpoint like any other; a private network's is not.
+  const byAddress = findLocalCredentials({
+    models: [
+      { id: 'v6pub', upstream: { provider: 'openai', baseUrl: 'http://[2606:4700::1111]:8000/v1' } },
+      { id: 'v6priv', upstream: { provider: 'openai', baseUrl: 'http://[fd00::5]:8000/v1' } },
+      { id: 'cgnat', upstream: { provider: 'openai', baseUrl: 'http://100.64.0.9:8000/v1' } },
+    ],
+    slotOrigins: [],
+  }).join('\n');
+  assert.match(byAddress, /"v6pub": upstream\.baseUrl \[2606:4700::1111\]:8000 has no credential slot/);
+  assert.ok(!/"v6priv"|"cgnat"/.test(byAddress), byAddress);
 });

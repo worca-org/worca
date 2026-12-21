@@ -4,7 +4,6 @@
 // only through the chat tool (P5), so no route here starts one: these read, edit and delete designs, and stop, answer,
 // continue and restore what a build holds. Preview-token (P3) and export (P6) register their own routes.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openArtifactUnder } from '../artifacts.mjs';
 import { streamHandle } from '../stream-handle.mjs';
@@ -37,6 +36,7 @@ import {
   listAgents, listDesigns, listPictures, updateDesign,
 } from './store.mjs';
 import { thumbUrl } from './thumb.mjs';
+import { readRegularTextSync } from '../regular-file.mjs';
 
 const P = '/api/design';
 const ONE = `${P}/:id`;
@@ -172,7 +172,7 @@ async function modelOptions(engine, design, listModels) {
 /** The design's plan on disk when valid, else null. */
 function planOf(design) {
   let text;
-  try { text = readFileSync(join(designWorkDir(design.id), 'plan.json'), 'utf8'); } catch { return null; }
+  try { text = readRegularTextSync(join(designWorkDir(design.id), 'plan.json')); } catch { return null; }
   const check = validatePlan(text, { kind: design.kind });
   return check.ok ? check.plan : null;
 }

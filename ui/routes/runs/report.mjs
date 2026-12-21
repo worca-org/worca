@@ -16,14 +16,10 @@ export function register(app) {
 // 404 before delegating to retryWriteback (sources.mjs, Task 13), which itself
 // never throws for connector failures.
 app.post('/api/pipelines/:id/report-result', async (req, res) => {
-  try {
-    if (!readPipelineForResume(req.params.id)) {
-      return res.status(404).json({ error: 'pipeline not found' });
-    }
-    res.json(await retryWriteback(req.params.id)); // { ok:true, skipped?:true, note?:string, moved?:{from,to} } | { ok:false, error: string }
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  if (!readPipelineForResume(req.params.id)) {
+    return res.status(404).json({ error: 'pipeline not found' });
   }
+  res.json(await retryWriteback(req.params.id)); // { ok:true, skipped?:true, note?:string, moved?:{from,to} } | { ok:false, error: string }
 });
 
 /**
@@ -55,13 +51,9 @@ function prefilledIssue(payload) {
 }
 
 app.post('/api/pipelines/:id/report', async (req, res) => {
-  try {
-    const payload = await reportPayloadOr(res, req);
-    if (!payload) return;
-    res.json({ payload, issue: prefilledIssue(payload) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const payload = await reportPayloadOr(res, req);
+  if (!payload) return;
+  res.json({ payload, issue: prefilledIssue(payload) });
 });
 
 // POST /api/pipelines/:id/report-issue — the same report, but worca FILES it through
@@ -77,19 +69,15 @@ app.post('/api/pipelines/:id/report', async (req, res) => {
 // A gh failure is a 200 with ok:false, not a 5xx: the response carries the prefilled
 // link so the modal can degrade to today's copy-and-paste flow in one round trip.
 app.post('/api/pipelines/:id/report-issue', async (req, res) => {
-  try {
-    if (isTestPipeline(String(req.params.id || ''))) return res.status(409).json({ error: TRY_NEVER_SHIPS_TEXT });   // 3a D45
-    const payload = await reportPayloadOr(res, req);
-    if (!payload) return;
-    const filed = await createIssue({
-      repo: BUGS_SLUG,
-      title: issueTitle(payload),
-      body: renderIssueBodyFull(payload),
-    });
-    if (filed.ok) return res.json({ ok: true, url: filed.url, labeled: filed.labeled });
-    res.json({ ok: false, kind: filed.kind, error: filed.error, issue: prefilledIssue(payload) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  if (isTestPipeline(String(req.params.id || ''))) return res.status(409).json({ error: TRY_NEVER_SHIPS_TEXT });   // 3a D45
+  const payload = await reportPayloadOr(res, req);
+  if (!payload) return;
+  const filed = await createIssue({
+    repo: BUGS_SLUG,
+    title: issueTitle(payload),
+    body: renderIssueBodyFull(payload),
+  });
+  if (filed.ok) return res.json({ ok: true, url: filed.url, labeled: filed.labeled });
+  res.json({ ok: false, kind: filed.kind, error: filed.error, issue: prefilledIssue(payload) });
 });
 }

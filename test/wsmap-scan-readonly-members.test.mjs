@@ -182,7 +182,7 @@ test('members worca users really have pass both checks: a linked worktree and a 
   const sub = join(sup, 'vendor', 'lib');
   assert.ok(statSync(join(wt, '.git')).isFile() && statSync(join(sub, '.git')).isFile() && lstatSync(link).isSymbolicLink(), 'precondition: two .git files and a link');
   const members = [wt, link, sub];
-  assert.deepEqual(scanMemberProblems(members), [], 'the launch check accepts all three');
+  assert.deepEqual(await scanMemberProblems(members), [], 'the launch check accepts all three');
   const trees = [main, wt, target, sup, sub];
   const before = trees.map((d) => treeState(d));
   const scan = createOrchestrator(scanOpts(members, 'Real Members'));

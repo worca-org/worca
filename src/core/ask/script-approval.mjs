@@ -11,6 +11,7 @@
 // script bundle (script-deps.mjs), the saved script and the pin are injected.
 import { ASK_LIMITS } from './limits.mjs';
 import { CONFIRM_PARAM_TYPES, effectiveScriptParams } from '../../shared/graph/script-meta.mjs';
+import { defDigest } from '../mcp/definitions.mjs';
 import { redactAskText } from './redact.mjs';
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -50,15 +51,24 @@ export function savedRunNeedsCard(saved, params) {
     .some((p) => p && CONFIRM_PARAM_TYPES.includes(p.type) && given[p.id] !== undefined && given[p.id] !== null);
 }
 
+/** What a save replaces, as a digest: the stored program, its settings and its cases (script-deps read()), without
+ *  the stamps of who saved it. null when nothing is stored under the key. */
+export function savedScriptDigest(saved) {
+  if (!saved) return null;
+  const { createdBy: _c, updatedBy: _u, ...meta } = obj(saved.meta) || {};
+  return defDigest({ meta, source: saved.source ?? '', sourceWin32: saved.sourceWin32 ?? null, cases: [saved.cases ?? [], saved.userCases ?? []] });
+}
+
 /**
- * The card for one pending call, from the tool's INPUT (the child already refused a bad one) and, for a run by
- * key, the saved script the parent read itself (script-deps read()).
+ * The card for one pending call, from the tool's INPUT (the child already refused a bad one) and the saved script the
+ * parent read itself (script-deps read()): what a run by key shows, and what a save must still find (`expect`).
  * @param {'test_script'|'save_script'} tool
  * @param {object} input  the model's input, unclipped
- * @param {{pin: {projectKey?: string, workspaceId?: string}|null, saved?: object|null}} o  the scope pinned for the chat
+ * @param {{pin: {projectKey?: string, workspaceId?: string}|null, saved?: object|null}} o  the scope pinned for the chat;
+ *   `saved` undefined: the script could not be read, so a save card carries no `expect`
  * @returns {{ok: true, card: object}|{ok: false, error: string}}
  */
-export function scriptApprovalCard(tool, input, { pin = null, saved = null } = {}) {
+export function scriptApprovalCard(tool, input, { pin = null, saved } = {}) {
   const inp = obj(input) || {};
   const key = str(inp.key);
   if (!key) return { ok: false, error: 'key is required' };
@@ -69,7 +79,8 @@ export function scriptApprovalCard(tool, input, { pin = null, saved = null } = {
       type: 'script-approval', kind: 'save', key, summary: `Replace your script "${key}"`,
       displayName: clip(str(meta.displayName) || key, 120), runtime: str(meta.runtime) || null,
       save: { meta, source: inp.source, sourceWin32: typeof inp.sourceWin32 === 'string' ? inp.sourceWin32 : null,
-        cases: Array.isArray(inp.cases) ? inp.cases : null },
+        cases: Array.isArray(inp.cases) ? inp.cases : null,
+        ...(saved === undefined ? {} : { expect: savedScriptDigest(saved) }) },
       values: executedValues(meta, null),
     } };
   }
@@ -115,7 +126,7 @@ export async function applyScriptCard(card, { scripts, pin = null, redact = reda
   const why = (out) => ((Array.isArray(out?.errors) && out.errors.length ? out.errors : ['refused']).join('; '));
   if (card.kind === 'save') {
     const s = card.save || {};
-    const out = await scripts.save({ key: card.key, meta: s.meta, source: s.source, sourceWin32: s.sourceWin32 ?? null, cases: s.cases ?? null, overwrite: true });
+    const out = await scripts.save({ key: card.key, meta: s.meta, source: s.source, sourceWin32: s.sourceWin32 ?? null, cases: s.cases ?? null, overwrite: true, expect: s.expect });
     if (!out || !out.ok) return { ok: false, error: why(out) };
     return { ok: true, created: out.created === true, ...(out.warnings ? { warnings: out.warnings } : {}) };
   }

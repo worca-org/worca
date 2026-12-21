@@ -26,7 +26,8 @@ import { encodeFrame, decodeFrame, isValidIncoming, isValidMessage, isValidInter
 import { useEnvProxy, proxyNotice } from '../env-proxy.mjs';
 
 const CHECK_MODE = process.argv.includes('--check');
-const MAX_LOG_CHARS = 8 * 1024;
+/** What of a log line goes to the host: well past what it prints, so a secret at the host's cut is still whole when it is masked. */
+const MAX_LOG_CHARS = 24 * 1024;
 
 function writeFrame(frame) {
   try { process.stdout.write(encodeFrame(frame)); return true; }

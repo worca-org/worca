@@ -151,10 +151,11 @@ test('the noProject arm passes the run options through: guardrails, human in the
 
 test('a machine without git: POST /api/run { noProject: true } still starts and ends done (no git guard on this path)', { timeout: 180000 }, async (t) => {
   withNoGit(t);
-  const r = await post('/api/run', { noProject: true, prompt: 'Make a hello page', workflowId: 'wf_default', mock: true });
+  const r = await post('/api/run', { noProject: true, prompt: 'Add bearer authentication to a hello page', workflowId: 'wf_default', mock: true });
   const text = await r.text();
   assert.equal(r.status, 200, text);
   const { runId } = JSON.parse(text);
+  assert.equal(runs.get(runId).title, 'Add bearer authentication to a hello page', 'the name of a run with no title is its own words');
   assert.equal((await untilLanded(runId)).status, 'done');
 });
 

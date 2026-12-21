@@ -127,6 +127,16 @@ test('project card route: decline, apply create (folder + registry + chat switch
         await waitFor(async () => frames.some((f) => f.type === 'projects-changed' && f.action === 'created'));
       } finally { ws.close(); }
     } },
+    { name: 'apply: a token in the project\'s name or its folder\'s name is masked in the event the model reads', run: async () => {
+      const token = `ghp_${'aB3'.repeat(12)}`;
+      const base = tmpDir('worca-cc-askproj-token-'); made.push(base);
+      const dir = join(base, token); mkdirSync(dir);
+      const { threadId, cardId } = await seedCard({ type: 'project', kind: 'add', summary: `Add ${token}`, name: token, path: dir, vcs: 'none', change: { kind: 'add', name: token, path: dir, useGit: false } });
+      const j = await (await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).json();
+      assert.equal(j.block.state, 'applied', JSON.stringify(j));
+      const event = (await snapshot(threadId)).messages.find((m) => m.role === 'user' && m.text.includes(cardId)).text;
+      assert.equal(event, `[worca event] project card ${cardId} applied: registered; project ghp_<redacted> at ${join(base, 'ghp_<redacted>')}; this chat now works in ghp_<redacted>; "Add ghp_<redacted>"`);
+    } },
     { name: 'apply add with Use git: git init once, vcs git', run: async () => {
       const dir = tmpDir('worca-cc-askproj-add-'); made.push(dir);
       const { threadId, cardId } = await seedCard({ type: 'project', kind: 'add', summary: 'Add docs-folder', name: 'docs-folder', path: dir, vcs: 'git', change: { kind: 'add', name: 'docs-folder', path: dir, useGit: true } });

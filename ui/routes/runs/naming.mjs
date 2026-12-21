@@ -39,7 +39,7 @@ app.post('/api/naming/suggest', namingOn, async (req, res) => {
         { pickModel: () => pick, onCost: (c) => { try { recordUtilityCost('naming', c); } catch { /* a ledger write never fails a suggestion */ } } });
     if (r.source !== 'model') return fallback(r.error);
     res.json({ ...r, title: cfg.suggestTitle ? r.title : undefined, branch: cfg.suggestBranch ? r.branch : undefined });
-  } catch (err) { if (!res.headersSent) res.status(500).json({ error: 'suggestion failed' }); }   // Express 4 swallows async throws
+  } catch (err) { if (!res.headersSent) res.status(500).json({ error: 'suggestion failed' }); }   // a fixed line, as GET above
 });
 
 // POST /api/run-groups/suggest-name {pipelineIds} -> { source: 'model', name } | { source: 'fallback', error }. Registered

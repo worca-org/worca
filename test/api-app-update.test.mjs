@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
 import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 const HOME_DIR = useTempHome(after);
@@ -157,4 +159,33 @@ test('lastResult: a fresh failure from the running version shows; one from anoth
 test('existing /api/app/version payload is unchanged (decision 4)', async () => {
   const j = await (await fetch(`${base}/api/app/version`)).json();
   assert.deepEqual(Object.keys(j).sort(), ['checkedAt', 'current', 'enabled', 'latest', 'links', 'status']);
+});
+
+// POST /api/install writes into the project as the server's user, where an agent of another OS user may have planted a link.
+test('the skill is installed into the project, never through a link where agents run as another user', { skip: process.platform === 'win32' }, async () => {
+  const install = (projectDir) => fetch(`${base}/api/install`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ui-token': T.uiToken() }, body: JSON.stringify({ projectDir }) });
+  const project = () => { const dir = join(realpathSync(HOME_DIR), `app-${Math.random().toString(16).slice(2)}`); mkdirSync(dir); return dir; };
+  const plain = project();
+  const r = await install(plain);
+  assert.equal(r.status, 200);
+  const { copied } = await r.json();
+  assert.ok(copied.includes('.claude/skills/worca/SKILL.md'));
+  for (const rel of copied) assert.ok(existsSync(join(plain, rel)), rel);
+  assert.doesNotMatch(readFileSync(join(plain, '.claude/skills/worca/SKILL.md'), 'utf8'), /<WORCA_REPO>/);
+  for (const plant of [['.claude'], ['.claude', 'skills'], ['.claude', 'skills', 'worca']]) {
+    const away = tmpDir('worca-install-away-');
+    const linked = () => { const dir = project(); mkdirSync(join(dir, ...plant.slice(0, -1)), { recursive: true }); symlinkSync(away, join(dir, ...plant)); return dir; };
+    const hosted = linked();
+    process.env.WORCA_AGENT_USER = 'worca-agent'; process.env.WORCA_AGENT_HOME = '/nonexistent-agent-home';
+    const refused = await install(hosted);
+    delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
+    assert.equal(refused.status, 409, plant.join('/'));
+    assert.match((await refused.json()).error, /not a real folder/);
+    assert.deepEqual(readdirSync(away), [], plant.join('/'));
+    // A person's own link is followed, and stays.
+    const own = linked();
+    assert.equal((await install(own)).status, 200, plant.join('/'));
+    assert.notDeepEqual(readdirSync(away), [], plant.join('/'));
+    assert.ok(lstatSync(join(own, ...plant)).isSymbolicLink());
+  }
 });

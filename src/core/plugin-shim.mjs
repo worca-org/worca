@@ -362,15 +362,15 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
           const lines = stderr.split(/\r?\n/).filter((l) => l.trim());
           const line = lines.length ? lines[lines.length - 1] : '';
           log('warn', `plugin "${plugin}" op "${op}": the child crashed on exit after answering `
-            + `(exit ${code ?? signal})${line ? `: ${redactAskText(line.trim().slice(0, 400)).slice(0, 160)}` : ''}; its answer is kept`);
+            + `(exit ${code ?? signal})${line ? `: ${redactAskText(line.trim()).slice(0, 160)}` : ''}; its answer is kept`);
           return settle(resolveFrame, answered);
         }
         return settle(rejectFrame, new PluginOpError('protocol',
-          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${stderr ? `: ${stderr.slice(0, 400)}` : ''}`));
+          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${stderr ? `: ${redactAskText(stderr).slice(0, 400)}` : ''}`));
       }
       if (answered) return settle(resolveFrame, answered);
       settle(rejectFrame, new PluginOpError('protocol',
-        `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${stdout.slice(0, 200)}`));
+        `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${redactAskText(stdout).slice(0, 200)}`));
     });
     child.stdin.end(payload); // config/secrets/state via stdin only
   });

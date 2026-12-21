@@ -2,12 +2,13 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
+import { rm, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { createPipeline, writeState, recordArtifact } from '../src/core/artifacts.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { mainResult, readTryOutcome, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
+import { mainResult, readTryOutcome, readTryPatch, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
 import { normaliseCheck } from '../src/shared/workflow-tests/checks.mjs';
 import { SETTINGS_IGNORED_FILE } from '../src/core/workflow-tests/try-guard-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -215,4 +216,24 @@ test('fix round 1: a readSources error is Worca\'s own problem for the quotes an
   assert.match(v.checks[0].value, /^Not run: /);
   assert.equal(v.checks[2].worcaProblem, undefined);
   assert.equal(reads, 1, 'the failed read is not retried for the second check');
+});
+
+test('readTryPatch: the try\'s own diff, never a file behind a link swapped in once it was found', { skip: process.platform === 'win32' }, async () => {
+  const t = await seedTry();
+  const file = join(t.dir, 'diff-patch.patch');
+  await writeFile(file, 'diff --git a/x b/x\n');
+  recordArtifact(t.id, 'diff-patch', 'diff-patch.patch');
+  assert.deepEqual(await readTryPatch(t.id, 1000), { patch: 'diff --git a/x b/x\n', cut: false });
+  const secret = join(projectDir, '..', 'credentials.json');
+  await writeFile(secret, 'canary');
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.access;
+  let swapped = false;
+  fsp.access = async (p, ...a) => {
+    await real(p, ...a);
+    if (p === file) { swapped = true; await rm(file); await symlink(secret, file); }
+  };
+  syncBuiltinESMExports();
+  try { assert.equal(await readTryPatch(t.id, 1000), null); } finally { fsp.access = real; syncBuiltinESMExports(); }
+  assert.ok(swapped, 'precondition: the link was put there after the check');
 });

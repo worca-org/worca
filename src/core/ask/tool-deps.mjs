@@ -2,7 +2,7 @@
 // The REAL reader bundle for tools.mjs. tools.mjs itself must not import db.mjs
 // (its source is scanned for writes); everything that opens the DB or the store
 // is wired here and injected. Used by mcp-stdio.mjs (the child) and by tests.
-import { readFile, access } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   listAllPipelines, lookupPipelineRow, findPipelineRowById, totalsFor, readStoreMeta, runDirForRow, readMemoryLedger,
@@ -11,6 +11,7 @@ import {
 import { parsePrRef, prRefMatches } from '../forge.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { GUARDRAIL_PRESETS } from '../guardrails.mjs';
 import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
@@ -19,7 +20,8 @@ import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages, findCard } from './store.mjs';
 import { replacesError } from './proposal-check.mjs';
-import { redactAskText } from './redact.mjs';
+import { redactAskText, redactAskLines } from './redact.mjs';
+import { redactTagged } from './mark-tags.mjs';
 import { htmlToText } from './html-text.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { askProgress } from '../ask-projection.mjs';
@@ -62,7 +64,7 @@ export function readRunActions(row) {
   try {
     return getDb().prepare('SELECT ts, text, actor FROM pipeline_events WHERE pipeline_id = ? AND actor IS NOT NULL ORDER BY id LIMIT 50')
       .all(row.id)
-      .map((r) => ({ at: r.ts, by: r.actor, what: String(r.text).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300) }));
+      .map((r) => ({ at: r.ts, by: r.actor, what: redactAskText(r.text).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300) }));
   } catch { return []; }
 }
 
@@ -70,7 +72,7 @@ export function readRunActions(row) {
 export async function readDiffPatch(row) {
   try {
     const dir = await runDirForRow(row);
-    return await readFile(join(dir, DIFF_PATCH_FILE), 'utf8');
+    return await readRegularText(join(dir, DIFF_PATCH_FILE));
   } catch {
     return null;
   }
@@ -225,6 +227,8 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     // The secret-path owner's matcher for those patterns (tools.mjs imports nothing).
     isSecretPath,
     redact: redactAskText,
+    redactLines: redactAskLines,
+    redactTagged,   // for a text that comes back to be saved (mark-tags.mjs)
     limits: ASK_LIMITS,
     // The engines a sandbox runs (src/shared/exec-env.mjs, from the catalog): propose_run's execEnv names them.
     remoteEngines: REMOTE_ENGINES,

@@ -3,11 +3,12 @@
 // offline. Only the shell is parsed for markers and slots; section text is copied verbatim, so a marker or
 // slot written inside a section is never expanded.
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Parser } from 'htmlparser2';
 import { DesignError } from './ids.mjs';
 import { copyTreeOut } from './paths.mjs';
+import { openRegularFileSync, readRegularTextSync } from '../regular-file.mjs';
 import {
   boundedParser, classifyRef, divergenceWatch, escapeActive, HTML_MAX_DEPTH, HTML_MAX_SCAN_LENGTH, reservedTextCount, RESOURCE_ATTRS, scanCss, scanCssUrls, scanHtml, scanShellSlots,
   scanTags, srcsetUrls, stripActive,
@@ -57,23 +58,16 @@ function inside(root, p) {
 /**
  * A regular file's text when its real path is inside the real `workDir`, BOM stripped; otherwise null.
  * work/ is agent-writable while a build runs, so the file is opened without following a link at its name and
- * without blocking on a FIFO, and checked again once open.
+ * without blocking on a FIFO, and where it is is judged once it is open (regular-file.mjs).
  * @param {string} workDir
  * @param {string} rel
  * @returns {string|null}
  */
 export function readConfined(workDir, rel) {
   try {
-    const real = realpathSync(resolve(workDir, rel));
-    if (!inside(realpathSync(workDir), real) || !lstatSync(real).isFile()) return null;
-    const fd = openSync(real, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
-    try {
-      if (!fstatSync(fd).isFile()) return null;
-      const text = readFileSync(fd, 'utf8');
-      return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-    } finally {
-      closeSync(fd);
-    }
+    const root = realpathSync.native(workDir);
+    const text = readRegularTextSync(realpathSync.native(resolve(workDir, rel)), { root });
+    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   } catch {
     return null;
   }
@@ -396,7 +390,7 @@ function realpathish(root, p) {
 function embedder(workDir) {
   let root = null;
   try {
-    root = realpathSync(workDir);
+    root = realpathSync.native(workDir);   // as it stands on disk: an open file is compared with that (regular-file.mjs)
   } catch {
     // No work/ yet: nothing in it can be embedded.
   }
@@ -411,13 +405,12 @@ function embedder(workDir) {
     if (!inside(root, real)) return { why: 'escaped' };
     let fd;
     try {
-      fd = openSync(real, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
-    } catch {
-      return { why: 'missing' };
+      fd = openRegularFileSync(real, { root });
+    } catch (err) {
+      return { why: err?.code === 'EOUTSIDE' ? 'escaped' : 'missing' };
     }
     try {
       const st = fstatSync(fd);
-      if (!st.isFile()) return { why: 'missing' };
       if (st.size > STANDALONE_MAX_FILE_BYTES || total + st.size > STANDALONE_MAX_TOTAL_BYTES) return { why: 'too-large' };
       // At most the size just checked: a file still growing under a running build cannot pass the limits.
       const bytes = Buffer.alloc(st.size);

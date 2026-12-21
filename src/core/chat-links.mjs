@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process';
 import { open, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cleanRel, statInFolder, ToolFolderError, TOOL_FOLDER_LIMITS } from './tool-folder.mjs';
+import { cleanRel, openFolderFile, statInFolder, ToolFolderError, TOOL_FOLDER_LIMITS } from './tool-folder.mjs';
+import { readAtMost } from './regular-file.mjs';
 import { listMemberFiles } from './workspace-map/files.mjs';
 import { runGitCapture, ASK_GIT_ENV } from './worktree.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
@@ -151,11 +152,10 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
     }
     if (linkRefusal(s.realRel)) throw new ChatLinkError('REFUSED', `${rel}: ${linkRefusal(s.realRel)}`);
     if (s.type !== 'file' || s.size > limits.scanBytes) return { path: s.path, type: s.type, size: s.size, lines: null, binary: false };
-    const fh = await open(s.real, 'r');
+    let fh;
+    try { fh = await openFolderFile(root.dir, rel); } catch { throw new ChatLinkError('NOT_FOUND', `${rel} is not there.`); }
     try {
-      const buf = Buffer.alloc(s.size);
-      const { bytesRead } = await fh.read(buf, 0, s.size, 0);
-      const got = buf.subarray(0, bytesRead);
+      const got = await readAtMost(fh, s.size);
       const binary = isBinary(got);
       return { path: s.path, type: 'file', size: s.size, binary, lines: binary ? null : countLines(got) };
     } finally { await fh.close().catch(() => {}); }

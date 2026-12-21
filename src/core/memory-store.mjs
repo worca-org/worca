@@ -4,7 +4,7 @@
 // through it. fs posture mirrors run-context.mjs: ENOENT is a normal, silent
 // outcome; a REAL read error is reported through `onError` and skipped; nothing
 // here throws on a missing source. Every store write is preceded by a snapshot.
-import { readFile, writeFile, readdir, mkdir, rm, rename, cp, realpath } from 'node:fs/promises';
+import { readFile, writeFile, readdir, mkdir, rm, rename, cp, realpath, stat } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { worcaHome } from './projects.mjs';
@@ -249,9 +249,15 @@ export async function bumpScopeState(root, scope, patch) {
 
 // ── snapshots (.history/<scopeKey>/<yyyymmdd-hhmmss>-<source>[-NN]/) ──────────
 const historyDir = (root, scope) => join(root, '.history', scopeKey(scope));
+/** The ring, oldest first. Two sources that wrote within one second have ids that sort by the source, so there the time
+ *  the folder was filled says which came first. */
 export async function listSnapshots(root, scope) {
   const dir = historyDir(root, scope);
   const ids = (await readdirMaybe(dir)).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  const second = (id) => id.slice(0, 'yyyymmdd-hhmmss'.length);
+  const at = new Map();
+  for (const [i, id] of ids.entries()) if ([ids[i - 1], ids[i + 1]].some((x) => x && second(x) === second(id))) at.set(id, (await stat(join(dir, id), { bigint: true }).catch(() => null))?.mtimeNs ?? 0n);
+  if (at.size) ids.sort((a, b) => { const [x, y] = [at.get(a), at.get(b)]; return second(a) !== second(b) || x === y ? (a < b ? -1 : 1) : x < y ? -1 : 1; });
   const out = [];
   for (const id of ids) {
     const files = (await readdirMaybe(join(dir, id))).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort();
@@ -282,6 +288,35 @@ export async function snapshotScope(root, scope, { source, now, keep = SNAPSHOT_
   const all = await listSnapshots(root, scope);
   for (const s of all.slice(0, Math.max(0, all.length - keep))) await rm(s.dir, { recursive: true, force: true });
   return id;
+}
+/** What the scope's notes held before, newest first, each text of a note once: `{ name, meta, body, by }`, where `by` is
+ *  whether every change of that note since was `source`'s: a snapshot is taken before a change and names who makes it. One
+ *  change by anybody else, and the note now holds what `source` has not read. No held file (isHeldSource): Chat, who asks,
+ *  may not see one. */
+export async function readPastNotes(root, scope, { source = null } = {}) {
+  const slug = sourceSlug(source);
+  const out = [];
+  const seen = new Set();   // name + text
+  let after = new Map(await Promise.all((await listMemory(root, scope)).map(async ({ name }) => [`${name}.md`, await readTextMaybe(join(scopeDir(root, scope), `${name}.md`))])));
+  const others = new Set();   // the notes somebody else has changed since the snapshot the walk is at
+  for (const snap of (await listSnapshots(root, scope)).reverse()) {
+    const who = snap.id.slice('yyyymmdd-hhmmss-'.length);
+    const mine = who === slug || (who.startsWith(`${slug}-`) && /^\d+$/.test(who.slice(slug.length + 1)));
+    const held = new Map();
+    for (const f of snap.files) held.set(f, await readTextMaybe(join(snap.dir, f)));
+    if (!mine) for (const f of new Set([...held.keys(), ...after.keys()])) if ((held.get(f) ?? null) !== (after.get(f) ?? null)) others.add(f);
+    after = held;
+    for (const [f, text] of held) {
+      const by = !others.has(f);
+      const key = `${f}\0${text}`;
+      if (text === null || seen.has(key)) continue;
+      const { meta, body } = parseMemoryFile(text);
+      if (isHeldSource(meta.source)) continue;
+      seen.add(key);
+      out.push({ name: f.slice(0, -'.md'.length), meta, body, by });
+    }
+  }
+  return out;
 }
 /** Snapshot first (undo of the undo), then make the scope's files exactly the snapshot's. */
 export async function restoreSnapshot(root, scope, id, { source, now } = {}) {
@@ -347,6 +382,7 @@ export async function writeMemory(root, scope, name, text, { source, now, caps, 
   if (before === null && caps?.maxFilesPerScope && existing >= caps.maxFilesPerScope) {
     throw new MemoryError('EFULL', `memory: scope is full (${caps.maxFilesPerScope} files)`);
   }
+  await assertUnchanged(target, name, expectHash);   // before the snapshot too: a refused write leaves none
   if (typeof snapshot === 'function') await snapshot();
   else if (snapshot !== false) await snapshotScope(root, scope, { source, now: when });
   await assertUnchanged(target, name, expectHash);
@@ -355,11 +391,13 @@ export async function writeMemory(root, scope, name, text, { source, now, caps, 
   await bumpScopeState(root, scope, { writesSinceDefrag: st.writesSinceDefrag + 1, lastWriteAt: when });
   return { created: before === null, bytes, meta: repaired.meta, changed: before !== repaired.text, text: repaired.text };
 }
+/** `expectHash` of a note the caller did not find: writeMemory refuses when there is one by now. */
+export const NO_NOTE = 'none';
 /** `expectHash` (writeMemory, removeMemory): the file must still be what the caller read — else ESTALE. */
 async function assertUnchanged(target, name, expectHash) {
   if (expectHash == null) return;
   const cur = await readTextMaybe(target);
-  if (cur === null || hashText(cur) !== expectHash) throw new MemoryError('ESTALE', `memory: "${name}" changed since it was read`);
+  if ((cur === null ? NO_NOTE : hashText(cur)) !== expectHash) throw new MemoryError('ESTALE', `memory: "${name}" changed since it was read`);
 }
 /** Remove one memory file (snapshot first). `expectHash`: a compare-and-swap, as writeMemory's. */
 export async function removeMemory(root, scope, name, { source, now, snapshot = true, expectHash = null } = {}) {

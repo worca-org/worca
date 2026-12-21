@@ -3,11 +3,10 @@
 // the main result the text checks read, the paths of its result folder, and the Library script checks (run on the
 // script bench, on a COPY of that folder, one at a time).
 import { existsSync } from 'node:fs';
-import { sep } from 'node:path';
-import { mkdtemp, cp, rm, stat, lstat, readFile, readdir, realpath, open } from 'node:fs/promises';
+import { mkdtemp, cp, rm, stat, lstat, readdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename, extname } from 'node:path';
-import { findPipelineRowById, readPipelineStateById, listRunArtifacts, resolveIndexedArtifactForRow, resolveIndexedArtifactFileForRow, runDirForRow } from '../artifacts.mjs';
+import { findPipelineRowById, openArtifactUnder, readPipelineStateById, listRunArtifacts, resolveIndexedArtifactForRow, resolveIndexedArtifactFileForRow, runDirForRow } from '../artifacts.mjs';
 import { worcaHome } from '../projects.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE } from '../results.mjs';
 import { WORK_ARTIFACT_KIND } from '../no-project-work.mjs';
@@ -20,6 +19,7 @@ import { DEFAULT_TIMEOUT_MS } from '../../shared/graph/script-meta.mjs';
 import { runCheck, judgeTry, wordCount, checkLabel, TEXT_KINDS, SCOPE_KINDS, SOURCE_KINDS, NETWORK_KINDS, commandSummary, testsSummary } from '../../shared/workflow-tests/checks.mjs';
 import { exampleSourcesText } from './sources-text.mjs';
 import { checkLinks as realCheckLinks } from './link-check.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { createTestOutputParser } from './test-output.mjs';
 import { beforeAfter, commandMet } from '../../shared/workflow-tests/before-after.mjs';
 
@@ -63,7 +63,7 @@ export function projectChanges(results, { max = 50 } = {}) {
 /** D47: what a project try changed and where its checkout is (kept until its checks have run, D43). */
 async function projectOutcome(row, dir) {
   const br = parseJson(row.branch) || {};
-  const results = dir ? parseJson(await readFile(join(dir, RESULTS_FILE), 'utf8').catch(() => 'null')) : null;
+  const results = dir ? parseJson(await readRegularText(join(dir, RESULTS_FILE)).catch(() => 'null')) : null;
   const wt = typeof br.worktreeDir === 'string' && br.worktreeDir && existsSync(br.worktreeDir) ? br.worktreeDir : null;
   return { key: row.project_key, base: br.baseSha || null, branch: br.feature || null, ...projectChanges(results),
     // results.json unreadable: the change list is unknown, never "nothing changed" (the scope checks then say Worca could not count).
@@ -204,13 +204,8 @@ export async function readCheckFile(outcome, rel) {
     if (!dir) return null;
     const file = join(dir, ...clean.split('/'));
     try {
-      if (!(await lstat(file)).isFile()) return null;
       // A linked folder on the way (a symlink, a Windows junction) must not lead out of the checkout.
-      const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-      const root = fold(await realpath(dir));
-      const real = fold(await realpath(file));
-      if (real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) return null;
-      return clip(await readFile(file, 'utf8'));
+      return clip(await readRegularText(file, { root: await realpath(dir) }));
     } catch { return null; }
   }
   const row = outcome.pipelineId ? findPipelineRowById(outcome.pipelineId) : null;
@@ -334,7 +329,8 @@ export async function readTryPatch(pipelineId, maxBytes) {
   if (!hit) return null;
   let fh = null;
   try {
-    fh = await open(hit.file, 'r');
+    fh = await openArtifactUnder(hit.base, hit.rel);
+    if (!fh) return null;
     const size = (await fh.stat()).size;
     const buf = Buffer.alloc(Math.min(size, maxBytes));
     const { bytesRead } = buf.length ? await fh.read(buf, 0, buf.length, 0) : { bytesRead: 0 };

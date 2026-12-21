@@ -2,9 +2,8 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { probePython, pythonRuntimeState } from '../../../src/core/graph/python-probe.mjs';
 import { SCRIPT_KEY_RE, createScript, deleteScript, duplicateScript, listScripts, readScript, updateScript, writeCases } from '../../../src/core/script-store.mjs';
+import { openRegularFile } from '../../../src/core/regular-file.mjs';
 import { PORT_ID_RE } from '../../../src/shared/graph/constants.mjs';
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import process from 'node:process';
 import { STORE_ERROR_CODES, agentErrorStatus, badRequest, emitChanged, runs, startScriptBench } from '../../server.mjs';
 
@@ -27,14 +26,10 @@ async function stampRuntimeMissing(list) {
 }
 
 app.get('/api/scripts', async (req, res) => {
-  try {
-    // listScripts() IS the registry, in the same order, with caseCount stamped
-    // (the list card's case chip). scriptRegistryNow() stays for the graph
-    // routes, which need the raw index for registryPortsFn.
-    res.json({ scripts: await stampRuntimeMissing(await listScripts()) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  // listScripts() IS the registry, in the same order, with caseCount stamped
+  // (the list card's case chip). scriptRegistryNow() stays for the graph
+  // routes, which need the raw index for registryPortsFn.
+  res.json({ scripts: await stampRuntimeMissing(await listScripts()) });
 });
 
 // Literal segments are registered BEFORE /api/scripts/:key, so the param route
@@ -58,11 +53,7 @@ app.post('/api/scripts/bench', (req, res) => {
   const body = req.body || {};
   const key = typeof body.key === 'string' ? body.key.trim() : '';
   if (!SCRIPT_KEY_RE.test(key)) return res.status(404).json({ error: 'script not found' });
-  try {
-    res.json({ benchId: startScriptBench({ ...body, key }) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ benchId: startScriptBench({ ...body, key }) });
 });
 
 // Idempotent stop (the /api/agents/generate/stop shape): an unknown or finished
@@ -96,11 +87,12 @@ app.get('/api/scripts/bench/:benchId/output/:port', async (req, res) => {
   // wrote. readFile() buffered the whole file (a 600 MB log spiked the server by
   // half a gigabyte) and past ~512 MiB threw "Invalid string length", which this
   // catch then reported as a missing output.
-  let st;
-  try { st = await fsp.stat(out.path); } catch { return res.status(404).json({ error: 'output not found' }); }
-  if (!st.isFile()) return res.status(404).json({ error: 'output not found' });
-  res.type('text/plain; charset=utf-8').set('Content-Length', String(st.size));
-  const stream = fs.createReadStream(out.path);
+  let fh;
+  try { fh = await openRegularFile(out.path); } catch { return res.status(404).json({ error: 'output not found' }); }
+  const { size } = await fh.stat();
+  if (!size) { await fh.close(); return res.type('text/plain; charset=utf-8').send(''); }
+  res.type('text/plain; charset=utf-8').set('Content-Length', String(size));
+  const stream = fh.createReadStream({ start: 0, end: size - 1 });
   stream.on('error', () => { res.destroy(); });
   res.on('close', () => stream.destroy());
   stream.pipe(res);
@@ -110,24 +102,20 @@ app.get('/api/scripts/bench/:benchId/output/:port', async (req, res) => {
 app.get('/api/scripts/:key', async (req, res) => {
   const key = req.params.key;
   if (!SCRIPT_KEY_RE.test(key)) return res.status(404).json({ error: 'script not found' });
-  try {
-    const data = await readScript(key);
-    if (!data) return res.status(404).json({ error: 'script not found' });
-    // The meta is spread FLAT (the Scripts page and the composer read `key`,
-    // `runtime`, `ports` off the top level); the store's reads ride beside it.
-    res.json({
-      ...data.meta,
-      source: data.source,
-      sourceWin32: data.sourceWin32,
-      sourcePath: data.sourcePath,
-      sourceTruncated: data.sourceTruncated,
-      cases: data.cases,
-      userCases: data.userCases,
-      casesWritable: data.casesWritable,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const data = await readScript(key);
+  if (!data) return res.status(404).json({ error: 'script not found' });
+  // The meta is spread FLAT (the Scripts page and the composer read `key`,
+  // `runtime`, `ports` off the top level); the store's reads ride beside it.
+  res.json({
+    ...data.meta,
+    source: data.source,
+    sourceWin32: data.sourceWin32,
+    sourcePath: data.sourcePath,
+    sourceTruncated: data.sourceTruncated,
+    cases: data.cases,
+    userCases: data.userCases,
+    casesWritable: data.casesWritable,
+  });
 });
 // Only the store's OWN vocabulary is quoted back to the page. An fs failure
 // (EACCES on the scripts dir, a full disk) carries the absolute home path in its

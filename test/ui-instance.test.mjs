@@ -5,9 +5,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { statSync, existsSync } from 'node:fs';
+import { statSync, existsSync, readdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -15,6 +15,7 @@ import {
   DEFAULT_UI_PORT, UI_HEALTH_NAME, uiInstanceFile, writeUiInstance, readUiInstance, removeUiInstance,
   probeUi, stopUi, uiUrl, urlHost, waitForUiState, newUiToken, callUi,
 } from '../src/core/ui-instance.mjs';
+import { readUpdateRecord, updateRecordPath, writeUpdateRecord } from '../src/core/ui-update.mjs';
 
 useTempHome(after);
 
@@ -50,7 +51,7 @@ test('instance file: write is 0600 + atomic, read normalises, remove honours ifP
   const token = newUiToken();
   await writeUiInstance({ pid: 4242, host: '127.0.0.1', port: '4317', token, version: '1.2.3', startedAt: 't' });
   assert.ok(existsSync(file));
-  assert.ok(!existsSync(`${file}.4242.tmp`), 'tmp file renamed away');
+  assert.deepEqual(readdirSync(dirname(file)).filter((f) => f.endsWith('.tmp')), [], 'tmp file renamed away');
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   const inst = readUiInstance();
   assert.equal(inst.port, 4317, 'port is coerced to a number');
@@ -68,6 +69,14 @@ test('instance file: write is 0600 + atomic, read normalises, remove honours ifP
   await writeFile(file, JSON.stringify({ pid: 1, port: 'nope' }));
   assert.equal(readUiInstance(), null, 'bad port reads as null');
   removeUiInstance();
+});
+
+test('update record: written 0600 + atomic beside the instance file', () => {
+  const file = updateRecordPath();
+  writeUpdateRecord({ state: 'asked' });
+  assert.deepEqual(readUpdateRecord(), { state: 'asked' });
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(dirname(file)).filter((f) => f.endsWith('.tmp')), [], 'no temp file is left');
 });
 
 // Each row owns its own tiny server and closes it in its own finally; checkRows runs

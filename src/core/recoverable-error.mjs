@@ -33,9 +33,13 @@ export function classifyError(err) {
   // OpenRouter's daily allowance of `:free` requests is spent: only its daily reset clears
   // it, so it pauses like the session limit below instead of retrying as a 429.
   if (FREE_DAILY_RE.test(msg)) return 'usage_limit';
+  return classifyEngineError(msg, CLAUDE_ERRORS);
+}
+
+const CLAUDE_ERRORS = Object.freeze({
   // "Failed to authenticate. API Error: 403 …" is how the CLI reports an endpoint's 403 (it drops
   // authentication_error from the text); a 401 is retried by the CLI and arrives as the 401 wording.
-  if (/\b401\b|invalid authentication|authentication_error|failed to authenticate|please run .*login|not logged in/i.test(msg)) return 'auth';
+  auth: /\b401\b|invalid authentication|authentication_error|failed to authenticate|please run .*login|not logged in/i,
   // The model id itself is the problem — refused by the endpoint it was sent to,
   // or named by a catalog-miss error. The remedy is a different model id, never
   // a retry. The stderr notice `[claude-code:unrecognized_model]` is deliberately
@@ -44,16 +48,51 @@ export function classifyError(err) {
   // CLI does not know, and never states the cause. The phrases are specific
   // CLI/API wordings so an ordinary message that merely mentions a model stays
   // unclassified.
-  if (/no access to this model|isn't described by this version's model catalog|model not found/i.test(msg)) return 'model';
+  model: /no access to this model|isn't described by this version's model catalog|model not found/i,
   // Session/usage caps that only clear after a multi-hour reset (the CLI prints
   // "You've hit your session limit · resets 6pm"). Distinct from rate_limit (a
   // few-second 429/overloaded burst) because retrying is futile — the orchestrator
   // PAUSES on this class instead of burning the retry budget. Kept narrow enough
   // not to swallow the generic "usage limit reached" billing case (-> quota).
-  if (/\bsession limit\b|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|overloaded/i.test(msg)) return 'rate_limit';
-  if (/credit balance|usage limit|quota|insufficient_quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|closed mid-response|response above may be incomplete|\btimed?[ -]?out\b|\btimeout\b|\b500\b|Internal Server Error/i.test(msg)) return 'network';
+  usageLimit: /\bsession limit\b|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i,
+  quota: /usage limit/i,
+  network: /closed mid-response|response above may be incomplete/i,
+});
+
+// The words every engine's provider failures share. An adapter adds its own words at the same step; the steps keep
+// one order on every engine, so the same failure is retried, paused or failed the same way whichever engine ran it.
+const RATE_LIMIT_RE = /\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i;
+const QUOTA_RE = /credit balance|quota|billing|payment required/i;
+// An account with no credit left: OpenAI's code, or its sentence where an engine passes on the message without the
+// code. Google opens its per-minute and per-day limits with the same sentence, so any sign of a window means a retry.
+const EMPTY_CODE_RE = /insufficient_quota/i;
+const EMPTY_WORDS_RE = /exceeded your current quota/i;
+const LIMIT_WINDOW_RE = /quota exceeded for|quota.?metric|retry(?:ing)? in\b|rate[- ]limits\b|RESOURCE_EXHAUSTED|generativelanguage|per.?(?:minute|day)/i;
+const accountEmpty = (text) => EMPTY_CODE_RE.test(text) || (EMPTY_WORDS_RE.test(text) && !LIMIT_WINDOW_RE.test(text));
+// Connection drops, timeouts and 5xx answers all clear on their own: a retry is the remedy.
+const NETWORK_RE = /ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|\btimed?[ -]?out\b|\btimeout\b|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout/i;
+
+/**
+ * One engine's failure text -> a recovery class, in the order every engine shares: the adapter's own sign-in, model
+ * and usage-limit words, then an empty account (a 429 that says the credit is gone pauses, it never retries), then a
+ * rate limit, then the quota and billing words, then network. Checks that read no message (a stamped class, an error
+ * type, a status code) stay in the adapter, before this call.
+ * @param {string} msg
+ * @param {{ auth?: RegExp, model?: RegExp, modelFirst?: boolean, usageLimit?: RegExp, rateLimit?: RegExp,
+ *   quota?: RegExp, network?: RegExp }} [own]  the adapter's own patterns, and its extra words for the shared steps
+ * @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null}
+ */
+export function classifyEngineError(msg, { auth, model, modelFirst = false, usageLimit, rateLimit, quota, network } = {}) {
+  const text = String(msg ?? '');
+  const hit = (re) => !!re && re.test(text);
+  if (modelFirst && hit(model)) return 'model';
+  if (hit(auth)) return 'auth';
+  if (!modelFirst && hit(model)) return 'model';
+  if (hit(usageLimit)) return 'usage_limit';
+  if (accountEmpty(text)) return 'quota';
+  if (hit(RATE_LIMIT_RE) || hit(rateLimit)) return 'rate_limit';
+  if (hit(QUOTA_RE) || hit(quota)) return 'quota';
+  if (hit(NETWORK_RE) || hit(network)) return 'network';
   return null;
 }
 
@@ -246,9 +285,11 @@ export function brokerHint(err, cls = classifyError(err)) {
 }
 
 // Precedence for folding per-line classes into the one whole-text class — the
-// SAME order as the regex chain above. First-match-wins there equals
+// SAME order as classifyEngineError. First-match-wins there equals
 // strongest-class-wins here, because every per-line match (the patterns are
-// unanchored) is also a whole-text match.
+// unanchored) is also a whole-text match. The one exception: a line saying
+// insufficient_quota is quota there, so a stream with that line and a plain
+// 429 line folds to rate_limit here.
 const CLASS_ORDER = ['auth', 'model', 'usage_limit', 'rate_limit', 'quota', 'network'];
 
 /** Fold two classification results, keeping the higher-precedence class. */

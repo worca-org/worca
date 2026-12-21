@@ -111,7 +111,7 @@ function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, 
     // `counts` maps 'remoteSha...localSha' to rev-list's "<only remote>\t<only local>" answer.
     if (args[0] === 'rev-list' && counts) return done(`${counts[args[args.length - 1]] ?? ''}\n`);
     if (args[0] === 'push') {
-      if (failPush) return Promise.resolve({ ok: false, stdout: '', stderr: '! [rejected] (non-fast-forward)', code: 1 });
+      if (failPush) return Promise.resolve({ ok: false, stdout: '', stderr: `${'remote: checking the branch rules\n'.repeat(120)}! [rejected] (non-fast-forward)`, code: 1 });
       const [remote, branch] = args.slice(-2);
       const t = table(opts.cwd);
       t[`refs/remotes/${remote}/${branch}`] = t[`refs/heads/${branch}`];
@@ -252,7 +252,7 @@ test('POST publish error paths: 404 unknown run, 409 for a run still in progress
   stubRepo(seen, { refs: { [repo]: { [`refs/heads/${FEATURE}`]: 'aaa' } }, failPush: true });
   r = await publish(id, { projectKey: key });
   assert.equal(r.status, 500);
-  assert.match((await r.json()).error, /^git push failed: .*non-fast-forward/);
+  assert.match((await r.json()).error, /^git push failed: [\s\S]*\(non-fast-forward\)$/, 'git says why at the end');
   assert.equal(JSON.parse(findPipelineRowById(id).branch).published, undefined, 'nothing recorded');
   assert.equal(audit(id).length, 0);
 });

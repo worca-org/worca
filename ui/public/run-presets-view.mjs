@@ -2,17 +2,11 @@
 // Rename, Duplicate, Edit scope and Delete. app.js owns the fetches; this module only renders and calls back.
 // Every name goes through textContent (a preset name is user input).
 import { ago } from './branch-sync.mjs';
+import { h } from './dom.mjs';
 import { setRunButton } from './icons.mjs';
 import { presetSetupSummary } from './run-presets-names.mjs';
 
 export const PRESETS_EMPTY_TEXT = 'No presets yet. Set up a run in New run, then use Preset ▾ › Save as preset';
-
-function h(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 /** "Any project", "Only api" or "Only workspace Platform"; `names` maps "project:key" / "workspace:id" to a label. */
 export function presetScopeLabel(scope, names = {}) {

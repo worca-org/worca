@@ -2,6 +2,7 @@
 // Task 10). textContent only; dialogs on the shared createDialog layout (marketplace/layers.mjs).
 import { createDialog } from '../marketplace/layers.mjs';
 import { icon } from '../icons.mjs';
+import { h as el } from '../dom.mjs';
 
 /** G19, D37: the hint beside a start button while a test of the workflow runs (the server's BUSY_TEXT). */
 export const BUSY_HINT = 'A test of this workflow is running. Wait for it, or stop it first.';
@@ -53,12 +54,7 @@ export function mockNote(doc) {
   return p;
 }
 
-export const el = (doc, tag, cls, text) => {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-};
+export { el };
 export const btn = (doc, label, onClick, cls = 'btn btn-sm') => {
   const b = el(doc, 'button', cls, label);
   b.type = 'button';

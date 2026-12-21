@@ -7,27 +7,23 @@
 //
 // - Never an address of this machine (loopback, its own interfaces), link-local (cloud metadata) or multicast, after
 //   resolving the name and pinning the address it checked. Worca's own server and its local proxy listen on loopback.
+//   Nor a reserved address: no service lives there, and some IPv6 forms only carry an IPv4 one (NAT64, 6to4) that the
+//   host's network would deliver.
 // - In open mode, no private address either (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7): the local network,
 //   and Docker Desktop's way to the host. In allow mode a listed host may be private: someone listed it.
 // - When this process's env names a proxy (HTTPS_PROXY), through that proxy. With a corporate proxy that needs a
 //   login that is Worca's local proxy on 127.0.0.1, which does the login: the login stays in Worca, never reaches the
 //   container, and nothing listens beyond loopback.
 //
-// Lazily imported (inside the docker client): node built-ins, egress-proxy.mjs and env-proxy.mjs only.
+// Lazily imported (inside the docker client): node built-ins, egress-proxy.mjs, env-proxy.mjs and net-address.mjs only.
 import net from 'node:net';
 import http from 'node:http';
 import dns from 'node:dns/promises';
 import { networkInterfaces } from 'node:os';
 import { createProxy, normalizeHost, hostMatches } from '../../egress-proxy.mjs';
 import { httpsProxyFor, withoutProxyLogin } from '../../env-proxy.mjs';
+import { classifyAddress } from '../../net-address.mjs';
 
-const ALWAYS_V4 = [['0.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]];
-const ALWAYS_V6 = [['::', 128], ['::1', 128], ['fe80::', 10], ['ff00::', 8]];
-const PRIVATE_V4 = [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['198.18.0.0', 15], ['192.0.0.0', 24]];
-const PRIVATE_V6 = [['fc00::', 7]];
-const block = (v4, v6) => { const b = new net.BlockList(); for (const [a, n] of v4) b.addSubnet(a, n, 'ipv4'); for (const [a, n] of v6) b.addSubnet(a, n, 'ipv6'); return b; };
-const ALWAYS = block(ALWAYS_V4, ALWAYS_V6);
-const PRIVATE = block(PRIVATE_V4, PRIVATE_V6);
 // Names that mean this machine or the container platform, refused before any lookup.
 const LOCAL_NAME = /^(localhost|.*\.localhost|(?:.*\.)?docker\.internal|host-gateway)$/i;
 const LOOKUP_TIMEOUT_MS = 5_000;
@@ -55,12 +51,12 @@ function ownAddresses() {
 /** Why `addr` may not be dialled under `mode` ('open' | 'allow'), or null when it may. */
 export function addressRefusal(addr, mode, own = ownAddresses()) {
   const a = unmapAddress(addr);
-  const family = net.isIPv4(a) ? 'ipv4' : net.isIPv6(a) ? 'ipv6' : null;
-  if (!family) return 'it is not an IP address';
+  if (!net.isIP(a)) return 'it is not an IP address';
   if (own.has(a)) return 'it is an address of this machine';
-  if (ALWAYS.check(a, family)) return 'it is a loopback, link-local or multicast address';
-  if (mode !== 'allow' && PRIVATE.check(a, family)) return 'it is on a private network, which only a listed host in Allow mode reaches';
-  return null;
+  const kind = classifyAddress(a);
+  if (kind === 'public') return null;
+  if (kind === 'private') return mode === 'allow' ? null : 'it is on a private network, which only a listed host in Allow mode reaches';
+  return kind === 'reserved' ? 'it is a reserved address' : 'it is a loopback, link-local or multicast address';
 }
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });

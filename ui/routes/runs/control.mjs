@@ -11,6 +11,7 @@ import { StopPausedError } from '../../../src/core/stop-paused.mjs';
 import { engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { rerunOfGuard } from './rerun.mjs';
 import { ResumeError, SETTLED_RUN, answerRun, badRequest, liveRunEntry, pauseRun, postDirection, resumeRun, runs, startRunHandler, stopPausedPipeline, stopRun } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 const ANSWER_NOT_TAKEN = 'the answer was not taken: the question is no longer pending or the answer does not fit it';
 
@@ -36,7 +37,7 @@ app.post('/api/answer', async (req, res) => {
       // A Verifier gap stop's refusal (status 422) names its gap: say it; other forms keep the generic word.
       return res.status(422).json({ error: err.status === 422 && err.message ? err.message : 'invalid answer', errors: Array.isArray(err.errors) ? err.errors : [] });
     }
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -67,7 +68,7 @@ app.post('/api/runs/:id/answer', async (req, res) => {
     if (err && err.code === 'INVALID_ANSWER') {
       return res.status(422).json({ error: 'invalid answer', errors: Array.isArray(err.errors) ? err.errors : [] });
     }
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -92,7 +93,7 @@ app.post('/api/stop', async (req, res) => {
     return badRequest(res, 'unknown runId');
   } catch (err) {
     if (err instanceof StopPausedError) return res.status(err.status).json({ error: err.message, code: err.code });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -119,7 +120,7 @@ app.post('/api/run/night', (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     if (err?.code === 'BAD_NIGHT_MODE' || err?.code === 'NIGHT_NOT_LIVE') return badRequest(res, err.message);
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -149,7 +150,7 @@ app.post('/api/pause', (req, res) => {
     // `status`: what the run is instead, so a tab whose click lost to another pause keeps its Pausing… quietly.
     if (err?.code === 'CANNOT_PAUSE') return res.status(400).json({ error: err.message, code: 'CANNOT_PAUSE', status: runs.get(runId)?.status || null });
     if (err?.code === 'TEST_TRY') return res.status(409).json({ error: err.message });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -183,7 +184,7 @@ app.post('/api/resume', async (req, res) => {
   } catch (err) {
     // The engine gate's refusal is the run's CLI wording; this answer is the UI's.
     if (err instanceof ResumeError) return res.status(err.status).json(err.body.code === 'engine-refused' ? { ...err.body, error: engineRefusalFor(err.body.error, 'ui') } : err.body);
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -202,7 +203,7 @@ app.post('/api/runs/:id/directions', async (req, res) => {
     res.status(201).json({ id: rec.id });
   } catch (err) {
     if (err && err.code === 'RUN_FINISHED') return res.status(409).json({ error: err.message });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 }

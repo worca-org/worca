@@ -1647,6 +1647,11 @@ test('POST /api/push: pushes the SOURCE branch of a merged-back same-branch run 
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { ok: true, remote: 'origin', branch: 'main' });
   assert.ok(seen.some((c) => c[0] === 'git' && c[1] === 'push' && c.includes('origin') && c.at(-1) === 'main'), JSON.stringify(seen));
+  // A refused push says why at the end of what git prints.
+  gitInfo.setRunner((_cmd, args) => Promise.resolve(args[0] === 'push' ? { ok: false, stdout: '', stderr: `${'remote: Checking what was pushed.\n'.repeat(80)}denied`, code: 1 } : { ok: true, stdout: '', stderr: '', code: 0 }));
+  const refused = await postTo('/api/push', { projectKey: s.key, id: s.id });
+  assert.equal(refused.status, 500);
+  assert.match((await refused.json()).error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
 });
 
 // Real git: a repo on main with a bare origin. The push is recorded on the branch record, and the History

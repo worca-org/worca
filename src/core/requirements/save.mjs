@@ -4,6 +4,8 @@
 // sharing one helper between the two is a possible follow-up.
 import { realpath, lstat, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { inRealFolder } from '../real-folder.mjs';
 
 const NOT_A_DIR = Object.freeze({ ok: false, status: 409, error: 'specs/ is not a directory' });
 const IS_A_DIR = Object.freeze({ ok: false, status: 409, error: 'the spec path is a directory' });
@@ -33,7 +35,8 @@ export async function saveSpecToCheckout({ projectDir, feature, markdown, overwr
   if (tst && tst.isSymbolicLink()) return { ok: false, status: 409, error: 'refusing to write through a symlink' };
   if (tst && tst.isDirectory()) return IS_A_DIR;
   try {
-    await writeFile(target, markdown, { flag: overwrite ? 'w' : 'wx' });
+    // Looked at above, written past no link here: an agent on a shared server can swap specs/ or the file in between.
+    await inRealFolder(root, real, (folder) => (overwrite ? writeFileAtomic(folder.at(name), markdown, tst ? { mode: tst.mode & 0o777 } : {}) : writeFile(folder.at(name), markdown, { flag: 'wx' })), { create: false });
   } catch (err) {
     if (err && err.code === 'EISDIR') return IS_A_DIR;
     if (err && err.code === 'ENOTDIR') return NOT_A_DIR;

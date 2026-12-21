@@ -9,12 +9,15 @@
 // and a 10-minute test suite is never "retried as network".
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
-import { delimiter, dirname, join, sep } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
+import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mockEnabled, buildSpawnEnv } from '../claude-runner.mjs';
 import { scrubbedEnv } from '../plugin-shim.mjs';            // PATH/HOME, the proxy and CA variables + the Windows start-up baseline (P11); no cycle: plugin-shim imports no graph module
 import { normalizeReview } from '../protocol.mjs';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { inRealFolder } from '../real-folder.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { readVerdict, missingVerdictWarning } from './exec-io.mjs';
 import { AWAIT_PORT, PARAMS_PORT } from '../../shared/graph/constants.mjs';
 import { DEFAULT_EXIT_CODES, DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, SCRIPT_RUNTIMES, pythonMissingSentence, overlayWiredParams } from '../../shared/graph/script-meta.mjs';
@@ -27,6 +30,7 @@ import { currentOwner } from '../billing.mjs';
 import { gitAvailable } from '../git-available.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
+import { redactHead, redactLastLines } from '../ask/redact.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./script-child.mjs', import.meta.url));
 /** The `python` harness (workbench spec §7), spawned as `<python> -u worca_script.py <program.py>`. */
@@ -83,7 +87,7 @@ function scriptError(message, extra = {}) {
 function abortError() {
   return Object.assign(new Error('aborted'), { name: 'AbortError' });
 }
-const lastLines = (text, n) => String(text || '').trimEnd().split('\n').slice(-n).join('\n');
+const lastLines = (text, n) => redactLastLines(String(text || '').trimEnd(), n).join('\n');
 const secs = (ms) => (Math.round((ms || 0) / 100) / 10).toFixed(1);
 const upperSnake = (id) => String(id).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 
@@ -284,7 +288,7 @@ export async function materializeOutputs(ports, outputs, frame, key) {
     if (port.type === 'void') { tokens[port.id] = {}; continue; }
     const path = outputs[port.id]?.path;
     if (!path) { tokens[port.id] = {}; continue; }
-    if (!existsSync(path)) {
+    if (!existsSync(path)) {   // a link that leads nowhere is not there either: the write below replaces it
       const given = frame?.outputs?.[port.id];
       if (!given || given.value === undefined) throw scriptError(`script "${key}": output "${port.id}" was not written`);
       let text;
@@ -292,11 +296,11 @@ export async function materializeOutputs(ports, outputs, frame, key) {
       else if (typeof given.value === 'string') text = given.value;
       else throw scriptError(`script "${key}": output "${port.id}" value must be a string for an md port`);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, text, 'utf8');
+      await writeFileAtomic(path, text);
     }
     const token = { path };
     if (port.type === 'json' && statSync(path).size <= VALUE_INLINE_MAX) {
-      try { token.value = JSON.parse(await readFile(path, 'utf8')); } catch { /* not JSON on disk: path only */ }
+      try { token.value = JSON.parse(await readRegularText(path)); } catch { /* not JSON on disk: path only */ }
     }
     tokens[port.id] = token;
   }
@@ -466,7 +470,7 @@ async function runMock({ key, meta, ports, outputs, verdict, mock }) {
     const path = outputs[id]?.path;
     if (!path) continue;
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, String(spec?.text ?? ''), 'utf8');
+    await writeFileAtomic(path, String(spec?.text ?? ''));
   }
   for (const port of declared.values()) {
     if (port.type === 'void') continue;
@@ -477,7 +481,7 @@ async function runMock({ key, meta, ports, outputs, verdict, mock }) {
   if (verdict?.path) {
     review = normalizeReview(mock.verdict || { issues: [] });
     await mkdir(dirname(verdict.path), { recursive: true });
-    await writeFile(verdict.path, JSON.stringify(review, null, 2) + '\n', 'utf8');
+    await writeFileAtomic(verdict.path, JSON.stringify(review, null, 2) + '\n');
   }
   const tokens = {};
   for (const port of declared.values()) { const path = outputs[port.id]?.path; tokens[port.id] = path ? { path } : {}; }
@@ -516,7 +520,7 @@ export async function resolveWiredParams(ctx) {
     let text;
     try {
       if (statSync(token.path).size > VALUE_INLINE_MAX) throw refuse(`${token.path} is larger than ${VALUE_INLINE_MAX / 1024} KiB`);
-      text = await readFile(token.path, 'utf8');
+      text = await readRegularText(token.path);
     } catch (err) {
       throw err?.errorClass === null ? err : refuse(`cannot read ${token.path}: ${err?.message || err}`);
     }
@@ -577,8 +581,8 @@ export async function runScriptExecution(ctx) {
   ctx = { ...ctx, script, wiredParams: wiredParams.wired };
   const envelope = buildEnvelope(ctx);
   const envelopePath = envelopeAuditPath(ctx);
-  await mkdir(dirname(envelopePath), { recursive: true });
-  await writeFile(envelopePath, JSON.stringify(envelope, null, 2) + '\n', 'utf8');
+  // The agent can write in the pipeline dir: a link it planted at `scripts` stops the step, never carries the write away.
+  await inRealFolder(ctx.pipelineDir, dirname(envelopePath), (dir) => writeFileAtomic(dir.at(basename(envelopePath)), JSON.stringify(envelope, null, 2) + '\n'));
   for (const p of Object.values(outputs)) if (p?.path) await mkdir(dirname(p.path), { recursive: true });
   if (verdict?.path) await mkdir(dirname(verdict.path), { recursive: true });
   // `runCtx.secretEnv` is the in-memory home of a typed `secret` form field (see the clarifier
@@ -672,7 +676,7 @@ export async function runScriptExecution(ctx) {
       const path = outputs[port?.id]?.path;
       if (!path || port.type !== 'md' || seen.has(path) || existsSync(path)) continue;
       seen.add(path);
-      await writeFile(path, report, 'utf8');
+      await writeFileAtomic(path, report);
     }
     afterRun(run);
     const codes = meta.exitCodes || DEFAULT_EXIT_CODES;
@@ -693,7 +697,7 @@ export async function runScriptExecution(ctx) {
   if (verdict?.path) {
     if (frame.verdict && typeof frame.verdict === 'object') {
       review = normalizeReview(frame.verdict);
-      await writeFile(verdict.path, JSON.stringify(review, null, 2) + '\n', 'utf8');
+      await writeFileAtomic(verdict.path, JSON.stringify(review, null, 2) + '\n');
     } else {
       review = await readVerdict(verdict.path);                                // garbage throws (agent parity)
       if (review.missing) warnings.push(missingVerdictWarning(ctx, verdict.path));
@@ -702,7 +706,7 @@ export async function runScriptExecution(ctx) {
     warnings.push(`script "${key}" returned a verdict but declares none; ignored`);
   }
   const summary = typeof frame.summary === 'string' && frame.summary.trim()
-    ? frame.summary.trim().slice(0, SUMMARY_MAX)
+    ? redactHead(frame.summary.trim(), SUMMARY_MAX)
     : `${meta.displayName || key} completed.`;
   // Both harnesses now stream api.log() on stderr and send `logs: []`; a frame that still carries lines is replayed here.
   for (const l of Array.isArray(frame.logs) ? frame.logs : []) emit({ type: 'text', text: `[${l?.level || 'info'}] ${String(l?.msg ?? '')}` });

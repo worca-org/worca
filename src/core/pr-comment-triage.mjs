@@ -6,7 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost } from './config.mjs';
+import { resolveModelEnv } from './config.mjs';
+import { helperCost } from './title.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
 import { upsertSubAgent } from './artifacts.mjs';
@@ -49,11 +50,12 @@ export const TRIAGE_SYSTEM_PROMPT = [
   'must be fixed). Line 2: exactly one word, FEEDBACK or OTHER.',
 ].join(' ');
 
+/** `re` replaced in `text`, whose every match ends on `end`: nothing past the last `end` can match, so it is not scanned. */
+const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
+
 /** The comment as plain text: HTML comments (bots' hidden state) and tags dropped, blank runs squeezed. */
 export function commentText(body) {
-  return String(body || '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+  return replaceUpTo(replaceUpTo(String(body || ''), '-->', /<!--[\s\S]*?-->/g, ''), '>', /<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n\s*\n+/g, '\n\n')
@@ -109,6 +111,9 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   let costUsd = null;
   let usage = null;
   const startedAt = new Date().toISOString();
+  // Names this call to worca's model bridge, so a bridged model's upstream cost can be read back below. A tag per call:
+  // a run's comments may be checked side by side, and two calls would read each other's figure.
+  const bridgeTag = `pr-comment-check:${pipelineId ? `${pipelineId}:` : ''}${randomUUID().slice(0, 8)}`;
   let text = '';
   try {
     ({ text } = await runClaudeImpl({
@@ -122,7 +127,7 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
       // Not the user's ~/.claude hooks, plugins or output style: they change how the model answers.
       ...(onClaude ? { settingSources: ['project'] } : {}),
       model: model || undefined,
-      modelEnv: onClaude ? resolveModelEnv(model) : undefined,
+      modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
       ...(onClaude ? {} : { engine: helper, sandbox: 'read-only' }),
       effort: pick.effort ?? AUX_EFFORT,
       spawnKind: 'aux',
@@ -136,9 +141,9 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
+    // Read even with no run to book on: the tag is this call's own and must not outlive it.
+    const booked = helperCost({ model, costUsd, usage, bridgeTag });
     if (pipelineId) {
-      let booked = null;
-      if (costUsd != null) { const r = resolveModelCost(model, Number(costUsd), usage); booked = Number.isFinite(r) ? r : null; }
       try {
         upsertSubAgent(pipelineId, { id: `pr-comment-check-${randomUUID().slice(0, 8)}`, label: 'pr comment check', status: 'finished',
           startedAt, finishedAt: new Date().toISOString(), costUsd: booked, subagentType: 'pr-comment-check' });

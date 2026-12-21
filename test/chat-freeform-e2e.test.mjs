@@ -822,6 +822,18 @@ test('13. scope isolation', async () => {
   n = replies().length;
   click(latestRefIn('Scope'), { kind: 'select', values: ['p:gone'] });
   assert.equal(await replyAfter(n), 'That did not work: unknown scope');
+  // A switch that fails on the disk says so without the path of the file.
+  const db = getDb();
+  const prepare = db.prepare;
+  db.prepare = function (sql) {
+    if (/^UPDATE ask_threads SET context/.test(sql)) throw Object.assign(new Error("ENOSPC: no space left on device, write '/srv/private/worca-cc.db'"), { code: 'ENOSPC', syscall: 'write', path: '/srv/private/worca-cc.db' });
+    return prepare.call(this, sql);
+  };
+  n = replies().length;
+  try {
+    click(latestRefIn('Scope'), { kind: 'select', values: [`p:${projectKey}`] });
+    assert.equal(await replyAfter(n), 'That did not work: the data could not be read or saved (ENOSPC)');
+  } finally { delete db.prepare; }
   // pin TH1 again; open TH5 (no /use) → No project
   n = replies().length;
   click(latestRefIn('Scope'), { kind: 'select', values: [`p:${projectKey}`] });

@@ -307,7 +307,8 @@ up, Chat says so and offers Local.
 
 Chat changes a project's sandbox with cards you apply:
 
-- **the environment spec**: pinned tools and apt packages. Set or clear it.
+- **the environment spec**: pinned tools and apt packages. Set or clear it. The card is refused when the spec was
+  edited after the card was made.
 - **a build** of the project's template or image from its spec. It runs on the Worca server.
 - **the sandbox settings**: the network (open or allow) and the template or image.
 

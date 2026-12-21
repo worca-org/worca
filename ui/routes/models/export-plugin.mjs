@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { badRequest } from '../../server.mjs';
+import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
 export function register(app) {
 
@@ -180,7 +181,7 @@ app.post('/api/models/export-plugin', async (req, res) => {
     fs.writeFileSync(path.join(dest, 'worca-cc-plugin.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     fs.writeFileSync(path.join(dest, 'README.md'), readme, 'utf8');
   } catch (err) {
-    return res.status(500).json({ error: `could not write the scaffold: ${err.message}` });
+    return res.status(500).json({ error: `could not write the scaffold: ${scrubGitText(err.message)}` });
   }
   res.json({
     ok: true, dir: dest, files: ['worca-cc-plugin.json', 'README.md'],

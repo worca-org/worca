@@ -9,7 +9,7 @@ import { projectKey } from '../../../src/core/store.mjs';
 import { assertRunnableWorkflow } from '../../../src/core/workflows.mjs';
 import { WORKSPACE_KEY_RE, readWorkspace } from '../../../src/core/workspaces.mjs';
 import process from 'node:process';
-import { adoWebhookSecret, automationWorkspaceMembers, automations, badRequest, broadcast, kickAutomations, projectAutomationRepo, registeredProjectForDir, resolveProjectDir, syncRoute, webhookSecret } from '../../server.mjs';
+import { adoWebhookSecret, automationWorkspaceMembers, automations, badRequest, broadcast, kickAutomations, projectAutomationRepo, registeredProjectForDir, resolveProjectDir, webhookSecret } from '../../server.mjs';
 
 export function register(app) {
 const NO_FORGE_REMOTE = 'this project has no GitHub or Azure DevOps remote: automations watch a repository on one of them';
@@ -49,7 +49,7 @@ async function automationScope(req, res, { projectDir, workspaceId }) {
 }
 // GET /api/automations?projectDir=|workspaceId=  -> { scope, rules, events, autoHandle, repo | repos, templates, webhook,
 // overriddenBy (a project's: the workspaces that take its events over) }; neither: every rule (the overview).
-app.get('/api/automations', syncRoute(async (req, res) => {
+app.get('/api/automations', async (req, res) => {
   let scope = null;
   if (req.query.projectDir || req.query.workspaceId) {
     scope = await automationScope(req, res, { projectDir: req.query.projectDir, workspaceId: req.query.workspaceId });
@@ -73,9 +73,9 @@ app.get('/api/automations', syncRoute(async (req, res) => {
     azureWebhook: { configured: !!adoWebhookSecret(), path: '/api/ingress/azure' },
     polling: String(process.env.WORCA_AUTOMATIONS_POLL ?? '1') !== '0',
   });
-}));
+});
 // POST /api/automations/rules { projectDir | workspaceId, event, action, workflowId?, filter?, limits?, options?, guardrailsId?, enabled? }
-app.post('/api/automations/rules', syncRoute(async (req, res) => {
+app.post('/api/automations/rules', async (req, res) => {
   const body = req.body || {};
   const scope = await automationScope(req, res, body);
   if (!scope) return;
@@ -88,9 +88,9 @@ app.post('/api/automations/rules', syncRoute(async (req, res) => {
     workspaceId: scope.workspaceId || null, createdBy: actorOf(req) });
   broadcast({ type: 'automations-changed' }); kickAutomations();
   res.status(201).json({ rule });
-}));
+});
 // PATCH /api/automations/rules/:id { workflowId?, filter?, limits?, options?, guardrailsId?, enabled? } (options merge into the rule's)
-app.patch('/api/automations/rules/:id', syncRoute(async (req, res) => {
+app.patch('/api/automations/rules/:id', async (req, res) => {
   const cur = getAutomationRule(req.params.id);
   if (!cur) return res.status(404).json({ error: 'not found' });
   const b = req.body || {};
@@ -116,14 +116,14 @@ app.patch('/api/automations/rules/:id', syncRoute(async (req, res) => {
   const rule = updateAutomationRule(cur.id, patch);
   broadcast({ type: 'automations-changed' });
   res.json({ rule });
-}));
+});
 app.delete('/api/automations/rules/:id', (req, res) => {
   if (!deleteAutomationRule(req.params.id)) return res.status(404).json({ error: 'not found' });
   broadcast({ type: 'automations-changed' });
   res.json({ ok: true });
 });
 // PUT /api/automations/auto-handle { projectDir | workspaceId, key: propose|fix|review, on }
-app.put('/api/automations/auto-handle', syncRoute(async (req, res) => {
+app.put('/api/automations/auto-handle', async (req, res) => {
   const body = req.body || {};
   if (!Object.hasOwn(AUTO_HANDLE, body.key)) return badRequest(res, `key must be one of ${Object.keys(AUTO_HANDLE).join(', ')}`);
   if (typeof body.on !== 'boolean') return badRequest(res, 'on must be true or false');
@@ -135,16 +135,16 @@ app.put('/api/automations/auto-handle', syncRoute(async (req, res) => {
     workspaceId: scope.workspaceId || null, key: body.key, on: body.on, by: actorOf(req) });
   broadcast({ type: 'automations-changed' }); kickAutomations();
   res.json({ autoHandle });
-}));
+});
 // POST /api/automations/events/:id/approve -> the fix run of a proposed plan.
-app.post('/api/automations/events/:id/approve', syncRoute(async (req, res) => {
+app.post('/api/automations/events/:id/approve', async (req, res) => {
   const r = await automations.approve(req.params.id, { by: actorOf(req) });
   if (r.code === 'NOT_FOUND') return res.status(404).json({ error: 'not found' });
   if (!r.ok) return res.status(409).json({ error: { NOT_WAITING: 'this item is not waiting for approval', CLOSED: 'the issue is closed', READ_FAILED: 'GitHub could not be read; try again' }[r.code] || 'the fix did not start', event: r.event });
   res.json({ ok: true, event: r.event });
-}));
+});
 // POST /api/automations/events/:id/start -> a waiting (queued) event starts now, past its limits.
-app.post('/api/automations/events/:id/start', syncRoute(async (req, res) => {
+app.post('/api/automations/events/:id/start', async (req, res) => {
   const r = await automations.startNow(req.params.id, { by: actorOf(req) });
   if (r.code === 'NOT_FOUND') return res.status(404).json({ error: 'not found' });
   if (!r.ok) {
@@ -152,7 +152,7 @@ app.post('/api/automations/events/:id/start', syncRoute(async (req, res) => {
       READ_FAILED: 'GitHub could not be read; try again' }[r.code] || 'the run did not start', event: r.event });
   }
   res.json({ ok: true, event: r.event });
-}));
+});
 // POST /api/automations/events/:id/remove -> a waiting (queued) event leaves the queue and never starts.
 app.post('/api/automations/events/:id/remove', (req, res) => {
   const r = automations.removeQueued(req.params.id, { by: actorOf(req) });
@@ -161,8 +161,8 @@ app.post('/api/automations/events/:id/remove', (req, res) => {
   res.json({ ok: true, event: r.event });
 });
 // POST /api/automations/poll -> one poll now (the Check now button), after the tick in flight: never two at once.
-app.post('/api/automations/poll', syncRoute(async (req, res) => {
+app.post('/api/automations/poll', async (req, res) => {
   await automations.runner.run({ force: true });
   res.json({ ok: true });
-}));
+});
 }

@@ -1,6 +1,6 @@
 // src/core/ask/mcp-proposal.mjs
 // The ONE validator behind mcp__worca__propose_mcp_change, the chat's view of a definition, and the event/notice
-// text of the MCP card (docs/mcp-servers.md "Chat"). Pure: the catalog, the name check and the engine rule are
+// text of the MCP card (docs/mcp-servers.md "Chat"). The catalog, the name check and the engine rule are
 // injected (mcp-deps.mjs binds the real ones), so the MCP child validates for the model's self-correction and the
 // parent turn re-validates authoritatively. Nothing here writes; applying a card is the cards route's business.
 //
@@ -11,10 +11,17 @@
 import { validateMcpDefinition, canonicalJson, defDigest, MCP_ENV_VAR_RE } from '../mcp/definitions.mjs';
 import { SECRET_NAME_RE, hasTokenShape } from '../mcp-secrets.mjs';
 import { looksLikeSecret } from '../policy/registry.mjs';
+import { TAGGED_MARK_RE } from './redact.mjs';
+import { markTag, redactTagged } from './mark-tags.mjs';
+import { holdsForeignMark } from './mask-guard.mjs';
 
 export const MCP_CHANGE_KINDS = Object.freeze(['add', 'edit', 'remove', 'import']);
 export const MCP_PAGE = 'Connectors › MCP servers';
 export const MASK = '••••';
+/** A hidden value whole, with its tag (mark-tags.mjs). */
+const TAGGED_MASK_RE = new RegExp(`^${MASK}#[0-9a-f]{8}$`);
+/** Text with the tags taken out of its marks, for a person. */
+const withoutTags = (s) => String(s).replace(TAGGED_MARK_RE, (_, a, b, stars) => stars ?? a + b).replace(new RegExp(`(${MASK})#[0-9a-f]{8}`, 'g'), '$1');
 
 export const MCP_ERRORS = Object.freeze({
   kind: `kind must be one of ${MCP_CHANGE_KINDS.join(', ')}`,
@@ -28,7 +35,8 @@ export const MCP_ERRORS = Object.freeze({
   looksSecret: (where) => `${where} looks like a secret — send {"secret": true} for its env or header; the user pastes the value or picks an MCP_ variable on ${MCP_PAGE}`,
   argSecret: (where) => `${where} looks like a secret — a secret cannot be an argument: pass it through env with {"secret": true}`,
   unknownField: (where, k) => `${where}: field "${shown(k)}" is not declared by the stored definition`,
-  masked: (where) => `${where} is ${MASK}: send ${MASK} back only where list_mcp_servers showed it, to keep the stored value there — otherwise send the real value`,
+  masked: (where) => `${where} is ${MASK}: a hidden value stays only when it comes back exactly as list_mcp_servers shows it, tag included (${MASK}#1f3a9c20), in its own field (an argument or a URL part anywhere in its list) — otherwise send the real value`,
+  redacted: (where) => `${where} holds a redacted value (***, <redacted>): it stays only when the whole text comes back exactly as list_mcp_servers shows it, tag included (***#1f3a9c20), in its own field (an argument or a URL part anywhere in its list) — otherwise send the real value`,
   noChange: 'nothing changes — the stored definition already says exactly this',
   cardSecret: 'the card would carry a value that looks like a secret — leave it out (the note too) and send {"secret": true} for its env or header',
 });
@@ -64,20 +72,44 @@ export function fieldKeyFor(name, taken = []) {
  *  definition written by hand on disk can hold `API_KEY: 'short'`, which `secretish` alone does not flag). */
 const hideLiteral = (v, key) => secretish(v) || (typeof key === 'string' && SECRET_NAME_RE.test(key));
 
-/** The slot of `def` at `at` (['command'], ['args', i], ['env', k], ['headers', k], ['url', i | null]). */
-function slotAt(def, [part, k]) {
-  if (part === 'command') return def?.command;
+/** The slot of `def` at `at` (['command'], ['args', i], ['env', k], ['headers', k], ['url', i | null], ['description']).
+ *  A field reference is text around a set's value: [part, k, 'prefix' | 'suffix', field] is that text, for that field. */
+function slotAt(def, [part, k, affix, field]) {
+  if (affix) {
+    const ref = slotAt(def, [part, k]);
+    return isObj(ref) && ref.field === field ? ref[affix] : undefined;
+  }
+  if (part === 'command' || part === 'description') return def?.[part];
   if (part === 'url') return Array.isArray(def?.url) ? (k === null ? undefined : def.url[k]) : (k === null ? def?.url : undefined);
   const m = def?.[part];
   return isObj(m) || Array.isArray(m) ? (Object.hasOwn(m, k) ? m[k] : undefined) : undefined;
 }
-/** True when the stored definition holds, at `at`, a literal the chat showed as MASK. */
-function maskedAt(stored, at) {
+/** One literal as the chat is shown it: hidden whole as MASK, or with a credential inside it marked, each with the tag that
+ *  finds the value again. `key`: the env or header name it stands under. */
+const chatText = (v, key = null) => (hideLiteral(v, key) ? `${MASK}#${markTag(v)}` : redactTagged(v));
+/** What the chat was shown at `at` in place of the literal stored there; null when it was shown whole. */
+function shownInstead(stored, at) {
   const v = slotAt(stored, at);
-  return typeof v === 'string' && hideLiteral(v, at[0] === 'env' || at[0] === 'headers' ? at[1] : null);
+  if (typeof v !== 'string') return null;
+  const seen = at.length <= 2 && at[0] !== 'description' ? chatText(v, at[0] === 'env' || at[0] === 'headers' ? at[1] : null) : redactTagged(v);
+  return seen === v ? null : seen;
 }
-/** Rebuild `def` with `fn(value, at)` applied to every literal-capable slot. */
-function mapSlots(def, fn) {
+/** The stored literal the sent text `v` stands for at `at`: the one the chat was shown it for. A named field keeps its own
+ *  value only; an argument or a URL part has no name, so its tag finds it anywhere in its list, whatever was put in or
+ *  taken out before it. undefined: none, or two different ones. */
+function storedFor(stored, v, at) {
+  const [part, , ...affix] = at;
+  const list = (part === 'args' || part === 'url') && Array.isArray(stored?.[part]) ? stored[part] : null;
+  const places = list ? list.map((_, i) => [part, i, ...affix]) : [at];
+  const found = new Set(places.filter((p) => shownInstead(stored, p) === v).map((p) => slotAt(stored, p)));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+/** Whether `v` stands for a value the chat was not shown. A mark never means anything in a definition. */
+const standsIn = (v, stored) => typeof v === 'string' && (v === MASK || TAGGED_MASK_RE.test(v) || holdsForeignMark(v, stored || ''));
+const AFFIXES = ['prefix', 'suffix'];
+/** Rebuild `def` with `text(value, at)` applied to every literal, the text around a field reference included. */
+function mapSlots(def, text) {
+  const fn = (v, at) => (isObj(v) ? { ...v, ...Object.fromEntries(AFFIXES.filter((a) => typeof v[a] === 'string').map((a) => [a, text(v[a], [...at, a, v.field])])) } : text(v, at));
   const out = { ...def };
   if (def.type === 'stdio') {
     out.command = fn(def.command, ['command']);
@@ -87,36 +119,42 @@ function mapSlots(def, fn) {
     out.url = Array.isArray(def.url) ? def.url.map((p, i) => fn(p, ['url', i])) : fn(def.url, ['url', null]);
     out.headers = Object.fromEntries(Object.entries(def.headers || {}).map(([k, v]) => [k, fn(v, ['headers', k])]));
   }
+  if (typeof def.description === 'string') out.description = fn(def.description, ['description']);
   return out;
 }
-/** An edit card's definition carries MASK where the chat sent the masked stored literal back (so the card holds
- *  no stored literal). This puts the stored literal back at each such slot; null when a MASK has none to keep.
+/** An edit card's definition carries what the chat was shown (MASK, or a redacted text) where the chat sent it back,
+ *  so the card holds no stored literal. This puts the stored literal back at each such slot; null when one has none.
  *  The cards route applies the result with the card's digest, so the stored definition read here is the one the
  *  digest pinned. */
 export function keepMasked(def, stored) {
   let bad = false;
   const out = mapSlots(def, (v, at) => {
-    if (v !== MASK) return v;
-    if (!maskedAt(stored, at)) { bad = true; return v; }
-    return slotAt(stored, at);
+    if (!standsIn(v, stored)) return v;
+    const real = storedFor(stored, v, at);
+    if (real === undefined) { bad = true; return v; }
+    return real;
   });
   return bad ? null : out;
 }
-/** `def` with MASK back at every slot where `input` (the built definition) sent MASK. */
-const remask = (def, input) => mapSlots(def, (v, at) => (slotAt(input, at) === MASK ? MASK : v));
 
-/** MASK at `at`: kept (an edit whose stored definition hides a literal there), else an error. */
-function maskSlot(where, at, ctx) {
-  if (ctx.stored && maskedAt(ctx.stored, at)) return MASK;
-  ctx.errors.push(MCP_ERRORS.masked(where)); return null;
+/** A stand-in at `at`: kept (an edit, and exactly what the chat was shown), else an error. */
+function maskSlot(where, v, at, ctx) {
+  if (ctx.stored && storedFor(ctx.stored, v, at) !== undefined) return v;
+  ctx.errors.push(v === MASK || TAGGED_MASK_RE.test(v) ? MCP_ERRORS.masked(where) : MCP_ERRORS.redacted(where)); return null;
 }
 
 /** A field ref the stored definition (edit) already declares, kept with its declaration. */
-function storedRef(where, v, ctx) {
+function storedRef(where, v, ctx, at) {
   const f = (ctx.stored?.fields || []).find((x) => x.key === v.field);
   if (!f) { ctx.errors.push(MCP_ERRORS.unknownField(where, v.field)); return null; }
   if (!ctx.fields.some((x) => x.key === f.key)) ctx.fields.push(f);
-  return { field: f.key, ...(typeof v.prefix === 'string' && v.prefix ? { prefix: v.prefix } : {}), ...(typeof v.suffix === 'string' && v.suffix ? { suffix: v.suffix } : {}) };
+  const ref = { field: f.key };
+  for (const a of AFFIXES) {
+    if (typeof v[a] !== 'string' || !v[a]) continue;
+    const kept = standsIn(v[a], ctx.stored) ? maskSlot(`${where} (${a})`, v[a], [...at, a, f.key], ctx) : v[a];
+    if (kept !== null) ref[a] = kept;
+  }
+  return ref;
 }
 
 /** An empty secret field for env / header `key`; an edit reuses the stored secret field of the same label. */
@@ -129,9 +167,9 @@ function secretField(key, prefix, ctx) {
 
 /** One env or header value → a slot (text or a field ref), or null after recording an error. */
 function mapSlot(where, key, v, ctx, at) {
-  if (v === MASK) return maskSlot(where, at, ctx);
+  if (standsIn(v, ctx.stored)) return maskSlot(where, v, at, ctx);
   if (isObj(v)) {
-    if (typeof v.field === 'string') return storedRef(where, v, ctx);
+    if (typeof v.field === 'string') return storedRef(where, v, ctx, at);
     // An import keeps a secret header's auth scheme ("Bearer "): only the three schemes, never free text.
     if (v.secret === true) return secretField(key, typeof v.prefix === 'string' && /^(?:Bearer|Basic|Token) $/i.test(v.prefix) ? v.prefix : '', ctx);
     ctx.errors.push(MCP_ERRORS.slot(where)); return null;
@@ -166,8 +204,8 @@ function mapOf(what, raw, ctx) {
 
 /** Arguments and URL parts are text, or (edit) a stored ref; a secret never goes there. */
 function plainSlot(where, v, ctx, { arg = false, at } = {}) {
-  if (v === MASK) return maskSlot(where, at, ctx);
-  if (isObj(v) && typeof v.field === 'string') return storedRef(where, v, ctx);
+  if (standsIn(v, ctx.stored)) return maskSlot(where, v, at, ctx);
+  if (isObj(v) && typeof v.field === 'string') return storedRef(where, v, ctx, at);
   if (typeof v !== 'string') { ctx.errors.push(`${where} must be text`); return null; }
   if (v.includes('${')) { ctx.errors.push(MCP_ERRORS.partialRef(where)); return null; }
   if (arg && secretish(v)) { ctx.errors.push(MCP_ERRORS.argSecret(where)); return null; }
@@ -175,13 +213,13 @@ function plainSlot(where, v, ctx, { arg = false, at } = {}) {
 }
 
 /** The model's input → a raw §4.1 definition for validateMcpDefinition, plus warnings and errors. On an edit a
- *  slot sent as MASK, where the stored definition hides a literal, stays MASK: keepMasked fills it in. */
+ *  slot sent as it was shown, where the chat was not shown the stored literal, stays so: keepMasked fills it in. */
 export function buildDefinition(inp, stored = null) {
   const ctx = { fields: [], stored, warnings: [], errors: [] };
   const type = str(inp.type) || stored?.type || '';
-  const def = { type, fields: ctx.fields, description: clip(str(inp.description ?? stored?.description ?? ''), 200) };
+  const def = { type, fields: ctx.fields, description: inp.description == null ? stored?.description ?? '' : clip(str(inp.description), 200) };
   if (type === 'stdio') {
-    def.command = str(inp.command) === MASK ? maskSlot('command', ['command'], ctx) : str(inp.command);
+    def.command = standsIn(str(inp.command), stored) ? maskSlot('command', str(inp.command), ['command'], ctx) : str(inp.command);
     def.args = (Array.isArray(inp.args) ? inp.args : []).map((a, i) => plainSlot(`args[${i}]`, a, ctx, { arg: true, at: ['args', i] })).filter((a) => a !== null);
     def.env = mapOf('env', inp.env, ctx);
   } else if (type === 'http' || type === 'sse') {
@@ -190,6 +228,7 @@ export function buildDefinition(inp, stored = null) {
     def.url = url;
     def.headers = mapOf('headers', inp.headers, ctx);
   }
+  if (inp.description !== undefined && standsIn(def.description, stored)) def.description = maskSlot('description', def.description, ['description'], ctx) ?? '';
   return { def, warnings: ctx.warnings, errors: ctx.errors };
 }
 
@@ -220,18 +259,19 @@ export function defLines(def) {
   return out;
 }
 
-/** A definition as list_mcp_servers returns it: round-trips into propose_mcp_change kind "edit". */
+/** A definition as list_mcp_servers returns it: round-trips into propose_mcp_change kind "edit". Every hidden value in it
+ *  is masked here, with its tag. */
 export function describeForChat(def) {
   const f = def.fields || [];
-  const slot = (v, key = null) => (typeof v === 'string' ? (hideLiteral(v, key) ? MASK : v)
-    : { field: v.field, ...(f.find((x) => x.key === v.field)?.secret ? { secret: true } : {}), ...(v.prefix ? { prefix: v.prefix } : {}), ...(v.suffix ? { suffix: v.suffix } : {}) });
+  const slot = (v, key = null) => (typeof v === 'string' ? chatText(v, key)
+    : { field: v.field, ...(f.find((x) => x.key === v.field)?.secret ? { secret: true } : {}), ...(v.prefix ? { prefix: redactTagged(v.prefix) } : {}), ...(v.suffix ? { suffix: redactTagged(v.suffix) } : {}) });
   const map = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [k, slot(v, k)]));
   return {
     type: def.type,
     ...(def.type === 'stdio' ? { command: slot(def.command), args: (def.args || []).map((a) => slot(a)), env: map(def.env) }
       : { url: Array.isArray(def.url) ? def.url.map((p) => slot(p)) : slot(def.url), headers: map(def.headers) }),
     fields: f.map(({ key, label, secret, required }) => ({ key, label, secret: !!secret, required: !!required })),
-    ...(def.description ? { description: def.description } : {}),
+    ...(def.description ? { description: redactTagged(def.description) } : {}),
   };
 }
 
@@ -318,33 +358,46 @@ export function createMcpChangeValidator(r) {
     const { def, errors } = validateMcpDefinition(keepMasked(built.def, entry.def), { name: entry.name, source: 'manual' });
     if (errors.length) return fail(errors);
     if (canonicalJson(def) === canonicalJson(entry.def)) return fail([MCP_ERRORS.noChange]);
-    const before = new Map(defLines(entry.def).map((l) => [l.label, l.value]));
-    const after = new Map(defLines(def).map((l) => [l.label, l.value]));
+    // The card goes back to the chat: what is stored reads as the chat was shown it, and a slot that keeps a hidden value
+    // carries what the chat sent for it (keepMasked fills it in when the card is applied). What the chat did not send (a
+    // description) is as it was, and reads so.
+    const was = mapSlots(entry.def, (v, at) => shownInstead(entry.def, at) ?? v);
+    const now = mapSlots(def, (v, at) => {
+      const sent = slotAt(built.def, at);
+      return standsIn(sent, entry.def) ? sent : (v === slotAt(entry.def, at) ? shownInstead(entry.def, at) : null) ?? v;
+    });
+    const before = new Map(defLines(was).map((l) => [l.label, l.value]));
+    const after = new Map(defLines(now).map((l) => [l.label, l.value]));
     const changes = [];
     for (const [label, v] of after) {
-      if (!before.has(label)) changes.push({ op: 'add', label, after: v });
-      else if (before.get(label) !== v) changes.push({ op: 'change', label, before: before.get(label), after: v });
+      if (!before.has(label)) { changes.push({ op: 'add', label, after: withoutTags(v) }); continue; }
+      const old = before.get(label);
+      if (old === v) continue;
+      // Two hidden values that changed places read the same without their tags, so there the tags say what changed.
+      const [a, b] = [old, v].map(withoutTags);
+      changes.push({ op: 'change', label, ...(a === b ? { before: old, after: v } : { before: a, after: b }) });
     }
-    for (const [label, v] of before) if (!after.has(label)) changes.push({ op: 'remove', label, before: v });
+    for (const [label, v] of before) if (!after.has(label)) changes.push({ op: 'remove', label, before: withoutTags(v) });
     const gone = (entry.def.fields || []).filter((f) => f.secret && !def.fields.some((x) => x.key === f.key && x.secret));
     const warnings = [...built.warnings, ...gone.map((f) => `secret field ${f.label} goes: the value each set stored for it is dropped`)];
     // D18: a stored secret that stays while the command line or URL changes now goes to the NEW destination; one
     // that stays while an env / header entry is added or changed (NODE_OPTIONS, LD_PRELOAD, a proxy) can be read
     // by new code or routed elsewhere. Its own row is unchanged, so `changes` does not show it: say it in a warning.
+    const readable = mapSlots(now, (v) => withoutTags(v));
     const target = (d) => defLines(d).filter((l) => l.label === 'Command' || l.label.startsWith('Argument ') || l.label === 'URL').map((l) => l.value).join(' ');
-    const moved = target(def) !== target(entry.def);
+    const moved = target(now) !== target(was);
     const envRows = changes.filter((c) => c.op !== 'remove' && /^(env|header) /.test(c.label)).map((c) => c.label);
     if (moved || envRows.length) {
       const kept = def.fields.filter((f) => f.secret && (entry.def.fields || []).some((x) => x.key === f.key && x.secret));
       const stored = entry.inSets.length ? ` (stored in ${entry.inSets.join(', ')})` : '';
-      const to = def.type === 'stdio' ? `the command "${target(def)}"` : (hostOf(def) || 'the new URL');
+      const to = now.type === 'stdio' ? `the command "${withoutTags(target(now))}"` : (hostOf(readable) || 'the new URL');
       for (const f of kept) {
         warnings.push(moved ? `secret ${f.label}${stored} will now be given to ${to}`
           : `secret ${f.label}${stored} stays while ${envRows.join(', ')} change: check them before applying`);
       }
     }
     return done({ ...base, target: entry.name, serverId: entry.id, summary: `Edit MCP server ${entry.name}`,
-      changes, warnings, effects: effectsOf(entry.name, def, r.engines), change: { name: entry.name, serverId: entry.id, def: remask(def, built.def), expect } });
+      changes, warnings, effects: effectsOf(entry.name, readable, r.engines), change: { name: entry.name, serverId: entry.id, def: now, expect } });
   };
 }
 

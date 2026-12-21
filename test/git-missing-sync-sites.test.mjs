@@ -37,7 +37,7 @@ test('sync call sites while git is missing', async (t) => {
       const other = gitDir('p0-sync2');
       withNoGit();
       assert.equal(isGitRepo(repo), false);
-      assert.deepEqual(scanMemberProblems([repo]), []);
+      assert.deepEqual(await scanMemberProblems([repo]), []);
       await assert.rejects(createWorkspace({ name: 'W', projectPaths: [repo, other] }), { code: 'BAD_REQUEST', message: `member path is not a registered project: ${repo}` });
     } },
     { name: 'flip: a tracked .claude/settings.local.json counts as untracked — Approve allowed, approvals apply', run: async () => {

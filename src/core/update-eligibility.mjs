@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DRY_RUN_ENV } from './ui-update.mjs';
 import { runNpm } from './npm-command.mjs';
+import { envOptIn } from './model-env.mjs';
 
 const execFileP = promisify(execFile);
-const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
 export const UPDATE_MESSAGES = Object.freeze({
   shared: 'Updates are turned off on a shared install. Whoever runs this Worca updates it.',
@@ -32,7 +32,7 @@ export function updateEligibility({ deployment, env = process.env, sourceBuild, 
   if (isSharedInstall({ deployment, env })) return refuse('shared');
   if (sourceBuild) return refuse('source');
   if (!supervised) return refuse('not-supervised');
-  if (truthy(env[DRY_RUN_ENV])) return { canUpdate: true, reason: null, message: '', dryRun: true };
+  if (envOptIn(DRY_RUN_ENV, env)) return { canUpdate: true, reason: null, message: '', dryRun: true };
   if (mock) return refuse('mock');
   if (!npm || !npm.root) return refuse('npm-missing');
   if (!npm.underRoot) return refuse('not-npm-global');

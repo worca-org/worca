@@ -9,6 +9,9 @@ import { join } from 'node:path';
 import { runClaude, mockEnabled } from '../src/core/claude-runner.mjs';
 import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { runMock } from '../src/core/engines/mock.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { isMockRun } from '../src/core/metrics/record.mjs';
+import { probeClaudeAuth } from '../src/core/preflight.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn } from './helpers/ask-hold.mjs';
 
@@ -247,8 +250,25 @@ test('default echo envelope, and mockEnabled honours env or option, never a fals
       process.env.WORCA_MOCK = '1'; assert.equal(mockEnabled({}), true);
       process.env.WORCA_MOCK = '0'; assert.equal(mockEnabled({}), false);
       process.env.WORCA_MOCK = 'false'; assert.equal(mockEnabled({}), false);
+      for (const off of ['off', 'no']) { process.env.WORCA_MOCK = off; assert.equal(mockEnabled({}), false, off); }
       delete process.env.WORCA_MOCK; process.env.ORCH_MOCK = 'yes'; assert.equal(mockEnabled({}), true);
       delete process.env.ORCH_MOCK;
+    } },
+    { name: 'the metrics, the sign-in probe and the run\'s dontAsk refusal read the variable as the runner does', run: async () => {
+      const signIn = (env) => probeClaudeAuth({ env, force: true, run: async () => ({ code: 0, out: '{"loggedIn":true}' }) });
+      const dontAsk = () => createOrchestrator({ projectDir: tmpdir(), prompt: 'x', claude: { permissionMode: 'dontAsk' } });
+      for (const on of ['2', '1']) {
+        process.env.WORCA_MOCK = on;
+        assert.deepEqual([mockEnabled({}), isMockRun({})], [true, true], on);
+        assert.equal((await signIn({ WORCA_MOCK: on })).source, 'mock', on);
+        assert.throws(dontAsk, /reserved for the Chat runner in mock mode/, on);
+      }
+      for (const off of ['off', 'no', '0']) {
+        process.env.WORCA_MOCK = off;
+        assert.deepEqual([mockEnabled({}), isMockRun({})], [false, false], off);
+        assert.equal((await signIn({ WORCA_MOCK: off })).source, 'cli', off);
+        assert.doesNotThrow(dontAsk, off);
+      }
     } },
   ]);
 });

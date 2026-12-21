@@ -21,7 +21,7 @@ import { agentIdentity } from '../agent-user.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { brokerEnabled, brokerInfo, mintSpawnToken, revokeSpawnToken, slotBaseUrl, slotOfBaseUrl } from '../broker-client.mjs';
 import { resolveBillTo, normalizeBillTo, currentOwner } from '../billing.mjs';
-import { redactSecrets, redactDeep, createRedactor } from '../redact.mjs';
+import { redactBrokerTokens, redactDeep, createRedactor } from '../redact.mjs';
 import { MODEL_CREDENTIAL_ENV_KEYS } from '../broker-guard.mjs';
 import { modelSlot } from '../broker-routing.mjs';
 import { pluginModelRoute, syncPluginSlots } from '../plugin-broker-slots.mjs';
@@ -264,7 +264,7 @@ export function buildEffortArgs(effort) {
 /**
  * Whether per-sub-agent telemetry via Claude's hook-events is enabled. Feature-
  * detected and DEFAULT OFF: only `WORCA_SUBAGENT_HOOKS` set to a truthy value
- * (anything but "", "0", "false") turns it on. OFF ⇒ runClaudeProcess adds NO extra flags
+ * (anything but "", "0", "false", "no", "off") turns it on. OFF ⇒ runClaudeProcess adds NO extra flags
  * and the baseline sub-agent lifecycle (tool_use/tool_result) is unaffected.
  */
 export function subagentHooksEnabled() {
@@ -273,8 +273,8 @@ export function subagentHooksEnabled() {
 
 /**
  * Opt-in spawn diagnostics, DEFAULT OFF. A NON-EMPTY WORCA_DEBUG_SPAWN in the
- * environment wins (envFlag rule: any value but "0"/"false" turns it on, so an
- * exported "0" is an explicit OFF); otherwise the stored `debugSpawnEnabled`
+ * environment wins (envFlag rule: any value but "0", "false", "no" or "off" turns it
+ * on, so an exported "0" is an explicit OFF); otherwise the stored `debugSpawnEnabled`
  * setting applies — read fresh per spawn (settings.mjs#effectiveDebugSpawn, the
  * one precedence rule the settings API also reports), so the UI checkbox reaches
  * the next spawn in this process AND in a CLI run with no restart and no env
@@ -919,7 +919,7 @@ export function extractResultCost(evt) {
 // no model credential. Each spawn gets its own short-lived token from the broker and
 // talks to `<broker>/p/<slot>`; the broker adds the paying person's key on the way
 // out. The token is revoked when the process exits, and never survives in anything
-// worca stores: events and error text pass through redactSecrets.
+// worca stores: events and error text pass through redactBrokerTokens.
 
 /** Error in the recovery classes the orchestrator already knows (auth pauses, never retries blindly). */
 function brokerSpawnError(message, errorClass = 'auth') {
@@ -978,8 +978,8 @@ async function runViaBroker(opts) {
     if (!ms || ms.keyless) {
       try {
         const r = await runClaudeProcess({ ...opts, onEvent: redactingOnEvent });
-        return { ...r, text: redactSecrets(r.text) };
-      } catch (err) { if (err && typeof err.message === 'string') err.message = redactSecrets(err.message); throw err; }
+        return { ...r, text: redactBrokerTokens(r.text) };
+      } catch (err) { if (err && typeof err.message === 'string') err.message = redactBrokerTokens(err.message); throw err; }
     }
     bridgeSlot = ms.slot;
   }
@@ -1025,9 +1025,9 @@ async function runViaBroker(opts) {
     });
   try {
     const r = await runClaudeProcess({ ...opts, modelEnv, onEvent: redactingOnEvent });
-    return { ...r, text: redactSecrets(r.text) };
+    return { ...r, text: redactBrokerTokens(r.text) };
   } catch (err) {
-    if (err && typeof err.message === 'string') err.message = redactSecrets(err.message);
+    if (err && typeof err.message === 'string') err.message = redactBrokerTokens(err.message);
     throw err;
   } finally {
     revokeSpawnToken(minted.spawnId);

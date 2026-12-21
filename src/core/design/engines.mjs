@@ -16,6 +16,8 @@ import { engineLabel } from '../../shared/engine-switch.mjs';
 import { DesignRefusal } from './build.mjs';
 import { resolveDesignModel } from './spawn-options.mjs';
 import { gateRules } from '../guardrails.mjs';
+import { envFlagIn } from '../model-env.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 /**
  * One row per engine. `gate`: `open` builds, `consent` needs a person's `Allow unguarded`, `refused` never builds.
@@ -54,13 +56,9 @@ const costReason = (label) => `${label} reports no cost, so worca's spend limits
 const rulesReason = (label, list) => `${label} cannot fully hold these rules: ${list.join(', ')}.`;
 const projectNote = (label) => `${label} cannot read the picked project.`;
 
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
 /** `envFlag`'s reading of one variable, over `env` instead of `process.env` (`opencode.mjs`'s opt-in). */
-function flagOn(env, name) {
-  const v = env?.[name];
-  return !!v && v !== '0' && String(v).toLowerCase() !== 'false';
-}
+const flagOn = (env, name) => envFlagIn(env, name);
 
 /**
  * The table row for `engine`: Claude on a model the bridge serves gets the bridged row, a name the table does not
@@ -138,7 +136,7 @@ export function resolveDesignEngine({ explicit = null, projectKey = null } = {})
   try {
     return selectRunEngine(resolveRunEngine({ explicit, projectKey }).engine);
   } catch (err) {
-    throw new DesignRefusal(400, messageOf(err));
+    throw new DesignRefusal(400, errText(err));
   }
 }
 

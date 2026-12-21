@@ -179,7 +179,7 @@ export function historyArms(box) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (url.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: false });
     if (url.endsWith(DETAIL_URL)) return ok(box.detail);
     if (url.endsWith('/api/budget')) return ok(box.budget);
@@ -216,8 +216,10 @@ export async function openDetail(ctx, where = 'details/diff') {
 
 // The authoritative list row lands (or changes) while the detail screen is open:
 // `pipelines-changed` -> loadHistoryView({force:true}) -> paintHistory().
+// Each delivery is a change after the reload window an earlier one opened, so the list reloads at once.
 export async function deliverRows(ctx, rows) {
   ctx.box.rows = rows;
+  ctx.window.__np?.resetHistoryReload?.();
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
   await settle(ctx.window, 6);
 }

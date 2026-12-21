@@ -116,6 +116,12 @@ test('AC-3.1: every check, a state and a line, under 3 s', async () => {
   assert.deepEqual(h.facts.engines.map((e) => e.line), ['Ready.', 'Not signed in.']);
 });
 
+test('the proxy row offers the hosts of both no_proxy spellings, as the proxy itself honours them', async () => {
+  const { checks } = await detectSetup({ probes: { ...mockProbes,
+    sourceEnv: () => ({ HTTPS_PROXY: 'http://proxy.acme.example:8080', no_proxy: 'a.acme.example', NO_PROXY: 'b.acme.example, a.acme.example' }) } });
+  assert.equal(checks.find((c) => c.id === 'proxyEnv').facts.noProxy, 'a.acme.example,b.acme.example');
+});
+
 test('a hung probe becomes warn and never holds the answer', async () => {
   const { checks } = await detectSetup({ probes: { ...mockProbes, git: () => new Promise(() => {}) }, budgetMs: 100 });
   assert.deepEqual(checks.find((c) => c.id === 'git'), { id: 'git', label: 'Git', state: 'warn', line: "Couldn't check this in time.", timedOut: true });

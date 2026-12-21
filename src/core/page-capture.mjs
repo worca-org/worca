@@ -7,6 +7,7 @@
 // CLI chat). The browser is the system Chrome the promo kit finds (WORCA_CHROME, PATH, the install folders), driven by
 // playwright-core; one browser, started on the first capture and closed after a minute idle; one capture at a time.
 import { loadFindTools } from './graph/media-preflight.mjs';
+import { CUT_AHEAD, redactHead } from './ask/redact.mjs';
 
 const CDP_URL = new URL('../../assets/promo-kit/tools/cdp.mjs', import.meta.url);
 
@@ -19,7 +20,7 @@ export const NO_CHROME = 'Worca found no Chrome or Chromium on this machine for 
 export class CaptureError extends Error {
   constructor(message, code = 'CAPTURE_FAILED') { super(message); this.name = 'CaptureError'; this.code = code; }
 }
-const firstLine = (e) => String(e?.message || e).split('\n')[0].slice(0, 300);
+const firstLine = (e) => redactHead(String(e?.message || e).split('\n')[0], 300);
 
 /** A picked element's clip: its box padded, kept inside the viewport; null when too small to see. */
 export function padClip(box, viewport, pad = CAPTURE_LIMITS.clipPad, min = CAPTURE_LIMITS.minSide) {
@@ -122,7 +123,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
       const page = await ctx.newPage();
       page.setDefaultTimeout(limits.timeoutMs);
       const lines = [];
-      const keep = (s) => { if (lines.length < limits.consoleMax) lines.push(String(s).slice(0, limits.consoleLineChars)); };
+      const keep = (s) => { if (lines.length < limits.consoleMax) lines.push(redactHead(s, limits.consoleLineChars)); };
       page.on('console', (m) => { if (m.type() === 'error') keep(m.text()); });
       page.on('pageerror', (e) => keep(e?.message || e));
       // route() never sees a redirect hop (playwright: "only called for the first url if the response is a redirect"),
@@ -137,7 +138,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
       });
       const checkHops = async () => {
         await Promise.all(hops);
-        if (escaped) throw new CaptureError(`the page was redirected to an address this chat may not reach (${escaped.slice(0, 200)}), so nothing was captured`, 'REFUSED');
+        if (escaped) throw new CaptureError(`the page was redirected to an address this chat may not reach (${redactHead(escaped, 200)}), so nothing was captured`, 'REFUSED');
       };
       await ctx.route('**/*', async (route) => {
         const req = route.request();
@@ -155,9 +156,9 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
       const out = { note: null, status: res ? res.status() : 0, title: await page.title().catch(() => ''), console: lines.slice(),
         painted: await page.evaluate(paintedInPage, limits.scanElements) };
       if (text) {
-        const t = String(await page.evaluate(textInPage, limits.textChars + 1));
-        out.text = t.slice(0, limits.textChars);
+        const t = String(await page.evaluate(textInPage, limits.textChars + CUT_AHEAD + 1));
         out.truncated = t.length > limits.textChars;
+        out.text = redactHead(t, limits.textChars);
       }
       if (selector) {
         let box;

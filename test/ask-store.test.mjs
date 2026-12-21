@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -16,7 +16,7 @@ import {
   appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
   findPullRequestCards, findFixRunCards, sweepStartingCards, markReadOutside,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
-  attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
+  attachmentPath, attachmentSourcePath, attachmentSourceOrigin, threadFolder,
   linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS, linkStartedByChat,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
   supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
@@ -557,6 +557,30 @@ test('attachments: text under askRoot/<thread>/att/<id>.txt, binary raw under <i
       assert.ok(getAttachment(t.id, a.id), 'the row itself is still there');
     } },
   ]);
+});
+
+test('a link in place of a chat folder: nothing is stored, read or made through it, and the refusal says so', { skip: process.platform === 'win32' && 'links' }, () => {
+  const t = createThread();
+  const m = appendMessage(t.id, { role: 'user', text: 'see file' });
+  const kept = addAttachment(t.id, m.id, { name: 'a.txt', text: 'mine' });
+  const elsewhere = join(HOME, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, `${kept.id}.txt`), 'theirs');
+  rmSync(attachmentsDir(t.id), { recursive: true });
+  for (const name of ['att', 'out', 'wt']) symlinkSync(elsewhere, join(askRoot(), t.id, name), 'dir');
+  const refused = (err) => err.code === 'CHAT_FOLDER' && /was replaced by a link, so nothing was saved or read there; start a new chat$/.test(err.message);
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.txt', text: 'secret' }), refused);
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.png', kind: 'image', mime: 'image/png', data: Buffer.from('x') }), refused);
+  for (const name of ['att', 'out', 'wt']) assert.throws(() => threadFolder(t.id, name), refused, name);
+  assert.deepEqual(readdirSync(elsewhere), [`${kept.id}.txt`]);
+  assert.equal(listAttachments(t.id).length, 1, 'no row for a body that was not stored');
+  assert.equal(readAttachmentText(t.id, kept.id), null);
+  // The whole chat folder swapped for a link is refused too.
+  rmSync(join(askRoot(), t.id), { recursive: true });
+  symlinkSync(elsewhere, join(askRoot(), t.id), 'dir');
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.txt', text: 'secret' }), refused);
+  assert.throws(() => threadFolder('../elsewhere', 'att'), /never minted/);
+  unlinkSync(join(askRoot(), t.id));
 });
 
 test('run links: insert, update, list', () => {

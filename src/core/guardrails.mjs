@@ -170,7 +170,7 @@ export const GUARDRAIL_PRESETS = deepFreeze({
 // obvious shell text / malformed shapes. (The `*`/`Tool*` forms are valid deny
 // globs per Claude Code docs; accepting them keeps the custom editor from 400ing
 // a legitimate rule.)
-const RULE_RE = /^(?:[A-Za-z*][A-Za-z0-9_*]*(?:\(.+\))?|mcp__[A-Za-z0-9_.*-]+(?:__[A-Za-z0-9_.*-]+)*)$/;
+const RULE_RE = /^(?:[A-Za-z*][A-Za-z0-9_*]*(?:\(.+\))?|mcp__[A-Za-z0-9_.*-]+)$/;
 
 export function isPermissionRule(s) {
   return typeof s === 'string' && RULE_RE.test(s.trim());

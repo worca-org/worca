@@ -67,10 +67,11 @@ function applyOpenAI(u, obj) {
   if (!us || typeof us !== 'object') return;
   const input = us.prompt_tokens ?? us.input_tokens;
   const output = us.completion_tokens ?? us.output_tokens;
-  if (Number.isFinite(input)) u.inputTokens = input;
-  if (Number.isFinite(output)) u.outputTokens = output;
   const cached = us.prompt_tokens_details?.cached_tokens ?? us.input_tokens_details?.cached_tokens;
-  if (Number.isFinite(cached)) u.cacheReadTokens = cached;
+  // OpenAI counts cached reads inside the input: they are booked once, as cache reads, never at the input rate too.
+  if (Number.isFinite(input)) u.inputTokens = input - (Number.isFinite(cached) ? Math.min(input, cached) : 0);
+  if (Number.isFinite(output)) u.outputTokens = output;
+  if (Number.isFinite(cached)) u.cacheReadTokens = Number.isFinite(input) ? Math.min(input, cached) : cached;
   if (Number.isFinite(us.cost)) u.reportedUsd = us.cost;
 }
 

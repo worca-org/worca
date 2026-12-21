@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { engineCredential, remotePreflight } from '../policy.mjs';
 import { REMOTE_ENGINES } from '../../../shared/exec-env.mjs';
 import { parseAllow, parseHostList, hostMatches } from '../../egress-proxy.mjs';
+import { redactHead, redactLastLines } from '../../ask/redact.mjs';
 import { dockerBaseVersion, defaultImageName, projectImageName, renderSandboxDockerfile, renderSandboxProjectDockerfile,
   isImageRef, DEFAULT_IMAGE_REPO } from './docker-image.mjs';
 
@@ -104,7 +105,7 @@ const WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"';
 // ── errors ──
 const GONE_RE = /No such container|No such object|is not running|cannot exec in a (stopped|paused)|is (paused|restarting)|marked for removal|removal of container .* is already in progress/i;
 const DAEMON_RE = /Cannot connect to the Docker daemon|error during connect|Is the docker daemon running|daemon is not running|failed to connect to the docker API/i;
-const firstLine = (s) => String(s || '').trim().split('\n').find((l) => l.trim())?.trim().slice(0, 300) || '';
+const firstLine = (s) => redactHead(String(s || '').trim().split('\n').find((l) => l.trim())?.trim(), 300);
 export class DockerSandboxError extends Error {
   constructor(message, { state = null, cause, ...extra } = {}) {
     super(message, cause ? { cause } : undefined);
@@ -384,7 +385,7 @@ export function dockerClient(runner, { env = process.env, resources = null, look
     const r = await call(runner, args, { input: dockerfile, onLine, timeoutMs: BUILD_TIMEOUT_MS, env: { BUILDKIT_PROGRESS: 'plain' } });
     if (r.code !== 0) {
       if (DAEMON_RE.test(r.stderr)) throw unreachableError(firstLine(r.stderr));
-      const tail = r.stderr.trim().split('\n').slice(-3).join(' | ').slice(0, 600);
+      const tail = redactLastLines(r.stderr.trim(), 3).join(' | ').slice(0, 600);
       throw new Error(`docker build of ${name} failed: ${tail || `exit ${r.code}`}`);
     }
     return imageId(name);

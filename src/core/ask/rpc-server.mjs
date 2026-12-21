@@ -1,8 +1,10 @@
 // src/core/ask/rpc-server.mjs
 // The MCP JSON-RPC 2.0 server over newline-delimited stdio lines (protocol notes in mcp-stdio.mjs), over any
 // {list(), call()} tool table: the Ask Worca child's worca tools (mcp-stdio.mjs) and a Codex helper job's
-// file tools (engines/codex-files-mcp.mjs). No tool imports, so a small server stays small.
+// file tools (engines/codex-files-mcp.mjs). No tool imports, so a small server stays small. The log redacts: a stack
+// repeats the message a tool threw, stored values included.
 import { createRequire } from 'node:module';
+import { redactAskText } from './redact.mjs';
 import { AskToolError, MCP_CONTENT } from './tools.mjs';
 
 const SUPPORTED_PROTOCOLS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
@@ -51,7 +53,7 @@ export function createRpcServer({ tools, write, log = (s) => process.stderr.writ
           return result(id, { content: [{ type: 'text', text: JSON.stringify(body ?? null) }, ...(extra || [])] });   // never `undefined` → invalid JSON text
         } catch (err) {
           const message = err && err.message ? err.message : String(err);
-          if (!(err instanceof AskToolError)) log(`[ask-mcp] ${name} failed: ${err && err.stack ? err.stack : message}`);
+          if (!(err instanceof AskToolError)) log(`[ask-mcp] ${name} failed: ${redactAskText(err && err.stack ? err.stack : message)}`);
           return result(id, { content: [{ type: 'text', text: `error: ${message}` }], isError: true });
         }
       }
@@ -72,7 +74,7 @@ export function createRpcServer({ tools, write, log = (s) => process.stderr.writ
         return chain;
       }
       for (const m of Array.isArray(msg) ? msg : [msg]) {
-        chain = chain.then(() => handle(m)).catch((e) => log(`[ask-mcp] handler crashed: ${e && e.stack ? e.stack : e}`));
+        chain = chain.then(() => handle(m)).catch((e) => log(`[ask-mcp] handler crashed: ${redactAskText(e && e.stack ? e.stack : e)}`));
       }
       return chain;
     },

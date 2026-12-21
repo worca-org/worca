@@ -5,7 +5,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { makeOrigin, cloneAs, useGitSandbox, git } from './helpers/metrics-git.mjs';
+import { makeOrigin, cloneAs, useGitSandbox, git, rejectAllPushes } from './helpers/metrics-git.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -139,6 +139,18 @@ test('GET /api/history/:key/:id surfaces the run ledger state (§6.5)', { skip }
   assert.equal(r.status, 200);
   const j = await r.json();
   assert.equal(j.teamMetrics.state, 'pending');
+});
+
+test('enable against an origin that refuses the push: its answer comes back with the login it quotes hidden', { skip }, async () => {
+  const bare = makeOrigin(root, 'guarded');
+  rejectAllPushes(bare, 'GH006: refused for https://bot:q0pw@git.example.test/o/r');
+  const path = cloneAs(root, 'm', bare, 'guarded');
+  await post('/api/projects', { name: 'guarded', path });
+  const r = await post(`/api/projects/${projectKey(path)}/team-metrics/enable`, { mode: 'here' });
+  const j = await r.json();
+  assert.deepEqual([r.status, j.code], [502, 'PUSH_REJECTED'], JSON.stringify(j));
+  assert.match(j.stderr, /GH006: refused for https:\/\/\*\*\*@git\.example\.test/);
+  assert.equal(JSON.stringify(j).includes('q0pw'), false);
 });
 
 test('enable without origin → 400 NO_ORIGIN; record opt-out PATCH validates', { skip }, async () => {

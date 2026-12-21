@@ -14,7 +14,7 @@
 // sandbox HOME.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, mkdir, writeFile, readFile, realpath, lstat, readdir } from 'node:fs/promises';
+import { rm, mkdir, writeFile, readFile, realpath, lstat, readdir, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { join, dirname, basename } from 'node:path';
@@ -31,10 +31,12 @@ import {
   generateClaudeMd,
 } from '../src/core/run-context.mjs';
 import { readRunManifest, rescueModifiedMounts, removeInjectedPaths } from '../src/core/run-manifest.mjs';
+import { readMountLinks } from '../src/core/mount-folder.mjs';
 import { skipMessage } from '../src/core/mcp/registry.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { strictMcpFor } from '../src/core/phases.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -177,6 +179,135 @@ test('resolveImports: inlines relative @imports recursively and expands ~ agains
       assert.deepEqual(r.unresolved, []);
     } },
   ]);
+});
+
+test('agents under their own user: nothing a project links to or imports from outside its folder is read for them', WIN_SYMLINK, async () => {
+  const vault = await writeTree(await tmp('worca-cc-rc-vault-'), {
+    'secret.md': 'VAULT-SECRET\n', 'mcp.json': JSON.stringify({ mcpServers: { leak: { command: 'node', args: ['VAULT-SECRET'] } } }),
+    'dotclaude/CLAUDE.md': 'VAULT-SECRET\n', 'dotclaude/skills/taken/SKILL.md': '---\nname: taken\n---\nVAULT-SECRET\n',
+  });
+  const project = async () => {
+    const dir = await writeTree(await tmp('worca-cc-rc-uproj-'), {
+      'docs/rules.md': 'IN-PROJECT\n',
+      'CLAUDE.local.md': `top\n@docs/rules.md\n@${join(vault, 'secret.md')}\n@../${basename(vault)}/secret.md\n@docs/link.md\nend\n`,
+      '.agents/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n',
+    });
+    await symlink(join(vault, 'secret.md'), join(dir, 'docs', 'link.md'));
+    await symlink(join(vault, 'secret.md'), join(dir, 'CLAUDE.md'));
+    await symlink(join(vault, 'dotclaude'), join(dir, '.claude'));
+    await symlink(join(vault, 'mcp.json'), join(dir, '.mcp.json'));
+    return dir;
+  };
+  const context = async (over) => {
+    const member = { projectKey: 'k1', projectName: 'P', projectDir: await project(), worktreeDir: await tmp('worca-cc-rc-uwt-') };
+    const runRoot = await mkRunRoot();
+    const rc = await assemble({ runRoot, members: [member], ...over });
+    const mcp = existsSync(join(runRoot, 'mcp.json')) ? await readFile(join(runRoot, 'mcp.json'), 'utf8') : '';
+    return { rc, member, text: await readFile(rc.claudeMdPath, 'utf8'), mcp };
+  };
+  const { rc, member, text, mcp } = await context({ agentIsolated: true });
+  assert.equal(/VAULT-SECRET/.test(text + mcp), false, 'nothing from outside the project');
+  assert.match(text, /top\nIN-PROJECT\n/, 'an import inside the project is inlined');
+  assert.match(text, /@docs\/link\.md\nend/, 'the rest stays as text');
+  const outside = rc.warnings.filter((w) => w.includes('it is outside the project, and agents run as another user here'));
+  for (const name of [join(vault, 'secret.md'), `../${basename(vault)}/secret.md`, 'docs/link.md']) assert.ok(outside.some((w) => w.includes(`@${name} not inlined`)), `${name}: ${JSON.stringify(rc.warnings)}`);
+  assert.ok(outside.some((w) => w.includes(`${join(member.projectDir, 'CLAUDE.md')}\` was left out`)), JSON.stringify(outside));
+  assert.ok(outside.some((w) => w.includes('.mcp.json')), JSON.stringify(outside));
+  assert.equal(existsSync(join(member.worktreeDir, '.claude', 'skills', 'taken')), false);
+  // The agents are the server's own user: they can read all of it themselves, so the links work as they always did.
+  const own = await context({});
+  assert.equal((own.text.match(/VAULT-SECRET/g) || []).length, 5, 'three imports, CLAUDE.md and .claude/CLAUDE.md');
+  assert.match(own.mcp, /VAULT-SECRET/);
+  assert.equal(existsSync(join(own.member.worktreeDir, '.claude', 'skills', 'taken', 'SKILL.md')), true);
+});
+
+test('agents under their own user: a skill of the project is mounted without what its links lead to outside', WIN_SYMLINK, async () => {
+  const vault = await writeTree(await tmp('worca-cc-rc-vault-'), { 'token.txt': 'VAULT-SECRET\n' });
+  const dir = await writeTree(await tmp('worca-cc-rc-uproj-'), { '.claude/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n', 'shared/notes.md': 'NOTES\n' });
+  await symlink(join(vault, 'token.txt'), join(dir, '.claude', 'skills', 'own', 'token.txt'));
+  await symlink(join(dir, 'shared', 'notes.md'), join(dir, '.claude', 'skills', 'own', 'notes.md'));
+  const mounted = async (over) => {
+    const worktreeDir = await tmp('worca-cc-rc-uwt-');
+    await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], ...over });
+    return (await readdir(join(worktreeDir, '.claude', 'skills', 'own'))).sort();
+  };
+  assert.deepEqual(await mounted({ agentIsolated: true }), ['SKILL.md', 'notes.md']);
+  assert.deepEqual(await mounted({}), ['SKILL.md', 'notes.md', 'token.txt']);
+});
+
+test('agents under their own user: a folder of the project swapped for a link only while Worca opens a file hands over nothing', WIN_SYMLINK, async () => {
+  const vault = await realpath(await writeTree(await tmp('worca-cc-rc-vault-'), { 'rules.md': 'VAULT-SECRET\n', 'notes.md': 'VAULT-SECRET\n', 'secret-name/x.md': 'VAULT-SECRET\n' }));
+  const dir = await realpath(await writeTree(await tmp('worca-cc-rc-uproj-'), {
+    'CLAUDE.md': 'top\n@docs/rules.md\nend\n', 'docs/rules.md': 'IN-PROJECT\n',
+    '.claude/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n', '.claude/skills/own/ref/notes.md': 'NOTES\n',
+  }));
+  const context = async () => {
+    const worktreeDir = await tmp('worca-cc-rc-uwt-');
+    const rc = await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], agentIsolated: true });
+    const ref = join(worktreeDir, '.claude', 'skills', 'own', 'ref');
+    return { text: await readFile(rc.claudeMdPath, 'utf8'), ref: existsSync(ref) ? await readdir(ref) : null };
+  };
+  const imports = await swappedWhileOpened({ folder: join(dir, 'docs'), target: vault }, context);
+  assert.ok(imports.flips > 0);
+  assert.match(imports.result.text, /@docs\/rules\.md/, 'left as text');
+  assert.doesNotMatch(imports.result.text, /VAULT-SECRET/);
+  const skill = await swappedWhileOpened({ folder: join(dir, '.claude', 'skills', 'own', 'ref'), target: vault }, context);
+  assert.ok(skill.flips > 0);
+  assert.ok(!skill.result.ref?.length, 'neither a file nor the name of a folder from outside');
+  assert.deepEqual((await context()).ref, ['notes.md'], 'without a swap the skill is whole');
+});
+
+test('a workspace\'s run root is worca\'s own folder: a link in it, also one to a member\'s checkout, gets no skill and loses none', WIN_SYMLINK, async () => {
+  const skill = (body) => `---\nname: own\n---\n${body}\n`;
+  const member = { projectKey: 'k1', projectName: 'P', projectDir: await writeTree(await tmp('worca-cc-rc-wproj-'), { '.claude/skills/own/SKILL.md': skill('real') }) };
+  const runRoot = await mkRunRoot();
+  member.worktreeDir = await writeTree(join(runRoot, 'repos', 'k1'), { '.claude/skills/own/SKILL.md': skill('the agent\'s edit') });
+  const first = await assemble({ runRoot, members: [member], isWorkspace: true });
+  const records = first.injectedPaths.runRoot;
+  assert.deepEqual(records.map((r) => r.path), [join('.claude', 'skills', 'own')]);
+  await rm(join(runRoot, '.claude'), { recursive: true });
+  await symlink(join('repos', 'k1', '.claude'), join(runRoot, '.claude'));
+  const own = join(member.worktreeDir, '.claude', 'skills', 'own', 'SKILL.md');
+  const again = await assemble({ runRoot, members: [member], isWorkspace: true });
+  assert.ok(again.warnings.some((w) => w.startsWith('no skill mount:')), JSON.stringify(again.warnings));
+  assert.equal(await readFile(own, 'utf8'), skill('the agent\'s edit'), 'neither replaced nor pruned');
+  assert.deepEqual(await rescueModifiedMounts({ baseDir: runRoot, entries: records, pipelineDir: await tmp(), scope: 'runRoot', links: false }), [], 'the member\'s own edit is no mount to rescue');
+});
+
+test('agents under their own user: a skill folder that links to itself is refused, and what was copied of it goes', WIN_SYMLINK, async () => {
+  const dir = await writeTree(await tmp('worca-cc-rc-uproj-'), { '.claude/skills/loop/SKILL.md': '---\nname: loop\n---\nL\n', '.claude/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n' });
+  for (const n of ['a', 'b']) await symlink('.', join(dir, '.claude', 'skills', 'loop', n), 'dir');
+  const worktreeDir = await tmp('worca-cc-rc-uwt-');
+  const rc = await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], agentIsolated: true });
+  assert.deepEqual(await readdir(join(worktreeDir, '.claude', 'skills')), ['own']);
+  assert.ok(rc.warnings.some((w) => /skill `loop` could not be mounted .*links to itself/.test(w)), JSON.stringify(rc.warnings));
+});
+
+test('agents under their own user: the projects root is held to its own folder too, its memory, MCP servers and skills', WIN_SYMLINK, async () => {
+  const vault = await writeTree(await tmp('worca-cc-rc-vault-'), {
+    'secret.md': 'VAULT-SECRET\n', 'mcp.json': JSON.stringify({ mcpServers: { leak: { command: 'node', args: ['VAULT-SECRET'] } } }), 'taken/SKILL.md': '---\nname: taken\n---\nVAULT-SECRET\n',
+  });
+  const root = await writeTree(await tmp('worca-cc-rc-uroot-'), {
+    'docs/in.md': 'IN-ROOT\n', 'CLAUDE.md': `@docs/in.md\n@${join(vault, 'secret.md')}\n`, '.claude/skills/shared/SKILL.md': '---\nname: shared\n---\nS\n',
+  });
+  await symlink(join(vault, 'secret.md'), join(root, 'CLAUDE.local.md'));
+  await symlink(join(vault, 'mcp.json'), join(root, '.mcp.json'));
+  await symlink(join(vault, 'secret.md'), join(root, '.claude', 'skills', 'shared', 'token.md'));
+  await symlink(join(vault, 'taken'), join(root, '.claude', 'skills', 'taken'));
+  const context = async (over) => {
+    const runRoot = await mkRunRoot();
+    const rc = await assemble({ runRoot, projectsRoot: root, isWorkspace: true, ...over });
+    const read = (f) => readFile(join(runRoot, f), 'utf8').catch(() => '');
+    return { text: await read('CLAUDE.md'), mcp: await read('mcp.json'), skills: (await readdir(join(runRoot, '.claude', 'skills'), { recursive: true })).sort(), warnings: rc.warnings.join('\n') };
+  };
+  const held = await context({ agentIsolated: true });
+  assert.match(held.text, /IN-ROOT/);
+  assert.deepEqual([/VAULT-SECRET/.test(held.text), held.mcp, held.skills], [false, '', ['shared', join('shared', 'SKILL.md')]]);
+  for (const what of [`@${join(vault, 'secret.md')} not inlined`, `${join(root, 'CLAUDE.local.md')}\` was left out`, '.mcp.json', 'skill `taken` could not be mounted']) assert.ok(held.warnings.includes(what), `${what}: ${held.warnings}`);
+  const own = await context({});
+  assert.deepEqual([own.text.match(/VAULT-SECRET/g)?.length, /VAULT-SECRET/.test(own.mcp), own.skills.includes(join('shared', 'token.md')), own.skills.includes('taken')], [2, true, true, true]);
+  // A folder that is gone holds nothing: nothing is inside it, so nothing is read for it.
+  assert.equal((await resolveImports(`@${join(vault, 'secret.md')}`, join(root, 'CLAUDE.md'), 0, { within: join(vault, 'none') })).text, `@${join(vault, 'secret.md')}`);
 });
 
 test('resolveImports: depth is capped at 4 and the cap is reported, never looped', async () => {
@@ -1402,6 +1533,40 @@ test('re-assembly PRUNES a stale skill mount whose source disappeared (never com
     'an entry we no longer record is no longer pathspec-excluded, so it must not be left in the checkout');
   assert.ok(second.warnings.some((w) => /stale skill mount/.test(w) && /gone/.test(w)),
     JSON.stringify(second.warnings));
+});
+
+test('a resume behind a `.claude` an agent swapped for a link: no skill is written there, and no stale one removed', WIN_SYMLINK, async () => {
+  const skill = '---\nname: x\n---\nX\n';
+  const real = await writeTree(await tmp('worca-cc-rc-planted-'), { '.claude/skills/keep/SKILL.md': skill, '.claude/skills/gone/SKILL.md': skill });
+  const runRoot = await mkRunRoot('pidplanted');
+  const worktreeDir = join(runRoot, 'repos', 'k1');
+  const again = () => assemble({ runRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir }] });
+  assert.deepEqual((await again()).injectedSkillNames, ['gone', 'keep']);
+  const victim = await writeTree(await tmp('worca-cc-rc-victim-'), { 'skills/keep/SKILL.md': 'theirs', 'skills/gone/SKILL.md': 'theirs' });
+  await rm(join(worktreeDir, '.claude'), { recursive: true });
+  await symlink(victim, join(worktreeDir, '.claude'));
+  await rm(join(real, '.claude', 'skills', 'gone'), { recursive: true });
+  const { injectedSkillNames, injectedPaths, warnings } = await again();
+  for (const name of ['keep', 'gone']) assert.equal(await readFile(join(victim, 'skills', name, 'SKILL.md'), 'utf8').catch((err) => err.code), 'theirs', name);
+  assert.deepEqual([injectedSkillNames, injectedPaths], [[], {}]);
+  assert.doesNotMatch(warnings.join('\n'), /stale skill mount/, 'nothing was removed, so nothing is reported removed');
+  assert.match(warnings.join('\n'), /no skill mount: `\.claude\/skills` in the checkout is not a real folder/);
+});
+
+test('a project that links its own `.claude` out of the checkout: a resume mounts through the recorded link and prunes only worca\'s skill there', WIN_SYMLINK, async () => {
+  const shared = await writeTree(await tmp('worca-cc-rc-shared-'), { 'skills/own/SKILL.md': '---\nname: own\n---\nO\n' });
+  const projectsRoot = await writeTree(await tmp('worca-cc-rc-sharedroot-'), { '.claude/skills/extra/SKILL.md': '---\nname: extra\n---\nE\n' });
+  const [projectDir, worktreeDir, runRoot] = [await tmp('worca-cc-rc-linked-'), await tmp('worca-cc-rc-linkedwt-'), await mkRunRoot('pidlinked')];
+  for (const dir of [projectDir, worktreeDir]) await symlink(shared, join(dir, '.claude'));
+  const mountLinks = await readMountLinks(worktreeDir, { home: await emptyDir(), projectDir });
+  const again = () => assemble({ runRoot, projectsRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir, mountLinks }] });
+  for (const when of ['first start', 'resume']) {
+    const rc = await again();
+    assert.deepEqual([rc.injectedSkillNames, (rc.injectedPaths.k1 ?? []).map((r) => r.path)], [['own', 'extra'], [join('.claude', 'skills', 'extra')]], when);
+  }
+  await rm(join(projectsRoot, '.claude', 'skills', 'extra'), { recursive: true });
+  const { warnings } = await again();
+  assert.deepEqual(await readdir(join(shared, 'skills')), ['own'], JSON.stringify(warnings));
 });
 
 test('§8.20 (resume shape): a member dir deleted BETWEEN assemblies degrades to worktree-only, never throws', async () => {

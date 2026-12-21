@@ -22,6 +22,7 @@
 // Every listener sits on the document, installed once per document — guarding a static dialog again on
 // each open stacks nothing — and the state is per document: like feedback.mjs, this module stays cached
 // while the app.js jsdom suites boot a fresh document per test.
+import { h } from './dom.mjs';
 import { controlSnapshot } from './feedback.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 
@@ -146,12 +147,7 @@ export function guardModal(modal, base = {}) {
  *  pop-up, the composer's own <dialog> included; jsdom has no showModal and gets the `open` attribute. */
 export function askDiscard(doc, message = DISCARD_MESSAGE) {
   return new Promise((resolve) => {
-    const make = (tag, cls, text) => {
-      const n = doc.createElement(tag);
-      if (cls) n.className = cls;
-      if (text) n.textContent = text;
-      return n;
-    };
+    const make = (tag, cls, text) => h(doc, tag, cls, text);
     const dlg = make('dialog', 'viewer-modal confirm-modal discard-modal');
     dlg.setAttribute('role', 'alertdialog');
     dlg.setAttribute('aria-modal', 'true');

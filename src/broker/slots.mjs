@@ -4,7 +4,9 @@
 // nothing on worca's side (the catalog, an Ask proposal, an agent's env) can send a
 // key anywhere else (guarantee K2). Pure.
 
+import { isIP } from 'node:net';
 import { gheTenantOfUrl } from '../core/ghe-host.mjs';
+import { classifyAddress } from '../core/net-address.mjs';
 
 export const PROTOCOLS = Object.freeze(['anthropic', 'openai', 'github']);
 export const AUTH_STYLES = Object.freeze(['x-api-key', 'bearer', 'copilot', 'github-user', 'none']);
@@ -92,12 +94,11 @@ export function builtinSlots({ localUrl = null, github = null, multi = false } =
 
 function isPrivateHost(host) {
   const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h === '::1' || h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local')) return true;
-  if (/^(fc|fd)[0-9a-f]{2}:/i.test(h)) return true;
-  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
-  if (!m) return !h.includes('.');          // a bare service name on a private network ("ollama")
-  const [a, b] = [Number(m[1]), Number(m[2])];
-  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  // An address is judged by what it reaches, in either family and in any spelling: a public IPv6 or a v4-mapped
+  // public address has no dot either, and must not pass as a bare service name.
+  if (isIP(h)) return ['loopback', 'private'].includes(classifyAddress(h));
+  if (h === 'localhost' || h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local')) return true;
+  return !h.includes('.');                  // a bare service name on a private network ("ollama")
 }
 
 /** An upstream must be an origin: https anywhere, http only on a private network. */

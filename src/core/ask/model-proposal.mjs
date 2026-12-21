@@ -12,6 +12,7 @@
 // under Models › Providers › GitHub Copilot.
 import { isVaultRef } from '../secrets/refs.mjs';
 import { copilotBlockHost } from '../ghe-host.mjs';
+import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
 import { modelEnvRef, maskModelEnvValue, isLocalBaseUrl, isTranslatedApi, UPSTREAM_PROVIDERS, effortsForEngine } from '../model-env.mjs';
 
 export const MODEL_CHANGE_KINDS = Object.freeze(['add_model', 'edit_model', 'remove_model', 'provider', 'import_copilot', 'import_endpoint']);
@@ -40,6 +41,7 @@ export const MODEL_ERRORS = Object.freeze({
   noChange: 'nothing changes; the settings already say exactly this',
   importIds: `import_copilot needs ids: 1 to ${MAX_IMPORT} Copilot model ids from list_copilot_models`,
   endpointIds: `import_endpoint needs ids: 1 to ${MAX_IMPORT} model ids from list_endpoint_models`,
+  redacted: 'a value holds a mask (***, <redacted>, ••••) in place of a credential this chat may not read; leave that field out to keep what is stored, or let the user type it under Models',
   editEmpty: 'edit_model needs model with at least one of label, efforts, env, cost, upstream',
 });
 
@@ -78,6 +80,13 @@ export function maskEntry(m) {
     ...(m.env ? { env: Object.fromEntries(Object.entries(m.env).map(([k, v]) => [k, maskEnvValue(k, v)])) } : {}),
     ...(m.upstream ? { upstream: { ...m.upstream, ...(m.upstream.apiKey ? { apiKey: maskValue(m.upstream.apiKey) } : {}) } } : {}),
   };
+}
+
+/** Whether a setting holds what the chat was shown in place of a credential: a mask is never a value here. */
+function holdsMask(v) {
+  let bullets = false;
+  deepStrings(v, (s) => { bullets ||= s.includes('••••'); return s; });
+  return bullets || holdsForeignMark(v, null);
 }
 
 /** Credentials must arrive as ${VAR}: returns the first error, or null. */
@@ -412,6 +421,7 @@ export function createModelChangeValidator(r) {
     const inp = isObj(input) ? input : {};
     const kind = str(inp.kind);
     if (!MODEL_CHANGE_KINDS.includes(kind)) return { ok: false, errors: [MODEL_ERRORS.kind] };
+    if (holdsMask([inp.model?.env, inp.model?.upstream, inp.set, inp.baseUrl])) return { ok: false, errors: [MODEL_ERRORS.redacted] };
     if (kind === 'provider') return validateProvider(inp);
     if (kind === 'import_copilot') return validateImport(inp);
     if (kind === 'import_endpoint') return validateEndpointImport(inp);

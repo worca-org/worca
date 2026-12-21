@@ -8,7 +8,7 @@ import { engineReadiness } from '../engines/readiness.mjs';
 import { probeReachable, ANTHROPIC_API } from '../upstream-probe.mjs';
 import { upstreamEnv } from '../proxy-credentials.mjs';
 import { sidecarConfigured } from '../egress-sidecar-client.mjs';
-import { loadUndici } from '../env-proxy.mjs';
+import { loadUndici, noProxyEntries } from '../env-proxy.mjs';
 import { CLAUDE_SIGNED_OUT_HINT } from '../model-test.mjs';
 import { userLine } from '../settings-errors.mjs';
 import { claudeCheckedWhere } from '../../shared/claude-sign-in.mjs';
@@ -126,7 +126,7 @@ export const DETECT_CHECKS = Object.freeze([
   { id: 'proxyEnv', label: 'Proxy in your environment', run: (p) => (sidecarConfigured(p.processEnv ? p.processEnv() : {}) ? {} : p.sourceEnv()), read: (env) => {
     const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
     const host = raw ? proxyHostOf(raw) : null;
-    const noProxy = env.NO_PROXY || env.no_proxy || '';
+    const noProxy = noProxyEntries(env).join(',');
     return host ? ['ok', `Your environment sends traffic through ${host}.`, { host, noProxy }] : ['no', 'No proxy is set in your environment.'];
   } },
   { id: 'direct', label: 'Direct connection', run: (p) => p.direct(), read: (up) =>

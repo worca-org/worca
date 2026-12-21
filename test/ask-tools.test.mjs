@@ -390,6 +390,95 @@ const fake = {
 };
 const tools = createAskTools(fake);
 
+test('a card the server makes again from the call, and a list of saved things, reach the model redacted: a stored credential and a refusal that quotes one', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/o/r';
+  const { sequenceToolFamily } = await import('../src/core/ask/sequence-tools.mjs');
+  const { securityToolFamily } = await import('../src/core/ask/security-tools.mjs');
+  let ok = true;
+  const answer = async () => (ok ? { ok: true, card: { type: 'x', title: `Use ${LOGIN}`, rows: [{ from: LOGIN, command: `git push ${LOGIN}` }] } } : { ok: false, errors: [`"${LOGIN}" is not allowed`] });
+  const bundle = { validateChange: answer, validate: answer, validateProposal: answer };
+  let pin = null;
+  const t = createAskTools({ ...fake, validateProposal: answer, pinnedScope: () => pin, toolFamilies: [sequenceToolFamily, securityToolFamily], sequences: bundle,
+    security: {}, envProposals: { validateSpecChange: answer, validateBuild: answer },
+    schedules: { ...bundle, preview: () => (ok ? { ok: true, schedule: { title: LOGIN } } : { ok: false, errors: [LOGIN] }), timeZone: () => 'UTC', now: () => 0, defaults: () => ({}) },
+    policy: bundle, metrics: bundle, away: { ...bundle, read: answer }, clones: bundle, projectChanges: bundle, workspaceChanges: bundle, actions: bundle, mcpServers: bundle, proxy: { ...bundle, validateFlagOn: answer },
+    models: { ...bundle, list: answer, providers: answer, test: answer, endpointModels: answer, copilotModels: answer },
+    listPresets: () => [{ id: 'rp_1', name: LOGIN, scope: { kind: 'global' }, setup: {} }],
+    scripts: { enabled: true, runNeedsCard: async () => false, save: async () => (ok ? { ok: true, warnings: [LOGIN] } : { ok: false, errors: [LOGIN] }), test: async () => ({ ok: false, errors: [LOGIN] }) } });
+  const calls = {
+    propose_run: { prompt: 'x' }, propose_run_sequence: {}, preview_schedule: { when: '02:00' }, propose_schedule_change: {}, propose_policy_change: {}, propose_metrics_change: {}, propose_away_mode_change: {},
+    propose_clone_project: {}, propose_project_change: {}, propose_workspace_change: { kind: 'create' }, propose_actions_change: {}, propose_mcp_change: {}, propose_network_proxy_change: {}, propose_corporate_proxy_on: {},
+    propose_environment_spec_change: {}, propose_environment_build: {},
+    propose_model_change: {}, list_models: {}, get_providers: {}, test_provider: { provider: 'openai' }, list_endpoint_models: { baseUrl: 'https://x' }, list_copilot_models: {}, list_presets: {},
+    save_script: { key: 'a', meta: {}, source: 'x', overwrite: true }, test_script: { key: 'a' },
+  };
+  for (const [name, input] of Object.entries(calls)) {
+    pin = name.startsWith('propose_environment') ? { projectKey: 'proj-aaaa1111' } : null;
+    for (ok of [true, false]) {
+      const text = JSON.stringify(await t.call(name, input));
+      assert.equal(text.includes('q0pw'), false, `${name} (${ok ? 'a card' : 'a refusal'}): ${text}`);
+      assert.match(text, /https:\/\/\*\*\*@git\.example\.test/, `${name} says where the credential was: ${text}`);
+    }
+  }
+});
+
+test('what a tool throws reaches the model redacted too: the class and the code stay, and an error whose text cannot be set becomes a tool error', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/v1';
+  let make;
+  const fail = async () => { throw make(); };
+  const t = createAskTools({ ...fake, models: { list: fail, endpointModels: fail }, listAllPipelines: fail, chatActions: { settings: { list: fail } } });
+  const cases = [
+    [() => new Error(`no list at ${LOGIN}/models`), Error], [() => Object.assign(new RangeError(`no list at ${LOGIN}/models`), { code: 'ENDPOINT' }), RangeError],
+    [() => new AskToolError(`refused: ${LOGIN}`), AskToolError], [() => new DOMException(`aborted ${LOGIN}`, 'AbortError'), AskToolError],
+    [() => `plain text ${LOGIN}`, AskToolError], [() => ({ message: `an object ${LOGIN}` }), AskToolError], [() => Object.freeze(new Error(`frozen ${LOGIN}`)), AskToolError],
+  ];
+  for (const [error, Class] of cases) {
+    for (const [name, input] of [['list_endpoint_models', { baseUrl: 'https://x' }], ['list_runs', {}], ['list_settings', {}]]) {
+      make = error;
+      await assert.rejects(t.call(name, input), (e) => {
+        assert.equal(e.message.includes('q0pw'), false, `${name}: ${e.message}`);
+        assert.match(e.message, /https:\/\/\*\*\*@git\.example\.test/, `${name} says where the credential was`);
+        // The other two word their own error around the one they caught.
+        if (name === 'list_runs') { assert.ok(e instanceof Class, `${name}: ${e.name}`); if (Class === RangeError) assert.equal(e.code, 'ENDPOINT'); }
+        return true;
+      });
+    }
+  }
+  const plain = new Error('nothing to hide');
+  make = () => plain;
+  await assert.rejects(t.call('list_runs', {}), (e) => e === plain);
+});
+
+test('list_settings and change_setting show a stored value redacted; the value to apply stays as it was typed', async () => {
+  const LOGIN = 'https://svc:q0pw@proxy.example.test';
+  const t = createAskTools({ ...fake, chatActions: { settings: {
+    list: async () => ({ settings: [{ id: 'x.proxy', value: LOGIN }] }),
+    check: async ({ value }) => ({ ok: true, def: { id: 'x.proxy', scope: 'user' }, value, before: { text: LOGIN }, after: { text: value } }),
+  } } });
+  assert.deepEqual(await t.call('list_settings', {}), { settings: [{ id: 'x.proxy', value: 'https://***@proxy.example.test' }] });
+  const r = await t.call('change_setting', { id: 'x.proxy', value: 'https://new:n3w@proxy.example.test' });
+  assert.deepEqual([r.before, r.after], ['https://***@proxy.example.test', 'https://***@proxy.example.test']);
+  assert.equal(r.requested.value, 'https://new:n3w@proxy.example.test', 'worca applies this one');
+});
+
+test('a refusal that quotes a stored value, and the lists of a policy, of task sources and of the proxy, reach the model redacted', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/m';
+  const t = createAskTools({ ...fake,
+    chatActions: { settings: { check: async () => ({ ok: false, error: `${LOGIN} is not allowed` }) } },
+    runChanges: { follows: () => true, check: () => ({ ok: false, error: `no branch at ${LOGIN}` }) },
+    workflow: { propose: async () => ({ ok: false, errors: [`no model at ${LOGIN}`] }) },
+    pinnedScope: () => ({ projectKey: 'proj-aaaa1111' }),
+    policy: { read: async () => ({ scope: { kind: 'project', id: 'proj-aaaa1111', name: 'a' }, policy: { doc: {} }, rows: [{ key: 'plugins.marketplaces', shown: true, team: { kind: 'default', value: [LOGIN], display: 'x' } }] }) },
+    sources: { list: () => [] }, taskSourceShapes: { shapeSources: () => [{ plugin: 'p', sourceId: 's', label: LOGIN }] },
+    proxy: { status: async () => ({ proxyUrl: LOGIN }) },
+  });
+  for (const [name, input] of [['change_setting', { id: 'x.proxy', value: 1 }], ['propose_changes', { pipelineId: 'p1', request: 'x' }], ['propose_workflow', { task: 'x' }], ['get_team_policy', {}], ['list_task_sources', {}], ['get_network_proxy', {}]]) {
+    const text = JSON.stringify(await t.call(name, input));
+    assert.equal(text.includes('q0pw'), false, `${name}: ${text}`);
+    assert.match(text, /https:\/\/\*\*\*@git\.example\.test/, `${name}: ${text}`);
+  }
+});
+
 test('propose_run asks for a run title of at most 5 words', () => {
   const title = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.title.description;
   assert.match(title, /at most 5 words/);
@@ -526,6 +615,16 @@ test('list_runs: scan limit, filters, newest-first, shape per target, limit clam
       assert.equal((await t.call('list_runs', { query: 'run 2' })).map((r) => r.title).length, 11, 'substring match: Run 2, Run 20..29');
       const leak = createAskTools({ ...fake, listAllPipelines: async () => [{ ...LITE[1], title: 'T ghp_abcdefghijklmnopqrstuvwxyz0123456789' }] });
       assert.equal((await leak.call('list_runs', {}))[0].title, 'T ghp_<redacted>', 'titles redacted');
+      const token = `ghp_${'aB3'.repeat(12)} `;
+      const named = createAskTools({ ...fake, buildCatalog: async () => JSON.parse(JSON.stringify(await fake.buildCatalog()).replaceAll('"name":"', `"name":"${token}`)),
+        listAllPipelines: async () => [{ ...LITE[1], projectName: `${token}app` }], readStoreMeta: () => ({ name: `${token}app` }), listPeople: async () => [{ name: `${token}bot`, runs: 1 }],
+        scopeSwitch: { validate: () => ({ ok: true, card: { type: 'scope-switch', candidates: [{ projectKey: 'demo-00000001', name: `${token}app` }] } }) } });
+      const run = { id: '4e1f2a9b' };
+      for (const [tool, input] of Object.entries({ list_projects: {}, list_workflows: {}, list_runs: {}, get_run: run, track_run: run, list_people: {}, propose_scope_switch: {} })) {
+        const answer = JSON.stringify(await named.call(tool, input));
+        assert.match(answer, /ghp_<redacted> /, tool);
+        assert.doesNotMatch(answer, /aB3/, `${tool}: names redacted`);
+      }
     } },
   ]);
 });
@@ -1228,7 +1327,8 @@ test('ask tool layer stays write-free (table-driven source scan over tools.mjs, 
       const deps = readFileSync(new URL('../src/core/ask/tool-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(deps, /\b(INSERT|UPDATE|DELETE)\b/);
       assert.doesNotMatch(deps, /\btx\(|writeStoreMeta|writeState|rmSync|writeFile|mkdir|appendFile|unlink/, 'the real reader bundle never writes');
-      assert.match(deps, /import \{ readFile, access \} from 'node:fs\/promises';/, 'fs surface = readFile + access only');
+      assert.match(deps, /import \{ access \} from 'node:fs\/promises';/, 'fs surface = access only');
+      assert.match(deps, /import \{ readRegularText \} from '\.\.\/regular-file\.mjs';/, 'and one reader that never follows a link');
       assert.doesNotMatch(deps, /from 'node:fs'(?!\/promises)/);
     } },
     { name: 'every src/core/ask/*-deps.mjs / *-proposal.mjs: no SQL write verbs and no node:sqlite', run: () => {

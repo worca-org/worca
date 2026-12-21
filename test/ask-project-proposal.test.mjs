@@ -74,7 +74,7 @@ test('tool: propose_project_change validates in the child and is absent without 
   const { createAskTools } = await import('../src/core/ask/tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
-  const t = createAskTools({ limits: ASK_LIMITS, projectChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'project' } }; } } });
+  const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, projectChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'project' } }; } } });
   const def = t.list().find((d) => d.name === 'propose_project_change');
   assert.ok(def);
   assert.deepEqual(def.inputSchema.required, ['kind']);

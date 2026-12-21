@@ -34,24 +34,22 @@ app.get('/api/run-defaults', async (req, res) => {
   if (raw && !projectDir) return badRequest(res, 'invalid projectDir');
   const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId ? req.query.workspaceId : null;
   if (workspaceId && !(WORKSPACE_KEY_RE.test(workspaceId) && await readWorkspace(workspaceId))) return badRequest(res, 'invalid workspaceId');
-  try {
-    // The project's git facts, read without blocking the event loop: projectKey() and the gate below then answer
-    // from their memos (on Windows each sync git call stalls every other request for ~100 ms).
-    if (projectDir) await primeGitRepoFacts([projectDir]);
-    const result = resolveSetting('run.engine', projectDir ? { projectDir } : null);
-    // Run tags (#718): the project's default tags (a New run prefill) and its store key, which the
-    // form needs to save new defaults.
-    const key = projectDir ? projectKey(projectDir) : null;
-    const exec = resolveRunExecEnv(projectDir ? { projectDir } : {});
-    res.json({ engine: { value: result.value, source: result.source },
-      steps: Object.fromEntries(MODEL_ENGINES.map((e) => [e, stepSlotDefaults(e, { projectDir })])),
-      execEnv: { value: exec.execEnv, source: exec.source },
-      projectKey: key,
-      tags: key ? readProjectDefaultTags(key) : [],
-      pr: await scopePrSetting({ projectDir, workspaceId }),
-      effectiveRoles: await effectiveRoles(projectDir),
-      // Chat runs: source branch — the chat card's gate (mode, where it was set, the git targets needing a branch).
-      chatSourceBranch: cardBranchGate(await targetsForBody({ projectDir, workspaceId })) });
-  } catch (error) { res.status(500).json({ error: error?.message || String(error) }); }
+  // The project's git facts, read without blocking the event loop: projectKey() and the gate below then answer
+  // from their memos (on Windows each sync git call stalls every other request for ~100 ms).
+  if (projectDir) await primeGitRepoFacts([projectDir]);
+  const result = resolveSetting('run.engine', projectDir ? { projectDir } : null);
+  // Run tags (#718): the project's default tags (a New run prefill) and its store key, which the
+  // form needs to save new defaults.
+  const key = projectDir ? projectKey(projectDir) : null;
+  const exec = resolveRunExecEnv(projectDir ? { projectDir } : {});
+  res.json({ engine: { value: result.value, source: result.source },
+    steps: Object.fromEntries(MODEL_ENGINES.map((e) => [e, stepSlotDefaults(e, { projectDir })])),
+    execEnv: { value: exec.execEnv, source: exec.source },
+    projectKey: key,
+    tags: key ? readProjectDefaultTags(key) : [],
+    pr: await scopePrSetting({ projectDir, workspaceId }),
+    effectiveRoles: await effectiveRoles(projectDir),
+    // Chat runs: source branch — the chat card's gate (mode, where it was set, the git targets needing a branch).
+    chatSourceBranch: cardBranchGate(await targetsForBody({ projectDir, workspaceId })) });
 });
 }

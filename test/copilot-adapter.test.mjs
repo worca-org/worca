@@ -5,12 +5,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import {
   buildCopilotArgs, copilotRulePlan, copilotToolPlan, copilotMcpServers, copilotUnattachableMcp, mcpEnvRefNames,
   createCopilotNormalizer, classifyCopilotError, copilotSessionOf, COPILOT_SESSION_PREFIX, copilotCapabilities,
   readCopilotUsage, runCopilotProcess, copilotPreflight, copilotAskSupport, COPILOT_ASK_FLAGS, copilotAgentFile, copilotInvestigatorAgent, copilotResumeNotFound,
-  COPILOT_NO_TOOLS, COPILOT_NODE_AGENT, projectCopilotMcpNames,
+  COPILOT_NO_TOOLS, COPILOT_NODE_AGENT, projectCopilotMcpNames, copilotChat,
 } from '../src/core/engines/copilot.mjs';
 import { getEngine, selectRunEngine } from '../src/core/engines/index.mjs';
 import { EVENT_TYPES } from '../src/core/engines/events.mjs';
@@ -520,6 +520,28 @@ test('copilotAskSupport: every lockdown flag must be in --help', POSIX, async ()
   const old = join(dir, 'copilot-old');
   writeFileSync(old, `#!/bin/sh\ncat <<'EOF'\nUsage: copilot [options]\n      --disable-builtin-mcps\n      --available-tools-x\nEOF\n`, { mode: 0o755 });
   assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down; update the GitHub Copilot CLI to 1\.0\.100 or newer/);
+});
+
+test('WORCA_COPILOT_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
+  const dir = tmp();
+  const was = { bin: process.env.WORCA_COPILOT_BIN, path: process.env.PATH };
+  // A stand-in first on PATH, so a default read at import time fails here instead of starting the real CLI.
+  const stand = join(dir, 'path');
+  mkdirSync(stand);
+  writeFileSync(join(stand, 'copilot'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });
+  process.env.PATH = `${stand}${delimiter}${process.env.PATH}`;
+  const f = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl') });
+  process.env.WORCA_COPILOT_BIN = f.bin;
+  try {
+    assert.equal(copilotChat.bin(), f.bin);
+    const res = await runCopilotProcess({ cwd: dir, prompt: 'read a', usageDir: join(dir, 'usage'), scratchBase: join(dir, 'scratch') });
+    assert.equal(res.text, 'Looking.\nDone: hello');
+    process.env.WORCA_COPILOT_BIN = join(dir, 'no-such-copilot');
+    assert.match((await copilotPreflight()).refusal, /no-such-copilot \(ENOENT\)/);
+  } finally {
+    if (was.bin === undefined) delete process.env.WORCA_COPILOT_BIN; else process.env.WORCA_COPILOT_BIN = was.bin;
+    process.env.PATH = was.path;
+  }
 });
 
 test('preflight: a missing binary refuses the run; a working one passes', POSIX, async () => {

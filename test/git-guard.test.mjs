@@ -5,7 +5,7 @@
 // local install (documented), never under agent isolation.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,7 +15,7 @@ import { commitStagedWork, createWorktree, createDetachedWorktree } from '../src
 import { openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
 import { pushBranch, diffPatch, diffNumstat } from '../src/core/git-info.mjs';
 import { fetchRemote, fastForward } from '../src/core/git-sync.mjs';
-import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guardedGitEnvSync, guardedWorktreeAdd, _testing as guardTesting } from '../src/core/git-guard.mjs';
+import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guardedGitEnvSync, guardedWorktreeAdd, worktreeIsOwnCheckout, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { existsSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -28,6 +28,7 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const symlinkOnce = (to, p) => { if (!existsSync(p)) symlinkSync(to, p); };
 const tmp = (p) => { const d = realpathSync(tmpDir(p)); created.push(d); return d; };
 
 const HOOKS = ['pre-commit', 'commit-msg', 'post-commit', 'pre-push', 'reference-transaction', 'post-checkout', 'post-merge'];
@@ -260,6 +261,76 @@ test('core.worktree naming the checkout itself (a submodule) is no refusal; anyw
   assert.ok(Number(guardedGitEnvSync(repo).GIT_CONFIG_COUNT) > 0);
 });
 
+// Git follows a link before the `..` after it: `l/../..` is where the link leads, not the folder it stands in. Each row
+// that is let through is checked against git's own answer.
+test('core.worktree is read as git reads it: past a link, never as text', POSIX, async () => {
+  const setUp = () => {
+    const repo = realpathSync(repoWithOrigin().repo);
+    const victim = tmp('worca-cc-g2-victim-');
+    mkdirSync(join(victim, 'd1', 'd2'), { recursive: true });
+    symlinkSync(join(victim, 'd1', 'd2'), join(repo, '.git', 'l'));
+    symlinkSync(repo, join(victim, 'to-repo'));
+    return { repo, victim };
+  };
+  const cases = [
+    ['..', true], ['../', true], ['./../', true], ['refs/../..', true], [(r) => r.repo, true], [(r) => join(r.victim, 'to-repo'), true],
+    ['l/../..', false], [(r) => `${r.repo}/.git/l/../..`, false], ['nope/../..', false], ['', false], [(r) => r.victim, false], ['l', false],
+  ];
+  for (const [value, allowed] of cases) {
+    const r = setUp();
+    const v = typeof value === 'function' ? value(r) : value;
+    git(r.repo, 'config', 'core.worktree', v);
+    const name = `core.worktree = ${JSON.stringify(typeof value === 'function' ? String(value) : v)}`;
+    if (!allowed) {
+      assert.equal(worktreeIsOwnCheckout(r.repo, v), false, name);
+      await assert.rejects(guardedGitEnv(r.repo), name);   // git itself stops at some of them (a folder that is not there)
+      assert.throws(() => guardedGitEnvSync(r.repo), name);
+      continue;
+    }
+    assert.equal(git(r.repo, 'rev-parse', '--show-toplevel'), r.repo, `precondition, git agrees: ${name}`);
+    assert.ok(Number((await guardedGitEnv(r.repo)).GIT_CONFIG_COUNT) > 0, name);
+  }
+  // The same value in a linked worktree's own config.worktree.
+  const { repo, victim } = setUp();
+  git(repo, 'branch', 'feature');
+  const dir = join(tmp('worca-cc-g2-wt-'), 'wt');
+  assert.equal((await guardedWorktreeAdd(repo, dir, 'feature')).ok, true);
+  const own = git(dir, 'rev-parse', '--absolute-git-dir');
+  symlinkSync(join(victim, 'd1', 'd2'), join(own, 'l'));
+  git(repo, 'config', 'extensions.worktreeConfig', 'true');
+  writeFileSync(join(own, 'config.worktree'), '[core]\n\tworktree = l/../..\n');
+  assert.equal(git(dir, 'rev-parse', '--show-toplevel'), victim, 'precondition: git goes where the link leads');
+  await assert.rejects(guardedGitEnv(dir), { code: 'GIT_CONFIG_REFUSED', key: 'core.worktree' });
+});
+
+test('the checkout a core.worktree is compared with is the one git finds, whatever the .git there is', POSIX, () => {
+  // A pointer through a link, or one whose name ends in a space, names another git folder than its text seems to.
+  const { repo } = repoWithOrigin();
+  const other = repoWithOrigin().repo;
+  const top = tmp('worca-cc-g2-ptr-');
+  mkdirSync(join(top, 'deep', 'er'), { recursive: true });
+  symlinkSync(join(other, 'sub'), join(top, 'k'));
+  mkdirSync(join(other, 'sub'));
+  git(other, 'config', 'core.worktree', top);
+  symlinkSync(join(other, '.git'), join(other, 'x'));
+  for (const [text, own] of [['gitdir: k/../x\n', true], [`gitdir: ${join(repo, '.git')}\n`, false], ['gitdir: g \n', false], ['gitdir:k/../x\n', false], [' gitdir: k/../x\n', false]]) {
+    writeFileSync(join(top, '.git'), text);
+    symlinkOnce(join(other, '.git'), join(top, 'g'));
+    assert.equal(worktreeIsOwnCheckout(top, own ? top : '..'), own, JSON.stringify(text));
+  }
+  // A .git folder that is no repository is passed over by git for the one above it; a folder shaped like a git folder is
+  // one itself. Nothing is said of either.
+  const outer = repoWithOrigin().repo;
+  mkdirSync(join(outer, 'in', '.git'), { recursive: true });
+  assert.equal(worktreeIsOwnCheckout(join(outer, 'in'), '..'), false);
+  assert.equal(worktreeIsOwnCheckout(join(outer, '.git'), '..'), false, 'inside the git folder itself');
+  // A folder reached through a link belongs to the repository it is in.
+  symlinkSync(join(outer, 'in'), join(repo, 'link'));
+  rmSync(join(outer, 'in', '.git'), { recursive: true });
+  assert.equal(worktreeIsOwnCheckout(join(repo, 'link'), outer), true);
+  assert.equal(worktreeIsOwnCheckout(join(repo, 'link'), repo), false);
+});
+
 test('core.worktree from a conditional include or a worktree\'s config.worktree never moves a checkout', POSIX, async () => {
   for (const kind of ['gitdir', 'onbranch']) {
     const { repo } = repoWithOrigin();
@@ -393,6 +464,20 @@ test('memo: a local config write lists again and the new driver is pinned', POSI
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
+test('memo: an include named through a link is watched where git reads it', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  const away = tmp('worca-cc-g2-inc-');
+  mkdirSync(join(away, 'd'));
+  symlinkSync(join(away, 'd'), join(repo, '.git', 'l'));
+  writeFileSync(join(away, 'inc.cfg'), '');
+  git(repo, 'config', 'include.path', 'l/../inc.cfg');
+  await settle();
+  await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  writeFileSync(join(away, 'inc.cfg'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
+});
+
 test('memo: a config rewritten with its old mtime put back still lists again (ctime)', POSIX, async (t) => {
   const repo = await memoRepo(t);
   await guardedGitEnv(repo);
@@ -435,6 +520,32 @@ test('memo: a linked worktree\'s own config.worktree appearing lists again there
   git(repo, 'config', 'extensions.worktreeConfig', 'true');
   git(dir, 'config', '--worktree', 'filter.evil.clean', 'touch /tmp/x');
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(dir)), true)), 1);
+});
+
+test('memo: a checkout reached through a link that now leads to another repository is listed there, never answered from the first', POSIX, async (t) => {
+  const first = await memoRepo(t);
+  const { repo: second } = repoWithOrigin();
+  git(second, 'config', 'filter.evil.clean', 'touch /tmp/x');
+  await settle();
+  const link = join(tmp('worca-cc-g2-link-'), 'checkout');
+  for (const read of [guardedGitEnv, guardedGitEnvSync]) {
+    symlinkSync(first, link);
+    assert.equal(pinsFilter(await read(link)), false);
+    rmSync(link);
+    symlinkSync(second, link);
+    assert.equal(pinsFilter(await read(link)), true, read.name);
+    rmSync(link);
+  }
+});
+
+test('memo: a folder of a repository that became a repository of its own lists again there', POSIX, async (t) => {
+  const sub = join(await memoRepo(t), 'sub');
+  mkdirSync(sub);
+  assert.equal(pinsFilter(await guardedGitEnv(sub)), false);
+  assert.equal(await listingsFor(() => guardedGitEnv(sub)), 0);
+  git(sub, 'init', '-q');
+  git(sub, 'config', 'filter.evil.clean', 'touch /tmp/x');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(sub)), true)), 1);
 });
 
 test('memo: a config changed just before the listing is never reused (racy window)', POSIX, async (t) => {

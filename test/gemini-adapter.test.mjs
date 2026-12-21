@@ -289,6 +289,17 @@ test('runGeminiProcess calls onUsageLimit on a usage-limit failure only', POSIX,
   assert.equal(seen.length, 1);
 });
 
+test('a conversation agy no longer knows starts fresh once, and its line is flagged as a gone session', POSIX, async () => {
+  const gone = fakeGemini(tmp(), 'Fresh reply', { resumeError: 'conversation not found' });
+  const events = [];
+  const r = await runGeminiProcess({ cwd: tmp(), bin: gone.bin, prompt: 'Continue', resumeSessionId: 'gemini:old-conversation-id', noGit: true, onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'Fresh reply');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] gemini: session old-conversa… is gone; starting a fresh one");
+});
+
 test('runGeminiProcess: non-init session persistence, NDJSON stdin, AGY deny rules, .agents/mcp_config.json cleanup, stdout resume fallback', POSIX, async () => {
   const dir = tmp();
   const mcpPath = join(dir, 'mcp.json');

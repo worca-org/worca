@@ -207,6 +207,13 @@ test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment',
   assert.equal(isApproval(c('Looks right.\n/worca approve please')), true);
   assert.equal(isApproval(c('/worca approve', 'NONE')), false);
   assert.equal(isApproval(c('please /worca approve')), false);
+  assert.equal(isApproval(c('Fine.\r\n\r\n  /worca  approve')), true);
+  // Anyone may comment on a public repository: a comment of blank lines only is read once.
+  for (const blank of ['\n', '\r']) {
+    const t = performance.now();
+    assert.equal(isApproval(c(`${blank.repeat(200_000)}x`)), false);
+    assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
+  }
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
   assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
   assert.match(planComment({ plan: '## Root cause\nx' }), /\/worca approve/);
@@ -605,6 +612,13 @@ test('engine: a refused start fails the event with the reason, once', async () =
   assert.match(listEvents()[0].reason, /start-refused: unknown workflowId/);
   await engine.handleEvent(issueEvent(REPO, issue(1)));
   assert.equal(notified.filter((n) => n.kind === 'failed').length, 1);
+  // The reason is stored and sent out: a token in it is masked before the cut that would leave half of one.
+  const leaky = createAutomationEngine({ now: () => T0 + 120_000, host: {}, ownLogins: async () => [],
+    startRun: async () => ({ status: 400, body: { error: `push refused ${'x'.repeat(270)} ghp_${'A1b2'.repeat(9)}` } }), notify: (n) => notified.push(n) });
+  await leaky.handleEvent(issueEvent(REPO, issue(2)));
+  const stored = listEvents().find((e) => /push refused/.test(e.reason || ''));
+  assert.ok(stored);
+  assert.doesNotMatch(JSON.stringify([stored, notified]), /A1b2/);
 });
 
 test('engine: runs are followed every tick, GitHub is read at most every pollEveryMs (or when forced)', async () => {

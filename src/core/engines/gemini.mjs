@@ -28,8 +28,9 @@ import { writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { GEMINI_CLI, agyBinOf, isRetiredGeminiBin, RETIRED_GEMINI_HINT } from './cli-specs.mjs';
 import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { AGY_FIXED_EFFORT_RE } from '../model-env.mjs';
 import {
   familySessionOf, commandRuleBody, mcpRuleParts, readMcpServers,
@@ -37,6 +38,7 @@ import {
 } from './gemini-family.mjs';
 import { noteGeminiModel, fetchGeminiQuota } from '../gemini-quota.mjs';
 import { recordUsageReading } from '../usage-limits.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 /** Read at call time (not import time), so a test or server child can override it after import (cli-specs.mjs agyBinOf). */
 export const geminiDefaultBin = () => agyBinOf(process.env);
@@ -445,19 +447,22 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null } = {}
 
 // ── errors and preflight ─────────────────────────────────────────────────────
 
+/** Antigravity's own failure words for the shared classifier. */
+const GEMINI_ERRORS = Object.freeze({
+  auth: /not logged in|agy login|sign in with google|unauthenticated|authentication (?:required|failed)|invalid credentials|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed/i,
+  model: /invalid model selection|is not recognized as a known model|conflicts with --effort|--effort is not supported for model|has no "[^"]*" effort|model not found|no access to this model/i,
+  // Antigravity wraps plan/session quota exhaustion in `RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 3h0m7s.`
+  // and `You have exhausted your quota on this model.` — classify as `usage_limit` BEFORE `429`/`RESOURCE_EXHAUSTED` (`rate_limit`).
+  usageLimit: /individual quota reached|quota reached|exhausted your quota|quota exhausted|quota will reset|quota[^.\n]*\bresets?\s+in\b|\blimits?\.?\s*resets?\s+in\b|per_?day|per day|daily (?:limit|quota)|usage limit|session limit|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i,
+  rateLimit: /RESOURCE_EXHAUSTED/,
+  quota: /prepaid balance is insufficient/i,
+  network: /closed mid-response|other side closed/i,
+});
+
 /** @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyGeminiError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && err.message) || err || '');
-  if (/not logged in|agy login|sign in with google|unauthenticated|authentication (?:required|failed)|invalid credentials|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed/i.test(msg)) return 'auth';
-  if (/invalid model selection|is not recognized as a known model|conflicts with --effort|--effort is not supported for model|has no "[^"]*" effort|model not found|no access to this model/i.test(msg)) return 'model';
-  // Antigravity wraps plan/session quota exhaustion in `RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 3h0m7s.`
-  // and `You have exhausted your quota on this model.` — classify as `usage_limit` BEFORE `429`/`RESOURCE_EXHAUSTED` (`rate_limit`).
-  if (/individual quota reached|quota reached|exhausted your quota|quota exhausted|quota will reset|quota[^.\n]*\bresets?\s+in\b|\blimits?\.?\s*resets?\s+in\b|per_?day|per day|daily (?:limit|quota)|usage limit|session limit|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|RESOURCE_EXHAUSTED|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/prepaid balance is insufficient|insufficient_quota|credit balance|quota|billing|payment required/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|closed mid-response|\btimed?[ -]?out\b|\btimeout\b|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT|other side closed/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), GEMINI_ERRORS);
 }
 
 export const AGY_VERIFIED_VERSION = '1.5.30';
@@ -502,7 +507,7 @@ export async function geminiPreflight({ bin = geminiDefaultBin(), timeoutMs = 10
   }
   if (login.err) {
     const said = String(login.stderr || login.stdout || '').trim().split('\n').filter(Boolean).slice(-1)[0] || `exit ${login.err.code}`;
-    return { warning: `could not check Antigravity sign-in (\`${bin} login --status\` exited ${login.err.code}: ${said.slice(0, 300)})` };
+    return { warning: `could not check Antigravity sign-in (\`${bin} login --status\` exited ${login.err.code}: ${redactHead(said, 300)})` };
   }
 
   const wanted = [...new Set((Array.isArray(models) ? models : []).filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim()))];
@@ -697,7 +702,7 @@ export async function runGeminiProcess({
       out = await attempt(session || null);
     } catch (err) {
       if (!session || err?.sawSession || err?.name === 'AbortError' || !GEMINI_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(emit, { type: 'stderr', stream: 'err', text: `[worca] gemini: session ${session.slice(0, 12)}… is gone; starting a fresh one` });
+      safeEmit(emit, sessionGoneEvent('gemini', session));
       session = null;
       out = await attempt(null);
     }

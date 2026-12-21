@@ -10,9 +10,10 @@
 //                                  card's description, the join's map, the synth's synthesis,
 //                                  the merged graph): create or update, never throw
 
-import { copyFile, lstat, mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { copyRegularFile, readRegularText } from './regular-file.mjs';
 import {
   checkNewWorkspace, createWorkspace, memberHasTeamRepo, readWorkspace, saveWorkspaceScanResult, isWorkspaceMap, rootsHash, scanModelsPick,
 } from './workspaces.mjs';
@@ -181,9 +182,9 @@ export async function createWorkspaceWithHomes({ name, projectPaths, description
   return { workspace, metricsHomeAuto: !explicit && !!metrics };
 }
 
-/** Parsed JSON of a file, or null (missing, unreadable, invalid). */
+/** Parsed JSON of a file in the run folder, or null (missing, unreadable, invalid, or a link: an agent can write there). */
 async function readJsonFile(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
+  try { return JSON.parse(await readRegularText(path)); } catch { return null; }
 }
 
 /**
@@ -209,13 +210,10 @@ const GRAPH_FILE_NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 
 /**
  * Keep the merged cross-project graph (P7) past the run: copy <pipelineDir>/<map.graph.file> to
- * <storeDir>/workspace-graph.json and point map.graph.file at the copy (absolute). The copy is
- * written beside the old one (<dest>.tmp) and renamed over it, so an agent reading the graph
- * sees the old file or the new one, never half of one; when the rename is refused (Windows: a
- * reader holds the old copy open — EPERM / EBUSY / EACCES) it falls back to a direct copy. A
- * missing file, a symlink (never followed: it could point anywhere on the machine), a name that
- * is not a bare file name, or a copy that fails leaves no graph (file: null; mode kept) and
- * removes a previous scan's copy. The temp file never outlives the call. Never throws.
+ * <storeDir>/workspace-graph.json and point map.graph.file at the copy (absolute). copyRegularFile
+ * makes it: an agent reading the graph sees the old file or the new one, and no link it planted on
+ * either side is followed. A missing file, a symlink, a name that is not a bare file name, or a copy
+ * that fails leaves no graph (file: null; mode kept) and removes a previous scan's copy. Never throws.
  * @param {object} map
  * @param {{pipelineDir:string, storeDir:string, renameFile?:(from:string, to:string) => Promise<void>}} dirs
  *   renameFile: a test seam for a refused rename (default: fs rename)
@@ -225,24 +223,15 @@ export async function adoptGraphFile(map, { pipelineDir, storeDir, renameFile = 
   const graph = map.graph && typeof map.graph === 'object' && !Array.isArray(map.graph) ? map.graph : null;
   const name = graph && typeof graph.file === 'string' ? graph.file : '';
   const dest = join(storeDir, WORKSPACE_GRAPH_FILE);
-  const tmp = `${dest}.tmp`;
   let copied = false;
   if (GRAPH_FILE_NAME_RE.test(name)) {
     try {
-      const src = join(pipelineDir, name);
-      if ((await lstat(src)).isFile()) {
-        await mkdir(storeDir, { recursive: true });
-        await copyFile(src, tmp);
-        try { await renameFile(tmp, dest); } catch { await copyFile(src, dest); }
-        copied = true;
-      }
+      await mkdir(storeDir, { recursive: true });
+      await copyRegularFile(join(pipelineDir, name), dest, { renameFile });
+      copied = true;
     } catch { /* missing, unreadable or not writable: no graph */ }
   }
-  // `recursive` only so that Node honours maxRetries (it retries nothing without it): on Windows an
-  // antivirus scanner may hold the fresh temp file for a moment. `dest` stays non-recursive — a
-  // directory at that path is never ours to remove.
-  await rm(tmp, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
-  if (!copied) await rm(dest, { force: true }).catch(() => {});
+  if (!copied) await rm(dest, { force: true }).catch(() => {});   // not recursive: a folder there is never ours to remove
   return graph ? { ...map, graph: { ...graph, file: copied ? dest : null } } : map;
 }
 
@@ -263,8 +252,8 @@ export async function adoptGraphFile(map, { pipelineDir, storeDir, renameFile = 
 export async function finalizeWorkspaceScan({ workspaceId, name, projectPaths, pipelineDir, models = null }) {
   let description = '';
   try {
-    description = (await readFile(join(pipelineDir, WORKSPACE_SCAN_OUTPUT_FILE), 'utf8')).trim();
-  } catch { /* missing output reads as empty */ }
+    description = (await readRegularText(join(pipelineDir, WORKSPACE_SCAN_OUTPUT_FILE))).trim();
+  } catch { /* missing output reads as empty, a link in its place too */ }
   const scan = await readScanMap(pipelineDir);
   if (!description && !scan) return { outcome: 'failed', workspaceId, error: 'the scan wrote no description', code: null };
   try {

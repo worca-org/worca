@@ -54,6 +54,7 @@ import { findPipelineRowById } from '../artifacts.mjs';
 import { RUN_PLAN_CARD_TEXT_MAX, RUN_PLAN_ERRORS, planFirstSentence, planTitle, workflowPlanRefusal } from '../../shared/plan-input.mjs';
 import { parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
 import { catalogPlanning } from './catalog.mjs';
+import { proseHead } from './redact.mjs';
 
 /** The set a Chat-card start uses instead of a Permissive it did not pick (permissiveCardNote). */
 export const CARD_FALLBACK_GUARDRAILS = 'normal';
@@ -611,7 +612,7 @@ export function createProposalValidator({
     // A title the chat wrote, or one cut from the brief, keeps at most five words (title.mjs capTitleWords); a
     // tracker task's and a plan's own title are kept whole. The branch below still reads the whole line.
     const written = sanitizeTitle(typeof inp.title === 'string' ? inp.title : '')
-      || sanitizeTitle(brief.split(/\r?\n/)[0].slice(0, 80));
+      || sanitizeTitle(proseHead(brief.split(/\r?\n/)[0], 80));
     const title = capTitleWords(written)
       || (runSource ? sanitizeTitle(runSource.title || `${runSource.taskId}`) : '')
       || (planRead ? sanitizeTitle(planTitle(planRead.text, planRead.name)) : '')

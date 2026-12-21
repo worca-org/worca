@@ -203,6 +203,26 @@ test('values cannot forge a block', () => {
   assert.ok(longTitle.length < 200, 'the title is clipped to 120');
 });
 
+test('every stored text of an event is redacted, before the clip: a login, and a token the cut would have left half of', () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/r';
+  const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+  const at = (n) => `${'x'.repeat(n - 10)} ${TOKEN}`;   // the token lies across a cut at n
+  const texts = {
+    asked: runEventText({ kind: 'asked', pipelineId: '3f9a1c2e', title: at(120), question: { heading: `Push to ${LOGIN}`, lines: [`Is ${LOGIN} right?`, at(300)] } }, FACTS()),
+    failed: runEventText(ENDED({ status: 'failed', title: `Fix ${LOGIN}`, message: at(300) }), FACTS()),
+    'failed with a login': runEventText(ENDED({ status: 'failed', message: `fatal: ${LOGIN} not found` }), FACTS()),
+    files: runEventText(ENDED(), FACTS({ resultFile: PLAN_INDEX_FILE, openPlans: [at(80)], pr: { url: LOGIN, state: 'OPEN' }, files: [{ relPath: `${TOKEN}.md`, kind: 'md' }] })),
+    'sequence stopped': runEventText({ kind: 'sequence-stopped', sequenceId: 'sq_1', title: at(120), reason: 'stopped', reviewReason: `see ${LOGIN}`, memberTitle: LOGIN, position: 1, total: 2, waiting: 1 }, FACTS()),
+    'sequence grown': runEventText({ kind: 'sequence-stopped', sequenceId: 'sq_1', title: 'S', grow: true, text: `pushed to ${LOGIN}` }, FACTS()),
+    'sequence ended': runEventText({ kind: 'sequence-ended', sequenceId: 'sq_1', title: LOGIN, done: 1, total: 1 }, FACTS()),
+    notice: runEventNotice(ENDED({ title: `Fix ${LOGIN}` })),
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    assert.doesNotMatch(text, /q0pw|ghp_A/, `${name}: ${text}`);
+    assert.match(text, /\*\*\*@|ghp_/, `${name} still says one was there`);
+  }
+});
+
 test('runEventNotice: one line naming the run, never the block head', () => {
   for (const ev of [ENDED(), ENDED({ status: 'failed', message: 'x' }), ENDED({ status: 'stopped' }),
     { kind: 'asked', pipelineId: '3f9a1c2e', title: 'Plan team accounts', question: { heading: 'H', lines: [] } },

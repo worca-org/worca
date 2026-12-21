@@ -6,7 +6,7 @@
 // errorClass:null (D9) so classifyError can never read "timed out" as network.
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -541,6 +541,14 @@ test('a local script never gets an E2B credential, scrub on or off: only the wor
       for (const k of E2B_KEYS) assert.equal(k in env, false, k);
     }
   });
+});
+
+test('a link planted at scripts/ stops the step: its envelope is never written behind it', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const away = tmp('worca-sr-away-');
+  const ctx = ctxFor({ meta: nodeMeta(), file: writeProgram(tmp('worca-sr-prog-'), 'export default async () => ({ verdict: "clean" });') });
+  symlinkSync(away, join(ctx.pipelineDir, 'scripts'));
+  await assert.rejects(runScriptExecution(ctx), { code: 'ENOTDIR' });
+  assert.deepEqual(readdirSync(away), []);
 });
 
 test('W12: ctx.bench rides the envelope and WORCA_BENCH the shell env; a pipeline run carries neither', () => {

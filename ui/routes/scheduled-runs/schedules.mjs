@@ -37,27 +37,23 @@ const schedulePresetName = (x) => presetNameOf(x, (id) => getSchedule(id, { with
 
 // GET /api/schedules[?projectDir=|workspaceId=][&all=1] -> { schedules, tickets, chains, stoppedChains, counts, defaults }
 app.get('/api/schedules', (req, res) => {
-  try {
-    const projectDir = resolveProjectDir(req.query.projectDir) || null;
-    const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim() ? req.query.workspaceId.trim() : null;
-    const all = req.query.all === '1' || req.query.all === 'true';
-    const chains = runChains({ isLive: liveProbe, keepDone: true });
-    res.json({
-      schedules: withLastRuns(listSchedules({ projectDir, workspaceId }).map(schedulePresetName)),
-      tickets: listTickets({ projectDir, workspaceId, all }).map(withAfter).map(ticketPresetName),
-      // Run progress (P8): every open "Run after" chain, unscoped (a chain may cross projects).
-      chains,
-      // The Schedules page's stopped plain chains (a member missed after a bad run): Start run N anyway, Cancel the N that wait.
-      stoppedChains: runChains({ isLive: liveProbe, stoppedOnly: true }),
-      counts: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
-      defaults: scheduleDefaults(),
-    });
-    // A chain whose last run's PR is merged: its base says whether the whole chain landed (pr-base.mjs). Read after the
-    // answer, once per PR; the chains are sent again when a base was written.
-    void fillPrBases(prBaseWanted({ chains })).then((n) => { if (n) emitChanged('schedules-changed', 'pr-base'); });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const projectDir = resolveProjectDir(req.query.projectDir) || null;
+  const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim() ? req.query.workspaceId.trim() : null;
+  const all = req.query.all === '1' || req.query.all === 'true';
+  const chains = runChains({ isLive: liveProbe, keepDone: true });
+  res.json({
+    schedules: withLastRuns(listSchedules({ projectDir, workspaceId }).map(schedulePresetName)),
+    tickets: listTickets({ projectDir, workspaceId, all }).map(withAfter).map(ticketPresetName),
+    // Run progress (P8): every open "Run after" chain, unscoped (a chain may cross projects).
+    chains,
+    // The Schedules page's stopped plain chains (a member missed after a bad run): Start run N anyway, Cancel the N that wait.
+    stoppedChains: runChains({ isLive: liveProbe, stoppedOnly: true }),
+    counts: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
+    defaults: scheduleDefaults(),
+  });
+  // A chain whose last run's PR is merged: its base says whether the whole chain landed (pr-base.mjs). Read after the
+  // answer, once per PR; the chains are sent again when a base was written.
+  void fillPrBases(prBaseWanted({ chains })).then((n) => { if (n) emitChanged('schedules-changed', 'pr-base'); });
 });
 
 // POST /api/schedules/preview { rule, count? } -> { sentence, next: [iso…] }
@@ -77,74 +73,70 @@ app.post('/api/schedules/preview', (req, res) => {
 // `engine` resumes it on another engine; the engine gate is checked now and again when it fires.
 // `afterUsageLimit` (the notice's "Resume at") only adds the "(after usage limit)" title suffix.
 app.post('/api/schedules/resume', async (req, res) => {
-  try {
-    const body = req.body || {};
-    const by = actorOf(req);
-    const v = await validateResumeTarget(body.pipelineId);
-    if (!v.ok) return res.status(v.status).json(v.body);
-    let at = null, afterRef = null, afterPolicy = 'done';
-    if (body.after != null) {
-      if (body.scheduledFor != null) return badRequest(res, 'provide scheduledFor OR after, not both');
-      if (body.afterPolicy != null) {
-        if (!AFTER_POLICIES.includes(body.afterPolicy)) return badRequest(res, `afterPolicy must be one of ${AFTER_POLICIES.join(' | ')}`);
-        afterPolicy = body.afterPolicy;
-      }
-      const r = resolveAfterRef(body.after, { projectDir: v.projectDir, workspaceId: v.workspaceId, policy: afterPolicy, isLive: liveProbe });
-      if (!r.ok) return badRequest(res, r.error);
-      const why = resumeWaitError(r.after, v.row.id);
-      if (why) return badRequest(res, why);
-      afterRef = r.after;
-    } else {
-      if (body.afterPolicy != null) return badRequest(res, 'afterPolicy does not apply to a resume at a time');
-      at = parseScheduledFor(body.scheduledFor);
-      if (!at.ok) return badRequest(res, at.error);
-      if (at.ms < Date.now() - 5_000) return badRequest(res, 'scheduledFor is in the past');
+  const body = req.body || {};
+  const by = actorOf(req);
+  const v = await validateResumeTarget(body.pipelineId);
+  if (!v.ok) return res.status(v.status).json(v.body);
+  let at = null, afterRef = null, afterPolicy = 'done';
+  if (body.after != null) {
+    if (body.scheduledFor != null) return badRequest(res, 'provide scheduledFor OR after, not both');
+    if (body.afterPolicy != null) {
+      if (!AFTER_POLICIES.includes(body.afterPolicy)) return badRequest(res, `afterPolicy must be one of ${AFTER_POLICIES.join(' | ')}`);
+      afterPolicy = body.afterPolicy;
     }
-    let ifMissed = 'skip';
-    if (body.ifMissed != null) {
-      if (!MISSED_POLICIES.includes(body.ifMissed)) return badRequest(res, `ifMissed must be one of ${MISSED_POLICIES.join(' | ')}`);
-      ifMissed = body.ifMissed;
-    }
-    let graceMin = 360;
-    if (body.graceMin != null) {
-      if (!Number.isSafeInteger(body.graceMin) || body.graceMin < 0 || body.graceMin > 10080) return badRequest(res, 'graceMin must be a whole number of minutes from 0 to 10080');
-      graceMin = body.graceMin;
-    }
-    let engine = null;
-    if (body.engine != null) {
-      try { engine = resumeEngineOpts(body.engine).engine || null; } catch (err) { return res.status(err.status || 400).json(err.body || { error: err.message }); }
-    }
-    if (engine) {
-      const saved = readPipelineForResume(v.row.id);
-      let dirs;
-      try { dirs = await resumeTargetDirs(saved); } catch (err) { return res.status(err.status || 400).json(err.body || { error: err.message }); }
-      const probe = await createOrchestratorFor({
-        projectDir: dirs.projectDir, ...(dirs.workspace ? { workspace: dirs.workspace } : {}), agentsDir: AGENTS_DIR,
-        claude: { permissionMode: 'acceptEdits', mock: serverMockMode(), engine }, resume: saved,
-      });
-      const refusal = (probe.claude?.engine || 'claude') !== 'claude' ? await probe.engineResumeRefusal() : null;
-      if (refusal) return res.status(409).json({ error: engineRefusalFor(refusal.error, 'ui'), code: 'engine-refused', overridable: refusal.overridable, engine });
-    }
-    const afterName = afterRef ? `‘${afterRef.title || afterRef.id.slice(0, 8)}’` : '';
-    const title = `Resume ‘${v.row.title || v.row.id}’${engine ? ` on ${engineLabel(engine)}` : ''}${afterRef ? ` after ${afterName}` : ''}${body.afterUsageLimit === true ? ' (after usage limit)' : ''}`;
-    const request = { prompt: '', title: v.row.title || null, internal: { resumePipelineId: v.row.id, startedBy: by, ...(engine ? { resumeEngine: engine } : {}) } };
-    const ticket = createTicket({
-      title, projectDir: v.projectDir, workspaceId: v.workspaceId,
-      ...(afterRef ? { after: { kind: afterRef.kind, id: afterRef.id }, afterPolicy } : { runAtMs: at.ms }),
-      request, ifMissed, graceMin,
-      resumePipelineId: v.row.id, createdBy: by,
-    });
-    appendAuditById(v.row.id, afterRef
-      ? `Resume scheduled after ${afterName}${byActor(by)}.`
-      : `Resume scheduled for ${new Date(at.ms).toISOString().slice(0, 16).replace('T', ' ')} UTC${byActor(by)}.`, { actor: by });
-    emitChanged('schedules-changed', 'created');
-    res.status(202).json({
-      runId: ticket.id, status: 'scheduled', scheduledFor: afterRef ? null : ticket.runAt, resumePipelineId: v.row.id,
-      ...(afterRef ? { after: { kind: afterRef.kind, id: afterRef.id, title: afterRef.title } } : {}),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    const r = resolveAfterRef(body.after, { projectDir: v.projectDir, workspaceId: v.workspaceId, policy: afterPolicy, isLive: liveProbe });
+    if (!r.ok) return badRequest(res, r.error);
+    const why = resumeWaitError(r.after, v.row.id);
+    if (why) return badRequest(res, why);
+    afterRef = r.after;
+  } else {
+    if (body.afterPolicy != null) return badRequest(res, 'afterPolicy does not apply to a resume at a time');
+    at = parseScheduledFor(body.scheduledFor);
+    if (!at.ok) return badRequest(res, at.error);
+    if (at.ms < Date.now() - 5_000) return badRequest(res, 'scheduledFor is in the past');
   }
+  let ifMissed = 'skip';
+  if (body.ifMissed != null) {
+    if (!MISSED_POLICIES.includes(body.ifMissed)) return badRequest(res, `ifMissed must be one of ${MISSED_POLICIES.join(' | ')}`);
+    ifMissed = body.ifMissed;
+  }
+  let graceMin = 360;
+  if (body.graceMin != null) {
+    if (!Number.isSafeInteger(body.graceMin) || body.graceMin < 0 || body.graceMin > 10080) return badRequest(res, 'graceMin must be a whole number of minutes from 0 to 10080');
+    graceMin = body.graceMin;
+  }
+  let engine = null;
+  if (body.engine != null) {
+    try { engine = resumeEngineOpts(body.engine).engine || null; } catch (err) { return res.status(err.status || 400).json(err.body || { error: err.message }); }
+  }
+  if (engine) {
+    const saved = readPipelineForResume(v.row.id);
+    let dirs;
+    try { dirs = await resumeTargetDirs(saved); } catch (err) { return res.status(err.status || 400).json(err.body || { error: err.message }); }
+    const probe = await createOrchestratorFor({
+      projectDir: dirs.projectDir, ...(dirs.workspace ? { workspace: dirs.workspace } : {}), agentsDir: AGENTS_DIR,
+      claude: { permissionMode: 'acceptEdits', mock: serverMockMode(), engine }, resume: saved,
+    });
+    const refusal = (probe.claude?.engine || 'claude') !== 'claude' ? await probe.engineResumeRefusal() : null;
+    if (refusal) return res.status(409).json({ error: engineRefusalFor(refusal.error, 'ui'), code: 'engine-refused', overridable: refusal.overridable, engine });
+  }
+  const afterName = afterRef ? `‘${afterRef.title || afterRef.id.slice(0, 8)}’` : '';
+  const title = `Resume ‘${v.row.title || v.row.id}’${engine ? ` on ${engineLabel(engine)}` : ''}${afterRef ? ` after ${afterName}` : ''}${body.afterUsageLimit === true ? ' (after usage limit)' : ''}`;
+  const request = { prompt: '', title: v.row.title || null, internal: { resumePipelineId: v.row.id, startedBy: by, ...(engine ? { resumeEngine: engine } : {}) } };
+  const ticket = createTicket({
+    title, projectDir: v.projectDir, workspaceId: v.workspaceId,
+    ...(afterRef ? { after: { kind: afterRef.kind, id: afterRef.id }, afterPolicy } : { runAtMs: at.ms }),
+    request, ifMissed, graceMin,
+    resumePipelineId: v.row.id, createdBy: by,
+  });
+  appendAuditById(v.row.id, afterRef
+    ? `Resume scheduled after ${afterName}${byActor(by)}.`
+    : `Resume scheduled for ${new Date(at.ms).toISOString().slice(0, 16).replace('T', ' ')} UTC${byActor(by)}.`, { actor: by });
+  emitChanged('schedules-changed', 'created');
+  res.status(202).json({
+    runId: ticket.id, status: 'scheduled', scheduledFor: afterRef ? null : ticket.runAt, resumePipelineId: v.row.id,
+    ...(afterRef ? { after: { kind: afterRef.kind, id: afterRef.id, title: afterRef.title } } : {}),
+  });
 });
 
 // GET /api/schedules/dependents?workflowId=|projectDir=|workspaceId= -> what a removal
@@ -170,40 +162,36 @@ app.get('/api/schedules/dependents', (req, res) => {
 // live runs of that target and its one-off tickets that have not ended; `options` is the New schedule dialog's
 // After a run list (src/core/after-options.mjs: a line offered by its end, start times, runs finished lately).
 app.get('/api/schedules/after-candidates', async (req, res) => {
-  try {
-    const projectDir = resolveProjectDir(req.query.projectDir) || null;
-    const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim() ? req.query.workspaceId.trim() : null;
-    if (!projectDir && !workspaceId) return badRequest(res, 'projectDir or workspaceId is required');
-    // The ROWS are the source of truth (spec §5): SETTLED_RUN contains 'paused', and another
-    // process's run is not in this host's runs Map at all. The Map only adds live runIds.
-    const where = workspaceId ? 'workspace_key = ?' : "project_key = ? AND target = 'project'";
-    // An interrupted run that kept its resume point is still going (core's pipelineGate waits for it); one without
-    // a point ended and resolveAfterRef refuses it under done, so it is no candidate.
-    const rows = getDb().prepare(`SELECT id, title, status FROM pipelines WHERE ${where}
+  const projectDir = resolveProjectDir(req.query.projectDir) || null;
+  const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim() ? req.query.workspaceId.trim() : null;
+  if (!projectDir && !workspaceId) return badRequest(res, 'projectDir or workspaceId is required');
+  // The ROWS are the source of truth (spec §5): SETTLED_RUN contains 'paused', and another
+  // process's run is not in this host's runs Map at all. The Map only adds live runIds.
+  const where = workspaceId ? 'workspace_key = ?' : "project_key = ? AND target = 'project'";
+  // An interrupted run that kept its resume point is still going (core's pipelineGate waits for it); one without
+  // a point ended and resolveAfterRef refuses it under done, so it is no candidate.
+  const rows = getDb().prepare(`SELECT id, title, status FROM pipelines WHERE ${where}
       AND (status IN ('created', 'starting', 'running', 'pausing', 'paused') OR (status = 'interrupted' AND resume_point IS NOT NULL))
       AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at DESC LIMIT 50`)
-      .all(workspaceId || projectKey(projectDir));
-    const byPipeline = new Map(rows.map((r) => [r.id, { pipelineId: r.id, runId: null, title: r.title || null, status: r.status }]));
-    for (const r of runs.values()) {
-      if (!r.pipelineId || (r.kind && r.kind !== 'run' && r.kind !== 'workspace-run')) continue;
-      if (workspaceId ? r.workspaceId !== workspaceId : (r.projectDir !== projectDir || r.workspaceId)) continue;
-      const stillGoing = !SETTLED_RUN.has(String(r.status || '')) || r.status === 'paused';
-      if (!stillGoing) continue;
-      const cur = byPipeline.get(r.pipelineId) || { pipelineId: r.pipelineId, title: r.title || null, status: r.status };
-      byPipeline.set(r.pipelineId, { ...cur, runId: r.id, status: r.status });
-    }
-    // listTickets({ oneShotOnly: true }) returns scheduled | firing | missed. A MISSED ticket is left
-    // out: resolveAfterRef refuses it under either policy ("‘X’ was missed — nothing to wait for"),
-    // so offering it would be a dead pick (spec §5 lists it; this is the one deliberate narrowing).
-    const open = listTickets({ projectDir, workspaceId, oneShotOnly: true }).filter((t) => t.status !== 'missed');
-    const tickets = open.map((t) => ({ id: t.id, title: t.title, status: t.status, after: t.after ? { kind: t.after.kind, id: t.after.id } : null }));
-    const options = afterOptions({ runs: [...byPipeline.values()], tickets: open.map(withAfter), finished: finishedRunsFor({ projectDir, workspaceId, max: 20 }), chains: runChains({ isLive: liveProbe }) });
-    // A finished run whose branch is gone: "Start on the branch that run leaves" would only fail at fire time.
-    for (const o of options) if (o.finishedAt) o.branchGone = await predecessorBranchGone({ kind: 'pipeline', id: o.id, status: 'done', workspaceId }, projectDir);
-    res.json({ runs: [...byPipeline.values()], tickets, options });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    .all(workspaceId || projectKey(projectDir));
+  const byPipeline = new Map(rows.map((r) => [r.id, { pipelineId: r.id, runId: null, title: r.title || null, status: r.status }]));
+  for (const r of runs.values()) {
+    if (!r.pipelineId || (r.kind && r.kind !== 'run' && r.kind !== 'workspace-run')) continue;
+    if (workspaceId ? r.workspaceId !== workspaceId : (r.projectDir !== projectDir || r.workspaceId)) continue;
+    const stillGoing = !SETTLED_RUN.has(String(r.status || '')) || r.status === 'paused';
+    if (!stillGoing) continue;
+    const cur = byPipeline.get(r.pipelineId) || { pipelineId: r.pipelineId, title: r.title || null, status: r.status };
+    byPipeline.set(r.pipelineId, { ...cur, runId: r.id, status: r.status });
   }
+  // listTickets({ oneShotOnly: true }) returns scheduled | firing | missed. A MISSED ticket is left
+  // out: resolveAfterRef refuses it under either policy ("‘X’ was missed — nothing to wait for"),
+  // so offering it would be a dead pick (spec §5 lists it; this is the one deliberate narrowing).
+  const open = listTickets({ projectDir, workspaceId, oneShotOnly: true }).filter((t) => t.status !== 'missed');
+  const tickets = open.map((t) => ({ id: t.id, title: t.title, status: t.status, after: t.after ? { kind: t.after.kind, id: t.after.id } : null }));
+  const options = afterOptions({ runs: [...byPipeline.values()], tickets: open.map(withAfter), finished: finishedRunsFor({ projectDir, workspaceId, max: 20 }), chains: runChains({ isLive: liveProbe }) });
+  // A finished run whose branch is gone: "Start on the branch that run leaves" would only fail at fire time.
+  for (const o of options) if (o.finishedAt) o.branchGone = await predecessorBranchGone({ kind: 'pipeline', id: o.id, status: 'done', workspaceId }, projectDir);
+  res.json({ runs: [...byPipeline.values()], tickets, options });
 });
 async function predecessorBranchGone(ref, projectDir) {
   if (!ref || ref.kind !== 'pipeline' || !BRANCH_SETTLED.has(String(ref.status || ''))) return false;
@@ -222,27 +210,23 @@ async function predecessorBranchGone(ref, projectDir) {
 }
 
 // GET /api/schedules/after/:id -> one predecessor and its target (the #new/after/<id> deep link).
-// async (listProjects is async) — and therefore wrapped: Express 4 does not catch a rejected
-// handler, and the deep link's fetch would hang instead of showing an error line.
+// async (listProjects is async): a rejection reaches the global error handler, so the deep link's
+// fetch gets an error line instead of hanging.
 app.get('/api/schedules/after/:id', async (req, res) => {
-  try {
-    const id = req.params.id;
-    if (id.startsWith('sch_')) return badRequest(res, 'after a repeating schedule is not supported. Give the id of one of its runs');
-    const ref = afterRefOf(id);
-    if (!ref || ref.scheduleId) return res.status(404).json({ error: 'run not found' });
-    let projectDir = null;
-    if (ref.kind === 'ticket') projectDir = (getTicket(ref.id) || {}).projectDir || null;   // a purge between the two reads is a null, not a throw
-    else if (!ref.workspaceId) {
-      const projects = await listProjects();
-      projectDir = (projects.find((p) => projectKey(p.path) === ref.projectKey) || {}).path || null;
-    }
-    res.json({ kind: ref.kind, id: ref.id, title: ref.title, status: ref.status, projectDir, workspaceId: ref.workspaceId || null,
-      branchGone: await predecessorBranchGone(ref, projectDir),
-      // afterRefOf sets it on an interrupted pipeline only: the deep link presets `done` when the run can still resume.
-      ...('resumable' in ref ? { resumable: ref.resumable } : {}) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  const id = req.params.id;
+  if (id.startsWith('sch_')) return badRequest(res, 'after a repeating schedule is not supported. Give the id of one of its runs');
+  const ref = afterRefOf(id);
+  if (!ref || ref.scheduleId) return res.status(404).json({ error: 'run not found' });
+  let projectDir = null;
+  if (ref.kind === 'ticket') projectDir = (getTicket(ref.id) || {}).projectDir || null;   // a purge between the two reads is a null, not a throw
+  else if (!ref.workspaceId) {
+    const projects = await listProjects();
+    projectDir = (projects.find((p) => projectKey(p.path) === ref.projectKey) || {}).path || null;
   }
+  res.json({ kind: ref.kind, id: ref.id, title: ref.title, status: ref.status, projectDir, workspaceId: ref.workspaceId || null,
+    branchGone: await predecessorBranchGone(ref, projectDir),
+    // afterRefOf sets it on an interrupted pipeline only: the deep link presets `done` when the run can still resume.
+    ...('resumable' in ref ? { resumable: ref.resumable } : {}) });
 });
 
 app.get('/api/schedules/:id', (req, res) => {

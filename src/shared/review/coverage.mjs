@@ -6,7 +6,7 @@ const CRITERION_ID_RE = /^R-[a-z]{1,8}-[1-9]\d*$/;
 /** Criteria one perspective may hold: its plan checklist takes them plus the planner's own, under the cap of 8. */
 export const CRITERIA_MAX_PER_PREFIX = 6;
 
-const ITEM_RE = /^\s*-\s+(?:\*\*(R-[a-z]{1,8}-\d+)\*\*|\[[ xX]\]\s+(R-[a-z]{1,8}-\d+))\s*(.*)$/;
+const ITEM_RE = /^\s*-\s+(?:\*\*(R-[a-z]{1,8}-\d+)\*\*|\[[ xX]\]\s+(R-[a-z]{1,8}-\d+))\s*(?!\s)(.*)$/;
 const FENCE_RE = /^\s*(```|~~~)/;
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 

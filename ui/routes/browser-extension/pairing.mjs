@@ -14,15 +14,11 @@ app.get('/api/extension/actions/match', (req, res) => {
   if (!req.worcaExtension) return res.status(403).json({ error: 'forbidden: this route is for the browser extension', code: 'extension-only' });
   const origin = pageOrigin(typeof req.query.origin === 'string' ? req.query.origin : '');
   if (!origin) return badRequest(res, 'origin must be an http(s) origin');
-  try {
-    const match = matchRunningAction(origin, actions.running(), (runId) => {
-      const row = findPipelineRowById(runId);
-      return row ? { title: row.title || null, projectKey: row.project_key || null, workspaceId: bareWorkspaceKey(row) || null } : null;
-    });
-    res.json({ match });
-  } catch (err) {
-    res.status(500).json({ error: String(err && err.message || err) });
-  }
+  const match = matchRunningAction(origin, actions.running(), (runId) => {
+    const row = findPipelineRowById(runId);
+    return row ? { title: row.title || null, projectKey: row.project_key || null, workspaceId: bareWorkspaceKey(row) || null } : null;
+  });
+  res.json({ match });
 });
 
 // ---------------------------------------------------------------------------
@@ -74,15 +70,11 @@ app.post('/api/extension/pair/:requestId/:verdict', (req, res, next) => {
   if (req.params.verdict !== 'approve' && req.params.verdict !== 'deny') return next();   // any other verdict: no route, 404
   if (!extensionUiCaller(req, res)) return;
   if (REMOTE_MODE) return res.status(409).json({ error: 'pairing is off while remote access is on', code: 'extension-remote-mode' });
-  try {
-    const r = extensionPairing.resolve(req.params.requestId, req.params.verdict);
-    if (!r.ok) return res.status(r.status).json({ error: r.error, code: r.code });
-    closeExtensionSockets(r.replaced);   // a re-pair rotated the token: sockets opened with the old one go (review m3)
-    broadcast({ type: 'extension-pairings-changed', requestId: req.params.requestId });   // other Worca tabs close their open prompt
-    res.json({ ok: true, state: r.state, ...(r.entry ? { extension: r.entry } : {}) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const r = extensionPairing.resolve(req.params.requestId, req.params.verdict);
+  if (!r.ok) return res.status(r.status).json({ error: r.error, code: r.code });
+  closeExtensionSockets(r.replaced);   // a re-pair rotated the token: sockets opened with the old one go (review m3)
+  broadcast({ type: 'extension-pairings-changed', requestId: req.params.requestId });   // other Worca tabs close their open prompt
+  res.json({ ok: true, state: r.state, ...(r.entry ? { extension: r.entry } : {}) });
 });
 
 app.get('/api/extension/pairings', (req, res) => {
@@ -101,15 +93,11 @@ app.get('/api/extension/install', (req, res) => {
 
 app.delete('/api/extension/pairings/:id', (req, res) => {
   if (!extensionUiCaller(req, res)) return;
-  try {
-    const gone = extensionPairing.revoke(req.params.id);
-    if (!gone) return res.status(404).json({ error: 'no such paired extension' });
-    closeExtensionSockets([gone.id]);
-    broadcast({ type: 'extension-pairings-changed' });
-    res.json({ ok: true, revoked: gone });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const gone = extensionPairing.revoke(req.params.id);
+  if (!gone) return res.status(404).json({ error: 'no such paired extension' });
+  closeExtensionSockets([gone.id]);
+  broadcast({ type: 'extension-pairings-changed' });
+  res.json({ ok: true, revoked: gone });
 });
 
 app.get('/api/extension/status', (req, res) => {

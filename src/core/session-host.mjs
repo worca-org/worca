@@ -19,6 +19,7 @@ import { RECOVERY_MAX_AUTO_ATTEMPTS, markTerminal } from './failure-policy.mjs';
 import { sessionHostGuardSettings } from './session-host-guard.mjs';
 import { CODEX_RESUME_NOT_FOUND_RE } from './engines/codex.mjs';
 import { COPILOT_RESUME_NOT_FOUND_RE } from './engines/copilot.mjs';
+import { VANISHED_RE } from './engines/session-errors.mjs';
 
 /** v1 runs every session on the `turns` transport: one `--resume` process per dispatch (spec D4). */
 export const SESSION_TRANSPORT = 'turns';
@@ -27,8 +28,9 @@ export const SESSION_TRANSPORT = 'turns';
 export const HOST_CUT_COST_RESTORED = true;
 /** The result subtype of a turn `--max-budget-usd` stopped (S4; C10). */
 export const HOST_BUDGET_SUBTYPE = 'error_max_budget_usd';
-/** A `--resume` whose host transcript is gone (S1 pins the fragment; C20). */
-export const VANISHED_RE = /No conversation found/i;
+/** A `--resume` whose host transcript is gone (the spike pinned the fragment). It lives in a module with no imports, so
+ *  the design build can read it without loading the session host. */
+export { VANISHED_RE };
 /** Rotation (spec §5, C25): a fresh host session after this many dispatches, or once the LAST host message of a turn held
  *  this much context (input + cache, critique minor 4). S6 / Task 53 may change them. */
 export const HOST_ROTATE_DISPATCHES = 24;

@@ -118,13 +118,14 @@ test('proxy card: Apply with the proxy off saves with no test, an agent cannot a
 
 test('proxy card: Keep as is declines and posts the event; nothing is written', async () => {
   const before = networkProxySettings();
-  const { threadId, cardId } = await seedCard({ ...SETTINGS_CARD, patch: { upstream: 'proxy3.acme.test:3128' }, summary: 'Proxy: proxy3.acme.test:3128' });
+  const { threadId, cardId } = await seedCard({ ...SETTINGS_CARD, patch: { upstream: 'proxy3.acme.test:3128' }, summary: 'Proxy: http://svc:q0pw@proxy3.acme.test:3128' });
   const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'declined' });
   assert.equal(r.status, 200);
   assert.equal((await r.json()).block.state, 'declined');
   assert.deepEqual(networkProxySettings(), before);
   const ev = await waitFor(() => eventRow(threadId));
-  assert.equal(ev.text, '[worca event] proxy card ' + cardId + ' declined; "Proxy: proxy3.acme.test:3128"');
+  assert.equal(ev.text, '[worca event] proxy card ' + cardId + ' declined; "Proxy: http://***@proxy3.acme.test:3128"', 'the model reads the card redacted, as every tool\'s answer');
+  assert.equal(JSON.stringify(ev.blocks).includes('q0pw'), false);
 });
 
 test('proxy on: an untested upstream is tested first; a failing test fails the card and saves nothing; a passing one saves', async () => {

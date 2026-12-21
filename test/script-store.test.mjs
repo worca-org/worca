@@ -309,10 +309,26 @@ test('two saves of ONE script at once: no interleaved rename, and the tree is on
   assert.equal(onDisk.source, winner.source, 'the program on disk belongs to the same save as the meta');
   // Same for the cases file: both writes answer, neither renames over the other's temp.
   const mk = (n) => Array.from({ length: 3 }, (_, i) => ({ id: `c${n}_${i}` }));
+  // What a write is checked against is what it finds: a save already on its way is seen, and a refusal writes nothing.
+  const [, stale] = await Promise.allSettled([
+    updateScript('lint', { source: 'newer\n', cases: [{ id: 'c1' }], by: 'ui' }),
+    updateScript('lint', { source: 'older\n', cases: [], by: 'ui', check: (now) => { if (now.source !== onDisk.source) throw Object.assign(new Error(`found ${now.source}`), { code: 'STALE' }); } }),
+  ]);
+  assert.deepEqual([stale.reason?.code, stale.reason?.message], ['STALE', 'found newer\n']);
+  assert.deepEqual([(await readScript('lint')).source, (await readScript('lint')).cases.map((c) => c.id)], ['newer\n', ['c1']]);
+  assert.deepEqual((await updateScript('lint', { source: 'x\n', cases: [], by: 'ui' }).then(() => readScript('lint'))).cases, [], 'an empty list takes them away');
+  await fails(() => updateScript('lint', { source: 'y\n', cases: [{ id: '9x' }], by: 'ui' }), 'BAD_REQUEST', /bad case id/);
+  assert.equal((await readScript('lint')).source, 'x\n', 'a bad case leaves the program as it was');
+  // Two creates of one key, or of two that are one file on macOS and Windows: the second finds the first.
+  const twins = await Promise.allSettled([['twin', 'a\n'], ['twin', 'b\n'], ['Twin', 'c\n']].map(([key, source]) => createScript({ meta: { ...NODE_META, key }, source, by: 'ui' })));
+  assert.deepEqual(twins.map((r) => r.reason?.code ?? r.status), ['fulfilled', 'DUPLICATE', 'DUPLICATE']);
+  assert.equal((await readScript('twin')).source, 'a\n');
+  const copies = await Promise.allSettled([duplicateScript('twin', 'copy', 'ui'), duplicateScript('lint', 'copy', 'ui')]);
+  assert.deepEqual([copies.map((r) => r.reason?.code ?? r.status), (await readScript('copy')).source], [['fulfilled', 'DUPLICATE'], 'a\n']);
   const cs = await Promise.all([writeCases('lint', mk(1)), writeCases('lint', mk(2))]);
   const stored = (await readScript('lint')).cases.map((c) => c.id);
   assert.ok(cs.some((r) => r.cases.map((c) => c.id).join() === stored.join()), 'the file holds one whole answered list');
-  await deleteScript('lint');
+  for (const key of ['lint', 'twin', 'copy']) await deleteScript(key);
 });
 
 test('a program the read had to cut at the cap is never written back (no silent truncation)', async () => {

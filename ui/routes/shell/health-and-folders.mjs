@@ -8,6 +8,7 @@ import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { UI_HEALTH_NAME } from '../../../src/core/ui-instance.mjs';
 import process from 'node:process';
 import { HOST, PKG_VERSION, PORT, REMOTE_MODE, badRequest, bearerMatches, fsAllowedRoots, fsLimitedHere, uiControl } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 // GET answers whether "Choose folder…" can open a native dialog for the viewer, without opening
@@ -17,18 +18,14 @@ app.get('/api/fs/pick-folder', (req, res) => {
   res.json({ available: !REMOTE_MODE && nativeDialogAvailable() });
 });
 app.post('/api/fs/pick-folder', async (req, res) => {
-  try {
-    // Limited: a native dialog would open on the server with the whole disk in it; the UI
-    // falls back to the in-app browser, which stays inside the allowed folders.
-    if (fsLimitedHere(req)) return res.json({ status: 'unsupported' });
-    // `purpose` only picks the dialog title from a closed set (folder-dialog.mjs);
-    // `multiple` (strictly true) asks for a multi-select dialog where the OS has one.
-    const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose : undefined;
-    const multiple = req.body?.multiple === true;
-    res.json(await pickFolderNative({ purpose, multiple }));
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  // Limited: a native dialog would open on the server with the whole disk in it; the UI
+  // falls back to the in-app browser, which stays inside the allowed folders.
+  if (fsLimitedHere(req)) return res.json({ status: 'unsupported' });
+  // `purpose` only picks the dialog title from a closed set (folder-dialog.mjs);
+  // `multiple` (strictly true) asks for a multi-select dialog where the OS has one.
+  const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose : undefined;
+  const multiple = req.body?.multiple === true;
+  res.json(await pickFolderNative({ purpose, multiple }));
 });
 
 app.get('/api/fs/dirs', async (req, res) => {
@@ -38,7 +35,7 @@ app.get('/api/fs/dirs', async (req, res) => {
   } catch (err) {
     if (err && err.code === 'BAD_REQUEST') return badRequest(res, err.message);
     if (err && err.code === FS_OUTSIDE_ALLOWED) return res.status(403).json({ error: err.message, code: FS_OUTSIDE_ALLOWED });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 const startedAtIso = () => uiControl.startedAt || null;

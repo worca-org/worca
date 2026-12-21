@@ -19,6 +19,7 @@ import { membersOfRow, checkoutPathFor } from '../checkout.mjs';
 import { checkoutRecordsFor, retainedWorkFor, findPipelineRowById } from '../artifacts.mjs';
 import { projectKey as projectKeyOf } from '../store.mjs';
 import { gitAvailable, GIT_MISSING } from '../git-available.mjs';
+import { defDigest } from '../mcp/definitions.mjs';
 import { createActionsChangeValidator } from './actions-proposal.mjs';
 import { redactAskText } from './redact.mjs';
 
@@ -133,7 +134,13 @@ function runningActions() {
  */
 export async function applyActionsChange(card, io = {}) {
   const c = card.change || {};
+  // The card saves the whole list it was made with: a change made since (a new token in a command) would be undone.
+  // Checked right before the write, nothing awaited in between. A card from before `expect` has none and applies.
+  const unchanged = (stored, what) => {
+    if (c.expect !== undefined && defDigest(stored) !== c.expect) throw Object.assign(new Error(`${what} changed since this card was made; ask the chat again`), { code: 'STALE' });
+  };
   if (card.kind === 'project') {
+    unchanged(readProjectActions(c.projectKey), `the actions of ${card.projectName || c.projectKey}`);
     const next = (io.writeProject ?? writeProjectActions)(c.projectKey, c.config || {});
     const n = next.actions.length;
     return { ok: true, projectKey: c.projectKey, detail: `${n} action${n === 1 ? '' : 's'}${next.setup ? ' and a setup command' : ''} saved` };
@@ -143,6 +150,7 @@ export async function applyActionsChange(card, io = {}) {
     if (!members) throw Object.assign(new Error('workspace not found'), { code: 'NOT_FOUND' });
     const memberActions = Object.fromEntries(members.map((m) => [m.projectKey, readProjectActions(m.projectKey).actions.map(({ id, kind }) => ({ id, kind }))]));
     const { stacks } = normalizeStacks({ stacks: c.stacks || [] }, { memberActions });
+    unchanged(readWorkspaceStacks(c.workspaceId), `the stacks of ${card.workspaceName || c.workspaceId}`);
     const saved = await (io.writeStacks ?? updateWorkspaceStacks)(c.workspaceId, stacks);
     return { ok: true, workspaceId: c.workspaceId, detail: `${saved.length} stack${saved.length === 1 ? '' : 's'} saved` };
   }

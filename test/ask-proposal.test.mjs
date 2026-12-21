@@ -552,6 +552,10 @@ test('a card title the chat wrote, or cut from the brief, keeps at most five wor
   assert.equal(fromBrief.title, 'Add a README badge', 'a cut never ends on "for"');
   assert.equal(fromBrief.featureBranch, 'worca-cc/add-a-readme-badge-for-the-3f2a9c01');
   assert.equal(ok(await validateProposal({ ...P, brief: 'b', title: 'Rename everything' }, id)).title, 'Rename everything', 'a short title passes whole');
+  const words = ok(await validateProposal({ ...P, brief: 'Add bearer authentication to the API' }, id));
+  assert.deepEqual([words.title, words.featureBranch], ['Add bearer authentication', 'worca-cc/add-bearer-authentication-to-the-api-3f2a9c01'], 'an ordinary word after "bearer" is no credential');
+  const pasted = ok(await validateProposal({ ...P, brief: 'Call it with Bearer abc123def456 please' }, id));
+  assert.doesNotMatch(JSON.stringify([pasted.title, pasted.featureBranch]), /abc123/);
 });
 
 test('a plan\'s own title on a card is kept whole, however long', async () => {

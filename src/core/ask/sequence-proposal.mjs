@@ -14,6 +14,7 @@ import { workflowPlanRefusal } from '../../shared/plan-input.mjs';
 import { parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
 import { SEQUENCE_LIMITS } from '../run-sequences.mjs';
 import { catalogPlanning } from './catalog.mjs';
+import { proseHead } from './redact.mjs';
 
 export const SEQUENCE_CARD_TYPE = 'run-sequence';
 
@@ -61,7 +62,7 @@ const given = (v) => v !== undefined && v !== null && v !== '';
  *  for anything that is not a string: a title reaches chat apps and the runs list as one line (M9). */
 const clipTitle = (s) => {
   const t = typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '';
-  return t.length > SEQUENCE_LIMITS.title ? `${t.slice(0, SEQUENCE_LIMITS.title - 1).trimEnd()}…` : t;
+  return t.length > SEQUENCE_LIMITS.title ? `${proseHead(t, SEQUENCE_LIMITS.title - 1).trimEnd()}…` : t;
 };
 
 /** The open-plans line (C15 "Open plans"), or null. */

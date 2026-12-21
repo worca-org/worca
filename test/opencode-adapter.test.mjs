@@ -635,6 +635,20 @@ test('a foreign stored session starts fresh and says so; an opencode: session re
   assert.equal(a[a.indexOf('-s') + 1], 'ses_abc');
 });
 
+test('a session OpenCode no longer knows: its line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const fake = fakeOpencode(dir, 'ok');
+  const wrapper = join(dir, 'opencode-wrap');
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" -s "*) printf 'Error: Session not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
+  const events = [];
+  const r = await runOpencodeProcess({ cwd: tmp(), bin: wrapper, prompt: 'x', model: 'anthropic/x', resumeSessionId: 'opencode:ses_gone0123456789abc', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'ok');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] opencode: session ses_gone01234567… is gone; starting a fresh one");
+});
+
 test('a session OpenCode no longer knows starts fresh once', POSIX, async () => {
   const dir = tmp();
   const fake = fakeOpencode(dir, 'ok');

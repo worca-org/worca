@@ -20,9 +20,8 @@
 .act-launcher .input::placeholder{color:var(--ink-2)}   /* says what blank means (detected, or none found): readable, not decorative */
 .act-choose-wrap{flex:0 0 170px}
 .act-hint.ok{color:var(--green-ink)}
-.act-hint.warn{color:var(--amber-ink)}
+.act-hint.warn{color:var(--amber-ink-strong)}
 .act-hint.err{color:var(--red-ink)}
-.info-bubble code{font-family:var(--mono);font-size:.92em}
 @media (max-width:560px){.act-launcher-row{flex-wrap:wrap}.act-launcher-row .input{flex-basis:100%}.act-choose-wrap{flex:1 1 auto}}
 .act-meta .badge.act-linked{background:var(--blue-bg);color:var(--blue-ink-strong);margin-left:4px}   /* a linked folder: the person's own */
 .act-copy{flex:none;}   /* layout only: the copy button's own inline-flex lays out the tick and its Copied caption */
@@ -124,7 +123,7 @@ button.act-srow-name{cursor:pointer}
 .shipit-try[hidden]{display:none}
 /* In-flight states (Check out, setup, Discard, Start): one spinner, drawn in the text colour so it follows light and
    dark. A busy button keeps its place in the row; the status line under it says what is happening now. */
-.act-spin{display:inline-block;flex:none;width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:ws-spin .8s linear infinite;vertical-align:-2px}
+.act-spin{display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:ws-spin .8s linear infinite;vertical-align:-2px}
 .btn .act-spin{margin-right:6px}
 .act-status{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2)}
 .act-status > .act-spin{margin-right:8px}

@@ -9,6 +9,7 @@ import { findLocalCredentials, credentialFiles, guardMessage } from './broker-gu
 import { listGlobalModels, readSettings } from './settings.mjs';
 import { listPluginModels, pluginModelSecretStatus } from './plugin-models.mjs';
 import { syncPluginSlots, currentPluginSlots } from './plugin-broker-slots.mjs';
+import { envOptIn } from './model-env.mjs';
 
 /**
  * @param {{env?:object, shared?:boolean, log?:Function, waitMs?:number}} o
@@ -23,7 +24,7 @@ export async function checkBrokerAtBoot({ env = process.env, shared = false, log
     const fatal = [];
     if (shared) {
       const msg = 'several people sign in to this worca, but the credential broker is off: everyone shares the model key in worca\'s environment, and agents can read it. See docs/credential-broker.md.';
-      if (/^(1|true|yes|on)$/i.test(String(env.WORCA_BROKER_REQUIRED || ''))) fatal.push(`${msg} (WORCA_BROKER_REQUIRED is set)`);
+      if (envOptIn('WORCA_BROKER_REQUIRED', env)) fatal.push(`${msg} (WORCA_BROKER_REQUIRED is set)`);
       else warnings.push(msg);
     }
     return { on: false, fatal, warnings };

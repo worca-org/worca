@@ -2,9 +2,9 @@
 // run member or a chat, listed one level at a time, one file as text, and the folder's uncommitted changes. Read-only:
 // nothing here writes, stages, or follows a link out of the folder. The routes (ui/server.mjs /api/tools/*) pick the
 // folder from ids; a path from the browser only ever selects inside it.
-import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
+import { openRegularFile } from './regular-file.mjs';
 import { resolveInside } from './workspace-map/files.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { assembleResults } from './results.mjs';
@@ -91,18 +91,22 @@ export async function listFolder(root, relIn = '') {
   return { path: rel, entries, truncated };
 }
 
+/** An open handle on the file at `rel`, the caller closes it: judged once it is open, so a folder swapped for a link after
+ *  locate() leads nowhere, and a pipe never hangs the open. */
+async function openLocated(root, rel) {
+  const { realRoot, real } = await locate(root, rel);
+  try { return await openRegularFile(real, { root: realRoot }); }
+  catch (err) { throw err?.code === 'EINVAL' ? new ToolFolderError('NOT_A_FILE', 'That is not a file.') : new ToolFolderError('NOT_FOUND', 'That file cannot be read.'); }
+}
+
 /** One file as text: { path, size, shown, truncated, binary, text }. At most maxFileBytes are read (a bounded read,
- *  never the whole file); a NUL in the first 8 KiB means binary (no text). O_NONBLOCK: a FIFO never hangs the read. */
+ *  never the whole file); a NUL in the first 8 KiB means binary (no text). */
 export async function readFolderFile(root, relIn) {
   const rel = cleanRel(relIn);
   if (!rel) throw new ToolFolderError('NOT_A_FILE', 'Pick a file.');
-  const { real } = await locate(root, rel);
-  let fh;
-  try { fh = await open(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); }
-  catch { throw new ToolFolderError('NOT_FOUND', 'That file cannot be read.'); }
+  const fh = await openLocated(root, rel);
   try {
     const st = await fh.stat();
-    if (!st.isFile()) throw new ToolFolderError('NOT_A_FILE', 'That is not a file.');
     const want = Math.min(st.size, TOOL_FOLDER_LIMITS.maxFileBytes);
     const buf = Buffer.alloc(want);
     let got = 0;
@@ -122,19 +126,11 @@ export async function readFolderFile(root, relIn) {
 }
 
 /** One file of the folder as an open, read-only handle (the raw route streams it; the caller closes it). The same
- *  path rules as readFolderFile: inside the folder after every link, never .git, a regular file. O_NONBLOCK: a FIFO
- *  never hangs the open. Throws ToolFolderError NOT_A_FILE | NOT_FOUND | BAD_PATH | NO_FOLDER. */
+ *  path rules as readFolderFile: inside the folder after every link, never .git, a regular file. Throws ToolFolderError NOT_A_FILE | NOT_FOUND | BAD_PATH | NO_FOLDER. */
 export async function openFolderFile(root, relIn) {
   const rel = cleanRel(relIn);
   if (!rel) throw new ToolFolderError('NOT_A_FILE', 'Pick a file.');
-  const { real } = await locate(root, rel);
-  let fh;
-  try { fh = await open(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); }
-  catch { throw new ToolFolderError('NOT_FOUND', 'That file cannot be read.'); }
-  try {
-    if (!(await fh.stat()).isFile()) throw new ToolFolderError('NOT_A_FILE', 'That is not a file.');
-    return fh;
-  } catch (e) { await fh.close().catch(() => {}); throw e; }
+  return openLocated(root, rel);
 }
 
 /**

@@ -9,7 +9,7 @@ export const BROKER_TOKEN_RE = /\bwbt_[A-Za-z0-9_-]{20,}/g;
 export const REDACTED_TOKEN = 'wbt_[redacted]';
 
 /** `text` with every broker token replaced. Non-strings come back unchanged. */
-export function redactSecrets(text) {
+export function redactBrokerTokens(text) {
   if (typeof text !== 'string' || !text.includes('wbt_')) return text;
   return text.replace(BROKER_TOKEN_RE, REDACTED_TOKEN);
 }
@@ -28,7 +28,7 @@ function mapStrings(value, fn, depth = 0, o = {}) {
 
 /** Deep copy of a JSON-like value with every string redacted (events, tool results). */
 export function redactDeep(value, depth = 0) {
-  return mapStrings(value, redactSecrets, depth);
+  return mapStrings(value, redactBrokerTokens, depth);
 }
 
 /** A PEM armor line is the same in every key: as a form it would hide nothing and mangle every mention of one. */
@@ -43,7 +43,7 @@ const valueForms = (v) => [v, v.trim(), ...v.split(/\r\n|\r|\n/).map((l) => l.tr
 /**
  * Value-based redaction (MCP registry §5.5.3): a spawn's registry secrets are known values, so every form of each
  * (valueForms) of ≥8 chars (shorter ones would mangle ordinary text) becomes `[redacted]`, longest first, then
- * redactSecrets runs. `deep` also redacts object keys, and whatever lies past the depth cap as JSON text.
+ * redactBrokerTokens runs. `deep` also redacts object keys, and whatever lies past the depth cap as JSON text.
  * @param {string[]} values
  * @returns {{ text: (s: *) => *, deep: (v: *) => * }}
  */
@@ -54,7 +54,7 @@ export function createRedactor(values) {
     if (typeof s !== 'string') return s;
     let out = s;
     for (const v of list) if (out.includes(v)) out = out.split(v).join('[redacted]');
-    return redactSecrets(out);
+    return redactBrokerTokens(out);
   };
   const deepest = (v) => { try { return text(JSON.stringify(v)); } catch { return '[redacted]'; } };
   return { text, deep: (v) => mapStrings(v, text, 0, { keys: true, deepest }) };

@@ -8,18 +8,21 @@
 // for local answers. That file only counts while git does not track it, so Approve refuses a tracked one and keeps
 // a new one out of git.
 
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { readFile, appendFile, lstat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { readMcpFile, mcpjsonApproval } from './run-context.mjs';
 import { worcaHome } from './projects.mjs';
-import { projectFileOwned } from './engines/project-files.mjs';
-import { writeJsonAtomic } from './json-atomic.mjs';
-import { gitAvailable, gitMissingError } from './git-available.mjs';
+import { appendGitExclude, gitExcludeFile, projectFileOwned } from './engines/project-files.mjs';
+import { readRegularText } from './regular-file.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { writeFileAtomic, writeJsonAtomic } from './fs-atomic.mjs';
+import { agentIdentity } from './agent-user.mjs';
+import { SYNC_GIT_LIMIT, gitAvailable, gitMissingError } from './git-available.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 
 const LOCAL = join('.claude', 'settings.local.json');
@@ -31,7 +34,7 @@ function cerr(message, code) {
 
 function git(projectDir, args) {
   if (!gitAvailable()) throw gitMissingError();
-  return execFileSync('git', args, { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: guardedGitEnvSync(projectDir) });
+  return execFileSync('git', args, { ...SYNC_GIT_LIMIT, cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: guardedGitEnvSync(projectDir) });
 }
 
 /** Whether git tracks the project's `.claude/settings.local.json`. Not a repository, not tracked, or git missing (the
@@ -48,9 +51,13 @@ export function localSettingsTracked(projectDir) {
 }
 
 /** Keep `.claude/settings.local.json` out of git through the repository's own `info/exclude`, unless git already
- *  ignores it. Best-effort: outside a repository there is nothing to do. */
+ *  ignores it. Best-effort: outside a repository there is nothing to do, and a link that leads out of it is left alone. */
 function keepOutOfGit(projectDir) {
   if (!gitAvailable()) return;
+  const exclude = gitExcludeFile(projectDir);
+  if (!exclude) return;                                      // no repository
+  // A pipe an agent put there would hold git below until its time is up.
+  try { if (!statSync(exclude).isFile()) return; } catch (err) { if (err?.code !== 'ENOENT') return; }
   try {
     git(projectDir, ['check-ignore', '-q', '--', LOCAL]);
     return;                                                  // already ignored
@@ -58,9 +65,8 @@ function keepOutOfGit(projectDir) {
     if (err?.status !== 1) return;                           // 128: no repository
   }
   try {
-    const exclude = resolve(projectDir, git(projectDir, ['rev-parse', '--git-path', 'info/exclude']).trim());
     const prefix = git(projectDir, ['rev-parse', '--show-prefix']).trim();
-    return appendFile(exclude, `\n# worca: Claude Code local settings\n/${prefix}${LOCAL.split('\\').join('/')}\n`);
+    appendGitExclude(projectDir, exclude, `\n# worca: Claude Code local settings\n/${prefix}${LOCAL.split('\\').join('/')}\n`);
   } catch { /* best-effort */ }
 }
 
@@ -93,7 +99,7 @@ async function readAgyRepoMcp(dir) {
   }
   if (projectFileOwned('gemini', file)) return { present: false, servers: null, error: null };
   let text;
-  try { text = await readFile(file, 'utf8'); }
+  try { text = await readRegularText(file); }
   catch (err) {
     if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { present: false, servers: null, error: null };
     return { present: true, servers: null, error: err?.code || err?.message || 'read failed' };
@@ -294,13 +300,36 @@ export async function unapprovedMcpjsonNames(cwd, projectDir = cwd, { homeDir = 
   return Object.keys(servers).filter((n) => verdict(n) !== 'approved').sort();
 }
 
+/** Where `<projectDir>/.claude/settings.local.json` really is, a link of the person's followed, and the folder nothing
+ *  below which may be a link when it is read and written. Throws `LOCAL_LINKED` for a link that leads nowhere, and,
+ *  when agents run as another user, for one that leaves the project: what they put there names a file of the server's. */
+async function localSettingsPlace(projectDir) {
+  const file = join(projectDir, LOCAL);
+  const isLink = (p) => lstat(p).then((st) => st.isSymbolicLink(), () => false);
+  const refuse = (why) => cerr(`${file} ${why}, so Worca does not write there. Make it a file of this project, then approve again.`, 'LOCAL_LINKED');
+  const missing = (err) => { if (err?.code !== 'ENOENT') throw err; return null; };
+  const root = await realpath(projectDir);
+  let real = await realpath(file).catch(missing);
+  if (!real) {
+    if (await isLink(file)) throw refuse('is a link that leads nowhere');
+    const dir = await realpath(dirname(file)).catch(missing);
+    if (!dir && await isLink(dirname(file))) throw refuse('is in a folder that is a link leading nowhere');
+    real = join(dir ?? join(root, dirname(LOCAL)), basename(file));
+  }
+  const way = relative(root, real);
+  const inside = !isAbsolute(way) && way.split(sep)[0] !== '..';
+  if (!inside && agentIdentity()) throw refuse('is a link that leads out of the project');
+  return { real, base: inside ? root : dirname(real) };
+}
+
 /**
  * Approve `names`. A `.mcp.json` server goes into `<projectDir>/.claude/settings.local.json`: added to
  * `enabledMcpjsonServers` and dropped from that file's `disabledMcpjsonServers`, every other key kept. An
  * `.agents/mcp_config.json` server is pinned instead: worca's own store records a fingerprint of its current entry
  * (agyEntryFingerprint), so only that exact entry is approved. A name in both files gets both. Throws `LOCAL_TRACKED`
  * when a `.mcp.json` name is given and git tracks settings.local.json, `LOCAL_INVALID` when that file is not a JSON
- * object, and `UNKNOWN_SERVER` for a name neither file defines.
+ * object, `LOCAL_LINKED` for a link it cannot write through (localSettingsPlace), and `UNKNOWN_SERVER` for a name
+ * neither file defines.
  */
 export async function approveCommittedMcp(projectDir, names) {
   const { servers: mcpRaw } = await readMcpFile(join(projectDir, '.mcp.json'));
@@ -316,18 +345,23 @@ export async function approveCommittedMcp(projectDir, names) {
   }
   // Antigravity: pin the exact entry each name has now, in worca's store (never the repository's files).
   if (!mcpNames.length) { pinAgyServers(projectDir, agy.entries, agyNames); return; }
-  const file = join(projectDir, LOCAL);
-  let doc = {};
-  let text = null;
-  try { text = await readFile(file, 'utf8'); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
-  if (text !== null && text.trim()) {
-    try { doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch { doc = null; }
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw cerr(`${file} is not a JSON object; fix it first.`, 'LOCAL_INVALID');
-  }
-  const list = (v) => (Array.isArray(v) ? v.filter((n) => typeof n === 'string') : []);
-  doc.enabledMcpjsonServers = [...new Set([...list(doc.enabledMcpjsonServers), ...mcpNames])];
-  if (Array.isArray(doc.disabledMcpjsonServers)) doc.disabledMcpjsonServers = list(doc.disabledMcpjsonServers).filter((n) => !mcpNames.includes(n));
-  writeJsonAtomic(file, doc);
-  if (text === null) await keepOutOfGit(projectDir);
+  const { real, base } = await localSettingsPlace(projectDir);
+  const isNew = await inRealFolder(base, dirname(real), async (folder) => {
+    const at = folder.at(basename(real));
+    let doc = {};
+    let text = null;
+    try { text = await readRegularText(at); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
+    if (text !== null && text.trim()) {
+      try { doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch { doc = null; }
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw cerr(`${join(projectDir, LOCAL)} is not a JSON object; fix it first.`, 'LOCAL_INVALID');
+    }
+    const list = (v) => (Array.isArray(v) ? v.filter((n) => typeof n === 'string') : []);
+    doc.enabledMcpjsonServers = [...new Set([...list(doc.enabledMcpjsonServers), ...mcpNames])];
+    if (Array.isArray(doc.disabledMcpjsonServers)) doc.disabledMcpjsonServers = list(doc.disabledMcpjsonServers).filter((n) => !mcpNames.includes(n));
+    const mode = text === null ? undefined : (await stat(at)).mode & 0o777;
+    await writeFileAtomic(at, `${JSON.stringify(doc, null, 2)}\n`, { mode });
+    return text === null;
+  });
+  if (isNew) keepOutOfGit(projectDir);
   if (agyNames.length) pinAgyServers(projectDir, agy.entries, agyNames);
 }

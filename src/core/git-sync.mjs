@@ -13,8 +13,8 @@
 // network commands run in their own session instead, so ssh has no tty to prompt on (defaultRun).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { stat, realpath, readFile, readdir, writeFile, rm, mkdtemp } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { lstat, stat, realpath, readdir, writeFile, rm, mkdtemp } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { devNull, tmpdir } from 'node:os';
 import { githubEnv } from './github-credentials.mjs';
 import { azureEnv } from './azure-credentials.mjs';
@@ -26,7 +26,11 @@ import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl } from './g
 import { forgeOf, linkTargetOf, sameRepo } from './forge.mjs';
 import { mapWithCap } from './fanout.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { readRegularText } from './regular-file.mjs';
+import { inRealFolder } from './real-folder.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 export const INTERACTIVE_TTL_MS = 45_000;
 export const INTERACTIVE_TIMEOUT_MS = 8_000;
@@ -154,10 +158,19 @@ export function isSafeBranchName(s) {
 /** Redact URL credentials and GitHub / Azure DevOps token shapes from git output / URLs; cap the length. */
 export function scrubGitText(s, max = 2000) {
   return String(s ?? '')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
+    .replace(/(:\/\/)[^\s/@]+@/g, '$1***@')   // no scheme in the pattern: it would read a long run of letters once per letter
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '<redacted>')
     .replace(/\b(?:[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}|[a-z2-7]{52})\b/g, '<redacted>')   // Azure DevOps PATs (84-char, legacy 52-char)
     .trim().slice(0, max);
+}
+/** The end of a refused push's output, scrubbed: git and a server's hook say why last. Cut at a line, and short enough that
+ *  a caller may scrub it again behind a prefix of its own and lose nothing. */
+export function scrubGitTail(s, max = 1900) {
+  const text = scrubGitText(s, Infinity);
+  if (text.length <= max) return text;
+  const tail = text.slice(-max);
+  const line = tail.indexOf('\n');
+  return line >= 0 && line < max / 2 ? tail.slice(line + 1) : tail;
 }
 /** Stable failure kind for a failed fetch's stderr (LC_ALL=C, so English). */
 export function classifyFetchError(stderr) {
@@ -216,7 +229,7 @@ async function remoteFetchedMs(dir, key, urls) {
   try { ms = (await stat(p)).mtimeMs; } catch { return null; }
   if (ownFetch.get(key) === ms) return ms;
   let text = '';
-  try { text = await readFile(p, 'utf8'); } catch { return null; }
+  try { text = await readRegularText(p); } catch { return null; }
   const lines = text.split('\n');
   if (!(urls || []).some((u) => lines.some((l) => l.endsWith(` of ${u}`)))) return null;
   if (!(lastGood.get(key) >= ms)) lastGood.set(key, ms);
@@ -280,7 +293,7 @@ async function operationOn(dir, base) {
   if (!r.ok || !r.stdout.trim()) return null;
   const common = isAbsolute(r.stdout.trim()) ? r.stdout.trim() : join(dir, r.stdout.trim());
   const gitDirs = [common, ...(await readdir(join(common, 'worktrees')).catch(() => [])).map((w) => join(common, 'worktrees', w))];
-  const read = (f) => readFile(f, 'utf8').then((t) => t.trim(), () => '');
+  const read = (f) => readRegularText(f).then((t) => t.trim(), () => '');
   for (const gd of gitDirs) {
     for (const f of ['rebase-merge/head-name', 'rebase-apply/head-name']) if (await read(join(gd, f)) === `refs/heads/${base}`) return 'a rebase';
     const bisect = await read(join(gd, 'BISECT_START'));
@@ -473,7 +486,7 @@ export async function incomingCommits(dir, { base, remote = 'origin', limit = 20
   if (!r.ok) return [];
   return r.stdout.split('\n').filter(Boolean).map((line) => {
     const [sha, ct, author, subject] = line.split('\x1f');
-    return { sha, at: iso(Number(ct) * 1000), author: String(author || '').slice(0, 120), subject: String(subject || '').slice(0, 200) };
+    return { sha, at: iso(Number(ct) * 1000), author: String(author || '').slice(0, 120), subject: proseHead(subject || '', 200) };
   });
 }
 
@@ -1074,7 +1087,16 @@ export async function commitFileOnBranch(dir, { branch, path, update, message })
     if (await shaOf(wt, 'HEAD') !== head) return { ok: false, kind: 'moved', error: `${branch} moved: try again` };
     const st = await _run(['status', '--porcelain', '--untracked-files=no'], { cwd: wt });
     if (!st.ok || st.stdout.trim()) return { ok: false, kind: 'dirty', error: `${wt} has uncommitted changes` };
-    try { await writeFile(join(wt, path), next, 'utf8'); } catch (err) { return { ok: false, kind: 'failed', error: err.message }; }
+    try {
+      const at = join(wt, path);
+      // The worktree may be a run's, which its agent writes in: never through a link, and the file keeps its mode.
+      await inRealFolder(wt, dirname(at), async (dir) => {
+        const file = dir.at(basename(at));
+        const st = await lstat(file).catch((err) => { if (err?.code === 'ENOENT') return null; throw err; });
+        if (st && !st.isFile()) throw new Error(`${path} is not a regular file in ${wt}`);
+        await writeFileAtomic(file, next, st ? { mode: st.mode & 0o777 } : {});
+      }, { create: false });
+    } catch (err) { return { ok: false, kind: 'failed', error: err.message }; }
     const added = await _run(['add', '--', path], { cwd: wt });
     // `commit -- path` commits only that path: nothing else staged in the worktree is swept in.
     const c = added.ok ? await _run(['commit', '-q', '--no-verify', '-m', message, '--', path], { cwd: wt }) : added;

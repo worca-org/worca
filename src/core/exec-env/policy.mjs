@@ -87,7 +87,8 @@ const COMMON_ALLOW = /^LC_|^(LANG|LANGUAGE|TZ|NO_COLOR|FORCE_COLOR|CI)$/;
 // envForShell: one var per input, output and param, the run context, WORCA_ENVELOPE). Agents read none there (no
 // host guard, no broker). Every other WORCA_* is host config or a host secret (WORCA_HEARTBEAT_TOKEN, WORCA_MCP_SECRETS, …).
 const SCRIPT_CONTRACT = /^WORCA_((IN|OUT|PARAM)_[A-Z0-9_]+|ENVELOPE|VERDICT|CWD|PIPELINE_DIR|PROJECT_DIR|CHECKPOINT_REF|CYCLE|RUN_ID|PLATFORM|EXEC_ENV|MOCK|BENCH)$/;
-const SECRET_NAME = /_(TOKEN|SECRET|KEY)$/i;
+/** A variable whose name says it holds a secret. The last word decides: CLAUDE_CODE_MAX_OUTPUT_TOKENS is a plain setting. */
+export const SECRET_VAR_NAME = /_(TOKEN|SECRET|KEY|PASSWORD|PASSWD|PASS|CREDENTIALS?)$/i;
 // Not even as a declared key: GitHub vars, and every registered backend's own keys (its secretEnv: E2B_*, WORCA_E2B_*).
 const NEVER = /^(GH_|GITHUB_)/;
 const never = (k) => NEVER.test(k) || isBackendSecret(k);
@@ -102,7 +103,7 @@ const HOST_ONLY_RE = /^WORCA_BROKER/;
 export function sandboxEnv(env, { keep = [], engine = 'claude' } = {}) {
   const spec = engineSandbox(engine);
   const keepSet = new Set(keep);
-  const allowed = (k) => keepSet.has(k) || SCRIPT_CONTRACT.test(k) || ((COMMON_ALLOW.test(k) || spec.allow.test(k)) && !SECRET_NAME.test(k));
+  const allowed = (k) => keepSet.has(k) || SCRIPT_CONTRACT.test(k) || ((COMMON_ALLOW.test(k) || spec.allow.test(k)) && !SECRET_VAR_NAME.test(k));
   const out = {};
   for (const [k, v] of Object.entries(env || {})) {
     if (typeof v !== 'string' || HOST_ONLY.has(k) || spec.hostOnly.includes(k) || HOST_ONLY_RE.test(k) || never(k) || relayOwned(k)) continue;

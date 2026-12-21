@@ -13,6 +13,7 @@ import { findBranchWorktree, listBranchWorktrees } from '../../../src/core/termi
 import { enforceBranchWorktreeCap, openBranchWorktree, removeBranchWorktree } from '../../../src/core/terminal/worktrees.mjs';
 import { currentBranch, listLocalBranches } from '../../../src/core/worktree.mjs';
 import { actionsEnabledHere, agentMayBeCaller, badRequest, builtins, checkoutRecOf, gitMissing, isFinishingRun, isLiveRun, memberFor, noRawCommand, projectDirForKey, refuseAgentCaller, rejectRawTerminalFields, requireActions, requireTerminal, sendCheckoutError, startOrQueue, terminalError, terminals, tmProject } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 
@@ -95,7 +96,7 @@ app.put('/api/projects/:key/actions', async (req, res) => {
     res.json(writeProjectActions(p.key, req.body || {}));
   } catch (e) {
     if (e instanceof ActionConfigError) return res.status(400).json({ error: e.message, code: 'BAD_REQUEST', field: e.field });
-    res.status(500).json({ error: e?.message || String(e) });
+    sendError(res, e);
   }
 });
 

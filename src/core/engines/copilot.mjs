@@ -50,19 +50,21 @@ import { homedir } from 'node:os';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { COPILOT_CLI } from './cli-specs.mjs';
 import { join, dirname, resolve } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS, describeUnattachableMcp } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { mcpResultText } from './codex.mjs';
 import { storeProjectDirs } from './gemini-family.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
 import { copilotWireModel, COPILOT_EFFORTS as MODEL_ENV_COPILOT_EFFORTS } from '../model-env.mjs';
 import { sandboxMcpConfig } from '../exec-env/policy.mjs';
 
-export const COPILOT_DEFAULT_BIN = process.env.WORCA_COPILOT_BIN || 'copilot';
+/** Read at call time (not import time), so a test or a server child can point it at a fake after import. */
+export const copilotDefaultBin = () => process.env.WORCA_COPILOT_BIN || 'copilot';
 
 /** The instruction files the Copilot CLI reads from the repository root and its cwd, all combined
  *  (docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions). */
@@ -275,7 +277,7 @@ export function projectCopilotMcpNames(cwd) {
   while (dir) {
     for (const f of [join(dir, '.mcp.json'), join(dir, '.github', 'mcp.json')]) {
       try {
-        const doc = JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+        const doc = JSON.parse(readRegularTextSync(f, { follow: true }).replace(/^\uFEFF/, ''));
         for (const n of Object.keys(doc?.mcpServers && typeof doc.mcpServers === 'object' ? doc.mcpServers : {})) if (n && !/[\r\n]/.test(n)) names.add(n);
       } catch { /* absent or unreadable: nothing Copilot would load from it either */ }
     }
@@ -538,17 +540,19 @@ const ERROR_TYPES = Object.freeze({ authentication: 'auth', authorization: 'auth
 
 /** What to do about a signed-out (or refused) Copilot CLI. */
 export const COPILOT_SIGNED_OUT_HINT = 'run `copilot login`, or set COPILOT_GITHUB_TOKEN in worca\'s environment, and check that your Copilot plan allows the CLI (github.com/settings/copilot)';
+
+/** Copilot's own failure words for the shared classifier: its plan's premium-request and monthly allowances are usage
+ *  limits (they clear at the plan's reset). */
+const COPILOT_ERRORS = Object.freeze({
+  auth: /\b40[13]\b|unauthorized|not (?:logged|signed) in|authentication failed|copilot login|no authentication|invalid (?:api key|token)|not authorized to use copilot/i,
+  usageLimit: /premium request|ai credits?|monthly (?:limit|quota)|usage limit|session limits? (?:reached|exhausted)|quota exceeded/i,
+});
+
 /** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCopilotError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
   if (err && typeof err === 'object' && typeof err.errorType === 'string' && ERROR_TYPES[err.errorType]) return ERROR_TYPES[err.errorType];
-  const msg = String((err && err.message) || err || '');
-  if (/\b40[13]\b|unauthorized|not (?:logged|signed) in|authentication failed|copilot login|no authentication|invalid (?:api key|token)|not authorized to use copilot/i.test(msg)) return 'auth';
-  if (/premium request|ai credits?|monthly (?:limit|quota)|usage limit|session limits? (?:reached|exhausted)|quota exceeded/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/insufficient_quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), COPILOT_ERRORS);
 }
 
 /** copilot's answer to `--resume=<unknown id>`. */
@@ -560,7 +564,7 @@ export function copilotResumeNotFound(err) { return COPILOT_RESUME_NOT_FOUND_RE.
  * sign-in status command, so a signed-out CLI shows on the first spawn (an auth-class failure).
  * Never rejects: `{refusal}` when the binary cannot run, `{warning}` when the check itself failed, `{}` otherwise.
  */
-export function copilotPreflight({ bin = COPILOT_DEFAULT_BIN, timeoutMs = 15000 } = {}) {
+export function copilotPreflight({ bin = copilotDefaultBin(), timeoutMs = 15000 } = {}) {
   return new Promise((resolve) => {
     execCli(COPILOT_CLI, bin, ['--version', '--no-auto-update'], { timeout: timeoutMs, env: { ...process.env, COPILOT_AUTO_UPDATE: 'false' } }, (err, stdout) => {
       if (err && typeof err.code !== 'number') {
@@ -581,7 +585,7 @@ const defaultUsageDir = () => join(worcaHome(), 'engines', 'copilot', 'usage');
 const usageFileFor = (dir, session) => join(dir, `${session.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
 
 function loadUsage(dir, session) {
-  try { return { ...ZERO_USAGE, ...JSON.parse(readFileSync(usageFileFor(dir, session), 'utf8')) }; } catch { return null; }
+  try { return { ...ZERO_USAGE, ...JSON.parse(readRegularTextSync(usageFileFor(dir, session))) }; } catch { return null; }
 }
 function storeUsage(dir, session, usage) {
   try { mkdirSync(dir, { recursive: true }); writeFileSync(usageFileFor(dir, session), JSON.stringify(usage)); } catch { /* best effort: a lost file only over-counts one resume */ }
@@ -601,7 +605,7 @@ const ASK_MCP_SERVER = 'worca';
  * Can this copilot be locked down for an Ask chat? Every flag in COPILOT_ASK_FLAGS must exist: an older copilot
  * without `--available-tools` would leave the chat its shell. Never rejects: `{refusal}` or `{}`.
  */
-export function copilotAskSupport({ bin = COPILOT_DEFAULT_BIN, timeoutMs = 15000 } = {}) {
+export function copilotAskSupport({ bin = copilotDefaultBin(), timeoutMs = 15000 } = {}) {
   return new Promise((resolve) => {
     execCli(COPILOT_CLI, bin, ['--help'], { timeout: timeoutMs, env: { ...process.env, COPILOT_AUTO_UPDATE: 'false' }, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err && typeof err.code !== 'number') {
@@ -628,7 +632,7 @@ export function copilotAskSupport({ bin = COPILOT_DEFAULT_BIN, timeoutMs = 15000
  */
 export async function runCopilotProcess({
   cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent = () => {}, signal,
-  bin = COPILOT_DEFAULT_BIN, resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
+  bin = copilotDefaultBin(), resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, askLockdown,
   permissionRules, allowedTools, agents, appendSubagentSystemPrompt, scratchBase = join(worcaHome(), 'tmp', 'copilot'), tryGuard = null, execEnv,
 } = {}) {
@@ -675,7 +679,7 @@ export async function runCopilotProcess({
   let mcpServers = null;
   if (mcpConfigPath) {
     let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
     // In a sandbox only its url servers exist (the env logged each dropped one at sandbox start).
     if (remote) doc = sandboxMcpConfig(doc).config;
     const all = doc && typeof doc.mcpServers === 'object' ? doc.mcpServers : {};
@@ -694,11 +698,9 @@ export async function runCopilotProcess({
   const runEnv = { ...refEnv, ...(askEnv ?? {}) };
   // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
   const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(runEnv).length ? { runEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  // P3-D20: the run env stays out of this child's env (its shell would read the registry secrets), but the git ceiling
-  // of a run without a project is no secret and must reach the agent's own git.
-  if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
-  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
-  if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
+  // The run env stays out of this child's env (its shell would read the registry secrets), but the run's scratch
+  // folders and the git ceiling of a run without a project are no secret and must reach the agent.
+  carryRunScratch(env, runSpawnEnv);
   env.COPILOT_AUTO_UPDATE = 'false';
   // Either would widen the allow list buildCopilotArgs sets (see the notes at the top).
   delete env.COPILOT_ALLOW_ALL;
@@ -775,7 +777,7 @@ export async function runCopilotProcess({
   // The session's cumulative usage, read once copilot has written it: the delta is this turn's, stored for the next resume.
   const settleUsage = () => {
     let total = null;
-    try { total = readCopilotUsage(JSON.parse(readFileSync(usageFile, 'utf8'))); } catch { /* no file: copilot died before writing it */ }
+    try { total = readCopilotUsage(JSON.parse(readRegularTextSync(usageFile))); } catch { /* no file: copilot died before writing it */ }
     if (total) storeUsage(usageDir, session, total);
     return total ? diffUsage(total, priorUsage) : null;
   };
@@ -851,7 +853,7 @@ export async function runCopilotProcess({
 export const copilotChat = makeChatDescriptor({
   engine: 'copilot',
   lockdown: () => COPILOT_ASK_LOCKDOWN,
-  bin: () => COPILOT_DEFAULT_BIN,
+  bin: copilotDefaultBin,
   noLockdownMessage: 'Chat on Copilot is unavailable: this copilot cannot be locked down for a chat. Use a Claude chat.',
   askSupport: (o, impl = copilotAskSupport) => impl(o),
   preflight: (_ctx, impl = copilotPreflight) => impl(),

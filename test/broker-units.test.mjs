@@ -14,7 +14,7 @@ import { createUsageTap, priceUsage, listRatesFor, UNPRICED_RATES, unpricedRates
 import { scrubText, REMOVED } from '../src/broker/scrub.mjs';
 import { findLocalCredentials, guardMessage } from '../src/core/broker-guard.mjs';
 import { withBillTo, currentBillTo, resolveBillTo, normalizeBillTo } from '../src/core/billing.mjs';
-import { redactSecrets, redactDeep } from '../src/core/redact.mjs';
+import { redactBrokerTokens, redactDeep } from '../src/core/redact.mjs';
 import { classifyError, brokerHint } from '../src/core/recoverable-error.mjs';
 import { retryAfterMs } from '../src/core/recovery-backoff.mjs';
 import { brokerError } from '../src/broker/service.mjs';
@@ -94,6 +94,12 @@ test('slots: upstream must be an origin, https unless private', () => {
   assert.match(upstreamIssue('http://llm.acme.dev'), /https/);
   assert.match(upstreamIssue('https://llm.acme.dev/v1'), /origin only/);
   assert.match(upstreamIssue('https://u:p@llm.acme.dev'), /credentials/);
+  // An address is judged by what it reaches: a public IPv6 or a v4-mapped public address is no private network, so a
+  // credential must not travel there in clear text; loopback and private networks of either family are.
+  for (const pub of ['http://[2001:4860:4860::8888]', 'http://[::ffff:8.8.8.8]:8000', 'http://[64:ff9b::808:808]', 'http://8.8.8.8'])
+    assert.match(upstreamIssue(pub) ?? '', /https/, pub);
+  for (const priv of ['http://[::1]:11434', 'http://[fd00::1]:8000', 'http://[::ffff:10.0.0.2]', 'http://100.64.0.1:8000', 'http://127.0.0.1:9999'])
+    assert.equal(upstreamIssue(priv), null, priv);
 });
 
 test('slots: a file entry overrides a built-in field by field and validates', () => {
@@ -203,8 +209,27 @@ test('usage: JSON bodies, OpenAI shapes, and an upstream-reported cost winning o
   const o = createUsageTap('openai', 'application/json');
   o.write(JSON.stringify({ model: 'x/y', usage: { prompt_tokens: 7, completion_tokens: 3, cost: 0.0123, prompt_tokens_details: { cached_tokens: 2 } } }));
   const u = o.end();
-  assert.deepEqual([u.inputTokens, u.outputTokens, u.cacheReadTokens], [7, 3, 2]);
+  // OpenAI counts cached reads inside the input: the tap books them once, as cache reads.
+  assert.deepEqual([u.inputTokens, u.outputTokens, u.cacheReadTokens], [5, 3, 2]);
   assert.equal(priceUsage(u), 0.0123);
+});
+
+test('usage: OpenAI cached input tokens are billed once, at the cache-read rate', () => {
+  // gpt-5.5: $5 in, $0.5 cache read per Mtok, so 200 fresh and 800 cached input tokens cost $0.0014.
+  const chat = createUsageTap('openai', 'application/json');
+  chat.write(JSON.stringify({ model: 'gpt-5.5', usage: { prompt_tokens: 1000, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 800 } } }));
+  const u = chat.end();
+  assert.deepEqual([u.inputTokens, u.cacheReadTokens], [200, 800]);
+  assert.equal(priceUsage(u).toFixed(6), '0.001400');
+  // The Responses shape, streamed: the same rule. A cached count above the input never books a negative input.
+  const responses = createUsageTap('openai', 'text/event-stream');
+  responses.write(`data: ${JSON.stringify({ type: 'response.completed', response: { model: 'gpt-5.5', usage: { input_tokens: 1000, output_tokens: 10, input_tokens_details: { cached_tokens: 800 } } } })}\n\n`);
+  const streamed = responses.end();
+  assert.deepEqual([streamed.inputTokens, streamed.cacheReadTokens, streamed.outputTokens], [200, 800, 10]);
+  const over = createUsageTap('openai', 'application/json');
+  over.write(JSON.stringify({ model: 'gpt-5.5', usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 300 } } }));
+  const capped = over.end();
+  assert.deepEqual([capped.inputTokens, capped.cacheReadTokens], [0, 100], 'and never more than the whole input as cache reads');
 });
 
 test('usage: a model with no list price is booked at the highest list rate, never $0', () => {
@@ -310,10 +335,10 @@ test('billing: the async context carries the person; explicit wins; the system f
 
 test('redaction: broker tokens disappear from text and nested events', () => {
   const tok = `wbt_${'Z'.repeat(43)}`;
-  assert.equal(redactSecrets(`ANTHROPIC_AUTH_TOKEN=${tok}`), 'ANTHROPIC_AUTH_TOKEN=wbt_[redacted]');
+  assert.equal(redactBrokerTokens(`ANTHROPIC_AUTH_TOKEN=${tok}`), 'ANTHROPIC_AUTH_TOKEN=wbt_[redacted]');
   const e = redactDeep({ type: 'assistant', raw: { message: { content: [{ type: 'text', text: `env: ${tok}` }] } } });
   assert.ok(!JSON.stringify(e).includes(tok));
-  assert.equal(redactSecrets(42), 42);
+  assert.equal(redactBrokerTokens(42), 42);
 });
 
 test('broker errors land in the existing recovery classes, with a hint that says where to fix them', () => {

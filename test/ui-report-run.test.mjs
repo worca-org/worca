@@ -166,7 +166,7 @@ function arms({ report = REPORT, reportStatus = 200, filed = FILED, filedStatus 
     if (url.endsWith('/report')) return jsonRes(reportStatus, report);
     if (url.endsWith('/api/history/pr')) return jsonRes(200, { ok: true });
     if (url.endsWith('/diff')) return jsonRes(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return jsonRes(404, { error: 'no log' });
+    if (url.split('?')[0].endsWith('/log')) return jsonRes(404, { error: 'no log' });
     if (url.endsWith('/api/history')) return jsonRes(200, { pipelines: rows, ghAvailable: false });
     if (url.endsWith(DETAIL_URL)) return jsonRes(200, detail);
     if (url.endsWith('/api/budget')) return jsonRes(200, BUDGET);

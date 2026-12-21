@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { runClarifierExecution } from '../src/core/graph/executor.mjs';
-import { prepareFormAsk, redactSecrets } from '../src/core/ask-forms.mjs';
+import { prepareFormAsk, splitSecretAnswers } from '../src/core/ask-forms.mjs';
 import { validateFormDef } from '../src/shared/forms/form-def.mjs';
 import { autoAnswer, collectAnswer, checkAskData } from '../src/shared/forms/answer.mjs';
 import { resolveAnswerSchema } from '../src/shared/forms/schema.mjs';
@@ -209,8 +209,8 @@ test('promo-setup through the real clarifier (mock): the form is raised, an env 
     assert.equal(file.values.voiceGender, 'Female');
     assert.equal(ctx.runCtx.secretEnv.ELEVENLABS_API_KEY, ENVKEY, 'held in memory for the script children');
     assert.ok(!JSON.stringify(out.values).includes(ENVKEY));
-    // redactSecrets is the one place a typed key is swapped: typed wins, and is never stored
-    const typed = redactSecrets({ audio: NARRATED, apiKey: 'typed-key-999' }, { apiKey: { env: 'ELEVENLABS_API_KEY', value: ENVKEY } });
+    // splitSecretAnswers is the one place a typed key is swapped: typed wins, and is never stored
+    const typed = splitSecretAnswers({ audio: NARRATED, apiKey: 'typed-key-999' }, { apiKey: { env: 'ELEVENLABS_API_KEY', value: ENVKEY } });
     assert.equal(typed.values.apiKey, '[typed]');
   });
 });
@@ -221,7 +221,7 @@ test('promo-setup unattended through the real clarifier: the defaults land in pr
     await runClarifierExecution(ctx);
     const file = JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8'));
     assert.deepEqual({ form: file.form, version: file.version }, { form: 'promo-setup', version: 1 });
-    // redactSecrets stamps a secret field's marker even when nothing is held: '' = no key anywhere
+    // splitSecretAnswers stamps a secret field's marker even when nothing is held: '' = no key anywhere
     const { apiKey, ...rest } = file.values;
     assert.equal(apiKey ?? '', '', 'no key: an empty marker (or none), never a value');
     assert.deepEqual(rest, SETUP_DEFAULTS);

@@ -9,7 +9,7 @@ import { ChatStreamTranslator, SseDataParser, serializeSse } from './translate/s
 import { toMessagesResponse } from './translate/response.mjs';
 import { toResponsesRequest } from './translate/responses-request.mjs';
 import { ResponsesStreamTranslator, toMessagesResponseFromResponses } from './translate/responses-stream.mjs';
-import { mapUpstreamError, mapNetworkError, bridgeErrors, anthropicError, isFailedResponseOverflow, PAYLOAD_CEILING_BYTES } from './errors.mjs';
+import { mapUpstreamError, mapNetworkError, bridgeErrors, anthropicError, isFailedResponseOverflow, sayEmptyAccount, PAYLOAD_CEILING_BYTES } from './errors.mjs';
 import { copilotToken, invalidateCopilotToken, copilotAccountHost, copilotGateway, copilotHeaders, bodyHasImage, requestInitiator } from './providers/copilot.mjs';
 import { upstreamSettings, providerReadiness } from './registry.mjs';
 import { brokerEnabled, slotBaseUrl } from '../broker-client.mjs';
@@ -308,7 +308,7 @@ export async function handleMessages({ entry, body, requestHeaders = {}, tag = '
         const fe = j.error && typeof j.error === 'object' ? j.error : {};
         const e = isFailedResponseOverflow(fe.code, fe.message)
           ? bridgeErrors.tooLarge()
-          : anthropicError(502, 'api_error', `${us.provider}: upstream error; ${fe.message || fe.code || 'the response failed'}`);
+          : anthropicError(502, 'api_error', `${us.provider}: upstream error; ${sayEmptyAccount(fe.message || fe.code || 'the response failed', fe)}`);
         recordBridgeError({ tag, catalogId: entry.id, provider: us.provider, status: 200, message: e.body.error.message });
         return reply.json(e.status, e.body);
       }

@@ -2,7 +2,6 @@
 // The Tests pages' read models (plans/workflow-tests-part2-plan.md Task 9): the overview (boards 1, 19), a past run as an
 // example (board 3, D29), the plan of a test (board 4), its progress (board 20), the compare (board 5) and one example
 // side by side (board 6). Writes go through store.mjs and runner.mjs.
-import { readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { getDb, prepare } from '../db.mjs';
 import { isSafeWorkflowId } from '../workflows.mjs';
@@ -10,7 +9,7 @@ import { isReservedWorkflowId } from '../graph/builtin-workflows.mjs';
 import { isVersionableRow, liveVersionNo, latestVersion, listRevisions } from '../workflow-revisions.mjs';
 import { loadAgentRegistry } from '../agent-registry.mjs';
 import { modelLabeler } from '../workflow-versions.mjs';
-import { findPipelineRowById, readStepQuestions, readClarifyRow, runDirForRow,
+import { findPipelineRowById, openArtifactUnder, readStepQuestions, readClarifyRow, runDirForRow,
   readStoreMeta } from '../artifacts.mjs';
 import { isNoProjectKey, testCopyDirFor } from '../store.mjs';
 import { listProjects } from '../projects.mjs';
@@ -460,8 +459,10 @@ export async function exampleFromRun(workflowId, { pipelineId, name, keepRequest
     const row = findPipelineRowById(past.pipelineId);
     const dir = await runDirForRow(row);
     for (const rel of extrasOf(row.id)) {
-      try { store.putExampleFile(workflowId, example.id, { name: basename(rel), data: await readFile(join(dir, rel)) }); }
-      catch { skipped.push(basename(rel)); }
+      // The run's agent could write in its folder: only the file itself is taken, never one behind a planted link.
+      const fh = await openArtifactUnder(dir, rel);
+      try { store.putExampleFile(workflowId, example.id, { name: basename(rel), data: await fh.readFile() }); }
+      catch { skipped.push(basename(rel)); } finally { await fh?.close(); }
     }
   }
   return { example: store.readExample(workflowId, example.id), skipped };

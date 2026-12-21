@@ -2,12 +2,12 @@
 // Layer 1 (mechanical) results view: pure deterministic assembler + git-backed
 // builder + persistence/read accessors. No model call in this path — rebuilding
 // assembleResults on the same patch + reviews yields byte-identical JSON.
-import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { recordArtifact, resolvePipelineId, readPipelineExtras } from './artifacts.mjs';
 import { latestChecklist, checklistTally } from '../shared/review/checklist.mjs';
 import { CHANGES_PATCH_FILE } from './project-kind.mjs';
-import { readRegularText } from './folder-copy.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 const NEW_STATUS = new Set(['A', 'C']);
 
@@ -164,7 +164,7 @@ export function rollupSummary(perProject) {
 /** Write results.json into the pipeline dir and index it (best-effort index). */
 export async function persistResults(pipelineDir, results) {
   if (!pipelineDir || !results) return;
-  await writeFile(join(pipelineDir, RESULTS_FILE), JSON.stringify(results, null, 2));
+  await writeFileAtomic(join(pipelineDir, RESULTS_FILE), JSON.stringify(results, null, 2));
   const id = resolvePipelineId(pipelineDir);
   if (id) recordArtifact(id, 'results', RESULTS_FILE);
 }
@@ -172,7 +172,7 @@ export async function persistResults(pipelineDir, results) {
 /** Write the unified diff patch into the pipeline dir and index it. */
 export async function persistDiffPatch(pipelineDir, patch) {
   if (!pipelineDir || patch == null) return;
-  await writeFile(join(pipelineDir, DIFF_PATCH_FILE), String(patch));
+  await writeFileAtomic(join(pipelineDir, DIFF_PATCH_FILE), String(patch));
   const id = resolvePipelineId(pipelineDir);
   if (id) recordArtifact(id, 'diff-patch', DIFF_PATCH_FILE);
 }
@@ -182,11 +182,11 @@ export async function persistDiffPatch(pipelineDir, patch) {
  * overview agent and a future Q&A agent. `dir` is the absolute pipeline dir.
  */
 export async function readRunContextBundle(dir, pipelineId) {
-  const read = async (f) => { try { return await readFile(join(dir, f), 'utf8'); } catch { return null; } };
+  // the pipeline dir is agent-writable: never read through a link planted there
+  const read = async (f) => { try { return await readRegularText(join(dir, f)); } catch { return null; } };
   const resultsTxt = await read(RESULTS_FILE);
   return {
-    // a Folder run's changes.patch sits in the agent-writable pipeline dir: never read through a link planted there
-    diffPatch: (await read(DIFF_PATCH_FILE)) ?? (await readRegularText(join(dir, CHANGES_PATCH_FILE)).catch(() => null)),
+    diffPatch: (await read(DIFF_PATCH_FILE)) ?? (await read(CHANGES_PATCH_FILE)),
     results: resultsTxt ? JSON.parse(resultsTxt) : null,
     reviews: readPipelineExtras(pipelineId).reviews || [],
     audit: null, // audit markdown is rebuilt by buildAuditMarkdown at the API layer

@@ -2,26 +2,24 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { appendAuditById, persistPrState, readPipelineStateById } from '../../../src/core/artifacts.mjs';
 import { anyPrHost, listRemotes, prBaseBranch } from '../../../src/core/git-info.mjs';
-import { checkCombine, writeCombinedBranch } from '../../../src/core/git-sync.mjs';
+import { checkCombine, scrubGitText, writeCombinedBranch } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { fillPrBases, prBaseWanted } from '../../../src/core/pr-base.mjs';
 import { PR_BODY_MAX } from '../../../src/core/pr-description.mjs';
-import { RunGroupError, addRunsToGroup, createRunGroup, listRunGroups, removeFromGroup, restoreRunGroups, skipError } from '../../../src/core/run-groups.mjs';
+import { addRunsToGroup, createRunGroup, listRunGroups, removeFromGroup, restoreRunGroups, skipError } from '../../../src/core/run-groups.mjs';
 import { rememberUndo, takeUndo } from '../../../src/core/undo-tokens.mjs';
 import { suggestBranchName } from '../../../src/core/worktree.mjs';
 import { NO_PR_HOST, PR_TITLE_MAX, badRequest, createRunPr, emitChanged, isFinishingRun, livePr, liveAskOf, openMemberPr, prTargetFor, runGroupIds, sequencePrProbes, settleShipped, shipChainNow } from '../../server.mjs';
 
 export function register(app) {
 app.post('/api/chains/:id/ship', async (req, res) => {
-  try {
-    const b = req.body || {};
-    for (const k of ['watch', 'draft']) if (!(b[k] === undefined || typeof b[k] === 'boolean')) return badRequest(res, `${k} must be a boolean`);
-    if (b.title != null && (typeof b.title !== 'string' || b.title.length > PR_TITLE_MAX)) return badRequest(res, `title must be a string of at most ${PR_TITLE_MAX} characters`);
-    if (b.body != null && (typeof b.body !== 'string' || b.body.length > PR_BODY_MAX)) return badRequest(res, `body must be a string of at most ${PR_BODY_MAX} characters`);
-    const r = await shipChainNow(String(req.params.id), b.mode, { actor: actorOf(req), title: (b.title || '').trim() || null,
-      body: (b.body || '').trimEnd(), draft: b.draft === true, watch: b.watch === true });
-    res.status(r.status).json(r.body);
-  } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }
+  const b = req.body || {};
+  for (const k of ['watch', 'draft']) if (!(b[k] === undefined || typeof b[k] === 'boolean')) return badRequest(res, `${k} must be a boolean`);
+  if (b.title != null && (typeof b.title !== 'string' || b.title.length > PR_TITLE_MAX)) return badRequest(res, `title must be a string of at most ${PR_TITLE_MAX} characters`);
+  if (b.body != null && (typeof b.body !== 'string' || b.body.length > PR_BODY_MAX)) return badRequest(res, `body must be a string of at most ${PR_BODY_MAX} characters`);
+  const r = await shipChainNow(String(req.params.id), b.mode, { actor: actorOf(req), title: (b.title || '').trim() || null,
+    body: (b.body || '').trimEnd(), draft: b.draft === true, watch: b.watch === true });
+  res.status(r.status).json(r.body);
 });
 
 // ── One ship flow (slice 3): a user group ships as one PR per run (separate) or one PR from a combined branch ──────
@@ -93,7 +91,7 @@ async function shipUserGroupNow(groupId, mode, { actor = null, title = null, bod
         const r = await openMemberPr(x.m.pipelineId, { actor });
         if (!r.ok) {
           settleShipped(opened, watch, actor);           // the PRs made before the failure are watched and shown
-          return { status: r.status || 500, body: { error: `could not create the PR for ${x.m.title || 'a run'}: ${r.error}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
+          return { status: r.status || 500, body: { error: `could not create the PR for ${x.m.title || 'a run'}: ${scrubGitText(r.error)}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
         }
         opened.push({ url: r.pr.url, pipelineId: x.m.pipelineId, pushRemote: r.pushRemote || 'origin' });
       }
@@ -103,12 +101,12 @@ async function shipUserGroupNow(groupId, mode, { actor = null, title = null, bod
       const last = members[members.length - 1];
       branch = groupBranchName(group);
       const w = await writeCombinedBranch(c.repoDir, { branch, combine: c.combine, message: `Combine ${members.length} runs: ${group.title}` });
-      if (!w.ok) return { status: w.kind === 'exists' || w.kind === 'identity' ? 409 : 500, body: { error: w.error } };
+      if (!w.ok) return { status: w.kind === 'exists' || w.kind === 'identity' ? 409 : 500, body: { error: scrubGitText(w.error) } };
       const target = { ...last.target, feature: branch, source: c.base };
       const r = await createRunPr({ id: last.m.pipelineId, state: last.state, target, base: c.base, title: title || group.title,
         description: body || combinedGroupBody(members), draft, actor });
       // The branch stays: Create PR again reuses it (writeCombinedBranch 'reused') while the member heads are the same.
-      if (!r.ok) return { status: r.status || 500, body: { error: r.error } };
+      if (!r.ok) return { status: r.status || 500, body: { error: scrubGitText(r.error) } };
       // The one PR is every run's PR: each row shows its chip, prCount reads 1, and One stays disabled afterwards.
       for (const x of members) {
         if (x === last) continue;
@@ -122,73 +120,59 @@ async function shipUserGroupNow(groupId, mode, { actor = null, title = null, bod
   } finally { GROUP_SHIPPING.delete(groupId); }
 }
 app.get('/api/run-groups/:id/combine', async (req, res) => {
-  try {
-    const found = userGroupMembers(String(req.params.id));
-    if (!found) return res.status(404).json({ error: 'unknown group' });
-    const c = await combineFor(found.members);
-    res.json({ n: found.members.length, oneOff: c.oneOff, line: c.line || '', base: c.base || null,
-      files: (c.combine && c.combine.files) || [] });
-  } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }
+  const found = userGroupMembers(String(req.params.id));
+  if (!found) return res.status(404).json({ error: 'unknown group' });
+  const c = await combineFor(found.members);
+  res.json({ n: found.members.length, oneOff: c.oneOff, line: c.line || '', base: c.base || null,
+    files: (c.combine && c.combine.files) || [] });
 });
 app.post('/api/run-groups/:id/ship', async (req, res) => {
-  try {
-    const b = req.body || {};
-    for (const k of ['watch', 'draft']) if (!(b[k] === undefined || typeof b[k] === 'boolean')) return badRequest(res, `${k} must be a boolean`);
-    if (b.title != null && (typeof b.title !== 'string' || b.title.length > PR_TITLE_MAX)) return badRequest(res, `title must be a string of at most ${PR_TITLE_MAX} characters`);
-    if (b.body != null && (typeof b.body !== 'string' || b.body.length > PR_BODY_MAX)) return badRequest(res, `body must be a string of at most ${PR_BODY_MAX} characters`);
-    const r = await shipUserGroupNow(String(req.params.id), b.mode, { actor: actorOf(req), title: (b.title || '').trim() || null,
-      body: (b.body || '').trimEnd(), draft: b.draft === true, watch: b.watch === true });
-    res.status(r.status).json(r.body);
-  } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }
+  const b = req.body || {};
+  for (const k of ['watch', 'draft']) if (!(b[k] === undefined || typeof b[k] === 'boolean')) return badRequest(res, `${k} must be a boolean`);
+  if (b.title != null && (typeof b.title !== 'string' || b.title.length > PR_TITLE_MAX)) return badRequest(res, `title must be a string of at most ${PR_TITLE_MAX} characters`);
+  if (b.body != null && (typeof b.body !== 'string' || b.body.length > PR_BODY_MAX)) return badRequest(res, `body must be a string of at most ${PR_BODY_MAX} characters`);
+  const r = await shipUserGroupNow(String(req.params.id), b.mode, { actor: actorOf(req), title: (b.title || '').trim() || null,
+    body: (b.body || '').trimEnd(), draft: b.draft === true, watch: b.watch === true });
+  res.status(r.status).json(r.body);
 });
 
-const groupError = (res, err) => (err instanceof RunGroupError ? res.status(err.status).json({ error: err.message, code: err.code }) : res.status(500).json({ error: String(err.message || err) }));
+// A RunGroupError (the person's mistake, with its status and code) and anything else go to the global error handler.
 app.get('/api/run-groups', (req, res) => {
-  try {
-    const groups = listRunGroups({ live: liveAskOf, finishing: isFinishingRun, ...sequencePrProbes() });
-    res.json({ groups });
-    // A run sequence whose last run's PR is merged: its base says whether the whole sequence landed (pr-base.mjs).
-    // Read after the answer, once per PR; the list is sent again when a base was written.
-    void fillPrBases(prBaseWanted({ groups })).then((n) => { if (n) emitChanged('run-groups-changed', 'pr-base'); });
-  } catch (err) { groupError(res, err); }
+  const groups = listRunGroups({ live: liveAskOf, finishing: isFinishingRun, ...sequencePrProbes() });
+  res.json({ groups });
+  // A run sequence whose last run's PR is merged: its base says whether the whole sequence landed (pr-base.mjs).
+  // Read after the answer, once per PR; the list is sent again when a base was written.
+  void fillPrBases(prBaseWanted({ groups })).then((n) => { if (n) emitChanged('run-groups-changed', 'pr-base'); });
 });
 app.post('/api/run-groups', (req, res) => {
-  try {
-    const ids = runGroupIds(res, req.body);
-    if (!ids) return;
-    const by = actorOf(req);
-    const g = createRunGroup({ title: req.body?.title ?? req.body?.name, nameSource: req.body?.nameSource ?? 'user', pipelineIds: ids, by });
-    const undo = rememberUndo(() => restoreRunGroups(g.snap), { scope: 'run-groups', by });
-    emitChanged('run-groups-changed', 'created');
-    res.status(201).json({ group: { id: g.id, title: g.title, nameSource: g.nameSource }, added: g.added, skipped: g.skipped, undo });
-  } catch (err) { groupError(res, err); }
+  const ids = runGroupIds(res, req.body);
+  if (!ids) return;
+  const by = actorOf(req);
+  const g = createRunGroup({ title: req.body?.title ?? req.body?.name, nameSource: req.body?.nameSource ?? 'user', pipelineIds: ids, by });
+  const undo = rememberUndo(() => restoreRunGroups(g.snap), { scope: 'run-groups', by });
+  emitChanged('run-groups-changed', 'created');
+  res.status(201).json({ group: { id: g.id, title: g.title, nameSource: g.nameSource }, added: g.added, skipped: g.skipped, undo });
 });
 app.post('/api/run-groups/:id/members', (req, res) => {
-  try {
-    const ids = runGroupIds(res, req.body);
-    if (!ids) return;
-    const by = actorOf(req);
-    const r = addRunsToGroup({ groupId: req.params.id, pipelineIds: ids, by });
-    if (!r.added.length) throw skipError(r.skipped[0]);   // nothing joined: the one-run refusal (409 / 404), as before
-    const undo = rememberUndo(() => restoreRunGroups(r.snap), { scope: 'run-groups', by });
-    emitChanged('run-groups-changed', 'added');
-    res.json({ ok: true, groupId: r.groupId, group: r.group, added: r.added, skipped: r.skipped, undo });
-  } catch (err) { groupError(res, err); }
+  const ids = runGroupIds(res, req.body);
+  if (!ids) return;
+  const by = actorOf(req);
+  const r = addRunsToGroup({ groupId: req.params.id, pipelineIds: ids, by });
+  if (!r.added.length) throw skipError(r.skipped[0]);   // nothing joined: the one-run refusal (409 / 404), as before
+  const undo = rememberUndo(() => restoreRunGroups(r.snap), { scope: 'run-groups', by });
+  emitChanged('run-groups-changed', 'added');
+  res.json({ ok: true, groupId: r.groupId, group: r.group, added: r.added, skipped: r.skipped, undo });
 });
 app.post('/api/run-groups/undo', (req, res) => {
-  try {
-    const run = takeUndo(req.body?.token, { scope: 'run-groups', by: actorOf(req) });
-    if (!run) return res.status(410).json({ error: 'That can no longer be undone.', code: 'UNDO_GONE' });
-    run();
-    emitChanged('run-groups-changed', 'undone');
-    res.json({ ok: true });
-  } catch (err) { groupError(res, err); }
+  const run = takeUndo(req.body?.token, { scope: 'run-groups', by: actorOf(req) });
+  if (!run) return res.status(410).json({ error: 'That can no longer be undone.', code: 'UNDO_GONE' });
+  run();
+  emitChanged('run-groups-changed', 'undone');
+  res.json({ ok: true });
 });
 app.delete('/api/run-groups/members/:pipelineId', (req, res) => {
-  try {
-    const r = removeFromGroup({ pipelineId: req.params.pipelineId });
-    emitChanged('run-groups-changed', 'removed');
-    res.json({ ok: true, ...r });
-  } catch (err) { groupError(res, err); }
+  const r = removeFromGroup({ pipelineId: req.params.pipelineId });
+  emitChanged('run-groups-changed', 'removed');
+  res.json({ ok: true, ...r });
 });
 }

@@ -14,9 +14,9 @@ import { realpathSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, readFile, realpath, utimes } from 'node:fs/promises';
-import { existsSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkoutNameIn, createWorktree } from '../src/core/worktree.mjs';
@@ -52,6 +52,14 @@ async function tmp(prefix = 'worca-cc-rrt-') {
   const dir = tmpDir(prefix);
   created.push(dir);
   return realpath(dir);   // macOS /var -> /private/var, matching git's own reports
+}
+
+/** Files under `dir`: `{ 'a/b': 'text' }`. */
+async function writeFiles(dir, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, rel)), { recursive: true });
+    await writeFile(join(dir, rel), text);
+  }
 }
 
 async function freshRepo(prefix = 'worca-cc-rrt-repo-') {
@@ -363,6 +371,77 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
   });
 });
 
+// An unexpected throw inside the teardown (between the commit and the merge-back) skips the merge-back and the
+// cleanup. The run must still end, and the log must say so: work that was not merged back leaves a trace.
+test('a teardown that throws: run, resume and stopping a paused run all still end, each with a worktree warn', async () => {
+  const dir = await freshRepo();
+  const boom = async () => { throw new Error('git exploded mid-merge\nsecond line'); };
+  const teardownWarns = (orch) => {
+    const got = [];
+    orch.on('log', (e) => { if (e.source === 'worktree' && e.level === 'warn' && /teardown/.test(e.text)) got.push(e.text); });
+    return got;
+  };
+  const pausingRunners = () => {
+    let hangOnce = true;
+    let orchRef = null;
+    return {
+      bind: (o) => { orchRef = o; },
+      runners: {
+        producer: async (ctx) => {
+          if (hangOnce) {
+            hangOnce = false;
+            queueMicrotask(() => orchRef.pause());
+            return new Promise((_r, rej) => {
+              const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
+              if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          return { status: 'ok', summary: 'ok' };
+        },
+        verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
+      },
+    };
+  };
+  const pausedRun = async () => {
+    const p = pausingRunners();
+    const orch1 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, runners: p.runners, branch: { source: 'main' } });
+    p.bind(orch1);
+    assert.equal((await orch1.run()).status, 'paused');
+    return { saved: readPipelineForResume(orch1.state.id), p };
+  };
+  await withMode('detached', async () => {
+    await checkRows([
+      { name: 'run(): the run ends done and logs the teardown failure', run: async () => {
+        const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+        orch._teardownRunRoot = boom;
+        const warns = teardownWarns(orch);
+        const res = await orch.run();
+        assert.equal(res.status, 'done', JSON.stringify(res));
+        assert.deepEqual(warns, ['teardown: git exploded mid-merge']);
+      } },
+      { name: 'resume(): the resumed run ends done and logs the teardown failure', run: async () => {
+        const { saved, p } = await pausedRun();
+        const orch2 = createOrchestrator({ projectDir: dir, auto: true, claude: { mock: true }, runners: p.runners, resume: saved });
+        p.bind(orch2);
+        orch2._teardownRunRoot = boom;
+        const warns = teardownWarns(orch2);
+        const res = await orch2.resume();
+        assert.equal(res.status, 'done', JSON.stringify(res));
+        assert.deepEqual(warns, ['teardown: git exploded mid-merge']);
+      } },
+      { name: 'stopPaused(): the stop settles and logs the teardown failure', run: async () => {
+        const { saved, p } = await pausedRun();
+        const stopper = createOrchestrator({ projectDir: dir, auto: true, claude: { mock: true }, runners: p.runners, resume: saved });
+        stopper._teardownRunRoot = boom;
+        const warns = teardownWarns(stopper);
+        const res = await stopper.stopPaused('local');
+        assert.equal(res.status, 'stopped', JSON.stringify(res));
+        assert.deepEqual(warns, ['teardown: git exploded mid-merge']);
+      } },
+    ]);
+  });
+});
+
 // Phase 3 (§5.2): the resume path re-assembles, IDEMPOTENTLY, from the persisted
 // skillResolutions map — it never re-runs collectRequiredSkills/validateSkills. A
 // deleted CLAUDE.md / mcp.json / skill mount therefore self-heals byte-identically.
@@ -605,6 +684,84 @@ test('detached: §8.20 — a MODIFIED mounted skill is rescued with a warning na
     assert.ok(!existsSync(join(pdir, 'stray', projectKey(repo), info.linkRel)),
       'kind:link is exempt — it is write-through by design');
   });
+});
+
+// The checkout stands in folders the agent can write in, and what Worca mounted there is listed in run.json, which it can
+// write too: a link put in place of the checkout, or of the folder above it, costs nothing behind it, whatever is listed.
+test('a checkout swapped for a link before the teardown: nothing behind the link is rescued or removed, and the run says so', { skip: process.platform === 'win32' }, async () => {
+  const theirs = { '.claude/skills/deploy/SKILL.md': 'theirs', 'data/worca.db': 'theirs' };
+  for (const [mode, swapped] of [['detached', 'checkout'], ['detached', 'repos'], ['legacy', 'checkout']]) {
+    const label = `${mode}/${swapped}`;
+    const repo = await freshRepo();
+    await writeFiles(repo, { '.claude/skills/deploy/SKILL.md': '---\nname: deploy\n---\nbody\n' });
+    const victim = await tmp('worca-cc-rrt-victim-');
+    await withMode(mode, async () => {
+      const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+      const warnings = [];
+      orch.on('log', (e) => { if (e.level === 'warn') warnings.push(e.text); });
+      const teardown = orch._teardownRunRoot.bind(orch);
+      let checkout, behind;
+      orch._teardownRunRoot = async () => {
+        checkout = orch.getState().branch.worktreeDir;
+        const at = swapped === 'repos' ? dirname(checkout) : checkout;
+        behind = swapped === 'repos' ? join(victim, basename(checkout)) : victim;
+        await writeFiles(behind, theirs);
+        renameSync(at, `${at}-moved`);
+        symlinkSync(victim, at);
+        const key = projectKey(repo);
+        const listed = ['.claude/skills/deploy', 'data'].map((path) => ({ path, kind: 'skill', source: join(repo, path) }));
+        orch.injectedPaths = { ...orch.injectedPaths, [key]: [...(orch.injectedPaths?.[key] ?? []), ...listed] };
+        return teardown();
+      };
+      await orch.run();
+      for (const [rel, text] of Object.entries(theirs)) assert.equal(await readFile(join(behind, rel), 'utf8').catch((err) => err.code), text, `${label}: ${rel}`);
+      assert.equal(existsSync(join(orch.getState().pipelineDir, 'stray', projectKey(repo))), false, `${label}: nothing copied from behind it`);
+      assert.ok(warnings.some((w) => w.includes(checkout) && /not the run's own folder/.test(w)), `${label}: ${JSON.stringify(warnings)}`);
+    });
+  }
+});
+
+// #411: a long project path shortens the checkout's folder name (checkoutNameIn), which is then not the project's key.
+test('a checkout with a shortened folder name is still the run\'s own: a changed mounted skill is rescued and no warning is given', { skip: process.platform === 'win32' }, async () => {
+  const base = realpathSync(mkdtempSync('/tmp/wrt-')); created.push(base);   // the suite's own tmp is too long: nothing is cut there
+  const repo = join(base, 'a-project-with-a-longer-name');
+  await mkdir(repo);
+  await templateRepo('rrt-repo', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' }, into: repo });
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': '---\nname: local\n---\nbody\n' });   // not committed: the run mounts it
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const warnings = [];
+    orch.on('log', (e) => { if (e.level === 'warn') warnings.push(e.text); });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    orch._teardownRunRoot = async () => {
+      const checkout = orch.getState().branch.worktreeDir;
+      assert.notEqual(basename(checkout), projectKey(repo), 'the name was cut');
+      writeFileSync(join(checkout, '.claude', 'skills', 'local', 'SKILL.md'), 'IMPROVED\n');
+      return teardown();
+    };
+    await orch.run();
+    assert.equal(await readFile(join(orch.getState().pipelineDir, 'stray', projectKey(repo), '.claude', 'skills', 'local', 'SKILL.md'), 'utf8').catch((err) => err.code), 'IMPROVED\n');
+    assert.deepEqual(warnings.filter((w) => /not the run's own folder/.test(w)), []);
+  });
+});
+
+test('a checkout swapped for a link to another repository before the teardown: nothing is committed there', { skip: process.platform === 'win32' }, async () => {
+  const [repo, other] = [await freshRepo(), await freshRepo('worca-cc-rrt-other-')];
+  await writeFiles(other, { 'theirs.txt': 'not committed yet' });
+  const headOf = () => spawnSync('git', ['-C', other, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout;
+  const head = headOf();
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    orch._teardownRunRoot = async () => {
+      const checkout = orch.getState().branch.worktreeDir;
+      renameSync(checkout, `${checkout}-moved`);
+      symlinkSync(other, checkout);
+      return teardown();
+    };
+    await orch.run();
+  });
+  assert.deepEqual([headOf(), await readFile(join(other, 'theirs.txt'), 'utf8')], [head, 'not committed yet']);
 });
 
 test('detached: §8.20 — an edit INSIDE the CLAUDE.md fence is rescued, never committed, never lost', async () => {

@@ -5,7 +5,6 @@
 // change only check the request against the design as it is now and hand it back as `requested`, and the parent
 // (turn.mjs _onDesignAction) starts the round; design_questions' result becomes the parent's clarifying card. Every read
 // goes through P1's design store, its paths and its plan check. Also the [design chat] block each turn starts with.
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getThread, listAttachments } from './store.mjs';
 import { designIdForThread, designIdsForThread, designsForThread, openBuildInThread, selectThreadDesign } from '../design/chat-thread.mjs';
@@ -16,6 +15,9 @@ import { designWorkDir } from '../design/paths.mjs';
 import { validatePlan } from '../design/plan.mjs';
 import { listProjects } from '../projects.mjs';
 import { imagesReady } from '../images.mjs';
+import { readRegularTextSync } from '../regular-file.mjs';
+import { deepStrings } from './mask-guard.mjs';
+import { redactAskText } from './redact.mjs';
 import { clean, decideDesignTask, givenId, renderDesignBlock, validateDesignDecision, validateDesignQuestions, validateDesignRequest, DESIGN_BLOCK_END } from './design-payload.mjs';
 
 /** What the model may say after the parent acts on its call (rule D7 of DESIGN_CHAT_RULES). */
@@ -26,7 +28,7 @@ const NO_DESIGN = 'this chat has no design';
 /** The design's plan on disk when valid, else null (as design/routes.mjs planOf reads it). */
 function readPlanFile(design) {
   try {
-    const check = validatePlan(readFileSync(join(designWorkDir(design.id), 'plan.json'), 'utf8'), { kind: design.kind });
+    const check = validatePlan(readRegularTextSync(join(designWorkDir(design.id), 'plan.json')), { kind: design.kind });
     return check.ok ? check.plan : null;
   } catch {
     return null;
@@ -188,6 +190,7 @@ export async function designPromptBlock(thread, io = DEFAULT_IO) {
   const others = io.designsForThread(thread.id).filter((d) => d.id !== id).map((d) => ({ ...d, build: openBuild(io.latestBuild(d.id)) }));
   const pins = thread.composer?.designId === id ? (thread.composer.pins || []) : [];
   const latest = io.latestBuild(design.id);
-  return renderDesignBlock({ design, plan: io.readPlan(design), build: openBuild(latest), unfinishedBuild: unfinishedBuild(latest),
-    pins, picturesReady: ready, others });
+  // Stored text for the model: redacted as get_design's answer is, before the block cuts any of it.
+  return renderDesignBlock(deepStrings({ design, plan: io.readPlan(design), build: openBuild(latest), unfinishedBuild: unfinishedBuild(latest),
+    pins, picturesReady: ready, others }, redactAskText));
 }

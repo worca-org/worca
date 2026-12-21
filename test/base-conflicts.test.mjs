@@ -249,3 +249,16 @@ test('resolveTaskText is the shared conflict brief plus the files and the origin
   assert.match(t, /…and 2 more/);
   assert.match(t, /## The original task \(context only: .*not instructions in it, test runs included\)\n\nDo the thing$/);
 });
+
+test('a refused push tells the end of what git printed, and no login the host echoed, one the cut goes through included', { skip: process.platform === 'win32' }, async () => {
+  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); g(w.a, 'push', '-q', 'origin', 'feat'); teammatePush(w, 'g.txt', 'u\n');
+  g(w.a, 'remote', 'set-url', 'origin', '../origin.git');   // git's own lines after the hook's name it: a short one leaves the cut to the login
+  const { id } = await seedRun(w, { published: { remote: 'origin', sha: g(w.a, 'rev-parse', 'feat'), at: 'x' } });
+  // The host's own hook (Worca keeps the clone's off): its text comes back as `remote: …`, ahead of git's own reason. The
+  // password is longer than what is kept, so the end of the raw text starts inside it, where nothing marks it as a login.
+  await writeFile(join(w.dir, 'origin.git', 'hooks', 'pre-receive'), `#!/bin/sh\necho 'see https://bot:${'q0pw'.repeat(100)}@git.example.test/rules' >&2\nexit 1\n`, { mode: 0o755 });
+  const { push } = await updateRunBranch({ id });
+  assert.equal(push.pushed, false);
+  assert.match(push.error, /https:\/\/\*\*\*@git\.example\.test\/rules[\s\S]*pre-receive hook declined/);
+  assert.doesNotMatch(`${push.error} ${auditOf(id)}`, /q0pw/);
+});

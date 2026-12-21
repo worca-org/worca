@@ -230,6 +230,22 @@ test('a cursor: session resumes that chat', POSIX, async () => {
   assert.equal(a[a.indexOf('--resume') + 1], 'chat-9');
 });
 
+test('a chat Cursor no longer knows starts fresh once, and its line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const fake = fakeCursor(dir, 'fresh');
+  // The first run (with --resume) fails with "chat not found"; a wrapper answers so only when --resume is passed.
+  const wrapper = join(dir, 'cursor-wrap');
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" --resume "*) printf 'Error: chat not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
+  const events = [];
+  const r = await runCursorProcess({ cwd: tmp(), bin: wrapper, prompt: 'x', resumeSessionId: 'cursor:chat-gone-123456789', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  assert.ok(!fake.args().includes('--resume'));
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] cursor: chat chat-gone-12… is gone; starting a fresh one");
+});
+
 test('an is_error result rejects with its errorClass', POSIX, async () => {
   const fake = fakeCursor(tmp(), null, { fail: "You've hit your usage limit" });
   await assert.rejects(runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' }), (err) => err.errorClass === 'usage_limit');

@@ -40,8 +40,8 @@
 }
 
 /* Agent readiness: the Settings card. Its head holds the title and "View report" (the header chip's popover) on the right. */
-.rs-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;}
-.rs-head h3{margin:0;}
+.rs-set-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px;}
+.rs-set-head h3{margin:0;}
 .rs-view{flex:none;}
 .readiness-settings-card{padding:16px;border:1px solid var(--line);border-radius:var(--r-card);margin-bottom:16px;
   scroll-margin-top:90px;}   /* the pinned .pd-tabs (~74px) plus air: the popover's Settings link lands the head below them */

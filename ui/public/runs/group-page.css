@@ -1,7 +1,6 @@
 
-/* Runs redesign slice 4: the kind chip (spec §1.3: the same small sans chip as state chips, 2px corners; its font and
-   corner come from the grouped chip rule above), the shared status block, member rows and the group page. */
-.kind-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:0;background:var(--field);color:var(--ink-2);white-space:nowrap;}
+/* Runs redesign slice 4: the shared status block, member rows and the group page. The kind chip's one rule is in
+   history/history-detail-meta.css. */
 .rd-title-row{display:flex;align-items:center;gap:8px;min-width:0;}
 /* the shared status block */
 .run-status{display:grid;gap:8px;min-width:0;}

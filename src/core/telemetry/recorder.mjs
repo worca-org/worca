@@ -51,8 +51,9 @@ export function usageFields(u) {
 }
 
 const SHELL_TOOLS = new Set(['Bash', 'bash', 'shell', 'exec_command', 'run_shell_command', 'local_shell']);
+// `node` with up to 20 flags before --test: without a bound a long flag list is read again from every `node`.
 const KINDS = [
-  ['test', /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::\S*)?|node\s+(?:--\S+\s+)*--test|node\s+tools\/test\.mjs|jest|vitest|mocha|pytest|rspec|phpunit|tox|playwright\s+test|(?:cargo|go|dotnet|swift|mix)\s+test|make\s+(?:check|test))\b/],
+  ['test', /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::\S*)?|node\s+(?:--\S+\s+){0,20}--test|node\s+tools\/test\.mjs|jest|vitest|mocha|pytest|rspec|phpunit|tox|playwright\s+test|(?:cargo|go|dotnet|swift|mix)\s+test|make\s+(?:check|test))\b/],
   ['build', /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build|tsc|webpack|esbuild|vite\s+build|(?:cargo|go|dotnet|swift)\s+build|gradle|mvn|make)\b/],
   ['poll', /\bsleep\s+\d|\btail\s+-[fF]\b|\bwatch\s|\buntil\b|\bwhile\b/],
   ['git', /^\s*(?:cd\s+\S+\s*&&\s*)?git\b/],

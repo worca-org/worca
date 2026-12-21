@@ -4,7 +4,7 @@
 // `<set slug>-<name>`, in the prompt, the notices and the picker preview alike. The codex spawn itself is unchanged.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
@@ -256,4 +256,22 @@ test('askMcpJoinNotice on a Codex chat: only the skills a new worktree brings, u
   const before = { targets: [], result: { copies: [] }, skills: { ...SKILLS(), mounted: [] } };
   const text = await askMcpJoinNotice({ before, ctx: {}, threadId: 'ask_00000001', model: 'gpt-5.5', engine: 'codex' }, deps);
   assert.equal(text, "billing's skills (billing-deploy, graphify, ops-deploy) join from the next message");
+});
+
+test('the Codex chat reads none of its folders through a link standing there, at the start of the turn or later', { skip: process.platform === 'win32' && 'links' }, () => {
+  const h = worcaHome();
+  const away = join(home, 'away');
+  mkdirSync(join(h, 'ask', T), { recursive: true });
+  mkdirSync(away);
+  writeFileSync(join(away, 'token.txt'), 'another person\n');
+  const reader = () => defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex' } }).files;
+  try {
+    const early = reader();                                             // no folder there yet
+    for (const name of ['wt', 'att']) symlinkSync(away, join(h, 'ask', T, name), 'dir');
+    for (const files of [early, reader()]) for (const name of ['wt', 'att']) assert.throws(() => files.readFile({ path: join(h, 'ask', T, name, 'token.txt') }), /outside this chat's worktrees/);
+    rmSync(join(h, 'ask', T, 'wt'));
+    mkdirSync(join(h, 'ask', T, 'wt'));
+    writeFileSync(join(h, 'ask', T, 'wt', 'a.txt'), 'mine\n');
+    assert.match(early.readFile({ path: join(h, 'ask', T, 'wt', 'a.txt') }).text, /mine/, 'a real folder made during the turn is one');
+  } finally { rmSync(join(h, 'ask', T), { recursive: true, force: true }); rmSync(away, { recursive: true, force: true }); }
 });

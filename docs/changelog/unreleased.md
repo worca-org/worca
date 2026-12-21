@@ -3,6 +3,90 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Safer sandboxes, one NO_PROXY and one mock switch
+
+**A sandbox no longer gets your passwords, and NO_PROXY and `WORCA_MOCK` mean the same thing everywhere.**
+
+A variable whose name ends in `_PASSWORD`, `_PASSWD`, `_PASS` or `_CREDENTIAL(S)` now stays out of an E2B or
+Local sandbox, as `_TOKEN`, `_SECRET` and `_KEY` already did. A relayed model whose settings hold one is refused.
+
+A Local sandbox (Docker) now refuses every reserved address too: documentation ranges, Teredo, site-local, and IPv6
+addresses that carry an IPv4 one (NAT64, 6to4, IPv4-compatible), so a name that resolves to the metadata service or
+this machine in IPv6 form is refused. The web fetch in Chat refuses the same addresses it did before.
+
+`no_proxy` and `NO_PROXY` both count, and `example.com` covers `api.example.com`, for the local proxy and E2B as it
+already did for Worca's own requests. Setup's proxy check and the system proxy read both spellings too, and
+`*.example.com` keeps `example.com` itself off the proxy.
+
+The credential broker reads IPv6 upstreams by the same rule as IPv4: `http://[fd00::1]` counts as a private host
+(plain http is fine), and a public IPv6 or NAT64 address must use https. A link-local IPv6 address must use https too,
+and `100.64.0.0/10` and `198.18.0.0/15` count as private.
+
+`WORCA_MOCK` is off for empty, `0`, `false`, `no` and `off`, and on for any other value, in the server, the
+runs, the CLI and the metrics. Before, `WORCA_MOCK=off` mocked every run while the page showed them as real.
+
+Chips: Sandboxes · Network
+
+Pull requests (add each number when it opens):
+
+- Safer sandboxes, one NO_PROXY and one mock switch
+
+## Engine failures read the same on every engine
+
+**An empty account pauses a run, a busy server retries, and a lost chat session starts fresh, whichever engine runs.**
+
+An `insufficient_quota` answer, or OpenAI's "You exceeded your current quota" without that code, now pauses the run on
+every engine (Claude Code, Codex, Copilot, Cursor, Gemini and Qwen Code read it as a rate limit and kept retrying). A
+500, 502, 503 or 504 answer and a timeout are network failures that retry on every engine, as they did on Codex and
+Gemini. A per-minute quota answered with 429 is a rate limit that retries on Goose and OpenCode too, not a spent quota.
+A chat whose saved session is gone starts a new session whatever case the engine writes "No conversation found" in.
+
+Chips: Engines · Runs
+
+Pull requests (add each number when it opens):
+
+- Engine failures read the same on every engine
+
+## Secrets stay masked, and a planted link is not followed
+
+**A chat can no longer save `***` over your password, and a link planted among a finished run's files is not followed.**
+
+Chat sees stored text with its credentials masked. When it saved that text back (an action, a note, a script, an MCP
+server, a schedule), the mask could replace the credential. A value sent back unchanged now keeps what is stored. In a
+note, a script and an MCP server each mask carries a short tag (`***#1f3a9c20`), so every credential goes back where Chat
+put its line, also when Chat moves, renames or splits things, and two lines that look the same never swap their logins.
+A mask Worca cannot match to what is stored is refused, and Chat says why. So is a mask in a copy: a workflow, an agent
+or a script built from text Chat only saw masked. A long text is masked before it is cut, so a cut never leaves half a
+credential readable.
+
+A card in Chat that changes a project's actions, its environment spec or a saved script is refused when someone edited
+the same thing after the card was made. Ask Chat again for a new card.
+
+An engine's error text is masked wherever a chat or a chat platform shows it. A server error (500) in the page no
+longer shows a login, and most of them no longer name a local path. Usernames that are tokens (`https://TOKEN@host`),
+`nats://` logins and short JWTs are masked too. So is a credential in a run's name, a branch name or a question, and
+ordinary words there stay as they are. A refused push now shows the end of what git printed, where the server says why.
+
+On a shared server an agent could put a link or a pipe where Worca keeps a run's files, and Worca would copy another
+file's text or wait forever. Worca now opens a finished run's files, the run's record and a workspace scan's results
+without following a link. A link among a run's kept files stays a link. There, a project's `CLAUDE.md` can no longer
+import a file from outside the project, and approving a project's MCP server or installing Worca's agents and skill into
+a project no longer writes through a link that leaves its folder. When a project's own `.claude` is a link, the end of a
+run removes only the files Worca put behind it. A `.claude` that a branch commits as a link into your own project folder
+gets no skills and no notes from Worca, and the run says so.
+
+A git that takes longer than 10 seconds to answer is no longer read as "this is not a git project". A project keeps its
+identity on a slow disk, and a run that cannot tell which skills belong to the project adds none and says so.
+
+Saving an agent now replaces its file in one step, so a reader never sees half of it. If you linked an agent file to a
+copy elsewhere, saving in Worca puts a plain file in the link's place.
+
+Chips: Chat · Hosted · Agents
+
+Pull requests (add each number when it opens):
+
+- Secrets stay masked, and a planted link is not followed
+
 ## A new setup guide
 
 **The setup guide is new. Each step asks one thing, and Finish takes you to Chat.**

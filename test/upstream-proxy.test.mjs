@@ -1,5 +1,6 @@
 // test/upstream-proxy.test.mjs — upstream parsing, noProxy, the lockout gate, redaction and saved logins.
 import { test } from 'node:test';
+import { noProxyCovers } from '../src/core/env-proxy.mjs';
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import net from 'node:net';
@@ -61,6 +62,25 @@ test('noProxy: loopback always direct, a leading dot covers the apex too, * is e
   assert.equal(goesDirect('github.com', np), false);
   assert.equal(goesDirect('github.com', parseNoProxy('*')), true);
   assert.equal(goesDirect('github.com', parseNoProxy('10.0.0.0/8')), false, 'CIDR never matches');
+  assert.equal(goesDirect('10.1.2.3', parseNoProxy('10.0.0.0/8')), false, 'CIDR never matches');
+});
+
+test('noProxy: a bare name covers its subdomains, and no_proxy and NO_PROXY both count', () => {
+  const direct = (host, env) => goesDirect(host, resolveUpstream({ env: { HTTPS_PROXY: 'http://proxy.corp.example:8080', ...env }, settings: {} }).noProxy);
+  assert.equal(direct('api.example.com', { NO_PROXY: 'example.com' }), true);
+  assert.equal(direct('example.com', { NO_PROXY: 'example.com' }), true);
+  assert.equal(direct('notexample.com', { NO_PROXY: 'example.com' }), false, 'a whole label, not a suffix');
+  assert.equal(direct('api.build.local', { NO_PROXY: 'build.local:8080' }), true, 'the port of an entry is ignored here');
+  // The shared matcher checks an entry's port only when it is given one (E2B and worca's own fetch give one).
+  assert.equal(noProxyCovers('api.build.local', undefined, ['build.local:8080']), true);
+  assert.equal(noProxyCovers('api.build.local', 443, ['build.local:8080']), false);
+  assert.equal(noProxyCovers('api.build.local', 8080, ['[::1]:9', 'build.local:8080']), true);
+  const both = { no_proxy: 'other.org', NO_PROXY: 'example.com' };
+  for (const h of ['other.org', 'api.other.org', 'example.com', 'api.example.com']) assert.equal(direct(h, both), true, h);
+  assert.equal(direct('github.com', both), false);
+  // The settings value is the person's own list: it replaces the environment's.
+  const own = resolveUpstream({ env: both, settings: { upstream: 'http://proxy.corp.example:8080', noProxy: 'intranet.example' } }).noProxy;
+  assert.deepEqual([goesDirect('wiki.intranet.example', own), goesDirect('example.com', own)], [true, false]);
 });
 
 test('gate: one handshake at a time while unverified, 4 once verified, tripped rejects waiters and newcomers', async () => {

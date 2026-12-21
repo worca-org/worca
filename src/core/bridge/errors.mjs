@@ -4,6 +4,7 @@
 // the CLI's retry/backoff keys on the status, worca's classifyError keys on
 // the message text (auth / rate_limit / ...), and the Test button's hints on
 // both. Pure.
+import { redactHead } from '../ask/redact.mjs';
 
 /** Hard payload ceiling before forwarding (Copilot's observed limit). */
 export const PAYLOAD_CEILING_BYTES = 2_500_000;
@@ -32,6 +33,14 @@ function rawProviderText(raw) {
   return raw.trim();
 }
 
+/** An upstream's message, with `insufficient_quota` (no credit left) put behind it when only the error's code or type
+ *  says so: the message is all a run gets to read, and that word tells an empty account from a rate limit. */
+export function sayEmptyAccount(message, error) {
+  const text = String(message);
+  if (![error?.code, error?.type].includes('insufficient_quota') || text.includes('insufficient_quota')) return text;
+  return `${text} (insufficient_quota)`;
+}
+
 /**
  * Pull a human message out of an upstream error body (JSON or text). A router
  * (OpenRouter) answers with a generic `message` ("Provider returned error") and
@@ -48,11 +57,11 @@ export function upstreamMessage(text) {
       const base = e.message || e.msg || e.code || '';
       const raw = rawProviderText(e.metadata && e.metadata.raw);
       const joined = raw && raw !== base ? (base ? `${base}: ${raw}` : raw) : String(base);
-      return (joined || JSON.stringify(e)).slice(0, MESSAGE_MAX);
+      return sayEmptyAccount(redactHead(joined || JSON.stringify(e), MESSAGE_MAX), e);
     }
-    if (typeof e === 'string') return e.slice(0, MESSAGE_MAX);
+    if (typeof e === 'string') return redactHead(e, MESSAGE_MAX);
   } catch { /* not JSON */ }
-  return String(text).slice(0, MESSAGE_MAX);
+  return redactHead(text, MESSAGE_MAX);
 }
 
 /** What a router (OpenRouter) says beside an error: the provider that answered, and whose limit it hit. */

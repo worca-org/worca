@@ -14,6 +14,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, badRequest, isPlainObject } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 
@@ -64,7 +65,7 @@ function sendSkillsError(res, err) {
       ...(Array.isArray(err.candidates) ? { candidates: err.candidates } : {}), ...(Array.isArray(err.problems) ? { problems: err.problems } : {}),
       ...(err.code === 'GIT_MISSING' ? { code: err.code } : {}) });
   }
-  res.status(500).json({ error: err?.message || String(err) });
+  sendError(res, err);
 }
 /** A stage id the preview returned (16 hex): it becomes a path segment, so nothing else passes. */
 function skillStage(res, stage) {

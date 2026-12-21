@@ -18,8 +18,10 @@
 //   - collectRequiredAssets() pure: union of requiresAssets across the plan's agents
 //   - stageAssets()           side-effect: copy assets/<name>/ into the run folder
 import { existsSync } from 'node:fs';
-import { cp, writeFile } from 'node:fs/promises';
+import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { inRealFolder } from './real-folder.mjs';
 
 /** The asset name is used as a PATH SEGMENT on both the source and the target
  *  side and arrives from author-controlled sidecar data, so it takes the same
@@ -78,7 +80,7 @@ export async function stageAssets(names, { root, target, pluginDirs = [] }) {
     await cp(src, join(target, name), { recursive: true, force: true });
     // A staged copy has no node_modules beside it: record worca's package root so the kit's own tools can
     // resolve worca's dependencies (promo-kit's capture lib needs playwright-core) from the run folder.
-    await writeFile(join(target, name, APP_ROOT_MARKER), String(root) + '\n');
+    await inRealFolder(target, join(target, name), (dir) => writeFileAtomic(dir.at(APP_ROOT_MARKER), String(root) + '\n'), { create: false });
     staged.push(name);
   }
   return staged;

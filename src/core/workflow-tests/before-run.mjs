@@ -12,6 +12,7 @@ import { runShellStep, tryShellEnv, SETUP_TIMEOUT_MS } from './shell-step.mjs';
 import { createTestOutputParser } from './test-output.mjs';
 import { commandSummary, testsSummary } from '../../shared/workflow-tests/checks.mjs';
 import { processAlive } from '../ui-instance.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 export const BEFORE_VERSION = 1;
 export const BEFORE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -20,7 +21,7 @@ export const HEARTBEAT_MS = 30_000;
 const KEY_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const RUN_RE = /^run-[0-9a-f]{12}$/;
 const cacheDir = (key) => join(beforeRoot(), 'cache', key);
-const firstLine = (e) => String(e && e.message ? e.message : e || '').trim().split(/\r?\n/)[0].slice(0, 300);
+const firstLine = (e) => redactHead(String(e && e.message ? e.message : e || '').trim().split(/\r?\n/)[0], 300);
 
 /** What one before run is for: the example's project, start commit and setup, and the command check. */
 export const beforeSpecOf = (example, check, startCommit = example.project.startCommit) => ({

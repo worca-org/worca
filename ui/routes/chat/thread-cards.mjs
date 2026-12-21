@@ -7,6 +7,8 @@ import { composerCardPatch, isComposerCard } from '../../../src/core/ask/compose
 import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
 import { applyMcpChange } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
+import { deepStrings } from '../../../src/core/ask/mask-guard.mjs';
+import { redactAskText, redactHead } from '../../../src/core/ask/redact.mjs';
 import { designIdForThread, designIdsForThread, openBuildInThread, selectThreadDesign } from '../../../src/core/design/chat-thread.mjs';
 import { DESIGN_KINDS } from '../../../src/core/design/ids.mjs';
 import { getDesign } from '../../../src/core/design/store.mjs';
@@ -52,6 +54,8 @@ import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { applyRunChanges, changesCardVerb } from '../../../src/core/run-changes.mjs';
 import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, SETTLED_RUN, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, runs, scheduleVerb, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
+import { errorResponse, sendError } from '../http.mjs';
+import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
 /** The cards route's handler, set by register(): the chat bridge applies a chat channel's card actions through it
  *  in-process (ui/server.mjs invokeAskCard, with req._chatOrigin set). */
@@ -314,7 +318,7 @@ async function startWorkflowEventTurn(threadId, block, { declined = false, thenR
   const card = block.card || {};
   const state = declined ? 'declined' : 'saved';
   const text = workflowEventPrompt({
-    cardId: block.id, state, workflowId: block.workflowId, name: card.name, thenRun, projectKey: card.projectKey || '', workspaceId: card.workspaceId || '',
+    cardId: block.id, state, workflowId: block.workflowId, name: redactAskText(card.name), thenRun, projectKey: card.projectKey || '', workspaceId: card.workspaceId || '',
   });
   const notice = workflowNoticeText({ state, name: card.name, matched: !declined && card.adopted === true, thenRun });
   const mv = await askEventPick(threadId, thread);
@@ -508,7 +512,7 @@ async function askCardHandler(req, res) {
         const block = flipCard(id, cardId, { state: 'answered', card: { choice } });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const state = pick ? 'switched' : 'declined';
-        const text = scopeEventPrompt({ cardId, state, projectKey: pick?.key ?? null, name: pick?.name ?? '', keys, userText: askScopeCardUserText(id, found.message) });
+        const text = scopeEventPrompt({ cardId, state, projectKey: pick?.key ?? null, name: redactAskText(pick?.name), keys, userText: askScopeCardUserText(id, found.message) });
         // The pick continues the message that led to the card, so its turn counts as started by whoever started that
         // one: the person's own message keeps their turn (a run it proposes starts by itself), a woken turn's card does not.
         const turn = await startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }),
@@ -602,9 +606,9 @@ async function askCardHandler(req, res) {
       try {
         // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/run-rounds.mjs).
         r = await applyRunChanges(c, { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound, inherit: inheritFromRun });
-      } catch (err) { r = { ok: false, status: 500, error: err && err.message ? err.message : String(err) }; }
+      } catch (err) { r = { ok: false, status: 500, error: errorResponse(err).body.error }; }
       finally { askCardBusy.delete(cardId); }
-      if (!r.ok) return res.status(r.status || 500).json({ error: r.error, ...(r.code ? { code: r.code } : {}) });
+      if (!r.ok) return res.status(r.status || 500).json({ error: scrubGitText(r.error), ...(r.code ? { code: r.code } : {}) });
       if (c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
       const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
       if (block && typeof r.result.runId === 'string') trackCardRun(id, r.result.runId, c.text, { cardId, kind: c.landing.kind });
@@ -975,7 +979,7 @@ async function askCardHandler(req, res) {
       if (!block) return res.status(409).json({ error: 'card vanished' });
       if (block.state !== 'applied') return res.json({ block, turn: await startMetricsEventTurn(id, block) });
       const turn = await startScopeEventTurn(id, { scope: result.scope,
-        text: projectEventPrompt({ cardId, state: 'applied', card: block.card, result }),
+        text: projectEventPrompt(deepStrings({ cardId, state: 'applied', card: block.card, result }, redactAskText)),
         notice: projectNoticeText({ state: 'applied', card: block.card, result }) });
       return res.json({ block, turn });
     }
@@ -1002,7 +1006,7 @@ async function askCardHandler(req, res) {
         let result;
         try { result = await apply(found.block.card); }
         catch (err) {
-          result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR', ...(err && err.hint ? { hint: err.hint } : {}), ...(err && err.stderr ? { stderr: String(err.stderr).slice(0, 2000) } : {}) };
+          result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR', ...(err && err.hint ? { hint: err.hint } : {}), ...(err && err.stderr ? { stderr: redactHead(err.stderr, 2000) } : {}) };
         }
         block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
       } finally { askCardBusy.delete(cardId); }
@@ -1068,7 +1072,7 @@ async function askCardHandler(req, res) {
     const turn = await startWorkflowEventTurn(id, saved.block, { thenRun: !!found.block.card.thenRun });
     res.json({ block: saved.block, turn });
   } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 }
 cardRoute = askCardHandler;

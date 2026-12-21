@@ -2,7 +2,7 @@
 // hash-baselined SYNC-BACK (§5). Pure over injected paths: `root` is the store
 // (memory-store.mjs' layout), `mount` is the WRITABLE copy `<pipeline.dir>/memory` (memoryWorkPath); the read-only rules copy is memoryRulesPath(cwd). No DB, no
 // orchestrator state, no settings reads — the harness passes caps and paths.
-import { mkdir, rm, cp, readFile, writeFile, lstat, stat, rename, unlink, rmdir, readdir, open } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, writeFile, lstat, rename, unlink, readdir, open } from 'node:fs/promises';
 import { constants as fsc } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,8 @@ import {
 import { MEMORY_DEFRAG_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
 import { readRegularText } from './folder-copy.mjs';
+import { inRealFolder, notReal, openFolder, removeTreeEntry } from './real-folder.mjs';
+import { openCheckout } from './mount-folder.mjs';
 
 /**
  * Two copies of the store per run (memory-write-split design, 2026-09-17):
@@ -57,96 +59,6 @@ export function syncHash(text) {
   return hashText(fm.replace(MARKER_LINE_RE, '') + s.slice(fm.length));
 }
 const byKey = (a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey > b.projectKey ? 1 : 0);
-
-// ── folders an agent can write, acted on without following a link (C8, C9) ─────
-// The writable copy and the rules copy sit in folders an agent can write, while worca acts there as the server's user
-// (agent isolation, docker/entrypoint.sh: Linux). A path that is checked and then used can meet a link swapped in
-// between, and a check that ends at the last folder misses a link ABOVE it. So every folder is reached from a trusted
-// `base` one level at a time, never through a link, and acted on through a Folder:
-//  - On Linux `/proc/self/fd/<fd>` names the folder an open handle holds, wherever it is now: a name below it is looked
-//    up in THAT folder (like openat), so a link swapped in above it after the check is never followed.
-//  - Elsewhere (a local macOS or Windows run: the agent is the server's own OS user and could remove these files
-//    itself) the path walk is accepted: every folder from `base` down is lstat'ed again right before each act.
-const FD_DIR = process.platform === 'linux' ? '/proc/self/fd' : null;   // as design/paths.mjs inFolder and folder-copy's walk
-const O_FOLDER = fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0) | (fsc.O_NOFOLLOW ?? 0);
-const idOf = (st) => `${st.dev}:${st.ino}`;
-const notReal = (p) => Object.assign(new Error(`memory: ${p} is not a real folder`), { code: 'ENOTDIR' });
-
-/** The `dev:ino` of `<base>/<parts…>` when every folder below `base` down to it is a real folder (lstat: a link is no
- *  folder), else null (missing, a link, a file). `base` itself is trusted. */
-async function chainId(base, parts) {
-  let cur = base;
-  let st = null;
-  try {
-    st = await stat(base);
-    for (const part of parts) { cur = join(cur, part); st = await lstat(cur); if (!st.isDirectory()) return null; }
-  } catch { return null; }
-  return st.isDirectory() ? idOf(st) : null;
-}
-
-class Folder {
-  constructor(base, parts, id, fh) { this.base = base; this.parts = parts; this.id = id; this.fh = fh; this.path = join(base, ...parts); }
-  /** What to act on for `name` (a bare name) in this folder; '' is the folder itself. */
-  at(name = '') {
-    const ref = this.fh ? `${FD_DIR}/${this.fh.fd}` : this.path;
-    return name ? (this.fh ? `${ref}/${name}` : join(ref, name)) : ref;
-  }
-  /** The path a person reads for `p` (an `at()` answer), never a `/proc/self/fd` one. */
-  shown(p) {
-    const s = String(p);
-    const ref = this.at();
-    return this.fh && (s === ref || s.startsWith(`${ref}/`)) ? join(this.path, s.slice(ref.length + 1)) : s;
-  }
-  /** Whether `<base>/<parts…>` is still this folder, every folder down to it real. */
-  async same() { return (await chainId(this.base, this.parts)) === this.id; }
-  async assertSame() { if (!(await this.same())) throw notReal(this.path); }
-  /** The real folder `name` in this one (made where missing, one level, when `create`), or null: missing (no `create`),
-   *  a link, a file. Never through a link standing at `name`. */
-  async child(name, { create = false } = {}) {
-    const parts = [...this.parts, name];
-    for (let tries = 0; tries < 2; tries++) {
-      if (FD_DIR) {
-        let fh;
-        try { fh = await open(this.at(name), O_FOLDER); }
-        catch (err) { if (err?.code !== 'ENOENT' || !create || tries) return null; }
-        if (fh) {
-          try { return new Folder(this.base, parts, idOf(await fh.stat()), fh); }
-          catch (err) { await fh.close().catch(() => {}); throw err; }
-        }
-      } else {
-        const st = await lstat(this.at(name)).catch((err) => { if (err?.code === 'ENOENT') return null; throw err; });
-        if (st) return st.isDirectory() ? new Folder(this.base, parts, idOf(st), null) : null;   // its same() checks the chain
-        if (!create || tries) return null;
-        await this.assertSame();
-      }
-      // mkdir never follows a link planted at `name` (EEXIST); the open above then refuses it.
-      await mkdir(this.at(name)).catch((err) => { if (err?.code !== 'EEXIST') throw err; });
-    }
-    return null;
-  }
-  async close() { if (this.fh) await this.fh.close().catch(() => {}); }
-}
-
-/** The real folder `<base>/<parts…>`: every level below `base` a real folder, reached one level at a time (made where
- *  missing when `create`), else null. `base` itself is trusted. Close it when done. */
-async function openFolder(base, parts, { create = false } = {}) {
-  let cur;
-  if (FD_DIR) {
-    let fh;
-    try { fh = await open(base, fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0)); } catch { return null; }
-    try { cur = new Folder(base, [], idOf(await fh.stat()), fh); } catch { await fh.close().catch(() => {}); return null; }
-  } else {
-    const st = await stat(base).catch(() => null);
-    if (!st?.isDirectory()) return null;
-    cur = new Folder(base, [], idOf(st), null);
-  }
-  for (const part of parts) {
-    const next = await cur.child(part, { create }).finally(() => cur.close());
-    if (!next) return null;
-    cur = next;
-  }
-  return cur;
-}
 
 let tmpSeq = 0;   // two writers in one process must never share a temp name
 /** Write `text` at `p` through a fresh temp name beside it (`wx`: never through a link planted at that name), then a
@@ -217,26 +129,45 @@ export function validateMemoryScope({ workflowId, memoryScope, isWorkspace = fal
  * in depth (a hand-deleted sentinel, an older git).
  * A dir with `only` (a Set of note names) copies just those notes: a project whose team memory loads team notes only
  * (memory-team.mjs memoryLoadPlan). The baseline then holds only them, so sync-back never reads a note left out as deleted.
+ * `within`: the open folder that holds the mount (mount-folder.mjs), for a mount in a checkout, where an agent can plant a
+ * link on the way to it; without it the caller vouches for the folder above `mount`.
  */
-export async function mountMemory({ root, mount, dirs, onError, gitIgnore = false, ownSource = null }) {
-  // (Windows: an indexer/AV may hold a handle for a moment.)
-  await rm(mount, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  await mkdir(mount, { recursive: true });
-  if (gitIgnore) await writeFile(join(mount, '.gitignore'), '*\n', 'utf8');
+export async function mountMemory({ root, mount, dirs, onError, gitIgnore = false, ownSource = null, within = null }) {
+  const top = await freshFolder(mount, within);
   const baseline = {};
   let files = 0;
-  for (const d of dirs) {
-    const dest = join(mount, d.rel);
-    await mkdir(dest, { recursive: true });
-    for (const e of await listMemory(root, d.scope, { onError, hashOf: syncHash, forAgents: true, ownSource })) {   // never another run's held files
-      if (d.only && !d.only.has(e.name)) continue;
-      await cp(join(scopeDir(root, d.scope), `${e.name}.md`), join(dest, `${e.name}.md`));
-      baseline[baselineKey(d.rel, e.name)] = e.hash;
-      files++;
+  try {
+    if (gitIgnore) await writeNew(top, '.gitignore', '*\n');
+    for (const d of dirs) {
+      await inRealFolder(top.at(), join(top.at(), ...d.rel.split('/')), async (dest) => {
+        for (const e of await listMemory(root, d.scope, { onError, hashOf: syncHash, forAgents: true, ownSource })) {   // never another run's held files
+          if (d.only && !d.only.has(e.name)) continue;
+          await copyFile(join(scopeDir(root, d.scope), `${e.name}.md`), dest.at(`${e.name}.md`), fsc.COPYFILE_EXCL);
+          baseline[baselineKey(d.rel, e.name)] = e.hash;
+          files++;
+        }
+      });
     }
-  }
+  } finally { await top.close(); }
   return { mount, dirs, baseline, files };
 }
+
+/** A new empty folder at `target`, whatever stood there before. `within` is the open folder that holds it; without one the
+ *  caller vouches for the folder above `target`. Never removes or makes anything through a link at `target` or below. */
+async function freshFolder(target, within) {
+  if (!within) await mkdir(dirname(target), { recursive: true });
+  const parent = within ?? await openFolder(dirname(target), []);
+  if (!parent) throw notReal(dirname(target));
+  try {
+    await removeTreeEntry(parent, basename(target));
+    const made = await parent.child(basename(target), { create: true });
+    if (!made) throw notReal(target);
+    return made;
+  } finally { if (!within) await parent.close(); }
+}
+
+/** Writes a file that does not exist yet in `folder`; anything standing at `name` (a link planted meanwhile) throws. */
+const writeNew = (folder, name, text) => writeFile(folder.at(name), text, { encoding: 'utf8', flag: 'wx' });
 
 /**
  * The NON-destructive twin of mountMemory, for a mount a process may be READING while we refresh
@@ -250,40 +181,42 @@ export async function mountMemory({ root, mount, dirs, onError, gitIgnore = fals
  * entries of the scope set) and `failed` the names that could not be refreshed this call.
  * `only` on a dir: as in mountMemory — the other notes are not written, and a copy of one already there is unlinked.
  * `dirMode` / `fileMode`: the modes new folders and files are made with (the Ask mount: never group-writable).
+ * `base`: the folder above the mount this call trusts. An agent can write below it, so every level under it is reached
+ * without following a link; one standing at any of them throws, with nothing written or removed behind it.
  */
-export async function refreshMount({ root, mount, dirs, onError, dirMode, fileMode, role = null, ownSource = null }) {
+export async function refreshMount({ root, mount, base = mount, dirs, onError, dirMode, fileMode, role = null, ownSource = null }) {
   let files = 0;
   const failed = [];
   for (const d of dirs) {
-    const dest = join(mount, d.rel);
-    await mkdir(dest, { recursive: true, mode: dirMode });
     // `role` (#943): a note with `roles` that do not name it stays out (the Chat mounts with role 'ask').
     const entries = (await listMemory(root, d.scope, { onError, forAgents: true, ownSource })).filter((e) => (!d.only || d.only.has(e.name)) && (!role || !e.roles.length || e.roles.includes(role)));   // a held file is swept like a gone one
     // `keep` is built from what we actually WROTE or deliberately kept — an entry that vanished
     // between the listing and the read is not in it, so its stale mount copy is swept THIS call.
     const keep = new Set();
-    for (const e of entries) {
-      const text = await readFile(join(scopeDir(root, d.scope), `${e.name}.md`), 'utf8').catch(() => null);
-      if (text === null) continue;                                    // vanished between the listing and the read
-      files++;
-      const target = join(dest, `${e.name}.md`);
-      keep.add(`${e.name}.md`);                                       // written below, or kept as the previous copy on failure
-      const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-      try {
-        await writeFile(tmp, text, { encoding: 'utf8', mode: fileMode });
-        await rename(tmp, target);
-      } catch (err) {
-        await unlink(tmp).catch(() => {});
-        failed.push(e.name);
-        onError?.(target, err);
+    await inRealFolder(base, join(mount, ...d.rel.split('/')), async (dir) => {
+      for (const e of entries) {
+        const text = await readFile(join(scopeDir(root, d.scope), `${e.name}.md`), 'utf8').catch(() => null);
+        if (text === null) continue;                                  // vanished between the listing and the read
+        files++;
+        const target = dir.at(`${e.name}.md`);
+        keep.add(`${e.name}.md`);                                     // written below, or kept as the previous copy on failure
+        const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+        try {
+          await writeFile(tmp, text, { encoding: 'utf8', mode: fileMode, flag: 'wx' });   // never through a link an agent planted at this name
+          await rename(tmp, target);
+        } catch (err) {
+          await unlink(tmp).catch(() => {});
+          failed.push(e.name);
+          onError?.(dir.shown(target), err);
+        }
       }
-    }
-    // Stale files go. A name of THIS shape (`x.md.tmp-<pid>-<ms>`) is another writer's in-flight rename,
-    // never a memory file (those end in `.md`) — a memory file named `a.tmp-b` lands as `a.tmp-b.md` and is swept.
-    for (const f of await readdir(dest).catch(() => [])) {
-      if (keep.has(f) || /\.md\.tmp-\d+-\d+$/.test(f)) continue;
-      await unlink(join(dest, f)).catch(() => {});
-    }
+      // Stale files go. A name of THIS shape (`x.md.tmp-<pid>-<ms>`) is another writer's in-flight rename,
+      // never a memory file (those end in `.md`) — a memory file named `a.tmp-b` lands as `a.tmp-b.md` and is swept.
+      for (const f of await readdir(dir.at()).catch(() => [])) {
+        if (keep.has(f) || /\.md\.tmp-\d+-\d+$/.test(f)) continue;
+        await unlink(dir.at(f)).catch(() => {});
+      }
+    }, { mode: dirMode });
   }
   return { files, failed };
 }
@@ -490,24 +423,30 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
 export const MEMORY_LOADED_REL = 'memory-loaded';
 /** `<pipelineDir>/memory-loaded` — the frozen set. */
 export function memoryLoadedPath(pipelineDir) { return join(pipelineDir, MEMORY_LOADED_REL); }
+const FROZEN_MAX_DEPTH = 2;   // `projects/<key>` and `team/<key>` are the deepest folders a set holds
 const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /**
  * Every note of a frozen set: `[{ path, rel, name, text, sha256, bytes, roles, alwaysOn }]` sorted by path. `path` is
  * relative to the set (`project/foo.md`, `team/bar.md`, `projects/<key>/x.md`), `rel` its folder. A file that cannot be
- * read is skipped (onError). Never throws for a missing set: [].
+ * read is skipped (onError). Never throws for a missing set: []. The set sits in the pipeline folder, where an agent can
+ * put a link: neither one in the set's place (onError) nor one inside it is followed.
  */
 export async function readFrozenSet(dir, { onError } = {}) {
   const out = [];
-  const walk = async (rel) => {
+  const walk = async (folder, rel, depth) => {
     let entries;
-    try { entries = await readdir(rel ? join(dir, ...rel.split('/')) : dir, { withFileTypes: true }); }
-    catch (err) { if (err?.code !== 'ENOENT') onError?.(join(dir, rel), err); return; }
+    try { entries = await readdir(folder.at(), { withFileTypes: true }); }
+    catch (err) { onError?.(folder.path, err); return; }
     for (const e of entries) {
       const child = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { await walk(child); continue; }
+      if (e.isDirectory()) {
+        const sub = depth < FROZEN_MAX_DEPTH ? await folder.child(e.name) : null;
+        try { if (sub) await walk(sub, child, depth + 1); } finally { await sub?.close(); }
+        continue;
+      }
       if (!e.isFile() || !e.name.endsWith('.md') || !rel) continue;
-      const text = await readFile(join(dir, ...child.split('/')), 'utf8').catch((err) => { onError?.(join(dir, child), err); return null; });
+      const text = await readRegularText(folder.at(e.name)).catch((err) => { onError?.(join(dir, child), err); return null; });
       if (text === null) continue;
       const { meta } = parseMemoryFile(text);
       const roles = rolesOf(meta);
@@ -515,7 +454,9 @@ export async function readFrozenSet(dir, { onError } = {}) {
         roles, alwaysOn: !roles.length && !meta.paths.length });
     }
   };
-  await walk('');
+  const top = await openFolder(dirname(dir), [basename(dir)]);
+  if (top) { try { await walk(top, '', 0); } finally { await top.close(); } }
+  else if (await lstat(dir).catch(() => null)) onError?.(dir, notReal(dir));   // a missing set is an empty one
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -532,28 +473,27 @@ export function frozenManifest(entries) {
  * loads it natively, and a role note reaches only its roles' prompts. Both are removed first. Returns the writable copy's
  * baseline `{ '<rel>/<name>.md': syncHash }`.
  * `mount: null` (a resume that keeps its writable copy) writes the rules copy only, never touches the writable copy, and
- * returns `{}`.
+ * returns `{}`. `rulesIn`: the open folder that holds the rules copy, as mountMemory's `within`.
  */
-export async function writeFrozenCopies({ entries, mount, rules, dirs }) {
+export async function writeFrozenCopies({ entries, mount, rules, dirs, rulesIn = null }) {
   const rels = new Set((dirs || []).map((d) => d.rel));
-  for (const target of [mount, rules].filter(Boolean)) {
-    await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    await mkdir(target, { recursive: true });
-  }
-  if (rules) await writeFile(join(rules, '.gitignore'), '*\n', 'utf8');
-  // Every scope dir exists in both copies even when empty, as mountMemory makes them.
-  for (const d of dirs || []) for (const target of [mount, rules].filter(Boolean)) await mkdir(join(target, ...d.rel.split('/')), { recursive: true });
   const baseline = {};
-  for (const e of entries || []) {
-    if (mount && rels.has(e.rel)) {
-      await writeFile(join(mount, ...e.path.split('/')), e.text, 'utf8');
-      baseline[baselineKey(e.rel, e.name)] = syncHash(e.text);
-    }
-    if (rules && !e.roles.length) {
-      await mkdir(join(rules, ...e.rel.split('/')), { recursive: true });
-      await writeFile(join(rules, ...e.path.split('/')), e.text, 'utf8');
-    }
+  const fill = async (target, within, notes, first = async () => {}) => {
+    const top = await freshFolder(target, within);
+    try {
+      await first(top);
+      // Every scope dir exists in both copies even when empty, as mountMemory makes them.
+      const at = (rel, fn = async () => {}) => inRealFolder(top.at(), join(top.at(), ...rel.split('/')), fn);
+      for (const d of dirs || []) await at(d.rel);
+      for (const e of notes) await at(e.rel, (dir) => writeNew(dir, `${e.name}.md`, e.text));
+    } finally { await top.close(); }
+  };
+  if (mount) {
+    const own = (entries || []).filter((e) => rels.has(e.rel));
+    await fill(mount, null, own);
+    for (const e of own) baseline[baselineKey(e.rel, e.name)] = syncHash(e.text);
   }
+  if (rules) await fill(rules, rulesIn, (entries || []).filter((e) => !e.roles.length), (top) => writeNew(top, '.gitignore', '*\n'));
   return baseline;
 }
 
@@ -576,8 +516,8 @@ export function renderRoleNotes(entries, role) {
  * replaced, never followed; so is a folder there, which is no loaded note); a file or link that is no expected note is
  * unlinked, also one standing where a folder belongs. No other folder is removed or replaced (a missing note's folder is
  * created). A copy that is gone (an agent's `git clean -fdx`: it is git-ignored) is made again, one folder at a time.
- * The cwd is trusted; `.claude`, `.claude/rules` and every folder below are reached one level at a time, never through a
- * link, and each is acted on through a Folder (its handle on Linux; elsewhere its chain from the cwd is lstat'ed again
+ * The cwd (mount-folder.mjs openCheckout), `.claude`, `.claude/rules` and every folder below are reached one level at a time,
+ * never through a link, and each is acted on through a Folder (its handle on Linux; elsewhere its chain from the cwd is lstat'ed again
  * before anything in it is unlinked or written), so a folder swapped for a link meanwhile is never followed. Nothing
  * outside the copy is touched, and never the store. An untouched copy costs one read per note and writes nothing.
  * Returns what it put back, sorted: `[{ rel, name, kind }]`, `kind` 'changed' | 'missing' | 'added', `rel` the folder
@@ -590,7 +530,11 @@ export function renderRoleNotes(entries, role) {
 export async function restoreRulesCopy(o) { return withStoreLock(memoryRulesPath(o.cwd), () => restoreRulesCopyUnlocked(o)); }
 
 async function restoreRulesCopyUnlocked({ entries, cwd, onError }) {
-  const top = await openFolder(cwd, MEMORY_RULES_REL.split('/'), { create: true });
+  let top = await openCheckout(cwd);
+  for (const part of MEMORY_RULES_REL.split('/')) {
+    const above = top;
+    top = above && await above.child(part, { create: true }).finally(() => above.close());
+  }
   if (!top) throw notReal(memoryRulesPath(cwd));
   // What each folder holds: `rel` ('' = the copy's root) -> its notes (name -> text) and its sub-folders.
   const notes = new Map([['', new Map([['.gitignore', '*\n']])]]);
@@ -614,24 +558,11 @@ async function restoreRulesCopyUnlocked({ entries, cwd, onError }) {
     try { fh = await open(p, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); } catch { return null; }
     try { return (await fh.stat()).isFile() ? await fh.readFile() : null; } finally { await fh.close(); }
   };
-  // A real folder standing where a note belongs, removed through its own handle: links inside are unlinked, never followed.
-  const removeTree = async (folder, name) => {
-    const sub = await folder.child(name);
-    if (!sub) throw notReal(join(folder.path, name));
-    try {
-      for (const d of await readdir(sub.at(), { withFileTypes: true })) {
-        if (d.isDirectory()) await removeTree(sub, d.name);
-        else { await sub.assertSame(); await unlink(sub.at(d.name)); }
-      }
-    } finally { await sub.close(); }
-    await folder.assertSame();
-    await rmdir(folder.at(name));
-  };
   const check = async (folder, rel, name, text) => {
     const p = folder.at(name);
     const st = await lstat(p).catch(absent);
     if (st?.isFile() && (await regularBytes(p))?.equals(Buffer.from(text, 'utf8'))) return;
-    if (st?.isDirectory()) await removeTree(folder, name);
+    if (st?.isDirectory()) await removeTreeEntry(folder, name);
     await folder.assertSame();                                              // never written through a folder swapped for a link
     await writeReplacing(p, text);                                          // replaces the entry itself, never a link's target
     report(rel, name, st ? 'changed' : 'missing');

@@ -492,15 +492,19 @@ test('an archived run’s detail offers Restore, not Archive, and hides Resume a
   assert.ok(doc.getElementById('confirm-modal').classList.contains('hidden'), 'the modal is down');
 });
 
-test('pipelines-changed refreshes a loaded Archived feed, and a mid-flight change queues one more fetch', async () => {
+test('pipelines-changed refreshes a loaded Archived feed, and a reload that meets a fetch still out queues one more', async () => {
+  const WINDOW_MS = 20;   // the History reload window: changes inside it reload once, when it ends
+  const windowEnds = async (window) => { await new Promise((r) => setTimeout(r, WINDOW_MS + 20)); await settle(window); };
   let archived = [ARCH];
   let archivedFetches = 0;
-  const { window, doc, recv } = await boot({ setup: () => {} });
+  let held = null;   // an array while the feed's answers are held
+  const { window, doc, recv } = await boot({ setup: (w) => { w.__worcaTestHooks = { historyReloadDelayMs: WINDOW_MS }; } });
   const inner = window.fetch;
   const wrapped = (u, init) => {
     if (String(u).includes('/api/history?archived=1')) {
       archivedFetches += 1;
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelines: archived, ghAvailable: true }) });
+      const res = { ok: true, status: 200, json: async () => ({ pipelines: archived, ghAvailable: true }) };
+      return held ? new Promise((resolve) => held.push(() => resolve(res))) : Promise.resolve(res);
     }
     return inner(u, init);
   };
@@ -508,6 +512,7 @@ test('pipelines-changed refreshes a loaded Archived feed, and a mid-flight chang
   go(window, 'runs'); await settle(window);
   recv({ type: 'pipelines-changed' }); await settle(window);
   assert.equal(archivedFetches, 0, 'a never-loaded feed is not fetched on a change');
+  await windowEnds(window);
   await pickView(window, doc, 'Archived');
   assert.equal(archivedFetches, 1);
   // Restored elsewhere (another tab, the CLI): the broadcast drops it from the open view.
@@ -515,8 +520,18 @@ test('pipelines-changed refreshes a loaded Archived feed, and a mid-flight chang
   recv({ type: 'pipelines-changed' }); await settle(window);
   assert.equal(archivedFetches, 2, 'the change refetches the loaded feed');
   assert.equal(rowEl(doc, '[data-pipeline-id="cccc0009"]'), null, 'the restored row is gone');
-  // Two changes in one tick: the second lands mid-flight and must not be dropped.
+  await windowEnds(window);
+  // A change while the feed's answer is out, and another inside the window: the window's end reloads while the first
+  // answer is still out, and that reload must not be dropped.
+  held = [];
   recv({ type: 'pipelines-changed' }); recv({ type: 'pipelines-changed' }); await settle(window);
+  assert.equal(archivedFetches, 3, 'the first change at once; the second waits for the window');
+  await windowEnds(window);
+  assert.equal(archivedFetches, 3, 'the window\'s reload met the fetch still out and queued');
+  const out = held;
+  held = null;
+  for (const answer of out) answer();
+  await settle(window);
   assert.equal(archivedFetches, 4, 'one fetch plus exactly one queued re-fetch');
 });
 

@@ -241,6 +241,50 @@ test('failed job log: explicit repo, job prefixes stripped, secrets redacted, th
   assert.equal((await ghFailedJobLog({ projectDir: '/p', prUrl: PR, databaseId: 1 })).text, 'boom\ndone');
 });
 
+test('failed job log: a GitHub token, an Anthropic key and a bare broker token printed by CI never reach the fix run', async () => {
+  const gh = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+  const ant = 'sk-ant-api03-' + 'q9W8e7R6t5'.repeat(5);
+  const wbt = 'wbt_' + 'Z1y2X3w4V5'.repeat(3);
+  const line = (msg) => `build\ttest\t2026-10-08T10:00:00.0000000Z ${msg}`;
+  runner(async () => ({ ok: true, stdout: [`+ git push https://x-access-token:${gh}@github.com/acme/app`, `ANTHROPIC_API_KEY=${ant}`, wbt, 'FAIL the assertion'].map(line).join('\n'), stderr: '', code: 0 }));
+  const r = await ghFailedJobLog({ projectDir: '/p', prUrl: PR, databaseId: 5 });
+  assert.equal(r.ok, true);
+  for (const secret of [gh, gh.slice(4), ant, ant.slice(7), wbt, wbt.slice(4)]) assert.equal(r.text.includes(secret), false, r.text);
+  assert.equal(r.text, '+ git push https://***@github.com/acme/app\nANTHROPIC_API_KEY=sk-ant-<redacted>\nwbt_[redacted]\nFAIL the assertion');
+});
+
+test('failed job log: only the end of a huge log is redacted, and no credential survives a cut', async () => {
+  const cap = 12 * 1024;
+  const logOf = async (text) => {
+    runner(async () => ({ ok: true, stdout: text.split('\n').map((l) => `build\ttest\t2026-10-08T10:00:00.0000000Z ${l}`).join('\n'), stderr: '', code: 0 }));
+    const r = await ghFailedJobLog({ projectDir: '/p', prUrl: PR, databaseId: 5 });
+    assert.equal(r.ok, true);
+    assert.ok(Buffer.byteLength(r.text) <= cap);
+    return r.text;
+  };
+  const gh = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+  // The last 20 characters of the token would be the first of the 12 KB tail.
+  const edge = await logOf(`token ${gh}\n${'y'.repeat(cap - 1 - 20)}`);
+  assert.equal(edge.includes(gh.slice(-20)), false);
+  // A key block whose first line lies before the part that is read.
+  const key = `-----BEGIN RSA PRIVATE KEY-----\n${`${'MIIEkeymaterial'.repeat(4)}\n`.repeat(1000)}-----END RSA PRIVATE KEY-----\nFAIL the assertion`;
+  assert.equal(await logOf(key), '-----BEGIN PRIVATE KEY-----\n<redacted>\n-----END PRIVATE KEY-----\nFAIL the assertion');
+  // The part that is read starts inside a token, and what follows shrinks so much when it is redacted that the start is kept.
+  const pem = (n) => `-----BEGIN RSA PRIVATE KEY-----\n${'k'.repeat(n)}\n-----END RSA PRIVATE KEY-----\nFAIL the assertion`;
+  const rest = `\n${pem(4 * cap - 20 - 1 - pem(0).length)}`;
+  assert.equal(20 + rest.length, 4 * cap, 'the last 20 characters of the token are the first that are read');
+  assert.equal(await logOf(`token ${gh}${rest}`), '-----BEGIN PRIVATE KEY-----\n<redacted>\n-----END PRIVATE KEY-----\nFAIL the assertion');
+  // The cleanup after a failure can be longer than everything that is read: it goes first.
+  assert.equal(await logOf(`FAIL the assertion\nPost job cleanup.\n${'z'.repeat(79)}${`\n${'z'.repeat(79)}`.repeat(2000)}`), 'FAIL the assertion');
+  // A download's progress redraws one line with \r and no \n: 1 MB of it stays one line of the log.
+  const progress = `${'Downloading 17.3 MB of 88.1 MB (19.6%)\r'.repeat(26_000)}done`;
+  for (const [what, text] of [['one long run', '-eyJ'.repeat(262_144)], ['progress updates', progress]]) {
+    const t = performance.now();
+    assert.match(await logOf(`${text}\nFAIL the assertion`), /FAIL the assertion$/);
+    assert.ok(performance.now() - t < 1000, `${what}: ${Math.round(performance.now() - t)} ms`);
+  }
+});
+
 test('the snapshot names the checks failing on the base branch head, on the first page only', async () => {
   const seen = [];
   runner(async (cmd, args) => {

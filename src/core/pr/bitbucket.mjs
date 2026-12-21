@@ -8,6 +8,7 @@ import { bitbucketAuthHeader, readBitbucketCredentials } from '../bitbucket-cred
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
 import { sameRepo } from '../forge.mjs';
 import { limitBlocked, noteLimited, isRateLimitText, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { redactLastLines } from '../ask/redact.mjs';
 
 export const API_ORIGIN = 'https://api.bitbucket.org';
 export const BITBUCKET_TIMEOUT_MS = 20_000;
@@ -522,7 +523,7 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
     const parts = [];
     for (const s of steps.filter((x) => ['FAILED', 'ERROR'].includes(x?.state?.result?.name) && typeof x.uuid === 'string')) {
       const { text } = await bbFetch('read', `${repoApi(p)}/pipelines/${enc(pipe.uuid)}/steps/${enc(s.uuid)}/log`, { env, text: true, foreignRedirect: true });
-      parts.push([`## ${s.name || 'Step'}`, text.split(/\r?\n/).slice(-LOG_LINES).join('\n')].filter(Boolean).join('\n'));
+      parts.push([`## ${s.name || 'Step'}`, redactLastLines(text.split(/\r?\n/), LOG_LINES).join('\n')].filter(Boolean).join('\n'));
     }
     return { ok: true, text: parts.join('\n\n') };
   } catch (e) { return watchFailure(e); }

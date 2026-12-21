@@ -8,8 +8,10 @@
 // user-supplied name. Text kinds stay `.txt`/utf8; binary kinds (#398) keep the
 // extension of their SNIFFED mime and raw bytes.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, lstatSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { mkdirSync, writeFileSync, lstatSync, realpathSync } from 'node:fs';
+import { inRealFolderSync, removeFolderTreeSync } from '../real-folder.mjs';
+import { basename, join, relative } from 'node:path';
+import { readRegularBytesSync, readRegularTextSync, regularFileUnder } from '../regular-file.mjs';
 import { getDb, prepare, tx } from '../db.mjs';
 import { worcaHome } from '../projects.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
@@ -45,6 +47,21 @@ export function attachmentsDir(threadId) {
 export function askOutDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)) throw new Error('askOutDir: refusing a thread id the store never minted');
   return join(askRoot(), threadId, 'out');
+}
+/** Runs `fn(at)` in the folder `name` (att, out, wt) of a chat, made where missing. The agent can write in the chat's
+ *  folder: a link it planted there is refused, never written or shown through. */
+export function inThreadFolder(threadId, name, fn) {
+  if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)) throw new Error('inThreadFolder: refusing a thread id the store never minted');
+  try { return inRealFolderSync(askRoot(), join(askRoot(), threadId, name), fn); }
+  catch (err) {
+    if (err?.code !== 'ENOTDIR') throw err;
+    throw Object.assign(new Error(`this chat's "${name}" folder was replaced by a link, so nothing was saved or read there; start a new chat`), { code: 'CHAT_FOLDER' });
+  }
+}
+/** The real path of a chat's folder `name`, made where missing: the chat's own place, never the place of a link in it. */
+export function threadFolder(threadId, name) {
+  inThreadFolder(threadId, name, () => {});
+  return join(realpathSync(askRoot()), threadId, name);
 }
 /** The chat's output folder as a Files tab root (the tool routes' spec 'out', issue 1064 D7): the folder (lstat: a link
  *  in its place is not the folder), else ROOT_GONE (409 on the tool routes). */
@@ -642,7 +659,7 @@ export function addThreadContexts(id, entries) {
  * Row delete (cascades to messages/attachments/links) then rm -rf of the attachment
  * root (spec §7.5). The id is validated FIRST because the rm path is built from it:
  * a row this store never minted (raw SQL, a foreign writer, a future import) with id
- * `..` would aim the rmSync at the whole worca home, and sweepEmptyThreads runs it
+ * `..` would aim the removal at the whole worca home, and sweepEmptyThreads runs it
  * unattended at boot. "The DELETE matched" is not a shape check.
  */
 export function deleteThread(id) {
@@ -659,7 +676,7 @@ export function deleteThread(id) {
     if (gone) dropIfEmpty(gid);                       // #948 s3: a group is never left empty
     return gone;
   });
-  if (removed) rmSync(join(askRoot(), id), { recursive: true, force: true });
+  if (removed) removeFolderTreeSync(askRoot(), join(askRoot(), id));
   return removed;
 }
 
@@ -1046,17 +1063,17 @@ export function addAttachment(threadId, messageId, { name, text, kind = 'text', 
   }
   const id = newAskId('att');
   const safeName = (basename(String(name ?? '')).slice(0, 255)) || 'attachment.txt';
-  const dir = attachmentsDir(threadId);
-  mkdirSync(dir, { recursive: true });
   let bytes;
+  // file FIRST: a row without a file would 404 on read
+  const store = (file, body) => inThreadFolder(threadId, 'att', (at) => writeFileSync(at(file), body, { flag: 'wx' }));
   if (kind === 'text') {
     const body = String(text ?? '');
     bytes = Buffer.byteLength(body, 'utf8');
-    writeFileSync(join(dir, `${id}.txt`), body, 'utf8'); // file FIRST: a row without a file would 404 on read
+    store(`${id}.txt`, body);
   } else {
     if (!Buffer.isBuffer(data)) throw new Error('addAttachment: a non-text attachment needs a Buffer body');
     bytes = data.length;
-    writeFileSync(join(dir, `${id}${extensionForAttachment(kind, mime, safeName)}`), data); // no encoding: raw bytes
+    store(`${id}${extensionForAttachment(kind, mime, safeName)}`, data); // no encoding: raw bytes
   }
   const src = typeof sourcePath === 'string' && sourcePath ? sourcePath : null;
   const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -1090,7 +1107,8 @@ export function readAttachmentText(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id) || a.kind !== 'text') return null; // a binary body is not utf8-readable
   try {
-    return { ...a, text: readFileSync(join(attachmentsDir(threadId), `${a.id}.txt`), 'utf8') };
+    const path = realBodyPath(threadId, `${a.id}.txt`);
+    return path && { ...a, text: readRegularTextSync(path) };
   } catch {
     return null;
   }
@@ -1104,12 +1122,19 @@ export function readAttachmentText(threadId, id) {
  * and the body must actually be on disk. A row that outlived its file (DB-only
  * restore, an external sweep of ask/<thread>/att) is the same `null` as a
  * missing row: the model must never be handed a path whose Read fails ENOENT.
+ * So is a body, or a folder above it, that is a link: the chat's folder is the
+ * agent's to write in, and this path is served, shown and read by the server.
  */
 export function attachmentPath(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id)) return null;
-  const path = join(attachmentsDir(threadId), `${a.id}${extensionForAttachment(a.kind, a.mime, a.name)}`);
-  return existsSync(path) ? path : null;
+  return realBodyPath(threadId, `${a.id}${extensionForAttachment(a.kind, a.mime, a.name)}`);
+}
+
+/** The path of the body `file` in a thread's folder when it is a regular file behind no link, else null. */
+function realBodyPath(threadId, file) {
+  const path = join(attachmentsDir(threadId), file);
+  return regularFileUnder(askRoot(), relative(askRoot(), path)) ? path : null;
 }
 
 /** The real path a show_files copy was made from (v64), or null: an upload, or no such attachment in this thread.
@@ -1137,7 +1162,7 @@ export function readAttachmentRaw(threadId, id) {
   const path = attachmentPath(threadId, id);
   if (!a || !path) return null;
   try {
-    return { ...a, buffer: readFileSync(path) };
+    return { ...a, buffer: readRegularBytesSync(path) };
   } catch {
     return null;
   }

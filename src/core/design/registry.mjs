@@ -23,6 +23,7 @@ import { pinsBlock } from './prompts.mjs';
 import { createSemaphore } from './semaphore.mjs';
 import { closeBuildRow } from './recover.mjs';
 import { OPEN_BUILD_STATUSES, getBuild, getDesign, listAgents, listOpenBuilds, updateDesign } from './store.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 /** Design owners `frameOwner` keeps; past this the cache is cleared whole, as `ASK_OWNER_CACHE` is. */
 const OWNER_CACHE_MAX = 5000;
@@ -37,7 +38,6 @@ const OPEN_BUILD = 'This design already has a build open: continue or stop it fi
 const PERSON_BUSY = 'You already have a build running: stop it or wait for it.';
 
 const noop = () => {};
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
 /** Whether `viewer` may see what `createdBy` made: a local install's viewer is null and sees everything, and a design
@@ -53,7 +53,7 @@ function refusalOf(err) {
     if (err.code === 'NOT_FOUND') return new DesignRefusal(404, err.message);
     if (err.code === 'BAD_REQUEST') return new DesignRefusal(422, err.message);
   }
-  const out = new DesignRefusal(500, messageOf(err));
+  const out = new DesignRefusal(500, errText(err));
   out.cause = err;
   return out;
 }
@@ -322,7 +322,7 @@ class DesignBuilds {
       try {
         pinsBlock(pins, { planIds: planOnDisk(design)?.sections.map((s) => s.id) ?? [] });
       } catch (err) {
-        throw new DesignRefusal(422, messageOf(err));
+        throw new DesignRefusal(422, errText(err));
       }
     }
     if ((this._deps.budgetStatus ?? budgetStatus)().blocked) throw new DesignRefusal(403, 'total cost limit reached');
@@ -552,7 +552,7 @@ class DesignBuilds {
   }
 
   _liveChanged() {
-    try { this._onLiveChange(); } catch (err) { console.error(`[design] onLiveChange failed: ${messageOf(err)}`); }
+    try { this._onLiveChange(); } catch (err) { console.error(`[design] onLiveChange failed: ${errText(err)}`); }
   }
 }
 

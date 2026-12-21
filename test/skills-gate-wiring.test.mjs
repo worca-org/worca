@@ -113,7 +113,10 @@ test('detached + ZERO required skills (the default workflow) still assembles the
       if (live || !s.branch?.worktreeDir) return;
       const runRoot = join(worcaHome(), 'runs', s.id);
       const text = await readFile(join(runRoot, 'CLAUDE.md'), 'utf8').catch(() => null);
-      if (text) live = { text, manifest: await readRunManifest(runRoot) };
+      // CLAUDE.md lands before the assembled run.json does: a state frame in between still sees setup's minimal
+      // manifest, so take the first one that carries the assembly's fields.
+      const manifest = text ? await readRunManifest(runRoot) : null;
+      if (!live && manifest?.bytes) live = { text, manifest };
     });
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
@@ -230,5 +233,42 @@ test('legacy (pinned) + declared skills: NO assembleRunContext, today\'s worktre
     const audit = auditText(orch.getState().id);
     assert.match(audit, /Skills: injected worca into 1 worktree\(s\)\./);
     assert.doesNotMatch(audit, /^Context: /m, 'and no context audit line');
+  });
+});
+
+// (4) Legacy, codex: the setup replay on resume puts a declared skill where codex reads it, as run() does.
+test('legacy + codex: the setup replay on resume injects a declared skill into .agents/skills, where codex reads it', async () => {
+  const repo = await freshRepo();
+  // The first run pauses AT the gate (its skill cannot be found), so nothing is injected before the resume.
+  const agentsDir = await agentsDirRequiring(['no-such-skill-anywhere']);
+  await withMode('legacy', async () => {
+    const claude = { mock: true, engine: 'codex' };
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, guardrailsId: 'permissive', claude, branch: { source: 'main' }, agentsDir });
+    const res = await orch.run();
+    assert.equal(res.status, 'paused', JSON.stringify(res));
+    assert.equal(orch.getState().resumePoint?.setupIncomplete, true, 'the resume replays the setup');
+    // While paused, the requirement becomes a bundled skill (only bundled and plugin skills are copied in).
+    const file = join(agentsDir, 'implementer.meta.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), requiresSkills: ['worca'] }, null, 2));
+
+    const orch2 = createOrchestrator({ projectDir: repo, auto: true, guardrailsId: 'permissive', claude, branch: { source: 'main' }, agentsDir,
+      resume: readPipelineForResume(orch.getState().id) });
+    // Look right after the replay: teardown removes the worktree once the run ends.
+    let seen = null;
+    const replay = orch2._replaySetup.bind(orch2);
+    orch2._replaySetup = async () => {
+      const r = await replay();
+      const wt = orch2.workDir;
+      seen = { wt, agents: existsSync(join(wt, '.agents', 'skills', 'worca', 'SKILL.md')), claude: existsSync(join(wt, '.claude', 'skills', 'worca')) };
+      return r;
+    };
+    const res2 = await orch2.resume();
+    assert.equal(res2.status, 'done', JSON.stringify(res2));
+    assert.equal(orch2.runRootMode, 'legacy');
+    assert.ok(seen, 'the setup was replayed');
+    assert.notEqual(seen.wt, repo, 'an isolated worktree, never the project');
+    assert.equal(seen.agents, true, 'codex reads its skills from .agents/skills');
+    assert.equal(seen.claude, false, 'and not from Claude Code\'s folder');
+    assert.match(auditText(orch2.getState().id), /Skills: injected worca into 1 worktree\(s\)\./);
   });
 });

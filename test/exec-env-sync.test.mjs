@@ -9,6 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
 import { treeScript, makeTarGz, agentConfigPath, isHookPath } from '../src/core/exec-env/git-transfer.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { git, scratchDirs, fixture as makeFixture, makeEnvOpts as envOpts } from './helpers/e2b-fixture.mjs';
 import { STREAM_TIMEOUT_ENV } from '../src/core/model-env.mjs';
 
@@ -34,7 +35,12 @@ test('start clones the branch + overlay + support files; an agent change round-t
   writeFileSync(join(sbRepo, 'bin.dat'), Buffer.from([0, 1, 2, 255]));           // binary add
   writeFileSync(join(sbRepo, 'run.sh'), '#!/bin/sh\n'); chmodSync(join(sbRepo, 'run.sh'), 0o755); // mode
   writeFileSync(env.sb(join(f.pipelineDir, 'plan.md')), '# plan\n');             // a step output
-  await env.afterSpawn();
+  const planTemps = [];
+  const restore = patchFs('open', (orig) => async (path, ...rest) => {
+    if (String(path).startsWith(join(f.pipelineDir, 'plan.md.'))) planTemps.push(String(path));
+    return orig(path, ...rest);
+  });
+  try { await env.afterSpawn(); } finally { restore(); }
 
   assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'changed by agent\n');
   assert.equal(existsSync(join(f.repo, 'gone.txt')), false);
@@ -42,6 +48,8 @@ test('start clones the branch + overlay + support files; an agent change round-t
   assert.ok(statSync(join(f.repo, 'run.sh')).mode & 0o100);
   assert.equal(readFileSync(join(f.pipelineDir, 'plan.md'), 'utf8'), '# plan\n');
   assert.equal(readFileSync(join(f.repo, 'new.txt'), 'utf8'), 'untracked\n', 'host overlay files untouched');
+  // The mark is what both directions of the sync skip: a temp a crash leaves behind never travels.
+  assert.match(planTemps.join('\n'), /^[^\n]*\/plan\.md\.e2b-[0-9a-f]{8}$/, 'one temp, under the mark the sync skips');
 
   // a second incremental step only carries the new change
   await env.beforeSpawn();

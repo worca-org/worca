@@ -5,12 +5,14 @@
 // `lost`, which the harness turns into a clean terminal failure. The backend's client (exec-env/backend.mjs
 // BackendClient) is the only thing that knows the provider. Sync runs at the SPAWN boundary
 // (RemoteChild, runInProcess): executors read results right after a spawn.
-import { createHash } from 'node:crypto';
-import { readFile, writeFile, appendFile, mkdir, rename, rm, stat, readdir, lstat } from 'node:fs/promises';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { writeFile, mkdir, rename, rm, stat, readdir, lstat } from 'node:fs/promises';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { appendRegularFile, readRegularBytes, readRegularText, readRegularTextSync } from '../regular-file.mjs';
 import { RemoteChild } from './remote-child.mjs';
 import { shq, shellJoin, mkdirsScript } from './shell.mjs';
 import { ExecEnvLostError, ExecEnvSyncError, LOST_HINT, EXEC_ENV_CODES } from './index.mjs';
@@ -21,6 +23,7 @@ import { MODEL_CREDENTIAL_ENV_KEYS } from '../broker-guard.mjs';
 import { remoteModelRoute, engineModelRoute } from './relay-route.mjs';
 import { createRouteMeter, relayUsageTotal } from './relay-usage.mjs';
 import { DEFAULT_SECRET_PATHS, isSecretPath } from '../secret-paths.mjs';
+import { redactHead, redactLastLines, redactTail } from '../ask/redact.mjs';
 import { createSourceBundle, overlayFiles, overlaySecretLines, makeTarGz, walkFiles, applyPatch, patchAlreadyApplied, patchPaths, hostRunChanges, injectedPaths, cloneScript, treeScript,
   mergesScript, diffScript, SNAPSHOT_JS } from './git-transfer.mjs';
 
@@ -176,7 +179,7 @@ export class RemoteExecEnv {
         return r.stdout;
       } catch (err) {
         if (over) throw tooMuch();
-        if (typeof err?.exitCode === 'number') throw new Error(`sandbox command failed (exit ${err.exitCode}): ${String(err.stderr || '').slice(-1500)}`);
+        if (typeof err?.exitCode === 'number') throw new Error(`sandbox command failed (exit ${err.exitCode}): ${redactTail(err.stderr, 1500)}`);
         throw err;
       }
     });
@@ -209,7 +212,7 @@ export class RemoteExecEnv {
     const tar = join(this.scratchDir, `${name}.tgz`);
     await mkdir(this.scratchDir, { recursive: true });
     await makeTarGz({ cwd, files, outFile: tar, dereference });
-    await this._putHost(`${this.work}/${name}.tgz`, await readFile(tar));
+    await this._putHost(`${this.work}/${name}.tgz`, await readRegularBytes(tar));
     await this._sh(`tar -xzf ${shq(this.sb(`${this.work}/${name}.tgz`))} -C ${shq(this.sb(cwd))}`);
   }
 
@@ -233,7 +236,7 @@ export class RemoteExecEnv {
     } catch (err) {
       if (this.lost) throw this.lost;
       const error = err?.exitCode === 124 ? `timed out after ${secs} s`
-        : String(err?.stderr || err?.message || err).trim().split('\n').slice(-3).join(' | ');
+        : redactLastLines(String(err?.stderr || err?.message || err).trim(), 3).join(' | ');
       return { ok: false, ms: Date.now() - t0, error };
     }
   }
@@ -262,7 +265,7 @@ export class RemoteExecEnv {
   /** Upload (on start and reconnect: the worca version may have changed) and start the relay. A restart reuses the
    *  first port: spawn envs built before it already name that URL. A failure is a run failure, never a fallback. */
   async _startRelay({ upload = false } = {}) {
-    if (upload) await this._putHost(this._relayPath, await readFile(RELAY_SCRIPT));
+    if (upload) await this._putHost(this._relayPath, await readRegularBytes(RELAY_SCRIPT, { follow: true }));
     try {
       await this._call(() => this.relay.start({ client: this.client, box: this.sandbox, scriptPath: this.sb(this._relayPath), port: this.relay.port ?? 0 }));
     } catch (err) {
@@ -406,7 +409,7 @@ export class RemoteExecEnv {
 
   async _cloneIn() {
     const bundle = await createSourceBundle({ worktreeDir: this.worktreeDir, outFile: join(this.scratchDir, 'source.bundle') });
-    await this._putHost(`${this.work}/source.bundle`, await readFile(bundle.file));
+    await this._putHost(`${this.work}/source.bundle`, await readRegularBytes(bundle.file));
     await this._sh(cloneScript({ bundle: this.sb(`${this.work}/source.bundle`), dir: this.sb(this.worktreeDir), branch: bundle.branch, head: bundle.head }));
     this.baseHead = bundle.head;
     await this._overlay();
@@ -439,7 +442,7 @@ export class RemoteExecEnv {
   /** Files the agent needs that live outside the worktree and the synced roots. */
   async _uploadSupport() {
     if (this.mcpConfigPath) {
-      let json = null; try { json = JSON.parse(await readFile(this.mcpConfigPath, 'utf8')); } catch { /* no servers */ }
+      let json = null; try { json = JSON.parse(await readRegularText(this.mcpConfigPath)); } catch { /* no servers */ }
       if (json) {
         const { config, dropped, envRefs, exposed } = sandboxMcpConfig(json);
         for (const d of dropped) this.log('warn', `MCP server "${d.name}" is not available in the ${this.label}: it ${d.reason}`);
@@ -449,7 +452,7 @@ export class RemoteExecEnv {
       }
     }
     for (const f of this.supportFiles) {
-      let buf; try { buf = await readFile(f); } catch { continue; }   // e.g. no run-root CLAUDE.md on a legacy run
+      let buf; try { buf = await readRegularBytes(f, { follow: true }); } catch { continue; }   // e.g. no run-root CLAUDE.md on a legacy run
       await this._putHost(f, buf);
     }
   }
@@ -502,15 +505,15 @@ export class RemoteExecEnv {
       const base = host.split(sep).pop();
       if (APPEND_ONLY.has(base) && existsSync(host)) {
         // Both sides append (a user direction on the host, a consumption record in the sandbox).
-        const mine = await readFile(host, 'utf8'); const have = new Set(mine.split('\n'));
+        const mine = await readRegularText(host); const have = new Set(mine.split('\n'));
         const add = data.toString('utf8').split('\n').filter((l) => l.trim() && !have.has(l));
-        if (add.length) await appendFile(host, `${mine && !mine.endsWith('\n') ? '\n' : ''}${add.join('\n')}\n`);
+        if (add.length) await appendRegularFile(host, `${mine && !mine.endsWith('\n') ? '\n' : ''}${add.join('\n')}\n`);
         this._uploaded.delete(host);           // the merged copy goes back up on the next beforeSpawn
         continue;
       }
       if (this._inStore(host) && !existsSync(host)) this._storeOwn.add(host);
-      const tmp = `${host}${TEMP_MARK}${process.pid}`;
-      await writeFile(tmp, data); await rename(tmp, host);
+      // Under TEMP_MARK, so a temp a crash leaves behind is never synced in either direction.
+      await writeFileAtomic(host, data, { tmpName: `${host}${TEMP_MARK}${randomBytes(4).toString('hex')}` });
       this._uploaded.set(host, sigOf(await stat(host)));
     }
   }
@@ -556,7 +559,7 @@ export class RemoteExecEnv {
       };
       let found;
       try { found = await hostRunChanges({ worktreeDir: this.worktreeDir, patchFile: local, paths: touched, mcpVerdict: () => this._mcpVerdict() }); }
-      catch (err) { await refuse(`Worca could not check the ${this.label}'s changes before applying them (${String(err.stderr || err.message).trim().slice(0, 500)}).`, EXEC_ENV_CODES.patchRejected); }
+      catch (err) { await refuse(`Worca could not check the ${this.label}'s changes before applying them (${redactHead(String(err.stderr || err.message).trim(), 500)}).`, EXEC_ENV_CODES.patchRejected); }
       const { hooks, config, review } = found;
       if (hooks.length) await refuse(`The agent changed git hook files in the ${this.label} (${list(hooks)}). Hooks run on this machine at the next commit or push, so worca does not bring them back from a sandbox. Run this task with the Local execution environment.`, EXEC_ENV_CODES.hookChange);
       // The sandbox's own tree leaves the injected paths out (treeScript), so a patch that touches one was forged in
@@ -569,7 +572,7 @@ export class RemoteExecEnv {
         if (!(tolerateApplied && await patchAlreadyApplied({ worktreeDir: this.worktreeDir, patchFile: local }))) {
           const keep = join(this.pipelineDir, `${SKIP_PREFIX}${++this._patchNo}.patch`);
           await rename(local, keep).catch(() => {});
-          this.syncFailure = new ExecEnvSyncError(`The sandbox's changes did not apply to the local worktree (${String(err.stderr || err.message).trim().slice(0, 500)}). The patch is saved at ${keep}.`, { patchFile: keep, cause: err });
+          this.syncFailure = new ExecEnvSyncError(`The sandbox's changes did not apply to the local worktree (${redactHead(String(err.stderr || err.message).trim(), 500)}). The patch is saved at ${keep}.`, { patchFile: keep, cause: err });
           throw this.syncFailure;
         }
       }
@@ -725,7 +728,7 @@ export class RemoteExecEnv {
           + lines.map((l) => `{ grep -qxF ${shq(l)} "$f" || printf '%s\\n' ${shq(l)} >> "$f"; }`).join(' && '));
         for (const l of lines) this._excluded.add(l);
       }
-      for (const p of paths) { await this._putHost(p, await readFile(p)); this._engineFiles.add(p); }
+      for (const p of paths) { await this._putHost(p, await readRegularBytes(p)); this._engineFiles.add(p); }
       const gone = [...this._engineFiles].filter((p) => !paths.includes(p));
       if (gone.length) {
         await this._sh(`rm -f -- ${gone.map((p) => shq(this.sb(p))).join(' ')}`);
@@ -759,7 +762,7 @@ export class RemoteExecEnv {
   /** A staged prompt dir (under os.tmpdir()) or a single file, at its mirrored path. */
   async uploadPath(p) {
     let st; try { st = await stat(p); } catch { return; }
-    if (st.isFile()) { await this._putHost(p, await readFile(p)); return; }
+    if (st.isFile()) { await this._putHost(p, await readRegularBytes(p, { follow: true })); return; }
     const files = (await walkFiles(p, { onSkip: (q) => this._refuseLink(q) })).map((f) => relative(p, f));
     if (!files.length) return;
     await this._ensureDirs([p, ...new Set(files.map((f) => dirname(join(p, f))))]);
@@ -894,7 +897,7 @@ export class RemoteExecEnv {
     env.baseHead = record.baseHead || null;
     // The resume point is written on scheduler snapshots, so after a crash its syncedTree can lag the
     // host by a parallel node's pull. The host file is written right after every applied patch.
-    let fromFile = null; try { fromFile = readFileSync(env._treeFile, 'utf8').trim() || null; } catch { /* drained, or no file */ }
+    let fromFile = null; try { fromFile = readRegularTextSync(env._treeFile).trim() || null; } catch { /* drained, or no file */ }
     env.syncedTree = fromFile || record.syncedTree;
     try {
       await env.unpark();

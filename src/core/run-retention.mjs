@@ -14,7 +14,7 @@ import { getDb } from './db.mjs';
 import { readPipelineByKey } from './artifacts.mjs';
 import { archivePipeline } from './pipeline-delete.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { gitAnswered, gitAvailable } from './git-available.mjs';
 
 const run = promisify(execFile);
 const FINISHED = ['done', 'error', 'stopped'];
@@ -38,7 +38,7 @@ export async function onlyOnThisBranch(repoDir, feature) {
   const env = guardedGitEnvSync(repoDir);
   try {
     await run('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${feature}`], { cwd: repoDir, env, timeout: 10_000 });
-  } catch { return false; }                                       // branch already gone
+  } catch (err) { return !gitAnswered(err); }                     // git says it is gone; a git that gave no answer: keep it
   try {
     const { stdout } = await run('git', ['for-each-ref', '--contains', `refs/heads/${feature}`, '--format=%(refname)', 'refs/heads', 'refs/remotes'],
       { cwd: repoDir, env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });

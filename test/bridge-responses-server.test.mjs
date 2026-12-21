@@ -73,6 +73,7 @@ before(async () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       // A server_error whose words sound like an overflow ("too long") — it must stay a 502.
       if (respMode === 'failed') return res.end(JSON.stringify({ status: 'failed', error: { code: 'server_error', message: 'the model took too long to respond' }, output: [] }));
+      if (respMode === 'empty') return res.end(JSON.stringify({ status: 'failed', error: { code: 'insufficient_quota', message: 'No credit left on this key.' }, output: [] }));
       if (respMode === 'overflow') return res.end(JSON.stringify({ status: 'failed', error: { code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' }, output: [] }));
       return res.end(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'plain' }] }], usage: { input_tokens: 3, output_tokens: 1 } }));
     }
@@ -223,6 +224,10 @@ test('openai-responses: a context overflow — streamed or buffered — reaches 
     assert.equal(failed.status, 502);
     assert.deepEqual(JSON.parse(failed.text).error, { type: 'api_error', message: 'openai: upstream error; the model took too long to respond' });
     assert.deepEqual(failures, [['oa-resp', 'prompt is too long'], ['oa-resp', 'prompt is too long'], ['oa-resp', 'openai: upstream error; the model took too long to respond']]);
+    // The code says the account is empty, so a run pauses instead of trying again: it stays in the message.
+    respMode = 'empty';
+    const empty = await callMessages('oa-resp', { model: 'oa-resp', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(JSON.parse(empty.text).error.message, 'openai: upstream error; No credit left on this key. (insufficient_quota)');
   } finally {
     respMode = 'reasoning-tool';
     bridgeEvents.off('failure', onFailure);

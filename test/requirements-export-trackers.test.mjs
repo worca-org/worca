@@ -12,7 +12,7 @@ import { readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs'
 import { setBinding } from '../src/core/source-bindings.mjs';
 import { PluginOpError } from '../src/core/plugin-shim.mjs';
 import { EXPORT_TIMEOUT_MS, exportTrackers, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence, trackerTimeoutMs } from '../src/core/requirements/trackers.mjs';
+import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence, trackerTimeoutMs, firstLine } from '../src/core/requirements/trackers.mjs';
 
 useTempHome(after, 'worca-req-export-trackers-');
 const JIRA_DIR = fileURLToPath(new URL('../plugins/jira-source', import.meta.url));
@@ -240,4 +240,10 @@ test('warmTrackerProbe never throws or rejects; a failure is logged once, with i
   assert.equal(logged.length, 1, 'logged once, not twice');
   assert.match(logged[0], /clock/);
   assert.ok(logged.every((m) => !/secret/.test(m)));
+});
+
+test('firstLine: what the log keeps of a failure is its first non-blank line, trimmed, at most 200 characters', () => {
+  assert.equal(firstLine(new Error('\n  clock skew  \nsecret')), 'clock skew');
+  assert.equal(firstLine(new Error('x'.repeat(300))), 'x'.repeat(200));
+  assert.equal(firstLine('plain text\nsecret'), 'plain text');
 });

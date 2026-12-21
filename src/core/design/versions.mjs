@@ -13,17 +13,19 @@
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
+import { atomicTmpName } from '../fs-atomic.mjs';
 import { assembleDesign, readConfined } from './assemble.mjs';
 import { copyTreeOut, designWorkDir, inWorkFolder, placeWorkFile, removeWorkEntry, versionDir, versionsDir } from './paths.mjs';
 import { validatePlan } from './plan.mjs';
 import { requireDesign, updateDesign } from './store.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 export const KEEP_VERSIONS = 20;
 
 const RM = Object.freeze({ recursive: true, force: true, maxRetries: 5 });
 const VERSION_NAME_RE = /^[1-9]\d*$/;
 
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
+const notAFolder = () => Object.assign(new Error('the design\'s work folder is not a folder'), { code: 'ENOTDIR' });
 
 /** Refuses a `work` that exists and is not a real folder (P8, L8.28): a restore removes every non-dot entry of work/,
  *  which through a link is another folder's contents, worca's own files included. `missing` lets a restore make it. */
@@ -35,10 +37,10 @@ async function checkWork(work, { missing = false } = {}) {
     if (missing && err.code === 'ENOENT') return;
     throw err;
   }
-  if (!st.isDirectory()) throw Object.assign(new Error('the design\'s work folder is not a folder'), { code: 'ENOTDIR' });
+  if (!st.isDirectory()) throw notAFolder();
 }
 
-/** The numbered folders of `versions/`, ascending; links and `<n>.tmp` leftovers are not versions. */
+/** The numbered folders of `versions/`, ascending; links and `<n>.<8 hex>.tmp` leftovers are not versions. */
 function versionNumbers(designId) {
   let entries;
   try {
@@ -51,10 +53,11 @@ function versionNumbers(designId) {
 }
 
 /**
- * Copies work/ to `versions/<design.version + 1>` (through `<n>.tmp` and a rename), sets the design's version to it
- * and drops the versions that fall out of the last KEEP_VERSIONS. Dot entries at every depth are the engine's, not the
- * source, and are skipped, as the assembler skips them (P8). A work/ that is not a real folder (a link) is refused, and
- * work/ is read by descriptor (copyTreeOut): a folder an agent swaps for a link meanwhile is skipped, never followed.
+ * Copies work/ to `versions/<design.version + 1>` (through a new folder `<n>.<8 hex>.tmp` and a rename), sets the
+ * design's version to it and drops the versions that fall out of the last KEEP_VERSIONS. Dot entries at every depth are
+ * the engine's, not the source, and are skipped, as the assembler skips them (P8). A work/ that is not a real folder (a
+ * link) is refused, and work/ is read by descriptor (copyTreeOut): a folder an agent swaps for a link meanwhile is
+ * skipped, never followed.
  * @param {{ designId: string }} opts
  * @returns {Promise<number>} the new version
  */
@@ -68,9 +71,10 @@ export async function snapshotVersion({ designId } = {}) {
   for (const name of await readdir(root)) {
     if (name.endsWith('.tmp')) await rm(join(root, name), RM);
   }
-  const tmp = join(root, `${n}.tmp`);
+  const tmp = atomicTmpName(join(root, String(n)));
   const dest = versionDir(designId, n);
-  copyTreeOut(work, [], tmp);
+  await mkdir(tmp);   // not recursive: a name that is already taken fails the snapshot, it is never copied into
+  if (!copyTreeOut(work, [], tmp)) throw notAFolder();   // work/ went away meanwhile: never an empty version
   await rm(dest, RM);
   await rename(tmp, dest);
   updateDesign(designId, { version: n });
@@ -92,7 +96,7 @@ function rebuildDist(design, work) {
     assembleDesign({ workDir: work, plan: check.plan, mode: 'dist' });
     return true;
   } catch (err) {
-    console.error(`[worca-design] dist not rebuilt: ${messageOf(err)}`);
+    console.error(`[worca-design] dist not rebuilt: ${errText(err)}`);
     return false;
   }
 }

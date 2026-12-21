@@ -5,10 +5,10 @@
 // set, and the mount never enters the worktree diff or the kept branch. Default (detached) mode + a legacy pin.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
+import { cp, rm, readFile, realpath, stat, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
 import { rmSync, existsSync } from 'node:fs';
 import { join, sep, dirname } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedQuickFix } from './helpers/engines.mjs';
@@ -1508,6 +1508,22 @@ test('I6: a defragment run keeps text F, and its rules copy follows what its syn
   const res = await orch._syncMemory({ key: 'memoryDefragmenter' }, { nodeId: 'n_defrag', executionId: 'x:n_defrag:9' });
   assert.deepEqual(res.modified, [{ scope: 'global', name: 'a' }]);
   assert.match(await readFile(rulesA, 'utf8'), /Rule A, rewritten\./, 'the rules copy holds the rewritten text');
+
+  // The agent swaps .claude/rules for a link: the next refresh writes nothing behind it.
+  const rules = dirname(orch.memory.rules);
+  const away = tmpDir('worca-defrag-away-');
+  await mkdir(join(away, 'worca', 'global'), { recursive: true });
+  await writeFile(join(away, 'worca', 'global', 'theirs.md'), 'theirs');
+  await rename(rules, `${rules}-moved`);
+  await symlink(away, rules);
+  await writeFile(mounted, (await readFile(mounted, 'utf8')).replaceAll('Rule A, rewritten.', 'Rule A, again.'));
+  const warned = [];
+  orch.on('log', (l) => { if (l.level === 'warn') warned.push(l.text); });
+  const again = await orch._syncMemory({ key: 'memoryDefragmenter' }, { nodeId: 'n_defrag', executionId: 'x:n_defrag:10' });
+  assert.deepEqual(again.modified, [{ scope: 'global', name: 'a' }], 'the store took the note all the same');
+  assert.deepEqual(await treeTexts(away), [['worca/global/theirs.md', 'theirs']]);
+  assert.equal(warned.length, 1, String(warned));
+  assert.match(warned[0], /the rules copy could not be refreshed: .*real folder/);
 });
 
 const C9_REASON = 'changed in the read-only copy and put back; write into the memory directories instead';
@@ -1620,6 +1636,105 @@ test('C9 in a git run: a .claude/rules swapped for a link is never put back thro
       assert.deepEqual(orch.memoryChanges.flatMap((c) => c.failed || []).map((f) => `${f.scope}/${f.name}: ${f.reason}`),
         ['global/edit-me', 'global/testing', 'project/drop-me'].map((n) => `${n}: ${C9_REASON}`), 'each note put back is one failed write');
       assert.deepEqual(await warnLines(orch, /the read-only copy was not checked or put back/), []);
+    } },
+  ]);
+});
+
+test('the end of a run removes nothing behind a .claude an agent swapped for a link, and says so; a project\'s own .claude link is recorded and only Worca\'s files leave it', { timeout: 120000 }, async () => {
+  if (process.platform === 'win32') return;                               // a symlink needs a privilege there
+  const quickFix = (dir, runners) => createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo task', claude: { mock: true }, auto: true, ...(runners ? { runners } : {}) });
+  await checkRows([
+    { name: 'an agent\'s link that is still there at teardown', run: async () => {
+      const dir = gitDir('mem');
+      await seedFrozen(projectKey(dir));
+      const victim = tmpDir('worca-mem-victim-');
+      let at = null; let planted = null;
+      const swap = async (ctx) => {
+        if (!at) {
+          at = ctx.memoryRules;                                             // <cwd>/.claude/rules/worca
+          const rules = dirname(at);
+          // Behind the link stands a folder of the same names, a note of the same text among them.
+          await cp(at, join(victim, 'worca'), { recursive: true });
+          await writeFile(join(victim, 'worca', 'keep.md'), 'Another run\'s file.\n');
+          planted = await treeTexts(victim);
+          await rename(rules, `${rules}-moved`);
+          await symlink(victim, rules);
+        }
+        return runAgentExecution(ctx);
+      };
+      const orch = quickFix(dir, { producer: swap });
+      assert.equal((await orch.run()).status, 'done');
+      assert.ok(at, 'the link was made');
+      assert.deepEqual(await treeTexts(victim), planted, 'nothing behind the link was removed or written');
+      assert.equal((await warnLines(orch, /left alone at the end of the run: the way there leaves the checkout through a link/)).length, 1);
+    } },
+    { name: 'the project links its .claude itself', run: async () => {
+      const dir = gitDir('mem');
+      await seedFrozen(projectKey(dir));
+      const shared = tmpDir('worca-mem-shared-');
+      await mkdir(join(shared, 'rules'));
+      await writeFile(join(shared, 'rules', 'ours.md'), 'The team\'s own rule.\n');
+      const before = await treeTexts(shared);
+      await symlink(shared, join(dir, '.claude'));
+      execFileSync('git', ['-C', dir, 'add', '.claude']);
+      execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'share .claude']);
+      let links = null; let loaded = null;
+      const look = async (ctx) => {
+        links ??= orch.getState().branch?.mountLinks;
+        loaded ??= await treeTexts(ctx.memoryRules);
+        await writeFile(join(orch.getState().branch.worktreeDir, 'work.txt'), 'the work\n');
+        return runAgentExecution(ctx);
+      };
+      const orch = quickFix(dir, { producer: look });
+      assert.equal((await orch.run()).status, 'done');
+      const st = await stat(shared);
+      assert.deepEqual(links, { '.claude': { real: await realpath(shared), id: `${st.dev}:${st.ino}` } });
+      assert.ok(loaded.some(([name]) => name === 'global/testing.md'), 'the notes were loaded through the project\'s link');
+      assert.deepEqual(await treeTexts(shared), before, 'the shared folder is as it was');
+      assert.deepEqual(await warnLines(orch, /left alone at the end of the run/), []);
+      const { branch } = orch.getState();
+      assert.ok(!branch.commitFailed && branch.commit, `the work is committed: ${JSON.stringify(branch.commitFailed ?? null)}`);
+      const tree = execFileSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', branch.feature], { encoding: 'utf8' }).split('\n');
+      assert.ok(tree.includes('work.txt') && tree.includes('.claude') && !tree.some((p) => p.includes('rules')), tree.join());
+    } },
+    { name: 'the project links its .claude into its own folder: no notes there, and no word of a copy that was never made', run: async () => {
+      const dir = gitDir('mem');
+      await seedFrozen(projectKey(dir));
+      await mkdir(join(dir, 'shared'));
+      await writeFile(join(dir, 'shared', 'ours.md'), 'Ours.\n');
+      await symlink(join(dir, 'shared'), join(dir, '.claude'));                  // absolute: the checkout's leads back here
+      execFileSync('git', ['-C', dir, 'add', '-A']);
+      execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'share .claude']);
+      const orch = quickFix(dir, {});
+      assert.equal((await orch.run()).status, 'done');
+      assert.deepEqual(await treeTexts(join(dir, 'shared')), [['ours.md', 'Ours.\n']], 'the project\'s folder is as it was');
+      assert.deepEqual(await warnLines(orch, /left alone at the end of the run/), []);
+    } },
+    { name: 'the project links .claude/skills to a folder of its own repository', run: async () => {
+      const dir = gitDir('mem');
+      await seedFrozen(projectKey(dir));
+      await mkdir(join(dir, 'skills', 'own'), { recursive: true });
+      await writeFile(join(dir, 'skills', 'own', 'SKILL.md'), '---\nname: own\ndescription: d\n---\nOurs.\n');
+      await mkdir(join(dir, '.claude'));
+      await symlink('../skills', join(dir, '.claude', 'skills'));
+      execFileSync('git', ['-C', dir, 'add', '-A']);
+      execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'link the skills']);
+      await mkdir(join(dir, 'skills', 'local'), { recursive: true });             // untracked: Worca mounts it
+      await writeFile(join(dir, 'skills', 'local', 'SKILL.md'), '---\nname: local\ndescription: d\n---\nMine.\n');
+      let seen = null;
+      const look = async (ctx) => {
+        const at = orch.getState().branch.worktreeDir;
+        seen ??= await treeTexts(join(at, 'skills'));
+        await writeFile(join(at, 'work.txt'), 'the work\n');
+        return runAgentExecution(ctx);
+      };
+      const orch = quickFix(dir, { producer: look });
+      assert.equal((await orch.run()).status, 'done');
+      assert.ok(seen.some(([name]) => name === 'local/SKILL.md'), 'the untracked skill was mounted through the link');
+      const { branch } = orch.getState();
+      assert.ok(!branch.commitFailed && branch.commit, `the work is committed: ${JSON.stringify(branch.commitFailed ?? null)}`);
+      const tree = execFileSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', branch.feature], { encoding: 'utf8' }).split('\n');
+      assert.deepEqual(tree.filter((p) => /^(skills|\.claude)|^work/.test(p)), ['.claude/skills', 'skills/own/SKILL.md', 'work.txt']);
     } },
   ]);
 });

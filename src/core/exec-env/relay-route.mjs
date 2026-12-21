@@ -4,7 +4,7 @@
 // (engineModelRoute). The relay (model-relay.mjs) applies the result; the sandbox never holds the credential.
 // Refuses (errorClass 'config') what a relay cannot carry.
 import { createHash } from 'node:crypto';
-import { modelCredential, engineCredential, ENGINE_SANDBOX, withArticle } from './policy.mjs';
+import { modelCredential, engineCredential, ENGINE_SANDBOX, SECRET_VAR_NAME, withArticle } from './policy.mjs';
 import { OAUTH_BETA, mergeBetas } from '../../broker/service.mjs';
 import { isCopilotHost } from '../../broker/copilot.mjs';
 import { isVaultRef } from '../secrets/refs.mjs';
@@ -12,7 +12,6 @@ import { pinnedEngineClis } from './backends/e2b-template.mjs';
 
 const ANTHROPIC = 'https://api.anthropic.com';
 const SIGNING_FLAGS = ['BEDROCK', 'VERTEX', 'FOUNDRY'];
-const SECRET_NAME = /_(TOKEN|SECRET|KEY)$/i;
 const ENTRY_KEYS = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']);
 const FORBIDDEN_HEADER = /^(authorization|x-api-key|host|proxy-.*)$/i;
 
@@ -60,7 +59,7 @@ export function remoteModelRoute({ spawnEnv = {}, modelEnv = null, serverEnv = {
     if (truthy(spawnEnv?.[`CLAUDE_CODE_USE_${x}`])) throw refuse(`This model signs its own requests (CLAUDE_CODE_USE_${x}), which ${withArticle(label)} cannot relay. Pick Local for this model.`);
   }
   for (const k of Object.keys(modelEnv || {})) {
-    if (SECRET_NAME.test(k) && !ENTRY_KEYS.has(k)) throw refuse(`This model's setting ${k} holds a secret, which never enters ${withArticle(label)}. Pick Local for this model.`);
+    if (SECRET_VAR_NAME.test(k) && !ENTRY_KEYS.has(k)) throw refuse(`This model's setting ${k} holds a secret, which never enters ${withArticle(label)}. Pick Local for this model.`);
   }
   const extraHeaders = parseCustomHeaders(spawnEnv?.ANTHROPIC_CUSTOM_HEADERS);
 

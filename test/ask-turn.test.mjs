@@ -835,6 +835,18 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.ok(last.blocks.some((b) => b && b.kind === 'notice' && b.errorClass === 'model'),
         'the classified notice is among the frame blocks');
     } },
+    { name: 'a credential in the runner\'s message is masked in the saved notice and in the error frame', run: async () => {
+      const s = seed();
+      const { turn, frames } = makeTurn(s, {}, {
+        runClaudeImpl: async () => { throw Object.assign(new Error('proxy http://me:hunter2pw@proxy.example:8080 refused'), { errorClass: 'network' }); },
+      });
+      await turn.run();
+      const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'network');
+      for (const text of [notice.detail, frames.at(-1).message]) {
+        assert.match(text, /proxy\.example:8080 refused/);
+        assert.doesNotMatch(text, /hunter2pw/);
+      }
+    } },
     { name: 'a Claude Code that is not installed: the notice says so, not "endpoint unreachable"', run: async () => {
       const s = seed();
       const why = 'Claude Code is not installed: /nowhere/claude was not found. Install it, or set WORCA_CLAUDE_BIN to its path.';
@@ -921,6 +933,24 @@ test('resume predicate is narrow: an abort never enters the fallback, a healthy-
       await turn.run();
       assert.equal(n, 1, 'sawInit && no no-conversation error → plain failure, session kept');
       assert.equal(getThread(s.thread.id).sessionId, 'live-sid');
+    } },
+    { name: 'a gone session is read by the same rule as every engine, whatever the case of its words', run: async () => {
+      const s = seed();
+      let n = 0;
+      const { turn } = makeTurn(s, { resumeSessionId: 'dead-sid' }, {
+        runClaudeImpl: async (opts) => {
+          n += 1;
+          if (n === 1) {
+            opts.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: 'dead-sid' } });
+            push(opts.onEvent, RESULT({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0, errors: ['no conversation found with session id: dead-sid'] }));
+            throw new Error('claude exited with code 1');
+          }
+          push(opts.onEvent, RESULT());
+          return { text: '', exitCode: 0 };
+        },
+      });
+      await turn.run();
+      assert.equal(n, 2, 'the resume-fallback retry ran');
     } },
   ]);
 });
@@ -1584,7 +1614,7 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
         revalidateWorkflow: async () => { throw new Error('invalid workflow shape: stage "s1": unknown agent "e2e-tester"'); },
         runClaudeImpl: async (opts) => {
           wfStart(opts.onEvent, 'toolu_a', { shape: { stages: [] }, projectKey: 'p' });
-          wfResult(opts.onEvent, 'toolu_a', 'error: propose_workflow: the workflow classifier timed out: no reply after 90s', true);
+          wfResult(opts.onEvent, 'toolu_a', 'error: propose_workflow: the workflow classifier timed out: no reply after 90s from https://bot:q0pw@llm.example.test/v1', true);
           wfStart(opts.onEvent, 'toolu_b', { shape: { stages: [] }, projectKey: 'p' });
           wfResult(opts.onEvent, 'toolu_b', JSON.stringify({ ok: true, shape: { stages: [] }, projectKey: 'p' }));
           // v7 (PD2): the child's {ok:false} carries what the failed classifier attempts already cost — real money, booked like a success's.
@@ -1599,7 +1629,7 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
       await turn.run();
       const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
       assert.deepEqual(cards.map((c) => [c.state, c.error]), [
-        ['failed', 'propose_workflow: the workflow classifier timed out: no reply after 90s'],
+        ['failed', 'propose_workflow: the workflow classifier timed out: no reply after 90s from https://***@llm.example.test/v1'],
         ['failed', 'invalid workflow shape: stage "s1": unknown agent "e2e-tester"'],
         ['failed', 'the workflow classifier failed: unusable shape after 2 attempts: stage "s1": unknown agent "x"'],
         ['failed', 'the reply ended before the proposal was ready'],
@@ -2363,6 +2393,33 @@ test('composer: an edit_canvas RESULT persists one proposed canvas-edit card sta
   assert.equal(frames.filter((f) => f.type === 'ask-card').length, 1);
   // Only main-stream results become cards: a Task sub-agent's edit_canvas would change the canvas behind the user's back.
   assert.deepEqual(spawned, { tools: ['Read', 'Grep', 'Glob'], allowedTools: ['Read', 'Grep', 'Glob'] }, 'a composer turn has no Task');
+});
+
+test('an Ask graph card shows the real commands its Save confirms, though the chat read them redacted; unreadable ones keep the redacted list', async () => {
+  const nodes = [{ id: 'n_push', kind: 'script', key: 'push' }];
+  const listed = (url) => [{ nodeId: 'n_push', key: 'push', displayName: 'Push', runtime: 'shell', params: { command: `git push ${url}` } }];
+  const answer = JSON.stringify({ ok: true, name: 'Push it', domain: '', reasoning: '', workflow: { nodes, wires: [] }, counts: {}, loops: [], drafts: [], todo: 0, warnings: [],
+    thenRun: false, scriptNodes: listed('https://***@git.example.test/r') });
+  const cardFor = async (scriptNodesForThread) => {
+    const s = seed();
+    const { turn } = makeTurn(s, {}, { scriptNodesForThread, runClaudeImpl: async (opts) => {
+      push(opts.onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'tool_use', id: 'toolu_bw', name: 'mcp__worca__build_workflow', input: { name: 'Push it' } }] } });
+      wfResult(opts.onEvent, 'toolu_bw', answer);
+      await drain();
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    } });
+    await turn.run();
+    const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
+    assert.equal(cards.length, 1);
+    return { card: cards[0].card, threadId: s.thread.id };
+  };
+  const asked = [];
+  const real = await cardFor(async (...a) => { asked.push(a); return listed('https://svc:q0pw@git.example.test/r'); });
+  assert.deepEqual(real.card.scriptNodes, listed('https://svc:q0pw@git.example.test/r'));
+  assert.deepEqual(asked, [[real.threadId, nodes]]);
+  const kept = await cardFor(async () => { throw new Error('locked'); });
+  assert.deepEqual(kept.card.scriptNodes, listed('https://***@git.example.test/r'), 'its Save is answered with the real list to confirm');
 });
 
 test('composer: Ask\'s run, workflow, track and away hooks stand down — a hallucinated propose_run adds no "Proposal rejected" notice', async () => {

@@ -85,6 +85,17 @@ test('error-then-done and a lone done{error}: one failed message at most (from t
       orch.emit('question', { id: 'q9', kind: 'clarify' });
       assert.equal(posts.length, 1, 'detached: later events are ignored');
     } },
+    { name: 'a failure message quoting a credential reaches the chat notice, the card and the model\'s wake event redacted', run: () => {
+      const events = [];
+      const { orch, posts, patches } = harness({ onEvent: (e) => events.push(e) });
+      orch.emit('error', { message: 'git push failed: fatal: https://deploy:hunter2pw@git.example/acme/api.git rejected' });
+      const failed = patches.find((p) => p.cardFailed);
+      const ended = events.find((e) => e.kind === 'ended');
+      for (const [where, text] of [['notice', posts[0].text], ['card', failed.cardFailed], ['event', ended.message]]) {
+        assert.doesNotMatch(text, /hunter2pw/, where);
+        assert.match(text, /git push failed: fatal: https:\/\/\*\*\*@git\.example\/acme\/api\.git rejected/, where);
+      }
+    } },
     { name: 'a lone done{status:error} (no preceding error event) posts nothing', run: () => {
       // The interlock itself: without a prior `error` (which self-detaches), the
       // done handler must still skip the message for status 'error'.
@@ -202,6 +213,10 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
       assert.deepEqual(patches, [{ status: 'paused' }], 'no cardFailed: the run is parked, not dead');
       assert.equal(follower.detached, true);
       assert.equal(detached(), 1);
+      // The detail can quote a tool's output: the chat model reads this notice on its next turn.
+      const h = harness();
+      h.orch.emit('done', { status: 'paused', reason: 'error', detail: 'git push failed: https://bot:Sup3rSecretPw@git.example.test/x' });
+      assert.match(h.posts[0].text, /git push failed: https:\/\/\*\*\*@git\.example\.test\/x · resume/);
     } },
   ]);
 });

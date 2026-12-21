@@ -20,6 +20,7 @@
 import { fmtMs, fmtRunCost } from '../chat/renderers.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
 import { stopperOf } from '../../shared/run-card.mjs';
+import { redactAskText } from './redact.mjs';
 
 // Who stopped a run lives with the run's card (src/shared/run-card.mjs, which the browser reads too); its older
 // importers (ui/routes/chat/run-events.mjs, the tests) still take it from here.
@@ -103,7 +104,9 @@ export function attachRunFollower(orch, {
       });
     }),
     error: guard((p) => {
-      const message = typeof p.message === 'string' && p.message ? p.message : 'unknown error';
+      // A run's error can quote a tool's output (a git URL with its login, a provider's answer): it goes on to the chat,
+      // the card and the model's next turn, so it is redacted once here like any other text the chat model reads.
+      const message = typeof p.message === 'string' && p.message ? redactAskText(p.message) : 'unknown error';
       updateStatus({ status: 'error', cardFailed: message });
       post({ kind: 'failed', text: `Run failed: ${message}`, href: `#running/${runId}` });
       emitEvent({ kind: 'ended', status: 'failed', by: 'worca', message });
@@ -119,7 +122,7 @@ export function attachRunFollower(orch, {
         // pause (errors-pause policy: no `error` event precedes it) names the cause
         // here, since this is the only line the thread will ever see for it.
         const text = p.reason === 'error'
-          ? `Run paused after an error ("${runName()}"): ${String(p.detail || 'unknown error')} · resume it from Running`
+          ? `Run paused after an error ("${runName()}"): ${redactAskText(p.detail || 'unknown error')} · resume it from Running`
           : `Run paused: "${runName()}" · resume it from Running`;
         post({ kind: 'paused', text, href: `#running/${runId}` });
       } else if (status !== 'error') {

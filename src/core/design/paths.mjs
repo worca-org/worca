@@ -26,7 +26,7 @@ const RM = Object.freeze(POSIX ? { recursive: true, force: true } : { recursive:
  *  agent's `img\a.png`), so a name read from work/ or a version that holds one is walked like any other. */
 const SEP_RE = POSIX ? /\// : /[\\/]/;
 /** What a copy out of work/ skips, as it skips links (copyTreeOut): an entry worca may not read (an agent's 0700 folder
- *  or 0600 file) or whose copy's path is too long (`dist.tmp-<8 hex>` and `<n>.tmp` are longer than `work`). */
+ *  or 0600 file) or whose copy's path is too long (`dist.tmp-<8 hex>` and `<n>.<8 hex>.tmp` are longer than `work`). */
 const SKIPPED = new Set(['EACCES', 'EPERM', 'ENAMETOOLONG']);
 /** One buffer for every copy (writeCopy): the copies are synchronous, so it is never shared by two at once. */
 const COPY_BUF = Buffer.allocUnsafe(1 << 18);

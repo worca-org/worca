@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { sweepRunRoots } from '../src/core/worktree.mjs';
 import { writeRunManifest, readRunManifest, removeInjectedPaths, rescueModifiedMounts } from '../src/core/run-manifest.mjs';
+import { readMountLinks } from '../src/core/mount-folder.mjs';
 import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { createPipeline, newPipelineId, listRunArtifacts, runRootSweepLookups, findPipelineRowById, resolveIndexedArtifactForRow } from '../src/core/artifacts.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -77,6 +78,16 @@ test('a skill the agent edited inside work/ is rescued from work/, never from re
   await rm(src, { recursive: true, force: true });
 });
 
+test('a run.json that calls a folder of the run\'s own report a mount: the report still leaves work/ whole', async () => {
+  const { home, root } = await noProjectRoot({ injectedPaths: { [NO_PROJECT_KEY]: [{ path: 'report', kind: 'memory' }] } });
+  await mkdir(join(root, 'work', 'report'));
+  await writeFile(join(root, 'work', 'report', 'x.md'), 'the report');
+  let there = null;
+  const out = await sweepRunRoots(lookups(home, async () => { there = existsSync(join(root, 'work', 'report', 'x.md')); return { ok: true, files: [] }; }));
+  assert.deepEqual([there, out.removed], [true, [root]]);
+  await rm(home, { recursive: true, force: true });
+});
+
 test('the real lookup: harvestWorkOf moves work/, indexes work/<rel> rows and stamps workHarvested', async () => {
   const id = newPipelineId();
   const p = await createPipeline(noProjectWorkDir(id), { prompt: 'x', id, projectKey: NO_PROJECT_KEY, workMode: 'none' });
@@ -110,8 +121,8 @@ test('run.json is agent-writable: an injected path never reaches past its checko
   await mkdir(join(base, 'outside', 'skills', 'demo'), { recursive: true });
   await writeFile(join(base, 'outside', 'skills', 'demo', 'SKILL.md'), 'keep');
   try { await symlink(join(base, 'outside'), join(linked, '.claude')); } catch (e) { if (e.code !== 'EPERM') throw e; }   // Windows without the privilege: skip that half
-  await removeInjectedPaths(linked, [{ path: '.claude/skills/demo', kind: 'skill' }], { strict: true });
-  assert.equal(await readFile(join(base, 'outside', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'keep', 'strict (no project): a parent swapped for a link is not followed');
+  assert.deepEqual(await removeInjectedPaths(linked, [{ path: '.claude/skills/demo', kind: 'skill' }]), ['.claude/skills/demo']);
+  assert.equal(await readFile(join(base, 'outside', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'keep', 'a parent swapped for a link is not followed');
   const src = join(base, 'src');
   await mkdir(src);
   await writeFile(join(src, 'SKILL.md'), 'v1');
@@ -120,9 +131,9 @@ test('run.json is agent-writable: an injected path never reaches past its checko
   assert.equal(existsSync(join(base, 'x', 'victim')), false);
   assert.deepEqual(await rescueModifiedMounts({ baseDir: join(base, 'victim'), pipelineDir, scope: '../..', entries: [{ path: 'precious.txt', kind: 'skill', source: join(src, 'SKILL.md') }] }), [], 'never write past stray/');
   assert.equal(existsSync(join(base, 'x', 'precious.txt')), false);
-  assert.deepEqual(await rescueModifiedMounts({ baseDir: linked, pipelineDir, scope: NO_PROJECT_KEY, strict: true, entries: [{ path: '.claude/skills/demo', kind: 'skill', source: src }] }), [], 'strict: never read through a link');
-  // Not strict (a git or folder checkout): a `.claude` the project itself links elsewhere holds worca's mounts too —
-  // an edit there is still rescued and the mount still leaves at teardown, as before P3.
+  assert.deepEqual(await rescueModifiedMounts({ baseDir: linked, pipelineDir, scope: NO_PROJECT_KEY, entries: [{ path: '.claude/skills/demo', kind: 'skill', source: src }] }), [], 'never read through a link');
+  // A `.claude` the project itself links elsewhere holds worca's mounts too: an edit there is still rescued and the mount
+  // still leaves at teardown, once the link was recorded before the run's agents started.
   const repo = join(base, 'runs', 'beef0001', 'repos', 'demo-00000001');
   await mkdir(repo, { recursive: true });
   await mkdir(join(base, 'shared', 'skills', 'demo'), { recursive: true });
@@ -130,9 +141,18 @@ test('run.json is agent-writable: an injected path never reaches past its checko
   let linkedRepo = true;
   try { await symlink(join(base, 'shared'), join(repo, '.claude'), 'junction'); } catch (e) { if (e.code !== 'EPERM') throw e; linkedRepo = false; }
   if (linkedRepo) {
-    assert.equal((await rescueModifiedMounts({ baseDir: repo, pipelineDir, scope: 'demo-00000001', entries: [{ path: '.claude/skills/demo', kind: 'skill', source: src }] })).length, 1);
+    const entries = [{ path: '.claude/skills/demo', kind: 'skill', source: src }];
+    assert.deepEqual(await rescueModifiedMounts({ baseDir: repo, pipelineDir, scope: 'demo-00000001', entries }), [], 'a link with no record: nothing behind it is read');
+    assert.deepEqual(await removeInjectedPaths(repo, entries), ['.claude/skills/demo']);
+    assert.ok(existsSync(join(base, 'shared', 'skills', 'demo', 'SKILL.md')), 'nor removed');
+    const project = join(base, 'project');
+    await mkdir(project);
+    await symlink(join(base, 'shared'), join(project, '.claude'), 'junction');
+    const links = await readMountLinks(repo, { home: join(base, 'home'), projectDir: project });
+    assert.deepEqual(Object.keys(links), ['.claude']);
+    assert.equal((await rescueModifiedMounts({ baseDir: repo, pipelineDir, scope: 'demo-00000001', entries, links })).length, 1);
     assert.equal(await readFile(join(pipelineDir, 'stray', 'demo-00000001', '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'edited');
-    await removeInjectedPaths(repo, [{ path: '.claude/skills/demo', kind: 'skill' }, { path: '../../../../victim', kind: 'skill' }]);
+    await removeInjectedPaths(repo, [{ path: '.claude/skills/demo', kind: 'skill' }, { path: '../../../../victim', kind: 'skill' }], { links });
     assert.equal(existsSync(join(base, 'shared', 'skills', 'demo')), false, 'a project\'s own linked .claude: worca\'s mount still leaves');
     assert.equal(await readFile(join(base, 'victim', 'precious.txt'), 'utf8'), 'keep', 'a .. never leaves a git checkout either');
   }

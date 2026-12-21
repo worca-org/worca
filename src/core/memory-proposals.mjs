@@ -7,10 +7,13 @@
 // Layout: `<store>/.proposals/<runId>.json` = { runId, items: [Proposal] }. One item per note per run: a later step's
 // change to the same note replaces the earlier one. Pure over injected paths (the store root and the run's dirs).
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { GLOBAL_SCOPE, listMemoryDir, projectScope, readMemory, removeMemory, scopeKey, writeMemory, isValidMemoryName } from './memory-store.mjs';
 import { baselineKey, syncHash, withStoreLock } from './memory-sync.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { openFolder } from './real-folder.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ID_RE = /^[0-9a-f]{16}$/;
@@ -38,42 +41,17 @@ async function writeRun(root, doc) {
  * proposals of run `runId`, and put the copy back from the frozen `entries` (a changed note gets its frozen text, a new
  * file goes, an emptied or deleted note comes back). An EMPTIED or deleted note is a deletion proposal (the memory tool
  * set has no unlink, so emptying is how an agent removes one); a new empty file is ignored. `dirs`: the run's mount dirs
- * ({ scope, rel }). Never throws for one file's sake.
+ * ({ scope, rel }). An agent can swap any folder or note of the copy for a link: each folder is reached without following
+ * one (a missing one is skipped, as syncBack does: nothing in it counts as deleted). Never throws for one file's sake.
  * @returns {Promise<{ proposed: Array<{scope:string, name:string, kind:'write'|'delete'}>, rejected: Array<{scope:string, name:string, reason:string}> }>}
  */
 export async function captureProposals({ root, runId, mount, dirs, baseline, entries, executionId = null, agentKey = null, now = new Date().toISOString(), onWarn }) {
   const frozen = new Map((entries || []).map((e) => [baselineKey(e.rel, e.name), e]));
   const proposed = [], rejected = [], found = [];
   for (const d of dirs || []) {
-    const dir = join(mount, ...d.rel.split('/'));
-    const junk = [];
-    const current = await listMemoryDir(dir, { hashOf: syncHash, onError: (p, err) => { if (err?.code === 'ENAME') junk.push(p); else onWarn?.(`memory: cannot read ${p}: ${err?.code || err?.message || err}`); } });
-    for (const p of junk) {
-      rejected.push({ scope: d.rel, name: p.split(/[\\/]/).pop().replace(/\.md$/i, ''), reason: 'invalid name (letters, digits, ".", "_", "-" only)' });
-      await unlink(p).catch(() => {});
-    }
-    const seen = new Set();
-    for (const e of current) {
-      const key = baselineKey(d.rel, e.name);
-      seen.add(key);
-      if (baseline[key] === e.hash) continue;
-      const text = await readFile(join(dir, `${e.name}.md`), 'utf8').catch(() => null);
-      if (text === null) continue;
-      const was = frozen.get(key);
-      if (!text.trim() && !was) { await unlink(join(dir, `${e.name}.md`)).catch(() => {}); continue; }   // a new empty file
-      found.push({ d, name: e.name, kind: text.trim() ? 'write' : 'delete', text: text.trim() ? text : null, baseHash: was ? syncHash(was.text) : null });
-      // Back to the frozen set: the next execution of this run sees the notes it started with.
-      if (was) await writeFile(join(dir, `${e.name}.md`), was.text, 'utf8');
-      else await unlink(join(dir, `${e.name}.md`)).catch(() => {});
-    }
-    for (const key of Object.keys(baseline)) {
-      if (!key.startsWith(`${d.rel}/`) || seen.has(key)) continue;
-      const was = frozen.get(key);
-      if (!was) continue;
-      const name = key.slice(d.rel.length + 1).replace(/\.md$/, '');
-      found.push({ d, name, kind: 'delete', text: null, baseHash: syncHash(was.text) });
-      await writeFile(join(dir, `${name}.md`), was.text, 'utf8');
-    }
+    const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch(() => null);
+    if (!folder) { onWarn?.(`memory: mount dir ${d.rel} is missing; nothing in it became a proposal`); continue; }
+    try { await collect(d, folder); } finally { await folder.close(); }
   }
   if (found.length) {
     await withStoreLock(root, async () => {
@@ -89,6 +67,39 @@ export async function captureProposals({ root, runId, mount, dirs, baseline, ent
     });
   }
   return { proposed, rejected };
+
+  async function collect(d, folder) {
+    const junk = [];
+    const current = await listMemoryDir(folder.at(), { hashOf: syncHash, onError: (p, err) => { if (err?.code === 'ENAME') junk.push(p); else onWarn?.(`memory: cannot read ${folder.shown(p)}: ${err?.code || err?.message || err}`); } });
+    if (!(await folder.same())) { onWarn?.(`memory: mount dir ${d.rel} changed while it was read; nothing in it became a proposal`); return; }
+    for (const p of junk) {
+      rejected.push({ scope: d.rel, name: p.split(/[\\/]/).pop().replace(/\.md$/i, ''), reason: 'invalid name (letters, digits, ".", "_", "-" only)' });
+      await unlink(p).catch(() => {});
+    }
+    const seen = new Set();
+    for (const e of current) {
+      const key = baselineKey(d.rel, e.name);
+      const at = folder.at(`${e.name}.md`);
+      seen.add(key);
+      if (baseline[key] === e.hash) continue;
+      const text = await readRegularText(at).catch(() => null);
+      if (text === null) continue;
+      const was = frozen.get(key);
+      if (!text.trim() && !was) { await unlink(at).catch(() => {}); continue; }   // a new empty file
+      found.push({ d, name: e.name, kind: text.trim() ? 'write' : 'delete', text: text.trim() ? text : null, baseHash: was ? syncHash(was.text) : null });
+      // Back to the frozen set: the next execution of this run sees the notes it started with.
+      if (was) await writeFileAtomic(at, was.text);
+      else await unlink(at).catch(() => {});
+    }
+    for (const key of Object.keys(baseline)) {
+      if (!key.startsWith(`${d.rel}/`) || seen.has(key)) continue;
+      const was = frozen.get(key);
+      if (!was) continue;
+      const name = key.slice(d.rel.length + 1).replace(/\.md$/, '');
+      found.push({ d, name, kind: 'delete', text: null, baseHash: syncHash(was.text) });
+      await writeFileAtomic(folder.at(`${name}.md`), was.text);
+    }
+  }
 }
 
 /** Every pending proposal, oldest first, with `stale` (the store copy changed since the run started). */

@@ -102,7 +102,6 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/runs/live-log.css` | 31 |
 | `ui/public/runs/log-filters.css` | 47 |
 | `ui/public/runs/questions-panel.css` | 60 |
-| `ui/public/runs/reduced-motion.css` | 5 |
 | `ui/public/runs/report-modal.css` | 55 |
 | `ui/public/runs/report.html` | 56 |
 | `ui/public/runs/run-bar-controls.css` | 20 |

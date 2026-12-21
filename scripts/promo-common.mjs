@@ -9,7 +9,7 @@
 // it is the user's own variable). It travels in the `xi-api-key` header to the ElevenLabs
 // API and nowhere else, and every message that could echo it goes through redactKey().
 //
-// Its one worca import is src/core/elevenlabs.mjs, which is pure Node and imports nothing (a
+// Its one worca import is src/core/elevenlabs.mjs, which imports only pure Node modules (a
 // script child runs with WORCA_HOME stripped). The kit tools (assets/promo-kit/tools/*.mjs) are
 // loaded lazily, at call time, so a card that never needs one never depends on it.
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';

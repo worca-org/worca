@@ -10,7 +10,7 @@ import { WORKSPACE_KEY_RE, isGitRepo, memberHasTeamRepo, memberWorkMode } from '
 import { NO_PROJECT_ERRORS } from '../../../src/shared/no-project.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { badRequest, resolveProjectDir, sendMetricsError, sendPolicyError, syncMode, syncRoute } from '../../server.mjs';
+import { badRequest, resolveProjectDir, sendMetricsError, sendPolicyError, syncMode } from '../../server.mjs';
 
 export function register(app) {
 
@@ -43,16 +43,16 @@ app.post('/api/workspaces/:id/metrics-route', async (req, res) => {
   try { res.json(await routeWorkspaceMembers(req.params.id)); }
   catch (err) { sendMetricsError(res, err); }
 });
-app.get('/api/workspaces/:id/sync', syncRoute(async (req, res) => {
+app.get('/api/workspaces/:id/sync', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   const members = await workspaceSyncBlocks(req.params.id, { mode: 'status' });
   if (!members) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   res.json({ members });
-}));
+});
 // Unlike the per-project routes (registered projects only), this fetches every member whether or
 // not it is a registered project: a workspace run's Sync stage fetches the same members anyway,
 // so an explicit Sync here reaches no folder the workspace does not already sync.
-app.post('/api/workspaces/:id/sync', syncRoute(async (req, res) => {
+app.post('/api/workspaces/:id/sync', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   const body = req.body || {};
   const mode = syncMode(body.mode || 'ff');
@@ -63,7 +63,7 @@ app.post('/api/workspaces/:id/sync', syncRoute(async (req, res) => {
   if (!members) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   res.json({ members });
   members.forEach((m) => projectSyncEvents.emit('changed', { projectKey: m.projectKey }));
-}));
+});
 
 app.post('/api/workspaces/:id/policy-route', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });

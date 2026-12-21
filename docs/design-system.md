@@ -113,6 +113,12 @@ their ⌄, ⋯ and checkbox are `tabindex="-1"`.
 Motion shows a change of state and never decorates: short fades, no slide, bounce, count-up, spinner or skeleton, and
 nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions), and the run page's status line (`.rl-`: its bubble glides any distance, drops and rises with an overshoot, its running bubble pulses and its lit task cell breathes; all of it is off under reduced motion). The cells beside a chat breathe too: a `work` cell (`.chat-cell[data-state="work"]`, the checks of a run's card in the widget column, the conversation's strip) fades to half and back while that check runs, and stands still under reduced motion. The Schedules page's running mark (`.sx-live-dot`, › Schedules page) sends out a halo while the run it marks works, and stands still under reduced motion.
 
+### Where a rule lives (checked)
+`/style.css` is the part files of `ui/public/parts.json`, joined in that order on every page. Of two rules of equal weight
+the later file wins everywhere, not only on its own feature's page. So a shared class (`.hint`, `.kind-chip`, `.act-spin`)
+has one rule in one part, and a feature file never styles a bare shared class: it scopes its own look under its own class
+(`.act-card .hint`). `test/ui-css-collisions.test.mjs` fails when two parts give one selector two values for one property.
+
 ## Components
 ### Button (checked)
 `.btn` + one size (`.btn-sm`, `.btn-lg`) + one variant (`.btn-primary`, `.btn-quiet`, `.btn-danger`); `.btn-icon` is

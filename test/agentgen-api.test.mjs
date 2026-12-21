@@ -156,6 +156,54 @@ test('POST /api/agents/generate/stop: calls orch.stop(); idempotent on unknown i
   assert.equal((await post('/api/agents/generate/stop', { genId: 'agen_unknown' })).status, 200);
 });
 
+// A generation whose status already reads done while its run is still finishing: only `settled` says it is over.
+const finishing = (id) => ({
+  id, genId: id, kind: 'agentgen', orch: { stop() {} }, projectDir: null, title: 'gen', status: 'done',
+  startedAt: new Date().toISOString(), events: [], pendingQuestion: null,
+});
+
+test('finished generations: past 8 the oldest leave the runs Map; one still finishing stays', async () => {
+  const held = finishing('agen_finishing-1');
+  runs.set(held.id, held);   // the oldest of all
+  try {
+    const started = [];
+    for (let i = 0; i < 12; i += 1) {
+      const { genId } = await (await post('/api/agents/generate', { name: `Cap ${i}`, purpose: 'p' })).json();
+      started.push(genId);
+      await waitFor(() => runs.get(genId)?.settled);
+    }
+    const left = [...runs.values()].filter((e) => e.kind === 'agentgen').map((e) => e.id);
+    assert.ok(left.includes(held.id), 'a generation that has not settled is never dropped');
+    assert.deepEqual(left.filter((id) => id !== held.id), started.slice(-8), 'the newest 8 finished ones stay');
+  } finally { runs.delete(held.id); }
+});
+
+test('a finished generation leaves the hello list; one still finishing stays in it', async () => {
+  const { genId } = await (await post('/api/agents/generate', { name: 'Hello Gen', purpose: 'p' })).json();
+  await waitFor(() => runs.get(genId)?.settled);
+  const held = finishing('agen_finishing-2');
+  runs.set(held.id, held);
+  try {
+    const ids = _testing.summarizeRuns().map((r) => r.runId);
+    assert.equal(ids.includes(genId), false, 'the wizard follows its own genId; the hello list drops it');
+    assert.equal(ids.includes(held.id), true);
+  } finally { runs.delete(held.id); }
+});
+
+test('deleting a chat drops its chat-bridge listener and its watched mark', async () => {
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const { id } = createThread({ title: 'watched' });
+  const { askBus, watchChatThread, deleteAskThreadFully } = _testing;
+  watchChatThread(id);
+  assert.equal(askBus.listenerCount(id), 1);
+  try {
+    await deleteAskThreadFully(id);
+    assert.equal(askBus.listenerCount(id), 0, 'no listener outlives the chat');
+    watchChatThread(id);
+    assert.equal(askBus.listenerCount(id), 1, 'the id is no longer marked as watched');
+  } finally { askBus.removeAllListeners(id); }
+});
+
 test('POST /api/agents/generate: signed out + empty Everyday role -> 409 model-role-unset, nothing registered', async () => {
   const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   const before = [...runs.values()].filter((e) => e.kind === 'agentgen').length;

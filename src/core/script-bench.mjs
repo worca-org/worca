@@ -14,9 +14,11 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
-import { mkdir, writeFile, readdir, rm, stat, open } from 'node:fs/promises';
+import { mkdir, writeFile, readdir, rm, stat } from 'node:fs/promises';
 import { worcaHome, listProjects } from './projects.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { SYNC_GIT_LIMIT, gitAvailable } from './git-available.mjs';
+import { blockedGitFile } from './git-pointer.mjs';
+import { openRegularFile, readAtMost } from './regular-file.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import {
@@ -180,9 +182,9 @@ export function buildBenchCtx({ id, meta, resolved, ports, bindings, dirs, cwd, 
 
 /** The HEAD of a project checkout, or null when it is not a git repo. */
 function headRef(dir) {
-  if (!gitAvailable()) return null;
+  if (!gitAvailable() || blockedGitFile(dir)) return null;
   try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim() || null;
+    return execFileSync('git', ['rev-parse', 'HEAD'], { ...SYNC_GIT_LIMIT, cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim() || null;
   } catch { return null; }
 }
 
@@ -266,25 +268,18 @@ async function readOutputs(ports, allocated) {
       // the host by half a gigabyte, and past 2 GiB readFile throws
       // ERR_FS_FILE_TOO_LARGE, which reported the output as empty (bytes: 0).
       try {
-        const fh = await open(path, 'r');
+        const fh = await openRegularFile(path);
         try {
           bytes = (await fh.stat()).size;
           truncated = bytes > BENCH_INLINE_BYTES;
-          const want = Math.min(bytes, BENCH_INLINE_BYTES);
-          const buf = Buffer.alloc(want);
-          let got = 0;
-          while (got < want) {
-            const { bytesRead } = await fh.read(buf, got, want - got, got);
-            if (!bytesRead) break;
-            got += bytesRead;
-          }
+          const head = await readAtMost(fh, Math.min(bytes, BENCH_INLINE_BYTES));
           // Stream mode holds back a code point the byte cap cut in half instead of
           // decoding it as U+FFFD — the head must never show a character the file
           // does not contain. ONLY when the bytes were cut, though (C35): on a
           // COMPLETE output that same hold silently drops the last character of a
           // file that is not valid UTF-8, and `ignoreBOM` keeps the output's own
           // bytes, which the streamed route serves too.
-          text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(buf.subarray(0, got), { stream: truncated });
+          text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(head, { stream: truncated });
         } finally { await fh.close(); }
       } catch { /* the port did not fire, or nothing wrote it */ }
     }

@@ -12,7 +12,8 @@ import net from 'node:net';
 import http from 'node:http';
 import { inspect } from 'node:util';
 import { Buffer } from 'node:buffer';
-import { parseHostList, hostMatches, normalizeHost } from './egress-proxy.mjs';
+import { parseHostList, normalizeHost } from './egress-proxy.mjs';
+import { noProxyCovers } from './env-proxy.mjs';
 import { ntHash, type1Message, parseType2, type3Message, NtlmError } from './ntlm.mjs';
 import { parseChallenges, pickDigest, digestHa1, digestAuthorization, isStaleDigest, DigestError } from './http-digest.mjs';
 
@@ -100,7 +101,8 @@ export function parseUpstreamUrl(raw) {
   return { host, port: u.port ? Number(u.port) : 80, credentials };
 }
 
-/** NO_PROXY-style list -> { all, list } ("*.x" == ".x"; "*" == everything). */
+/** NO_PROXY-style list -> { all, list } ("*.x" == ".x"; "*" == everything). An entry's port is dropped: the local
+ *  proxy reads NO_PROXY with no port, as goesDirect does. */
 export function parseNoProxy(value) {
   const parts = (Array.isArray(value) ? value : String(value ?? '').split(',')).map((e) => String(e).trim()).filter(Boolean);
   const all = parts.includes('*');
@@ -111,7 +113,8 @@ export function parseNoProxy(value) {
 export function goesDirect(host, noProxy) {
   const h = normalizeHost(host);
   if (LOOPBACK.has(h)) return true;
-  return !!noProxy && (noProxy.all || noProxy.list.some((e) => hostMatches(h, e)));
+  // The meaning worca's own fetch gives NO_PROXY (env-proxy.mjs), so a child's traffic and worca's go the same way.
+  return !!noProxy && (noProxy.all || noProxyCovers(h, undefined, noProxy.list));
 }
 
 const clampMs = (v, d) => (Number.isFinite(v) ? Math.min(Math.max(Math.round(v), MS_MIN), MS_MAX) : d);
@@ -165,7 +168,8 @@ export function resolveUpstream({ env = process.env, settings, login = null, any
   }
   const t = s.timeouts && typeof s.timeouts === 'object' ? s.timeouts : {};
   const timeouts = Object.fromEntries(Object.entries(UPSTREAM_TIMEOUTS).map(([k, d]) => [k, clampMs(t[k], d)]));
-  const noProxy = parseNoProxy(s.noProxy !== undefined ? s.noProxy : (env.no_proxy || env.NO_PROXY || ''));
+  // Both variables count, as they do for worca's own fetch; a settings list replaces them.
+  const noProxy = parseNoProxy(s.noProxy !== undefined ? s.noProxy : [env.no_proxy, env.NO_PROXY].filter(Boolean).join(','));
   return { source, host: p.host, port: p.port, auth, requestedAuth, credentials: creds ? new ProxyCredentials(creds, auth) : null,
     urlCredentials: urlCreds && !PASSWORD_MODES.includes(auth) ? new ProxyCredentials(urlCreds, 'auto') : null,
     passwordFallback: anyScheme && urlCreds && !requestedAuth

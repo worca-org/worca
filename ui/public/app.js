@@ -1929,8 +1929,7 @@ function handleServerMessage(msg) {
     // The Archived feed, once loaded, goes stale on the same change: reloadRunsHistory refetches it while the Runs
     // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
     // there, so neither may decide a remembered run is gone until it is (#1566).
-    if (inRunsView()) reloadRunsHistory();
-    else { historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null; }
+    historyChanged();
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
@@ -1996,7 +1995,9 @@ function handleServerMessage(msg) {
     if (currentView() === 'models') void loadModelsView();
     // The Jobs tab re-reads what is saved under its draft (kept); never the readiness preflight, from any view.
     if (mvState.jobs.loaded) void loadJobs({ engines: false });
-    loadSettings();
+    // Both pages that show settings cards load them again when they open: any other page reads only what it shows.
+    if (currentView() === 'settings' || currentView() === 'models') void loadSettings();
+    else void loadSharedSettings();
     return;
   }
   if (msg.type === 'away-hours') { onAwayHoursEdge(msg); return; }
@@ -2209,6 +2210,9 @@ function handleServerMessage(msg) {
   // resolution for an unknown run is meaningless, and auto-creating a card would
   // resurrect the phantom.)
   if ((msg.type === 'subagent' || msg.type === 'stepskills' || msg.type === 'stepgraphify' || msg.type === 'question-resolved' || msg.type === 'night-decision') && !runs.has(msg.runId)) return;
+  // The size of the run list this frame finds, or -1 when its run is not in it yet: upsertRun can add the run, and can
+  // drop an older paused copy of it.
+  const heldRuns = runs.has(msg.runId) ? runs.size : -1;
   const r = upsertRun({ runId: msg.runId });
   // A reconnect re-subscribes and the server replays the run's buffer: skip what this page
   // already applied, or every earlier log line shows twice (ws-seq.mjs).
@@ -2262,14 +2266,17 @@ function handleServerMessage(msg) {
       break;
   }
 
-  updateNavCounts();
+  // The badges walk every History row, and log lines come by the hundred: a log line moves one only when it changed
+  // which runs this tab holds.
+  const badges = msg.type !== 'log' || runs.size !== heldRuns;
+  if (badges) updateNavCounts();
   // If the user is already on the Runs view, repaint its list now.
   // Without this, a run this tab didn't start (begun in another tab or via the
   // /worca CLI — the server sends `hello` only once per socket and broadcasts
   // later runs purely as tagged events) would bump the nav badge but never
   // render a row until the user navigated away and back. renderRunningView
   // coalesces into one signature-diffed list paint, so this is cheap + idempotent.
-  renderPipelineTabs();            // keep sidebar child rows + roll-up live from ANY view
+  if (badges) renderPipelineTabs();   // keep sidebar child rows + roll-up live from ANY view
   pokeAskRuns(msg.runId, msg.type);
   // §5.9. Every frame repaints the open detail through the ONE entry point
   // renderRunningView owns (C11) — except `log`, which arrives at log speed and
@@ -2390,6 +2397,10 @@ function onHello(msg) {
     }
     // Terminal runs (done|error|stopped) are simply excluded from liveRuns().
   }
+  // A finished agent generation is left out of the list, and no frame moves the entry of one that ends: one the list no
+  // longer names is over.
+  const listed = new Set(list.map((r0) => r0?.runId));
+  for (const r of [...runs.values()]) if (r.kind === 'agentgen' && !listed.has(r.runId)) runs.delete(r.runId);
   // A restarted server never re-listed these: a run the old process was running died with it. Without this it reads
   // as running (spinner, live cost) until a page reload; History (reloaded below) has its real state. A paused run
   // keeps its pause: the new server can resume it.
@@ -4276,6 +4287,7 @@ if (typeof window !== 'undefined') {
     isPaused,
     resumeRunFromCard,
     seedResumedLog,
+    loadLiveLogs,
     openStopModal,
     closeStopModal,
     rdCtx,
@@ -6066,6 +6078,23 @@ function fillFilterSelect(sel, allLabel, values, current, labelOf) {
   sel.value = values.some((v) => String(v) === String(current)) ? String(current) : '';
 }
 
+// fillFilterSelect over a select already in use, when more lines arrived: the pick and every option the new values do
+// not list (one a graph click injected) stay, so nothing changes under the person.
+function refillFilterSelect(sel, allLabel, values, labelOf) {
+  if (!sel) return;
+  const was = sel.value;
+  const listed = new Set(values.map(String));
+  const kept = [...sel.options].filter((o) => o.value && !listed.has(o.value)).map((o) => [o.value, o.textContent]);
+  fillFilterSelect(sel, allLabel, values, '', labelOf);
+  for (const [value, text] of kept) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = text;
+    sel.appendChild(opt);
+  }
+  sel.value = was;
+}
+
 // (Re)populate a run card's three filter dropdowns from the lines seen so far.
 // `root` targets a host of its own; r.el (the default) is always null now.
 // Returns true when the pane was fully repainted (see below), false otherwise.
@@ -7814,12 +7843,15 @@ function renderExtrasPills() {
 
 // Picks are applied one after another: a pick whose same-name file may be unreadable is checked first (canReadFile), and
 // a later pick or a Start waits for it. extrasQueued counts the picks not finished, so an idle pick is applied at once.
+// A pick that fails leaves its error in extrasFailure for the next Start; extrasAdding itself always settles, so one
+// failed pick stops no later pick and no second Start.
 let extrasAdding = Promise.resolve();
 let extrasQueued = 0;
+let extrasFailure = null;
 
 async function addPickedExtras(picked) {
+  const refused = [];
   try {
-    const refused = [];
     for (const f of picked) {
       let target = extrasFiles.find((e) => sameFile(e.file, f)) || null;
       if (!target) {
@@ -7834,9 +7866,12 @@ async function addPickedExtras(picked) {
       if (at >= 0) extrasFiles[at] = { file: f, name: extrasFiles[at].name };   // newest wins, the name stays
       else extrasFiles.push({ file: f, name: addedExtrasName(extrasFiles.map((e) => e.name), extrasUploadName(f.name, extrasFiles.length)) });
     }
+  } catch (err) {
+    extrasFailure = err;
+  } finally {
+    // Painted after a failure too: the files taken before it are in the list a Start sends.
     if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
     try { renderExtrasPills(); } catch { /* a failed paint must not stall the picks queued behind this one */ }
-  } finally {
     extrasQueued -= 1;
   }
 }
@@ -14110,7 +14145,7 @@ function buildReadinessSettingsCard(key) {
 async function fillReadinessCard(card, key) {
   const mine = (card.rdSeq = (card.rdSeq || 0) + 1);
   const head = document.createElement('div');
-  head.className = 'rs-head';
+  head.className = 'rs-set-head';
   const view = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm btn-quiet rs-view', textContent: 'View report' });
   view.addEventListener('click', () => openReadinessFromCard(key));
   head.append(Object.assign(document.createElement('h3'), { textContent: 'Agent readiness' }), view);
@@ -15195,8 +15230,8 @@ async function deleteProject(p, errEl = null) {
 
 // ---- Add project (the dialog first: a folder, picked or typed, or a clone) --------
 // NOTE: kind may be 'err' (maps to the existing .hint.err rule) or omitted.
-// There is no .hint.warn rule, so informational hints pass NO kind (default
-// neutral .hint styling) — do not pass 'warn'.
+// Informational hints pass NO kind (default neutral .hint styling): 'warn' is
+// amber, and amber says that something needs the person.
 function setProjAddMsg(text, kind) {
   if (!el.projAddMsg) return;
   el.projAddMsg.textContent = text || '';
@@ -15337,7 +15372,7 @@ function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
   }
   setProjAddMode(mode);
   // Informational hint only when there is no path (manual-entry fallback);
-  // neutral default .hint styling (no .hint.warn class exists).
+  // neutral default .hint styling, not the amber .hint.warn.
   if (mode === 'folder') {
     el.projAddName.focus();
     el.projAddName.select();
@@ -16392,6 +16427,10 @@ function buildRunBody() {
   return body;
 }
 
+/** The run body's keys that only mean something in a git repository. */
+const BRANCH_KEYS = ['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback',
+  'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged'];
+
 el.form.addEventListener('submit', async (e) => {
   e.preventDefault();
   // Enter in any field submits the form directly, bypassing the disabled Start
@@ -16486,9 +16525,8 @@ el.form.addEventListener('submit', async (e) => {
     if (schedSync && typeof schedSync.beforeRun === 'boolean') body.syncBeforeStart = schedSync.beforeRun;
     if (schedSync && (schedSync.onDiverged === 'origin' || schedSync.onDiverged === 'fail')) body.syncOnDiverged = schedSync.onDiverged;
   }
-  if (!gitOn()) for (const k of ['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged']) delete body[k];
-  if (target === 'none') for (const k of ['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged']) delete body[k];   // schedule fields stay: the server's 400 shows in the card
-  if ((target === 'project' || target === 'workspace') && el.form.dataset.workMode === 'folder') for (const k of ['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged']) delete body[k];
+  // No branch to start from or to make. Schedule fields stay: the server's 400 shows in the card.
+  if (!gitOn() || target === 'none' || el.form.dataset.workMode === 'folder') for (const k of BRANCH_KEYS) delete body[k];
   // Run presets (#712): the run-only lane. Agent picks and loop budgets ride the per-run overlay and
   // human-in-the-loop its body key, so the project config never changes; every other key came from the form.
   if (state.preset) {
@@ -16522,28 +16560,40 @@ el.form.addEventListener('submit', async (e) => {
     return { ok: false };
   };
   let submittedTask = snapshotTask();   // #687: cleared once the server accepts it
+  // The server took the run, to start now or at its time: the form gives up what went with it and keeps the choices.
+  const afterAccepted = () => {
+    resetSyncChoice();
+    showEngineRefusal(null);
+    clearTask(submittedTask);
+    clearRerun();
+    dropAskLink();
+    if (attachedItems.length) newRunAttachStore.clear();   // the server accepted the run: the features it took are spent
+    applyPresetSwitches();   // clearTask unchecks Run on the source branch (#688); a preset keeps its own
+  };
 
   await withButton(el.startBtn, async () => {
     // Guard the whole in-flight window: applyBudgetToNewView also drives
     // start.disabled, and this run's own creation event repaints it. Set INSIDE the callback:
     // idleDisabled reads it, so set before withButton it would make a second Start during the
     // previous one's "Started" look gated, skip it and leave the flag stuck.
+    // Whatever happens in here ends in the finally below, so no exit can leave the form locked.
     startSubmitInFlight = true;
     if (el.startMore) el.startMore.disabled = true;
-    // Upload the selected extra files' bytes; the server writes them to a temp
-    // dir and the orchestrator copies them into the pipeline's extras/ folder.
-    await extrasAdding;   // a pick still being checked lands first; the task sent is the list as it then is
-    submittedTask = { ...submittedTask, extras: [...extrasFiles] };   // typed fields stay as sent; only the list is refreshed
-    const collected = await collectExtras();
-    if (collected.unreadable) {
-      startSubmitInFlight = false;
-      if (el.startMore) el.startMore.disabled = false;
-      return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
-    }
-    const extras = collected.extras;
-    if (extras.length) body.extras = extras;
-
     try {
+      // Upload the selected extra files' bytes; the server writes them to a temp
+      // dir and the orchestrator copies them into the pipeline's extras/ folder.
+      await extrasAdding;   // a pick still being checked lands first; the task sent is the list as it then is
+      if (extrasFailure) {   // told once: the person picks the file again, or presses Start again without it
+        const failed = extrasFailure;
+        extrasFailure = null;
+        throw failed;
+      }
+      submittedTask = { ...submittedTask, extras: [...extrasFiles] };   // typed fields stay as sent; only the list is refreshed
+      const collected = await collectExtras();
+      if (collected.unreadable) return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
+      const extras = collected.extras;
+      if (extras.length) body.extras = extras;
+
       let res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16571,8 +16621,6 @@ el.form.addEventListener('submit', async (e) => {
           message: data.error || 'An attached feature already has a run in progress. Start another run anyway?',
         });
         if (!again) {
-          startSubmitInFlight = false;
-          if (el.startMore) el.startMore.disabled = false;
           notify({ tone: 'warn', title: 'Start cancelled' });
           return { ok: false, cancelled: true };
         }
@@ -16582,16 +16630,12 @@ el.form.addEventListener('submit', async (e) => {
       }
       // An attached feature was archived, removed or moved out of scope: the server says which.
       if (res.status === 409 && data && data.code === 'REQUIREMENTS_UNAVAILABLE') {
-        startSubmitInFlight = false;
-        if (el.startMore) el.startMore.disabled = false;
         return notStarted(data.error || 'An attached feature is no longer available.');
       }
       // #527: the base diverged (or could not be fetched) — ask once, resend with the choice.
       if (!res.ok && data && (data.code === 'sync-diverged' || data.code === 'sync-fetch-failed')) {
         const choice = await chooseSyncRefusal(data);
         if (!choice) {
-          startSubmitInFlight = false;
-          if (el.startMore) el.startMore.disabled = false;
           notify({ tone: 'warn', title: 'Start cancelled' });
           return { ok: false, cancelled: true };
         }
@@ -16599,23 +16643,19 @@ el.form.addEventListener('submit', async (e) => {
         res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(lastSentBody) });
         data = await safeJson(res);
       }
-      if (el.startMore) el.startMore.disabled = false;
       // The engine gate refused before anything started: say why under the form, offer the
       // consent when it lifts the refusal, and let the user start again.
       if (!res.ok && data && data.code === 'engine-refused') {
-        startSubmitInFlight = false;
         showEngineRefusal(data);
         return notStarted(data.overridable ? (state.engine !== 'claude' ? 'Tick Allow unguarded to run anyway, or pick Claude.' : 'Tick Allow unguarded to run anyway.') : (data.error || 'The engine cannot run this.'));
       }
       // Signed out with nothing else to run on: the sign-in steps, not a paused run.
       if (res.status === 409 && data && data.code === 'claude-signed-out') {
-        startSubmitInFlight = false;
         openEngineSetup('claude');
         return notStarted(data.error);
       }
       // A preset whose references are gone (#712): the broken card names each one, Start waits for them.
       if (res.status === 409 && data && data.code === 'preset-broken' && state.preset) {
-        startSubmitInFlight = false;
         state.preset.broken = Array.isArray(data.broken) ? data.broken : [];
         paintPresetBroken();
         applyBudgetToNewView();
@@ -16623,13 +16663,11 @@ el.form.addEventListener('submit', async (e) => {
       }
       // Enforced tags (D13): the server's reason goes under the tag field, not into a card alert.
       if (res.status === 422 && data?.fields?.tags) {
-        startSubmitInFlight = false;
         paintRunTagDimsWarn(data.fields.tags);
         return { ok: false };
       }
-      if (!res.ok && data && (data.code === 'FOLDER_TOO_BIG' || data.code === 'FOLDER_IS_WORCA_HOME')) { startSubmitInFlight = false; fieldError(target === 'workspace' ? el.workspaceSelect : el.projectSelect, data.error || 'This folder is too big to copy.'); return { ok: false }; }   // P5: a workspace's Folder member — the project select is hidden then
+      if (!res.ok && data && (data.code === 'FOLDER_TOO_BIG' || data.code === 'FOLDER_IS_WORCA_HOME')) { fieldError(target === 'workspace' ? el.workspaceSelect : el.projectSelect, data.error || 'This folder is too big to copy.'); return { ok: false }; }   // P5: a workspace's Folder member — the project select is hidden then
       if (!res.ok || !data.runId) {
-        startSubmitInFlight = false;
         // The card was answered elsewhere (started, scheduled, declined): keep the form, drop only the link.
         if (res.status === 409 && askHeld && /^card is /.test(String((data && data.error) || ''))) {
           dropAskLink();
@@ -16645,17 +16683,10 @@ el.form.addEventListener('submit', async (e) => {
       }
       // 202: nothing is running — the request is a ticket now. Show it where it lives.
       if (data.status === 'scheduled') {
-        startSubmitInFlight = false;
         const picked = pendingSchedule;   // read before the form resets
         const line = `${title || 'Untitled run'} · ${picked ? scheduleWhenText(picked) : 'Starts later'}`;
         setPendingSchedule(null);   // the form is a plain Start run form again
-        resetSyncChoice();
-        showEngineRefusal(null);
-        clearTask(submittedTask);
-        clearRerun();
-        dropAskLink();
-        if (attachedItems.length) newRunAttachStore.clear();   // the server accepted the run: the features it took are spent
-        applyPresetSwitches();   // clearTask unchecks Run on the source branch (#688); a preset keeps its own
+        afterAccepted();
         // Keep the warn tone when the server attached a budget warning. The Schedules page already
         // shows the ticket, so the toast needs no Open action.
         notify({ tone: data.budgetWarning ? 'warn' : 'ok', title: 'Scheduled', detail: data.budgetWarning ? `${line} · ${data.budgetWarning}` : line });
@@ -16667,16 +16698,7 @@ el.form.addEventListener('submit', async (e) => {
       beginRun(data.runId, projectDir, title,
         target === 'workspace' ? { workspaceId, workspaceName, projectNames: workspaceProjectNames }
           : target === 'none' ? { workMode: 'none', pipelineId: data.pipelineId } : {});   // P3: painted as No project before its first frame
-      // Re-enable the form so more runs can be started concurrently — unless the
-      // budget just went over, in which case idleDisabled keeps Start disabled.
-      startSubmitInFlight = false;
-      resetSyncChoice();
-      showEngineRefusal(null);
-      clearTask(submittedTask);
-      clearRerun();
-      dropAskLink();
-      if (attachedItems.length) newRunAttachStore.clear();   // the server accepted the run: the features it took are spent
-      applyPresetSwitches();
+      afterAccepted();
       // D6: the user is on the run's page now, so the result is a toast, not a #form-msg line.
       // The run's page is the confirmation (audit F-24): no toast when it is already open.
       const [openView, openParam] = parseHash();
@@ -16695,9 +16717,11 @@ el.form.addEventListener('submit', async (e) => {
       }
       return { ok: true };
     } catch (err) {
+      return notStarted(`Error: ${err.message}`);
+    } finally {
+      // More runs can be started at once — unless the budget just went over, in which case idleDisabled keeps Start disabled.
       startSubmitInFlight = false;
       if (el.startMore) el.startMore.disabled = false;
-      return notStarted(`Error: ${err.message}`);
     }
   }, { busy: scheduling ? 'Scheduling…' : 'Starting…', done: scheduling ? 'Scheduled' : 'Started',
     idleDisabled: () => !!budgetState.budget?.blocked || startSubmitInFlight || !!runTagGate() || !!presetBlockReason() || !!state.planRefusal });
@@ -17293,6 +17317,36 @@ function paintUnlessEdited(saveId, paint, whenEdited = null) {
   return paint(stillClean);
 }
 
+/** The settings whose effect shows outside the Settings cards: the theme, the interface mode, the sidebar and the
+ *  account menu, the chat, the spend. One home for them: loadSettings applies them with its cards, and a save in
+ *  another tab applies only these while neither Settings nor Models is open. Away mode is not here: a settings-changed
+ *  frame repaints its row through refreshAwayBodies. */
+function applySharedSettings(data) {
+  paintTheme(data.theme);
+  paintScreensaver(data.screensaver);
+  levelCtl.confirm(data.uiLevel);
+  setWorcaBox(data.box);
+  void refreshVersionStatus();       // the sidebar's update mark
+  setChatSummariesPref(data.chat);
+  paintMemoryModelLink(data);        // on Settings › Memory, a tab that loads no settings when it opens
+  setPreviewPortGate(data);
+  paintKeepAwakeRow(data.keepAwake !== false);
+  setChatLinksPref(data.chatLinksInPanel);
+  syncRunEngine(data);
+  refreshBudget();
+}
+/** A failed read changes nothing here: the next save, or opening Settings, reads again. */
+async function loadSharedSettings() {
+  try {
+    const res = await fetch('/api/settings');
+    if (res.ok) applySharedSettings(await safeJson(res));
+  } catch { /* offline: the page keeps what it shows */ }
+}
+// Test hook: the shared settings with no element of their own to read on the page.
+if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, {
+  sharedPrefs: () => ({ screensaver: screensaverPref, chatSummaries: chatSummariesPref, chatLinks: chatLinksPref, previewPorts: previewPortGate, runEngine: mvState.runEngine }),
+});
+
 async function loadSettings() {
   if (!el.settingsRoot) return;
   try {
@@ -17300,39 +17354,32 @@ async function loadSettings() {
     const data = await safeJson(res);
     if (!res.ok) { setSettingsLoadMsg(data.error || `HTTP ${res.status}`); return; }
     paintUnlessEdited('settingsSave', () => paintSettings(data));
-    paintTheme(data.theme);
-    paintScreensaver(data.screensaver);
-    levelCtl.confirm(data.uiLevel);
+    applySharedSettings(data);
+    const catalog = fetchTitleModelCatalog();   // one read for both model pickers below (Away mode, workspace scan)
     paintAbout(data.app);
-    setWorcaBox(data.box);
     void loadSecurityStatus(document.getElementById('securityStatusBody'));   // Settings › General › Security
     void loadSecretVaultCard(document, { confirm: confirmModal });   // Settings › General › Secret vault
-    // Settings › General › Setup assistant: its four reads only while Settings is on screen (loadSettings also follows a
-    // save made in another tab, from any page).
+    // Settings › General › Setup assistant: its four reads only while Settings is on screen (loadSettings also runs on the
+    // Models page, and there a save made in another tab reads the cards again).
     if (currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);
     if (el.aboutUpdateCheck) el.aboutUpdateCheck.checked = data.updateCheck !== false;
-    void refreshVersionStatus();
     paintUnlessEdited('budgetSave', () => paintBudgetSettings(data));
-    paintUnlessEdited('askLimitsSave', () => paintAskSettings(data), () => { setChatSummariesPref(data.chat); void paintAskEngine(data); });
+    paintUnlessEdited('askLimitsSave', () => paintAskSettings(data), () => void paintAskEngine(data));
     paintUnlessEdited('schedDefaultsSave', () => paintScheduleSettings(data));
     paintUnlessEdited('tagDimsSave', () => paintTagDimsSettings(data));
-    paintNightSettings(data);
+    paintNightSettings(data, catalog);
     paintUnlessEdited('syncDefaultsSave', () => paintSyncSettings(data));
     paintUnlessEdited('networkWaitSave', () => paintNetworkWaitSettings(data));
     paintUnlessEdited('runLimitsSave', () => paintRunLimitsSettings(data));
     paintUnlessEdited('smartNamingSave', () => paintSmartNamingSettings(data));
-    paintMemoryModelLink(data);
-    paintUnlessEdited('act-save', () => paintActionsSettings(data), () => setPreviewPortGate(data));
+    paintUnlessEdited('act-save', () => paintActionsSettings(data));
     paintUnlessEdited('e2b-settings-save', () => paintE2bSettings(data));
     paintUnlessEdited('debugSpawnSave', () => paintDebugSpawnSettings(data));
-    paintKeepAwakeRow(data.keepAwake !== false);
     paintUnlessEdited('prSettingsSave', () => paintPrSettings(data));
     paintChatLinksSettings(data);
-    syncRunEngine(data);
-    await paintUnlessEdited('wsScanModelsSave', (stillClean) => paintWorkspaceScanModelsSettings(data, stillClean));
+    await paintUnlessEdited('wsScanModelsSave', (stillClean) => paintWorkspaceScanModelsSettings(data, stillClean, catalog));
     paintBudgetReadout();
     paintTeamCapsReadout();                 // team policy (design board 7): each home's caps, read-only
-    refreshBudget();
     paintUnlessEdited('chatSettingsSave', (stillClean) => paintChatSettings(data.chat, stillClean));
     paintCredentials();
     void paintExtensionInstall();
@@ -17994,13 +18041,14 @@ function paintNightFallback(host, data) {
   renderNightForm(host, { level: 'user', values: user, effective: data?.nightModeEffective || user, sources: {}, inherited: { config: null, sources: {} }, toggle, now: Date.now(), statusEl: awayStatusEl, models: awayModelCatalog });
   settingsCardPainted('nightModeSave');
 }
-async function paintNightSettings(data) {
+/** `catalog`: the model list loadSettings already asked for (a promise); without one the card asks itself. */
+async function paintNightSettings(data, catalog = null) {
   try {
     const host = document.getElementById('night-mode-host');
     if (!host) return;
     const seq = ++_awayPaintSeq;
     if (!host.firstChild && host.dataset.dirty !== '1') paintNightFallback(host, data);   // never a blank card while the GET is in flight
-    const [d, models] = await Promise.all([fetchAwayMode(), fetchTitleModelCatalog()]);
+    const [d, models] = await Promise.all([fetchAwayMode(), catalog || fetchTitleModelCatalog()]);
     if (seq !== _awayPaintSeq) return;                       // a newer paint won
     awayModelCatalog = models;
     if (!d) { if (host.dataset.dirty !== '1' && data) paintNightFallback(host, data); return; }
@@ -18703,10 +18751,11 @@ async function testModelRow(id, btn) {
 }
 
 // ---- Settings › Runs › Workspaces: the models every scan starts with (D17). Create workspace
-// can change them for one scan; Re-scan uses them.
-async function paintWorkspaceScanModelsSettings(data, stillClean = () => true) {
+// can change them for one scan; Re-scan uses them. `catalog` is loadSettings' one read of the model list; the
+// card's own Save repaints with `data` alone, so the list is asked for here then.
+async function paintWorkspaceScanModelsSettings(data, stillClean = () => true, catalog = null) {
   if (!document.getElementById('wsScanModel')) return;
-  wsScanCatalog = await fetchTitleModelCatalog();
+  wsScanCatalog = await (catalog || fetchTitleModelCatalog());
   if (!stillClean()) return;
   wsScanData = data || {};
   wsScanEngineTouched = false;
@@ -23341,6 +23390,7 @@ async function pauseRun(runId, btn) {
 // take seconds, and until then the run still read Running / Paused. The server's next state frame takes over.
 function repaintPending(r) {
   r._decorSeq = (r._decorSeq || 0) + 1;   // the memoised decor and progress line re-read the status
+  updateNavCounts();                  // a refused Pause can say the run is paused already, with no frame to follow
   renderRunningView();
   pokeAskRuns(r.runId, 'state');
 }
@@ -23389,16 +23439,9 @@ async function seedResumedLog(newRunId, prevLines, logUrl) {
   let head = Array.isArray(prevLines) ? prevLines.slice() : [];
   if (!head.length && logUrl) {
     try {
-      const res = await fetch(logUrl);
-      if (res.ok) {
-        for (const raw of (await res.text()).split('\n')) {
-          const t = raw.trim(); if (!t) continue;
-          try {
-            const rec = JSON.parse(t);
-            head.push(projectLogRecord(rec));
-          } catch { /* torn line */ }
-        }
-      }
+      // The pane keeps MAX_LOG_LINES lines, so only that many are read from the saved log's end.
+      const res = await fetch(logTailUrl(logUrl));
+      if (res.ok) head = parseLogRecs(await res.text());
     } catch { /* best-effort seed */ }
   }
   if (!head.length) return;
@@ -25505,7 +25548,8 @@ async function loadHistoryView({ force = false } = {}) {
   const pipelines = carryHistoryPr(listed ? data.pipelines : []);
   state.historyAll = pipelines;
   state.historyError = '';
-  historyFresh = listed;                                 // #1566: only a run list may decide a remembered run is gone
+  // #1566: only a run list may decide a remembered run is gone, and not one a later change already made stale
+  historyFresh = listed && !historyReloadOwed;
   historySeen = true;       // History answered: an empty list now reads as no runs, never as loading
   state.ghAvailable = !!data.ghAvailable;
   state.adoAvailable = !!(data.prHosts && (data.prHosts.azure || data.prHosts.bitbucket || data.prHosts['bitbucket-server']));
@@ -26316,27 +26360,76 @@ function issueList(rows) {
   return ul;
 }
 
+// A saved log's last lines, as many as a pane shows: a long run's log runs to megabytes, and opening its page must not
+// read all of it. The server cuts at whole lines.
+function logTailUrl(url) {
+  return `${url}${url.includes('?') ? '&' : '?'}tail=${MAX_LOG_LINES}`;
+}
+
+// Saved NDJSON text as log records; a torn line is skipped.
+function parseLogRecs(text) {
+  const recs = [];
+  for (const raw of text.split('\n')) {
+    const t = raw.trim();
+    if (!t) continue;
+    try { recs.push(projectLogRecord(JSON.parse(t))); } catch { /* a torn line */ }
+  }
+  return recs;
+}
+
+// The whole saved log at `url`, read once per screen (`holder`) and shared by its Logs tab and its step drawer. A
+// failed read is forgotten, so the next ask tries again.
+function fullLogRecs(holder, url) {
+  const memo = holder.__fullLogs || (holder.__fullLogs = new Map());
+  let ask = memo.get(url);
+  if (!ask) {
+    ask = fetch(url)
+      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.text(); })
+      .then(parseLogRecs)
+      .catch((e) => { if (memo.get(url) === ask) memo.delete(url); throw e; });
+    memo.set(url, ask);
+  }
+  return ask;
+}
+
 // Fetch the persisted NDJSON and render each line with the SAME buildLogLine() the
 // live panel uses, so persisted logs look identical to live ones — including the
 // same source/level/step filter bar as the live card.
+// It reads the log's last lines first. The whole log is read once, the first time the person narrows, searches,
+// copies or picks from the graph, since the last lines alone would hide older matches.
 async function loadLiveLogs(panel, logUrl, st = null) {
   const bar = buildLogFilterBar();
   const box = document.createElement('div');
   box.className = 'log';
   panel.innerHTML = '';
   panel.append(bar, box);
+  // A later load of this panel (a retry) owns it from here: an answer to an earlier one touches nothing.
+  const gen = (panel.__logGen || 0) + 1;
+  panel.__logGen = gen;
+  const stale = () => panel.__logGen !== gen;
+  const holder = panel.closest('.hd') || panel;   // the screen, so the step drawer shares the whole log
   try {
-    const res = await fetch(logUrl);
+    const res = await fetch(logTailUrl(logUrl));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    const recs = [];
-    for (const raw of text.split('\n')) {
-      const t = raw.trim();
-      if (!t) continue;
-      let rec;
-      try { rec = JSON.parse(t); } catch { continue; } // skip a torn final line
-      recs.push(projectLogRecord(rec));
+    // An answer that does not say it was cut holds the whole log (a server from before the tail).
+    const cut = res.headers?.get?.('X-Log-Truncated') === '1';
+    let recs = parseLogRecs(await res.text());
+    if (stale()) return;
+    if (!cut) {
+      const memo = holder.__fullLogs || (holder.__fullLogs = new Map());
+      if (!memo.has(logUrl)) memo.set(logUrl, Promise.resolve(recs));
     }
+    let whole = !cut;
+    let wholeAsk = null;
+    let wholeError = '';
+    const cutNote = () => {
+      const note = document.createElement('div');
+      note.className = 'hint';
+      note.textContent = wholeError
+        ? `(the last ${recs.length} lines of a longer log; the rest did not load: ${wholeError})`
+        : `(the last ${recs.length} lines of a longer log)`;
+      return note;
+    };
     const filter = { source: '', level: '', step: '', node: '', execution: '', cycle: '', search: '' };
     const paint = () => {
       box.innerHTML = '';
@@ -26346,6 +26439,7 @@ async function loadLiveLogs(panel, logUrl, st = null) {
       // repaints — bound the DOM like the live card. Copy keeps ALL matches.
       const shown = matches.length > MAX_LOG_LINES ? matches.slice(-MAX_LOG_LINES) : matches;
       const frag = document.createDocumentFragment();
+      if (!whole) frag.appendChild(cutNote());
       if (shown.length < matches.length) {
         const note = document.createElement('div');
         note.className = 'hint';
@@ -26358,37 +26452,68 @@ async function loadLiveLogs(panel, logUrl, st = null) {
       // server resolves by pipeline id for a live OR finished run.
       if (st && (st.id || st.pipelineId)) box._artifactCtx = { run: st, runId: st.pipelineId || st.id, record: null };
       box.appendChild(frag);
-      if (matches.length === 0) box.textContent = recs.length ? '(no lines match the filter)' : '(no log lines)';
+      if (matches.length === 0) {
+        box.textContent = recs.length ? '(no lines match the filter)' : '(no log lines)';
+        if (!whole) box.prepend(cutNote());   // no match among the last lines says nothing of the older ones
+      }
     };
-    const facets = logFacets(recs);
-    fillFilterSelect(bar.querySelector('.log-f-source'), 'all sources', facets.sources, '');
-    fillFilterSelect(bar.querySelector('.log-f-level'), 'all levels', facets.levels, '');
     // Same node/step re-purposing as paintLogFilters (the card): labels come
     // from the saved manifest (`st` = the detail's state; null on a legacy row).
+    // The axis is chosen once, on the first lines: the whole log never switches it under a pick.
     const hStepSel = bar.querySelector('.log-f-step');
     const hLabelOf = nodeLabelLookup(st && st.stepper);
-    if (facets.nodes && facets.nodes.length) {
-      hStepSel.dataset.axis = 'node';
-      hStepSel.title = 'Filter by node'; hStepSel.setAttribute('aria-label', 'Filter by node');
-      fillFilterSelect(hStepSel, 'all nodes', facets.nodes, '', (id) => hLabelOf(id));
-    } else {
-      hStepSel.dataset.axis = 'step';
-      fillFilterSelect(hStepSel, 'all steps', facets.steps, '', (i) => `step ${i + 1}`);
-    }
-    fillFilterSelect(bar.querySelector('.log-f-cycle'), 'all cycles', facets.cycles, '', (c) => `cycle ${c}`);
+    const firstFacets = logFacets(recs);
+    const nodeAxis = !!(firstFacets.nodes && firstFacets.nodes.length);
+    hStepSel.dataset.axis = nodeAxis ? 'node' : 'step';
+    if (nodeAxis) { hStepSel.title = 'Filter by node'; hStepSel.setAttribute('aria-label', 'Filter by node'); }
+    const fillFacets = (facets) => {
+      refillFilterSelect(bar.querySelector('.log-f-source'), 'all sources', facets.sources);
+      refillFilterSelect(bar.querySelector('.log-f-level'), 'all levels', facets.levels);
+      if (nodeAxis) refillFilterSelect(hStepSel, 'all nodes', facets.nodes, (id) => hLabelOf(id));
+      else refillFilterSelect(hStepSel, 'all steps', facets.steps, (i) => `step ${i + 1}`);
+      refillFilterSelect(bar.querySelector('.log-f-cycle'), 'all cycles', facets.cycles, (c) => `cycle ${c}`);
+    };
+    fillFacets(firstFacets);
+    // The whole log replaces the last lines once it lands; a failed read keeps them, and the next ask tries again.
+    const ensureWhole = () => {
+      if (whole) return Promise.resolve();
+      if (!wholeAsk) {
+        wholeAsk = fullLogRecs(holder, logUrl).then((all) => {
+          if (stale()) return;
+          recs = all;
+          whole = true;
+          fillFacets(logFacets(recs));
+          paint();
+        }, (e) => {
+          wholeAsk = null;
+          if (stale()) return;
+          wholeError = e.message;
+          paint();
+        });
+      }
+      return wholeAsk;
+    };
     // The search box also carries `log-f`, so the guard is select-only: a
     // keystroke must not take the change path's undebounced repaint.
     bar.addEventListener('change', (e) => {
       if (!(e.target.closest && e.target.closest('select.log-f'))) return;
       Object.assign(filter, readLogFilterFrom(bar, filter.search));
       paint();
+      ensureWhole();
     });
+    // Reaching for a select starts the read, so its options are whole by the time the list opens.
+    const reachSelect = (e) => { if (e.target.closest && e.target.closest('select.log-f')) ensureWhole(); };
+    bar.addEventListener('focusin', reachSelect);
+    bar.addEventListener('pointerdown', reachSelect);
     const searchHolder = {};
     bar.querySelector('.log-search').addEventListener('input', () => {
+      ensureWhole();
       scheduleLogSearch(searchHolder, () => { Object.assign(filter, readLogFilterFrom(bar, filter.search)); paint(); });
     });
-    bar.querySelector('.log-copy').addEventListener('click', (e) => {
-      copyLogToClipboard(e.target.closest('.log-copy'), recs.filter(compileLogFilter(filter)));
+    bar.querySelector('.log-copy').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.log-copy');
+      if (!whole) await ensureWhole();   // Copy takes every matching line, not only the last ones
+      copyLogToClipboard(btn, recs.filter(compileLogFilter(filter)));
     });
 
     // The History run-graph's node click drives THIS bar (wireHdGraphLogLinks).
@@ -26399,8 +26524,8 @@ async function loadLiveLogs(panel, logUrl, st = null) {
     // When the run logged under none of them, candidates[0] is injected as an
     // option so the dropdown reads honestly and the box says "(no lines match
     // the filter)" instead of the click silently doing nothing. That injection
-    // survives every repaint because fillFilterSelect — the one thing that would
-    // wipe it — runs ONCE above, outside paint().
+    // survives every repaint because the selects are filled outside paint(), and
+    // the whole log's refill (refillFilterSelect) keeps options its facets lack.
     //
     // Membership is tested against the SELECT'S OWN OPTIONS, not facets.sources:
     // the facets never learn about an injected value, so a facet test would
@@ -26428,6 +26553,7 @@ async function loadLiveLogs(panel, logUrl, st = null) {
       sourceSel.value = pick;
       filter.source = pick;
       paint();
+      ensureWhole();
     };
     // The node and execution axes' twin of __setLogSource: a v2 graph-card click
     // (node) and a footer-row click (execution + node) land here, and so does the
@@ -26451,6 +26577,7 @@ async function loadLiveLogs(panel, logUrl, st = null) {
       paintExecChip(hist, bar);
       paintSessionChip(hist, bar);
       paint();
+      ensureWhole();
     };
     wireExecChip(bar, { read: () => filter, write: (patch) => panel.__setLogFilter(patch) });
     wireSessionChip(bar, { read: () => filter, write: (patch) => panel.__setLogFilter(patch) });
@@ -26474,6 +26601,7 @@ async function loadLiveLogs(panel, logUrl, st = null) {
       panel.__setLogFilter(pendingFilter);
     }
   } catch (e) {
+    if (stale()) return;
     box.textContent = `Could not load logs: ${e.message}`;
     panel.dataset.loaded = ''; // allow a retry on the next open
   }
@@ -34076,9 +34204,10 @@ function rdAppendLogFrame(r) {
 // open path, every live frame — goes through here so the header/graph/banner half
 // and the tab half can never drift apart.
 function repaintRunDetail(r) {
-  paintRunDetail(r);
+  const m = r && runDetailState && runDetailState.screen ? rdPageModel(r) : undefined;   // one model for every painter below
+  paintRunDetail(r, m);
   rdUpdateSections(r);
-  paintRdTerminal((runDetailState && runDetailState.screen) || null, r);
+  paintRdTerminal((runDetailState && runDetailState.screen) || null, r, m);
 }
 
 // ── Terminal state + the hand-over to the saved run (§5.2) ──────────────────
@@ -34108,7 +34237,7 @@ function historyKeyForRun(r) {
 // Flip the open screen between live and terminal. Idempotent and called on EVERY
 // repaint (including the first), so opening an already-finished lingering run
 // (D16) lands in the terminal state directly rather than flashing live controls.
-function paintRdTerminal(screen, r) {
+function paintRdTerminal(screen, r, m) {
   if (!screen) return;
   const terminal = RD_TERMINAL.includes(r.status);
 
@@ -34125,7 +34254,7 @@ function paintRdTerminal(screen, r) {
   screen.classList.toggle('rd-terminal', terminal);
 
   if (terminal) rdHandOffOpen();
-  paintRdActions(screen, r);                       // slice 4 (D4): the model decides which bar buttons show
+  paintRdActions(screen, r, m);                    // slice 4 (D4): the model decides which bar buttons show
 }
 
 // A finished run IS its saved run: once History has its finished row, the Running page
@@ -35493,9 +35622,8 @@ function paintAutoDeciding(host, decor) {
   // survives the run pausing, stopping or resuming while Auto is still deciding, and a
   // canvas that keeps spinning on a parked run is the lie A24 was written to prevent.
   // createThinkingOrb starts its own RAF loop at construction, honours prefers-reduced-motion
-  // itself, and registers a `worca:theme` document listener that `stop()` does not remove
-  // (module limitation shared with the Ask panel) — so build it only while live.
-  if (slot.orb && !live) { slot.orb.stop(); slot.orb.el.remove(); slot.orb = null; }
+  // itself, and listens on the document for a theme switch until destroy() — so an orb that goes is destroyed.
+  if (slot.orb && !live) { slot.orb.destroy(); slot.orb.el.remove(); slot.orb = null; }
   else if (!slot.orb && live) { slot.orb = createThinkingOrb({ doc: document, win: window, size: 22 }); slot.box.prepend(slot.orb.el); }
   if (slot.label.textContent !== text) slot.label.textContent = text;
   slot.box.classList.toggle('is-waiting', waiting);
@@ -35503,7 +35631,7 @@ function paintAutoDeciding(host, decor) {
 function dropAutoPlaceholder(host) {
   const slot = AUTO_PLACEHOLDERS.get(host);
   if (!slot) return;
-  if (slot.orb) slot.orb.stop();
+  if (slot.orb) slot.orb.destroy();
   slot.box.remove();
   host.classList.remove('auto-deciding-host');
   AUTO_PLACEHOLDERS.delete(host);
@@ -35738,24 +35866,10 @@ function openSessionLog(host, ctx, sid) {
   return t;
 }
 
-// History: the saved NDJSON log, fetched once per screen and shared by every drawer target.
+// History: the whole saved NDJSON log, read once per screen and shared by every drawer target and the Logs tab.
 function hdLogRecs(screen) {
-  if (!screen.__logRecs) {
-    const rec = histDetailState.record || { projectKey: histDetailState.key, id: histDetailState.id };
-    screen.__logRecs = fetch(historyLogUrl(rec.id, rec))
-      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.text(); })
-      .then((text) => {
-        const recs = [];
-        for (const raw of text.split('\n')) {
-          const t = raw.trim();
-          if (!t) continue;
-          try { recs.push(projectLogRecord(JSON.parse(t))); } catch { /* a torn final line */ }
-        }
-        return recs;
-      })
-      .catch((e) => { screen.__logRecs = null; throw e; });   // retry on the next click
-  }
-  return screen.__logRecs;
+  const rec = histDetailState.record || { projectKey: histDetailState.key, id: histDetailState.id };
+  return fullLogRecs(screen, historyLogUrl(rec.id, rec));
 }
 /** `target`: {node, execution?, label} for a v2 card or row, {sources, mark, label} for a v1 card. */
 function openHdStepLog(screen, target, openInLogs) {
@@ -37194,7 +37308,10 @@ const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st
   // ("Plan · failed"). A bare History row has none.
   ...(st && st.stepper ? { stepper: st.stepper, steps: st.steps || [], active: [], endReached: !!st.endReached,
     tokens: st.tokens || {}, progressFacts: st.progressFacts || null, wireDeliveries: st.wireDeliveries || {} } : {}) });
+let histItemBuilds = 0;   // every History row mapped so far: a test reads what a frame costs a long History
+if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { histItemBuilds: () => histItemBuilds });
 function runsHistItem(p) {
+  histItemBuilds++;
   const folder = isFolderRun(p); const fc = folder ? changesCounts(p.changes) : null;
   return {
     id: p.id, projectKey: p.projectKey, title: p.title, status: p.status, pauseReason: p.pauseReason,
@@ -37729,6 +37846,39 @@ function reloadRunsHistory() {
   loadHistoryView({ force: true });
   if (state.historyArchived !== null) void loadHistoryArchived();
 }
+// pipelines-changed comes in bursts (a run's end writes several rows), and each History read lists every run. The first
+// change reloads at once and opens a short window; changes inside it only mark a reload owed, and the window's end does
+// that one reload (on the Runs page only), which opens the next window. The lists in hand are stale from each change on.
+let historyReloadTimer = null;
+let historyReloadOwed = false;
+function historyChanged() {
+  historyFresh = false;
+  historyArchivedFresh = false;
+  // Off the Runs page nothing reloads the Archived feed: drop it, so its next paint fetches afresh.
+  if (!inRunsView() && state.historyArchived !== null) state.historyArchived = null;
+  if (historyReloadTimer) { historyReloadOwed = true; return; }
+  if (!inRunsView()) return;
+  reloadRunsHistory();
+  openHistoryReloadWindow();
+}
+function openHistoryReloadWindow() {
+  historyReloadTimer = setTimeout(() => {
+    historyReloadTimer = null;
+    if (!historyReloadOwed) return;
+    historyReloadOwed = false;
+    if (inRunsView()) { reloadRunsHistory(); openHistoryReloadWindow(); }
+    else if (state.historyArchived !== null) state.historyArchived = null;
+  }, testHookInt('historyReloadDelayMs', 400));
+  // A Node test runner would wait on it; a browser's timer id has no unref.
+  if (historyReloadTimer && typeof historyReloadTimer.unref === 'function') historyReloadTimer.unref();
+}
+// Tests that share one app between cases drop a window a case left open, so it never reloads into the next one.
+function resetHistoryReload() {
+  clearTimeout(historyReloadTimer);
+  historyReloadTimer = null;
+  historyReloadOwed = false;
+}
+if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { resetHistoryReload });
 const runsWord = (n) => `${n} run${n === 1 ? '' : 's'}`;
 async function runBulkAction(action, targets = selectedTargets()) {
   // Archive asks only when it takes an interrupted run that could still resume (bulkConfirm answers null otherwise).
@@ -38612,15 +38762,15 @@ function closeGroupPane({ instant = false } = {}) {
 }
 
 // Full repaint of the open detail screen.
-function paintRunDetail(r) {
+function paintRunDetail(r, m) {
   const screen = runDetailState.screen;
   if (!screen || !r) return;
   ensureRdTabs(screen, r);   // builds the pill row + lazy panels exactly once
-  paintRdHeader(screen, r);
-  paintRdBanners(screen, r);
+  paintRdHeader(screen, r, m);
+  paintRdBanners(screen, r, m);
   paintRdGraph(screen, r);
   paintRdQuestions(screen, r);
-  paintRdGlance(screen, r);
+  paintRdGlance(screen, r, m);
   paintNightDecisions(screen, r);
 }
 
@@ -38852,8 +39002,7 @@ function rdPageModel(r) {
 }
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
  *  key on the real run. Returns the model, which paintRdGlance's is-link toggle reads. */
-function paintRdStatus(screen, r) {
-  const m = rdPageModel(r);
+function paintRdStatus(screen, r, m = rdPageModel(r)) {
   // Where its agents run: the Details strip's Sandbox cell (run page restyle C9).
   paintSandboxCell(screen.querySelector('.rd-glance .rd-kv [data-fact="sandbox"]'),
     runExecEnvSeg(r, { label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
@@ -38971,7 +39120,7 @@ function repaintOpenRunGroupLine() {
   }
 }
 
-function paintRdGlance(screen, r) {
+function paintRdGlance(screen, r, model) {
   const glance = screen.querySelector('.rd-glance');
   if (!glance) return;
   const terminal = RD_TERMINAL.includes(r.status);
@@ -39000,7 +39149,7 @@ function paintRdGlance(screen, r) {
 
   // Runs redesign slice 4 (D19): the card head, the Group row and the model's actions. The run's own bar only: the
   // Group row says where the run sits, so no chain bar and no slice line (Known bug 9).
-  const m = paintRdStatus(screen, live);
+  const m = paintRdStatus(screen, live, model);
   // Only while a question waits is the header's state line a control (see openRunDetail); the card says the state once,
   // in its headline (D6). A PR-driven Needs you has no question to jump to.
   const asking = m.state === 'needs-you' && !m.prNeeds;
@@ -40801,8 +40950,8 @@ function rdRetainedFor(r) {
 
 /** The live page's kept work and Actions row (paintRdWorktreeNotice, which paints the card head and with it the row
  *  that needs you). The banners it once drew are the row's cases (run 07, C5); it keeps its name and callers. */
-function paintRdBanners(screen, r) {
-  paintRdWorktreeNotice(screen, r);
+function paintRdBanners(screen, r, m) {
+  paintRdWorktreeNotice(screen, r, m);
 }
 
 /** The scope the notice's routes need (runActionQuery): History's row once it has one, else from the run. */
@@ -40819,7 +40968,7 @@ function rdNoticeCarrier(r) {
 // landed yet). A checkout comes from History's row only: a Check out is a DB write the run's own frames never carry, and
 // `pipelines-changed` reloads the rows on this view (rdRepaintOpenGlance then repaints here). The clears
 // live on the run, outside `branch`, because every later `state` frame replaces `r.branch` wholesale.
-function paintRdWorktreeNotice(screen, r) {
+function paintRdWorktreeNotice(screen, r, m) {
   const rec = r.pipelineId ? rdHistoryRecord(r) : null;
   const cleared = r._retainedDiscarded || r._retainedApplied;
   const retained = cleared ? null : ((rec && rec.retainedWork) || rdRetainedFor(r));
@@ -40838,7 +40987,7 @@ function paintRdWorktreeNotice(screen, r) {
     recovery: r.pipelineId ? recoveryLinkOf(r.projectDir || null, rdNoticeCarrier(r), model) : null, commands: retainedCommands(model),
     onApply: (btn) => applyRetainedFlow(btn, rdNoticeCarrier(r), model, () => { r._retainedApplied = true; repaint(); }),
     onDiscard: (btn) => discardRetainedWorktree(btn, r.projectDir || null, rdNoticeCarrier(r), () => { r._retainedDiscarded = true; repaint(); }) } : null;
-  paintRdHead(screen, r);
+  paintRdHead(screen, r, m);
   const canTry = hasOwnBranch(rec) && RD_TERMINAL.includes(r.status) && !retained && !!r.pipelineId;
   paintActionsRowValue(screen, checkout, canTry, () => rdNoticeCarrier(r));
 }
@@ -40872,7 +41021,7 @@ function rdDot() {
   return s;
 }
 
-function paintRdHeader(screen, r) {
+function paintRdHeader(screen, r, m) {
   screen.querySelector('.rd-title').textContent = r.title || r.runId;
   screen.querySelector('.rd-bar-title').textContent = r.title || r.runId;
   paintPageHead(screen.querySelector('.rd-glance'), r.title || r.runId);
@@ -41105,7 +41254,7 @@ function paintRdHeader(screen, r) {
     if (document.activeElement !== ns && !ns.disabled) ns.value = (r.night && r.night.override) || 'auto';
     paintRdAwayPill(screen, r);
   }
-  paintRdActions(screen, r);                       // last: the model decides which bar buttons show (D4)
+  paintRdActions(screen, r, m);                    // last: the model decides which bar buttons show (D4)
 }
 
 // The sidebar no longer lists runs under Runs: the Runs page's own list (Needs you

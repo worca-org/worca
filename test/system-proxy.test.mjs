@@ -151,6 +151,9 @@ test('Linux: the proxy variables Worca started with are the last resort; never i
   assert.deepEqual([r.found, r.source, r.host, r.port, r.noProxy, r.line],
     [true, 'env', 'proxy.example.com', 8080, ['localhost', '.corp.example.com'], 'From the HTTPS_PROXY Worca started with.']);
   assert.doesNotMatch(JSON.stringify(r), /secret|jdoe/);
+  // Worca's proxy honours both spellings, so the hosts it offers to keep direct are both lists.
+  const spellings = await linux({ env: { https_proxy: 'http://proxy.example.com:3128', no_proxy: 'a.example.com', NO_PROXY: 'b.example.com,a.example.com' }, runImpl: async () => null });
+  assert.deepEqual(spellings.noProxy, ['a.example.com', 'b.example.com']);
   const socks = await linux({ env: { https_proxy: 'socks5h://127.0.0.1:1080' }, runImpl: async () => null });
   assert.equal(socks.found, false, 'a SOCKS URL is not an HTTP proxy');
   const local = await linux({ env: { HTTPS_PROXY: 'http://127.0.0.1:41234', WORCA_EGRESS_PROXY_URL: 'http://127.0.0.1:41234' }, runImpl: async () => null });

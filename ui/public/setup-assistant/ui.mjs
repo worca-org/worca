@@ -1,14 +1,10 @@
 // ui/public/setup-assistant/ui.mjs — the setup guide's small DOM builders, shared by the shell and the step painters.
 // Pure DOM: every builder takes the document, and text always goes in as text (never markup).
 import { copyButton, copyFromButton } from '../copy-button.mjs';
+import { h as el } from '../dom.mjs';
 
 /** `<tag class=cls>text</tag>`; `text` null leaves it empty. */
-export function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+export { el };
 /** A `type=button` button that runs `onClick`. */
 export function button(doc, text, cls, onClick) {
   const b = el(doc, 'button', cls, text);

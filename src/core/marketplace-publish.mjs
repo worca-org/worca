@@ -29,7 +29,7 @@ import { BITBUCKET_SERVER_CREDENTIAL_KEYS, readBitbucketServerCredentials } from
 import { parseCloneAllow, cloneAllowed } from './clone-project.mjs';
 import { hasTokenShape } from './mcp-secrets.mjs';
 import { createPr, editPrBody, ghRepoAccess, ghForkRepo, prProviderFor } from './git-info.mjs';
-import { hookFreeArgs, isSafeBranchName, scrubGitText, classifyFetchError } from './git-sync.mjs';
+import { hookFreeArgs, isSafeBranchName, scrubGitTail, scrubGitText, classifyFetchError } from './git-sync.mjs';
 
 export const INDEX_FILE = 'worca-cc-marketplace.json';
 export const BRANCH_PREFIX = 'worca/plugin/';
@@ -196,7 +196,8 @@ export function describeVersion({ update, oldVersion, newVersion }) {
   return `${newVersion || oldVersion || 'unversioned'} (unchanged)`;
 }
 
-const USERINFO_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/i;
+// From the "://" back to its scheme: starting at every letter would read a long word again from each one.
+const USERINFO_URL_RE = /(?<=\b[a-z][a-z0-9+.-]*):\/\/[^\s/@:]+:[^\s/@]+@/i;
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 
@@ -423,7 +424,7 @@ async function pushOnce(d, repo, push, branch, sha, scrub) {
     }
   }
   const r = await d.git(repo, ['push', '--quiet', '--no-verify', `--force-with-lease=refs/heads/${branch}:${tip}`, url, `${sha}:refs/heads/${branch}`], { env: cred.env });
-  if (!r.ok) return { ok: false, kind: classifyFetchError(r.stderr), error: scrub(r.stderr) };
+  if (!r.ok) return { ok: false, kind: classifyFetchError(r.stderr), error: scrub(scrubGitTail(r.stderr)) };
   return { ok: true, pushed: true };
 }
 

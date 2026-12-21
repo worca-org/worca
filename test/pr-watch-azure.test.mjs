@@ -278,6 +278,25 @@ test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped
   assert.ok(!log.text.includes(secret), 'the broker token was redacted');
   assert.ok(Buffer.byteLength(log.text) <= PR_WATCH_LOG_BYTES);
   assert.ok(log.text.endsWith('the failing assertion'), 'the end of the log is kept');
+  // Every credential shape, not only the broker's: a token a CI step printed reaches no agent.
+  const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
+  az._testing.setFetch(fakeFetch([
+    { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
+    { match: /\/logs\/3\?/, reply: res(200, null, `npm publish with ${npm}\nthe failing assertion`) },
+  ]));
+  const shapes = await prWatchJobLog({ projectDir: '/p', prUrl: PR, databaseId: 900 });
+  assert.equal(shapes.ok, true, shapes.error);
+  assert.ok(!shapes.text.includes(npm.slice(4)), shapes.text);
+  assert.match(shapes.text, /npm publish with npm_\*\*\*\nthe failing assertion$/);
+  // The last 20 characters of the token would be the first of the tail.
+  az._testing.setFetch(fakeFetch([
+    { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
+    { match: /\/logs\/3\?/, reply: res(200, null, `npm publish with ${npm}\n${'y'.repeat(PR_WATCH_LOG_BYTES - 1 - 20)}`) },
+  ]));
+  const edge = await prWatchJobLog({ projectDir: '/p', prUrl: PR, databaseId: 900 });
+  assert.equal(edge.ok, true, edge.error);
+  assert.ok(Buffer.byteLength(edge.text) <= PR_WATCH_LOG_BYTES);
+  assert.equal(edge.text.includes(npm.slice(-20)), false);
 
   const gh = [];
   gitInfo.setRunner(async (cmd, args) => { gh.push([cmd, ...args]); return { ok: false, stdout: '', stderr: 'boom', code: 1 }; });

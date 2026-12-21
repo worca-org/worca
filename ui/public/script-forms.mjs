@@ -9,6 +9,7 @@
 // The field NAMES are the contract: `param:<id>`, `port:<dir>:<i>:<field>`,
 // `data-port-add`, `data-port-remove` are exactly P1b's, so the composer's
 // routing and its tests hold after the move.
+import { h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { effectiveScriptParams, paramValueError, readConfigPorts } from '../../src/shared/graph/script-meta.mjs';
@@ -17,7 +18,7 @@ import { lintShell } from '../../src/shared/shell-lint.mjs';
 
 // ---- DOM primitives (moved out of graph/inspector.mjs; it imports them) -----
 
-export const h = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+export { h };
 export const field = (doc, cls, label) => { const w = h(doc, 'div', `ins-f ${cls}`); w.appendChild(h(doc, 'label', 'ins-label', label)); return w; };
 
 // items: {value, text} | {group, items: [{value, text}]}

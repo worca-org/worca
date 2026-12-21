@@ -69,7 +69,7 @@ const arms = (url, opts) => {
   if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
   if (url.endsWith('/api/pr') && opts.method === 'POST') return ok({ ok: true, url: 'https://x/pull/7', mergeable: 'MERGEABLE', existed: false });
   if (url.endsWith('/api/history/pr')) return ok({ ok: true });
-  if (url.endsWith('/diff') || url.endsWith('/log')) return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'no' }) });
+  if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'no' }) });
   if (url.endsWith('/api/history')) return ok({ pipelines: [ROW(A, 'Run A'), ROW(B, 'Run B')], ghAvailable: true });
   if (url.endsWith(`/api/history/${KEY}/${A}`)) return ok(DETAIL(A, 'Run A'));
   if (url.endsWith(`/api/history/${KEY}/${B}`)) return ok(DETAIL(B, 'Run B'));

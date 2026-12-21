@@ -190,6 +190,14 @@ test('renderQuestion: gate, workflow, clarify and recovery messages carry their 
           assert.match(text, /\*\*Q2\.\*\* Enable telemetry\?/);
           assert.match(text, /\/answer \*2951 1 \| 1 {2}\(one answer per question, in order, separated by \|\)/);
         } },
+        { name: 'renderQuestion clarify: a question about bearer tokens and its options stay readable, a pasted token does not', run: async () => {
+          const text = renderQuestion(META, { id: 'clarify-1', kind: 'clarify', questions: [
+            { id: 'q1', question: 'Should the API accept Bearer tokens or session cookies?', options: ['Bearer tokens only', 'Keep Bearer abc123def456'] },
+          ] }).body[0].value;
+          assert.match(text, /\*\*Q1\.\*\* Should the API accept Bearer tokens or session cookies\?/);
+          assert.match(text, /1\. Bearer tokens only\n/);
+          assert.match(text, /2\. Keep Bearer <redacted>/);
+        } },
         { name: 'renderQuestion instructs the pipe form when a question is free-text', run: async () => {
           const msg = renderQuestion({ runId: 'r-ab12' }, { kind: 'clarify', questions: [{ id: 'k', question: 'Name?', options: [] }] });
           assert.match(msg.body[0].value, /\/answer \*ab12 <your answer>/);
@@ -255,6 +263,24 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
       const long = `${'x'.repeat(133)}…${'y'.repeat(260)} THE CAUSE`;
       const tail = renderDone(META, { status: 'paused', reason: 'error', detail: long });
       assert.match(tail.body[0].value, /THE CAUSE/);
+    } },
+    { name: 'an error a chat app is sent never quotes a credential, not even one the length cut goes through', run: () => {
+      const login = 'https://bot:Sup3rSecretPw@git.example.test/x';
+      const token = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+      const at = (n) => `${'x'.repeat(n - 10)} ${token}`;
+      for (const [name, m] of [
+        ['pause detail', renderDone(META, { status: 'paused', reason: 'error', detail: `push ${login}` })],
+        ['error', renderError(META, { message: `push ${login}` })], ['error, cut', renderError(META, { message: at(300) })],
+        ['recovery', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: `push ${login}` } })],
+        ['recovery, cut', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: at(200) } })],
+        ['gate issue', renderQuestion(META, { id: 'g', kind: 'gate', issues: [{ summary: `push ${login}` }] })],
+        ['schedule', renderSchedule({ severity: 'problem', title: 'Nightly', message: `push ${login}` })],
+        ['schedule, cut', renderSchedule({ severity: 'problem', title: 'Nightly', message: at(300) })],
+      ]) {
+        const text = m.body[0].value;
+        assert.doesNotMatch(text, /Sup3rSecretPw|A1b2C3/, name);
+        assert.match(text, /https:\/\/\*\*\*@git\.example\.test\/x|ghp_/, name);
+      }
     } },
     { name: 'renderError truncates long messages', run: () => {
       const err = renderError(META, { message: 'x'.repeat(500) });

@@ -111,6 +111,8 @@ test('a failed start keeps its message in live.error: the first line, at most 20
     assert.equal(live.error, 'agent "ghost" is not installed');
     entry.orch.emit('error', { message: 'x'.repeat(300) });
     assert.equal((await liveOf(id)).error, 'x'.repeat(200));
+    entry.orch.emit('error', { message: 'cannot fetch https://user:s3cretpw@git.example.test/o/r.git' });
+    assert.equal((await liveOf(id)).error, 'cannot fetch https://***@git.example.test/o/r.git', 'the chat reads it: no login');
   } finally { mod.runs.delete(entry.id); }
 });
 

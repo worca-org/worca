@@ -6,6 +6,7 @@ import { cancelWaitingMembers, startChainAnyway } from '../../../src/core/schedu
 import { listScheduleStarts } from '../../../src/core/schedule-history.mjs';
 import { parseScheduledFor } from '../../../src/shared/schedule/recurrence.mjs';
 import { badRequest, emitChanged, liveProbe, releaseAskCard, scheduleVerb } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 /** An ISO instant with an offset or Z, as ms; null when absent; undefined when bad (a repeated key is bad too). */
 function instantParam(v) {
@@ -48,7 +49,7 @@ async function chainAction(req, res, action, act, fields) {
     }
     res.status(r.status).json(r.body);
   } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   } finally { chainsBusy.delete(v.chainId); }
 }
 
@@ -73,11 +74,7 @@ app.get('/api/schedules/history', (req, res) => {
   if (fromMs === undefined) return badRequest(res, 'invalid from');
   const toMs = instantParam(q.to);
   if (toMs === undefined) return badRequest(res, 'invalid to');
-  try {
-    res.json({ starts: listScheduleStarts({ ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), fromMs, toMs }) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ starts: listScheduleStarts({ ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), fromMs, toMs }) });
 });
 
 // POST /api/schedules/chains/cancel-waiting { chainId, expect? } -> { canceled } — a plain chain's "Cancel the N that

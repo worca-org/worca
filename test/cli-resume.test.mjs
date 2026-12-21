@@ -15,7 +15,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
+import { seedPipeline, seedPipelineRow, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -391,6 +391,19 @@ test('resume --confirm-model: refused when nothing is pending, on a mismatch, an
   assert.match(both.stderr, /Confirm the model or switch it, not both/);
   const ok = await run(['resume', pending.id, '--mock', '--yes', '--confirm-model', 'claude-fable-5-2']);
   assert.doesNotMatch(ok.stderr, /confirm/i, 'a matching confirmation passes the check (it stops later, at the missing work folder)');
+});
+
+test('resume refuses a workspace run whose workspace is gone: exit 1 with the app\'s reason, and the run stays paused', async () => {
+  const a = await realpath(tmpDir('worca-cc-cliresume-ws-'));
+  const members = [{ projectKey: projectKey(a), projectDir: a, projectName: 'a' }];
+  const { id } = await seedWorkspacePipeline(a, 'wks-gone-0000abcd', {
+    title: 'Pair run', status: 'paused', resumePoint: graphResumePoint({ pipelineDir: a }),
+    workspaceId: 'wks-gone-0000abcd', workspaceName: 'Pair', projects: members,
+  }, members);
+  const r = await run(['resume', id, '--mock', '--yes'], { cwd: a });
+  assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+  assert.equal(r.stderr.trim(), 'worca resume: workspace for this pipeline (or one of its members) is not onboarded on this machine');
+  assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
 });
 
 // Workflow tests 3a (final review round 2): `worca resume` refuses a test try, as the server does; it would otherwise resolve

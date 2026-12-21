@@ -6,6 +6,7 @@ import { createAllowlistGuard, parseIdList, parseChatMembers } from './allowlist
 import { TokenBucket } from './rate-limiter.mjs';
 import * as conv from './conversations.mjs';
 import { renderMessageParts, runBodyFromCard, isNativeRunCard, NO_LINK_HINT } from './card-render.mjs';
+import { redactAskText } from '../ask/redact.mjs';
 import { WORKING, INTERRUPTED, DONE_EMPTY, STATUS_TICK_MS, activityOf, statusText, statusMessage } from './live-status.mjs';
 
 const { HEADER_CONTROL_TTL_MS } = conv;
@@ -35,9 +36,9 @@ export const SAY = {
   off: 'Freeform chat is turned off for this channel.',
   /** `url` = the conversation's Open in worca link (null when no worcaUrl is configured: say how to get there). */
   confirmInWorca: (url) => `This needs a confirmation in worca (branch sync, team policy or engine consent); nothing was started. ${url ? `Confirm it in worca: ${url}` : NO_LINK_HINT}`,
-  failed: (e) => `That did not work: ${String(e || 'unknown error').slice(0, 300)}`,
-  gate: (e) => `${String(e || 'This chat cannot start here.').slice(0, 400)} Open in worca to switch the chat engine or add your key; nothing was sent to the model.`,
-  answeredNoReply: (e) => `Answer saved, but the reply could not start: ${String(e || 'unknown error').slice(0, 300)}`,
+  failed: (e) => `That did not work: ${redactAskText(e || 'unknown error').slice(0, 300)}`,
+  gate: (e) => `${redactAskText(e || 'This chat cannot start here.').slice(0, 400)} Open in worca to switch the chat engine or add your key; nothing was sent to the model.`,
+  answeredNoReply: (e) => `Answer saved, but the reply could not start: ${redactAskText(e || 'unknown error').slice(0, 300)}`,
   done: 'Done; the message will update shortly.',
   changesSent: 'Sent your change request. The proposal stays open.',
   /** Live status (discord-chat 0.5.0): what a "working" message becomes when no reply will be edited into it. */

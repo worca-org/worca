@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, realpathSync, existsSync, rmSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { showFiles, parseShownPath, credentialReason, showFileKindFor, shownKindOf, SHOW_FILE_KINDS, imageSize, kindOf, revealTargetOf, REVEAL_GONE } from '../src/core/ask/show-files.mjs';
 import { mimeForPath } from '../src/shared/artifact-kinds.mjs';
@@ -237,7 +238,7 @@ test('parseShownPath: platform shapes', () => {
 test('credentialReason / showFileKindFor / imageSize / kindOf', () => {
   for (const p of ['.env', 'a/.env.production', 'k/server.PEM', 'id_ed25519', 'x/.git/config', '.aws/credentials', '.config/gh/hosts.yml', 'a/secrets/t.txt']) assert.ok(credentialReason(p), p);
   for (const p of ['shots/home.png', 'report.md', 'environment.md', 'keys.md']) assert.equal(credentialReason(p), null, p);
-  for (const p of ['worca-vault.enc', 'worca-vault.enc.unreadable-20261121T101500Z', 'data/proxy-login.json']) assert.equal(credentialReason(p), 'looks like a credential file', p);
+  for (const p of ['worca-vault.enc', 'worca-vault.enc.unreadable-20261121T101500Z', 'data/proxy-login.json', 'chat-marks.key']) assert.equal(credentialReason(p), 'looks like a credential file', p);
   assert.equal(showFileKindFor('text/x-diff', 'notes.md').kind, 'markdown');
   assert.equal(showFileKindFor('application/json', 'a.json').kind, 'json');
   assert.equal(showFileKindFor('application/zip', 'a.zip'), null);
@@ -319,4 +320,37 @@ test('show_files: an Office document in the out folder becomes an office item, s
   assert.equal(f.stored[0].kind, 'binary');
   assert.ok(f.stored[0].mime.endsWith('wordprocessingml.document'));
   assert.equal(extensionForAttachment(f.stored[0].kind, f.stored[0].mime), '.docx', 'the on-disk copy keeps .docx');
+});
+
+test('show_files: a file swapped for a link after its checks, and an attachment that is a link, are refused unread', { skip: process.platform === 'win32' }, async () => {
+  const f = fixture();
+  const secret = join(f.outside, 'credentials.json');
+  writeFileSync(secret, 'canary');
+  const shown = join(f.out, 'notes.txt');
+  writeFileSync(shown, 'mine');
+  f.stored.push({ id: 'att_00000009', name: 'a.txt', kind: 'text', mime: 'text/plain', bytes: 6 });
+  symlinkSync(secret, join(f.top, 'att', 'att_00000009'));
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.stat;
+  fsp.stat = async (p, ...a) => {
+    const st = await real(p, ...a);
+    if (p === shown) { rmSync(shown); symlinkSync(secret, shown); }
+    return st;
+  };
+  syncBuiltinESMExports();
+  let r;
+  try { r = await showFiles({ rowFor: f.rowFor, files: [{ path: '$WORCA_ASK_OUT/notes.txt' }], attachmentIds: ['att_00000009'] }, f.deps); }
+  finally { fsp.stat = real; syncBuiltinESMExports(); }
+  assert.deepEqual([r.ok, r.refused.map((x) => x.reason)], [false, ['the file could not be read', 'attachment not found in this chat']]);
+  assert.equal(f.stored.length, 1, 'nothing was stored');
+});
+
+test('show_files: a link in place of the output or the worktrees folder is no root', async () => {
+  const f = fixture();
+  writeFileSync(join(f.outside, 'x.png'), PNG);
+  for (const name of ['out-link', 'wt-link']) symlinkSync(f.outside, join(f.top, name), 'dir');
+  const deps = { ...f.deps, outDir: () => join(f.top, 'out-link'), worktreesDir: () => join(f.top, 'wt-link') };
+  const r = await showFiles({ rowFor: f.rowFor, files: [{ path: '$WORCA_ASK_OUT/x.png' }, { path: 'x.png' }, { path: join(f.outside, 'x.png') }] }, deps);
+  assert.deepEqual(r.refused.map((x) => /not found inside/.test(x.reason)), [true, true, true]);
+  assert.equal(f.stored.length, 0);
 });

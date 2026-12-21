@@ -27,7 +27,7 @@
 .field > label .opt,.field .opt{color:var(--ink-3);font-weight:500;font-style:normal;}
 .hint{display:block;color:var(--ink-2);font-size:12px;margin-top:7px;line-height:1.45;}
 .hint.err{color:var(--red-ink);}
-.hint.warn{color:var(--amber-ink);}
+.hint.warn{color:var(--amber-ink-strong);}
 .hint.ok{color:var(--green-ink);}
 .stat-tile .stat-value.is-neg{color:var(--red-ink);}
 .stat-tile .stat-value.is-pos{color:var(--green-ink);}

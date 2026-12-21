@@ -5,8 +5,9 @@
 import { runClaude, mockEnabled } from '../claude-runner.mjs';
 import { normalizingOnEvent } from '../engines/claude-events.mjs';
 import { isNormalized } from '../engines/events.mjs';
-import { resolveModelEnv, resolveModelCost } from '../config.mjs';
+import { resolveModelEnv } from '../config.mjs';
 import { bridgeCostFor, forgetBridgeTag } from '../bridge/telemetry.mjs';
+import { helperCost } from '../title.mjs';
 import { safeParseJson } from '../protocol.mjs';
 import { memoryRoot, GLOBAL_SCOPE, projectScope, listMemory, readMemory } from '../memory-store.mjs';
 import { NIGHT_CRITERIA } from './config.mjs';
@@ -100,7 +101,7 @@ export function normalizeAnalysis(parsed) {
       choice: typeof d.choice === 'string' ? d.choice : '',
       confidence: Number.isFinite(d.confidence) ? Math.min(100, Math.max(0, Math.round(d.confidence))) : 0,
       // Redacted here, at the source: the rationale is stored, broadcast over WS and served by the API.
-      rationale: typeof d.rationale === 'string' ? redactAskText(d.rationale.slice(0, 2000)) : '',
+      rationale: typeof d.rationale === 'string' ? redactAskText(d.rationale).slice(0, 2000) : '',
       reversible: d.reversible === true,
       scores,
     };
@@ -180,9 +181,8 @@ export async function runNightAnalysis({ questions, cwd, task, planPaths, memory
     if (e.costUsd == null) return;
     // A bridged model: what the upstream said the call cost wins over the CLI's figure (the same
     // precedence as a pipeline node, run-harness _onAgentEvent).
-    const up = takeUpstream();
-    const c = up != null ? up : resolveModelCost(model, Number(e.costUsd), u);
-    if (Number.isFinite(c)) { costUsd += c; priced = true; }
+    const c = helperCost({ model, costUsd: e.costUsd, usage: u, bridgeTag });
+    if (c != null) { costUsd += c; priced = true; }
   });
   const systemPrompt = nightDeciderSystemPrompt(engine, cwd);
   const prompt = buildAnalysisPrompt({ questions, task, planPaths, memory, criteria: criteria || {}, context });

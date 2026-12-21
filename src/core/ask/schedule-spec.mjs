@@ -13,6 +13,8 @@ import {
   isValidTimeZone, zonedParts, isRealDate, OVERLAP_POLICIES,
 } from '../../shared/schedule/recurrence.mjs';
 import { ASK_LIMITS } from './limits.mjs';
+import { holdsHidingMark } from './mask-guard.mjs';
+import { redactProse } from './redact.mjs';
 
 /** A one-off run further out than this is almost certainly a misread date. */
 export const MAX_AHEAD_MS = 366 * 86_400_000;
@@ -161,7 +163,7 @@ export function scheduleRequestFields(schedule) {
 const SEQUENCE_TICKET_REFUSAL = 'Part of a run sequence. Use Retry, Skip or Cancel the rest there.';
 
 const targetName = (item) => (item.workspaceId ? item.workspaceId : item.projectDir ? basename(item.projectDir) : '');
-const itemTitle = (item) => clip(item.title || (item.summary && item.summary.prompt) || 'Scheduled run', 120);
+const itemTitle = (item) => clip(redactProse(item.title || (item.summary && item.summary.prompt) || 'Scheduled run'), 120);
 
 /**
  * propose_schedule_change: validate one change to an existing schedule and build its card.
@@ -274,7 +276,8 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
           else if (n !== item.maxFailures) patch.maxFailures = n;
         }
         const newTitle = clip(raw.title, 120);
-        if (newTitle && newTitle !== item.title) patch.title = newTitle;
+        if (holdsHidingMark(newTitle, item.title)) errors.push('title holds a redacted value (***, <redacted>) in place of the stored one — leave title out to keep it, or ask the user to rename the schedule');
+        else if (newTitle && newTitle !== item.title) patch.title = newTitle;
         if (errors.length) return { ok: false, errors };
         if (!Object.keys(patch).length) return { ok: false, errors: ['nothing to change — give every, until, count, overlap, maxFailures or title with a new value'] };
         card.before = { ...beforeSeries(), overlap: item.overlap, maxFailures: item.maxFailures, title: item.title };

@@ -156,7 +156,9 @@ export function fillIssueRef(template, ref) {
 // ── Enforcing the template's fixed parts on the model's draft ──────────────────
 // The prompt asks the model to keep the checklist and boilerplate; these pure helpers make sure of it.
 
-const HEADING = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/;
+// The title runs from its first character to its last one that is no space or #, or is one character: one way to match,
+// so a long run of spaces is read once.
+const HEADING = /^(#{1,6})[ \t]+(?:(?![ \t])|(?=[ \t]$))(.*[^ \t#\r\n\u2028\u2029]|.)[ \t#]*$/;
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const CHECK_ITEM = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\][ \t]+(.*)$/;

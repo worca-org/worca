@@ -1,10 +1,10 @@
 // src/core/draft-release.mjs — the release row's server half. The version hint for the Ship it dialog, the single
 // run's stored choice, and the pass the PR-state poller runs: a run's PR seen MERGED gets exactly one DRAFT release.
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDb } from './db.mjs';
 import { findPipelineRowById } from './artifacts.mjs';
 import { membersOfRow } from './checkout.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { latestTag, prLifecycleState, createDraftRelease } from './git-info.mjs';
 import { suggestReleaseVersion } from '../shared/release-version.mjs';
 
@@ -15,7 +15,7 @@ export async function releaseVersionHint(repoDir) {
   let lastTag = null; let packageVersion = null;
   try { lastTag = repoDir ? await latestTag(repoDir) : null; } catch { /* no tag */ }
   try {
-    const p = JSON.parse(readFileSync(join(repoDir, 'package.json'), 'utf8'));
+    const p = JSON.parse(await readRegularText(join(repoDir, 'package.json'), { follow: true }));
     if (typeof p.version === 'string' && p.version.trim()) packageVersion = p.version.trim();
   } catch { /* no package.json */ }
   return { ...suggestReleaseVersion({ lastTag, packageVersion }), lastTag, packageVersion };

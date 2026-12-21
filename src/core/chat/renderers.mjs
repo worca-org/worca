@@ -16,8 +16,16 @@ import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, engineReportsCost, runCostLabel, runCostKnown } from '../../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../engines/ready-cache.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
+import { proseHead, redactAskText, redactProse } from '../ask/redact.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
+
+/** Text a tool or an engine wrote (an error, a cause) as a chat app may see it: it can quote a credential, so it is
+ *  redacted, and before the cut, which could leave half of one. */
+const outside = (value, max = Infinity) => cut(redactAskText(value), max);
+/** A name, a question or an answer to pick, the same way, with its ordinary words whole. */
+const said = (value, max = Infinity) => cut(redactProse(value), max);
+const cut = (s, max) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
 export function fmtMs(ms) {
   if (ms == null || !Number.isFinite(ms)) return null;
@@ -51,7 +59,7 @@ export function runRef(runId) {
 function head(icon, meta) {
   const parts = [`${icon} **Run:** \`${runRef(meta.runId)}\``];
   const title = String(meta.title || '').trim();
-  if (title) parts.push(`   **Title:** ${title.length > 60 ? `${title.slice(0, 60)}…` : title}`);
+  if (title) parts.push(`   **Title:** ${said(title, 60)}`);
   return parts;
 }
 
@@ -74,7 +82,7 @@ export function renderDone(meta, payload = {}) {
     if (payload.detail && payload.reason) {
       // Already bounded (PAUSE_DETAIL_MAX, middle-clipped so the runner's trailing
       // cause survives) — a head clip here would throw exactly that tail away.
-      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${String(payload.detail)}`);
+      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(payload.detail)}`);
     }
     pushAway(parts, meta);
     parts.push(`   Resume in the Worca UI, or reply: /resume ${runRef(meta.runId)}`);
@@ -135,8 +143,7 @@ function pushPending(parts, meta) {
 export function renderError(meta, payload = {}) {
   const parts = head('\u{1F534}', meta);
   parts.push('   **Status:** failed');
-  const msg = String(payload.message || 'unknown error');
-  parts.push(`   **Error:** ${msg.length > 300 ? `${msg.slice(0, 300)}…` : msg}`);
+  parts.push(`   **Error:** ${outside(payload.message || 'unknown error', 300)}`);
   pushPending(parts, meta);
   pushAway(parts, meta);
   return mdMsg(parts.join('\n'), 'error');
@@ -160,12 +167,12 @@ export function renderQuestion(meta, payload = {}) {
     const issues = Array.isArray(payload.issues) ? payload.issues : [];
     for (const i of issues.slice(0, 5)) {
       const sev = i?.severity ? `[${i.severity}] ` : '';
-      const text = String(i?.summary || i?.message || i?.title || '').trim();
-      if (text) parts.push(`   • ${sev}${text.length > 120 ? `${text.slice(0, 120)}…` : text}`);
+      const text = said(String(i?.summary || i?.message || i?.title || '').trim(), 120);
+      if (text) parts.push(`   • ${sev}${text}`);
     }
     if (issues.length > 5) parts.push(`   • …and ${issues.length - 5} more`);
     if (kind === 'recovery' && payload.recovery?.message) {
-      parts.push(`   **Cause:** ${String(payload.recovery.message).slice(0, 200)}`);
+      parts.push(`   **Cause:** ${outside(payload.recovery.message, 200)}`);
     }
     // Commands ride inline code: plain `*ref … *ref` is an italic span in every
     // markdown flavour (Telegram rendered "/approve <i>2951 … </i>2951"), and code
@@ -204,7 +211,7 @@ export function renderQuestion(meta, payload = {}) {
       // swallow the throw and the user would never learn a run is waiting.
       projection = `${String(payload.title || payload.form || 'form')}${payload.agent ? ` (${payload.agent})` : ''}`;
     }
-    for (const line of projection.split('\n')) parts.push(line ? `   ${line}` : '');
+    for (const line of redactProse(projection).split('\n')) parts.push(line ? `   ${line}` : '');
     if (webOnly) parts.push('   Answer this form in the worca web UI.');
     return mdMsg(parts.join('\n'), 'warning');
   }
@@ -212,9 +219,9 @@ export function renderQuestion(meta, payload = {}) {
   parts.push(`   **Status:** has questions${payload.agent ? ` from ${payload.agent}` : ''}`);
   const questions = Array.isArray(payload.questions) ? payload.questions : [];
   questions.forEach((q, qi) => {
-    parts.push(`   **Q${qi + 1}.** ${String(q?.question || q?.id || '').trim()}`);
+    parts.push(`   **Q${qi + 1}.** ${said(q?.question || q?.id || '').trim()}`);
     (Array.isArray(q?.options) ? q.options : []).forEach((opt, oi) => {
-      parts.push(`      ${oi + 1}. ${String(opt).trim()}`);
+      parts.push(`      ${oi + 1}. ${said(opt).trim()}`);
     });
   });
   const example = questions.map((q) => ((Array.isArray(q.options) && q.options.length) ? '1' : '<your answer>')).join(' | ') || '1';
@@ -230,23 +237,22 @@ export function renderQuestion(meta, payload = {}) {
 export function renderSchedule(n = {}) {
   const icon = n.severity === 'info' ? '\u{1F552}' : '\u{26A0}\u{FE0F}';
   const title = String(n.title || 'Scheduled run').trim();
-  const name = title.length > 60 ? `${title.slice(0, 60)}…` : title;
-  const msg = String(n.message || '');
+  const name = said(title, 60);
   const kind = String(n.kind || '');
   // #711 rides the same feed; so does a stopped run sequence's one notice (plan 04 C8).
   const label = kind.startsWith('automation_') ? 'Automation' : kind === 'sequence_stopped' ? 'Run sequence' : 'Schedule';
-  return mdMsg(`${icon} **${label}:** ${name}\n   ${msg.length > 300 ? `${msg.slice(0, 300)}…` : msg}`, n.severity === 'info' ? 'info' : 'warning');
+  return mdMsg(`${icon} **${label}:** ${name}\n   ${said(n.message || '', 300)}`, n.severity === 'info' ? 'info' : 'warning');
 }
 
 /** The away hours started or ended by themselves (night/hours-watch.mjs). */
 export function renderAway(text) {
-  return mdMsg(`\u{1F552} **Away mode:** ${String(text || '').slice(0, 300)}`, 'info');
+  return mdMsg(`\u{1F552} **Away mode:** ${proseHead(text || '', 300)}`, 'info');
 }
 
 export function renderPrWatch({ kind = 'needs-person', title = 'Pull request', message = '' } = {}) {
   const icon = kind === 'published' ? '✅' : kind === 'started' ? '🔧' : '⚠️';
   const severity = kind === 'needs-person' ? 'warning' : 'info';
-  return mdMsg(`${icon} **PR watch (${String(title).slice(0, 80)}):** ${String(message).slice(0, 300)}`, severity);
+  return mdMsg(`${icon} **PR watch (${said(title, 80)}):** ${said(message, 300)}`, severity);
 }
 
 export function renderTest() {

@@ -56,6 +56,7 @@ test('mcpjsonApproval { git: false }: no git asked; a local settings file approv
 test('shippedSkillNames: the folder\'s own skills, read from the copy-time manifest', () => {
   const files = ['.claude/skills/foo/SKILL.md', '.claude/skills/foo/notes.md', '.claude/skills/bar/SKILL.md', 'notes.txt', '.claude/skillsx/y.md'];
   assert.deepEqual([...shippedSkillNames(files, join('.claude', 'skills'))].sort(), ['bar', 'foo']);
+  assert.deepEqual([...shippedSkillNames(['own/SKILL.md', '.claude/skills'], '.')].sort(), ['.claude', 'own'], 'a skills folder linked to the top');
   assert.deepEqual([...shippedSkillNames(undefined, '.claude/skills')], []);
 });
 

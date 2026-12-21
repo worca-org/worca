@@ -1,11 +1,12 @@
 // src/core/workflow-tests/shell-step.mjs — one command through the OS shell (cmd.exe /d /s /c, or /bin/sh -c), with a time
 // limit and the end of its output (plans/workflow-tests-part3a-plan.md D55, D57): "Before each try, run" and the command
 // check. Also the file a project try's setup leaves in its pipeline folder.
-import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnActionProcess, stopProcess, actionBaseEnv } from '../actions/spawn.mjs';
 import { withTryGuardEnv, scratchTryLog } from './try-guard-env.mjs';
 import { createRedactor } from '../redact.mjs';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { redactSecrets as redactTokenShapes } from '../../shared/workspace-map/redact.mjs';
 
 export const TAIL_LINES = 40;
@@ -62,13 +63,13 @@ export async function runShellStep({ command, cwd, env, timeoutMs = SETUP_TIMEOU
 }
 
 export async function writeTrySetup(pipelineDir, rec) {
-  await writeFile(join(pipelineDir, TRY_SETUP_FILE), `${JSON.stringify(rec, null, 2)}\n`, 'utf8');
+  await writeFileAtomic(join(pipelineDir, TRY_SETUP_FILE), `${JSON.stringify(rec, null, 2)}\n`);
 }
 
 /** The setup record of a try, or null (no setup, or not written). Never throws. */
 export async function readTrySetup(pipelineDir) {
   try {
-    const v = JSON.parse(await readFile(join(pipelineDir, TRY_SETUP_FILE), 'utf8'));
+    const v = JSON.parse(await readRegularText(join(pipelineDir, TRY_SETUP_FILE)));
     return v && typeof v === 'object' ? v : null;
   } catch { return null; }
 }

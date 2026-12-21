@@ -1,25 +1,11 @@
 // ui/public/ask/dom.mjs
-// The DOM primitives every ask-form widget module shares. This file imports
-// nothing and touches no global: the target `document` always arrives as `doc`
+// The DOM primitives every ask-form widget module shares: the app's two plain builders (../dom.mjs) and what only a form
+// needs. This file touches no global: the target `document` always arrives as `doc`
 // (the ui/public/script-forms.mjs convention), and every function returns
 // DETACHED nodes. No colour literal ever appears here — style.css owns colour.
+import { h } from '../dom.mjs';
 
-/** `<tag class=cls>text</tag>`. `text` goes through textContent, always. */
-export function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = String(text);
-  return n;
-}
-
-/** Set attributes from a map; null/undefined/false are skipped, true becomes ''. */
-export function attrs(node, map) {
-  for (const [k, v] of Object.entries(map || {})) {
-    if (v == null || v === false) continue;
-    node.setAttribute(k, v === true ? '' : String(v));
-  }
-  return node;
-}
+export { h, attrs } from '../dom.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

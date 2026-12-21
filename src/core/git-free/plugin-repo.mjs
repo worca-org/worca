@@ -216,7 +216,7 @@ function commitSubject(message) {
   let i = 0;
   while (i < lines.length && !lines[i].trim()) i++;
   const out = [];
-  for (; i < lines.length && lines[i].trim(); i++) out.push(lines[i].replace(/\s+$/, ''));
+  for (; i < lines.length && lines[i].trim(); i++) out.push(lines[i].trimEnd());
   return out.join(' ');
 }
 

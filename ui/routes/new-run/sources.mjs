@@ -10,6 +10,7 @@ import { filterProjects, projectFilter } from '../../../src/core/ticket-updates.
 import { readWorkspace } from '../../../src/core/workspaces.mjs';
 import path from 'node:path';
 import { PLUGIN_NAME_RE, badRequest, readInstalledManifest } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 
@@ -40,22 +41,18 @@ app.get('/api/source-bindings', async (req, res) => {
   if (!scope) return badRequest(res, 'projectDir, projectKey or workspaceId is required');
   const plugin = typeof req.query.plugin === 'string' ? req.query.plugin.trim() : '';
   const sourceId = typeof req.query.sourceId === 'string' ? req.query.sourceId.trim() : '';
-  try {
-    if (!plugin || !sourceId) return res.json({ ...scope, bindings: listBindingsForScope(scope.scopeType, scope.scopeKey) });
-    // A workspace with no binding of its own inherits from its members when they
-    // agree, so the member keys have to be resolved before asking.
-    let memberKeys;
-    if (scope.scopeType === 'workspace') {
-      const ws = await readWorkspace(scope.scopeKey);
-      memberKeys = ws ? ws.projectKeys : [];
-    }
-    res.json({
-      ...scope,
-      ...resolveProfile({ ...scope, plugin, sourceId, memberKeys, available: listProfileIds(plugin) }),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  if (!plugin || !sourceId) return res.json({ ...scope, bindings: listBindingsForScope(scope.scopeType, scope.scopeKey) });
+  // A workspace with no binding of its own inherits from its members when they
+  // agree, so the member keys have to be resolved before asking.
+  let memberKeys;
+  if (scope.scopeType === 'workspace') {
+    const ws = await readWorkspace(scope.scopeKey);
+    memberKeys = ws ? ws.projectKeys : [];
   }
+  res.json({
+    ...scope,
+    ...resolveProfile({ ...scope, plugin, sourceId, memberKeys, available: listProfileIds(plugin) }),
+  });
 });
 
 // PUT /api/source-bindings { projectDir|projectKey|workspaceId, plugin,
@@ -68,32 +65,24 @@ app.put('/api/source-bindings', (req, res) => {
   const sourceId = typeof body.sourceId === 'string' ? body.sourceId.trim() : '';
   if (!plugin || !sourceId) return badRequest(res, 'plugin and sourceId are required');
   const ref = { ...scope, plugin, sourceId };
-  try {
-    if (body.profile === null || body.profile === '') {
-      clearBinding(ref);
-      return res.json({ ok: true, ...scope, profile: null });
-    }
-    if (!isValidProfileId(body.profile)) return badRequest(res, 'invalid profile id');
-    // Binding to a profile that does not exist would resolve to nothing at run
-    // time — reject it here, where the user can still see why.
-    if (!listProfileIds(plugin).includes(body.profile)) {
-      return badRequest(res, `plugin "${plugin}" has no profile "${body.profile}"`);
-    }
-    res.json({ ok: true, ...scope, profile: setBinding(ref, body.profile) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  if (body.profile === null || body.profile === '') {
+    clearBinding(ref);
+    return res.json({ ok: true, ...scope, profile: null });
   }
+  if (!isValidProfileId(body.profile)) return badRequest(res, 'invalid profile id');
+  // Binding to a profile that does not exist would resolve to nothing at run
+  // time — reject it here, where the user can still see why.
+  if (!listProfileIds(plugin).includes(body.profile)) {
+    return badRequest(res, `plugin "${plugin}" has no profile "${body.profile}"`);
+  }
+  res.json({ ok: true, ...scope, profile: setBinding(ref, body.profile) });
 });
 
 // ---------------------------------------------------------------------------
 // /api/sources* -> task-source discovery + browser-driven connector calls.
 // ---------------------------------------------------------------------------
 app.get('/api/sources', (req, res) => {
-  try {
-    res.json({ sources: listTaskSources() }); // builtins + enabled plugin sources
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ sources: listTaskSources() }); // builtins + enabled plugin sources
 });
 
 // POST /api/sources/call { plugin, sourceId, op, args } — the New Pipeline
@@ -146,7 +135,7 @@ app.post('/api/sources/call', async (req, res) => {
     if (err instanceof PluginOpError) {
       return res.json({ ok: false, error: { kind: err.kind, message: err.message } });
     }
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 }

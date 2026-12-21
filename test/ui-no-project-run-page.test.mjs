@@ -212,7 +212,7 @@ const PAST_PROJ = { pipelineId: ROW.id, workflowId: 'wf_b', workflowName: 'Fix a
 async function gitMoreItems({ row = ROW, detail = GIT_DETAIL } = {}) {
   const reads = [];
   const ctx = await boot({ fetchHandler: (u) => {
-    if (u.endsWith('/diff') || u.endsWith('/log')) return { ok: false, status: 404, json: async () => ({ error: 'none' }) };
+    if (u.endsWith('/diff') || u.split('?')[0].endsWith('/log')) return { ok: false, status: 404, json: async () => ({ error: 'none' }) };
     if (u.endsWith(`/api/history/${row.projectKey}/${row.id}`)) return ok(detail);
     if (u.endsWith('/api/history')) return ok({ pipelines: [row], ghAvailable: false });
     if (u.includes(`/api/workflow-tests/past-run/${row.id}`)) { reads.push(u); return ok(PAST_PROJ); }

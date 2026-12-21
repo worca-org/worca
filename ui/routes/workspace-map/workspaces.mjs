@@ -16,6 +16,8 @@ import { effectiveEdges } from '../../../src/shared/workspace-map/overrides.mjs'
 import { workspacePrView } from '../../../src/core/pr-auto.mjs';
 import { writeWorkspaceSettings } from '../../../src/core/workspace-settings.mjs';
 import { afterMembersChanged, agentMayBeCaller, badRequest, emitChanged, liveAutoRescan, ownsWorkspaceTarget, primaryMemberOf, prunedNote, refuseAgentCaller, refuseSignedOutClaude, removeRecommendation, resolveProjectDir, runs, scanModelsFor, scanRequest, workspaceMembersBusy } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError, sendMapped } from '../http.mjs';
 export function register(app) {
 
 // A workspace id/key is "wks-<nameSlug>-<sha1[:8]>". WORKSPACE_KEY_RE is imported
@@ -38,8 +40,7 @@ function workspaceErrorStatus(code) {
 
 /** Answer a workspaces.mjs coded error with its HTTP status (workspaceErrorStatus). */
 function workspaceFail(res, err) {
-  return res.status(workspaceErrorStatus(err && err.code)).json({ error: err && err.message ? err.message : String(err),
-    ...(err?.code === 'GIT_MISSING' ? { code: 'GIT_MISSING' } : {}) });
+  return sendMapped(res, err, workspaceErrorStatus(err && err.code), err?.code === 'GIT_MISSING' ? { code: 'GIT_MISSING' } : {});
 }
 
 /** The members' action ids and kinds, for stack validation: { [projectKey]: [{id, kind}] }. */
@@ -67,7 +68,7 @@ app.put('/api/workspaces/:id/actions', async (req, res) => {
   } catch (e) {
     if (e instanceof ActionConfigError) return res.status(400).json({ error: e.message, code: 'BAD_REQUEST', field: e.field });
     if (e?.code === 'NOT_FOUND') return res.status(404).json({ error: e.message, code: 'NOT_FOUND' });
-    res.status(500).json({ error: e?.message || String(e) });
+    sendError(res, e);
   }
 });
 // The workspace's own settings (one today: pr.open, the workspace layer of "open a PR when a run finishes").
@@ -86,7 +87,7 @@ app.patch('/api/workspaces/:id/settings', async (req, res) => {
     emitChanged('workspaces-changed', 'settings');
     res.json(await workspacePrView(id));
   } catch (err) {
-    res.status(err?.status || 500).json({ error: err?.message || String(err), ...(err?.status === 404 ? { code: 'NOT_FOUND' } : {}) });
+    sendMapped(res, err, err?.status || 500, err?.status === 404 ? { code: 'NOT_FOUND' } : {});
   }
 });
 
@@ -101,23 +102,15 @@ function liveRescanOf(id) {
 const withRescan = (w) => { const rescan = w && liveRescanOf(w.id); return rescan ? { ...w, rescan } : w; };
 
 app.get('/api/workspaces', async (_req, res) => {
-  try {
-    res.json({ workspaces: (await listWorkspaces()).map(withRescan) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ workspaces: (await listWorkspaces()).map(withRescan) });
 });
 
 app.get('/api/workspaces/:id', async (req, res) => {
   const id = req.params.id;
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
-  try {
-    const workspace = await readWorkspace(id);
-    if (!workspace) return res.status(404).json({ error: 'workspace not found' });
-    res.json({ workspace: withRescan(workspace) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const workspace = await readWorkspace(id);
+  if (!workspace) return res.status(404).json({ error: 'workspace not found' });
+  res.json({ workspace: withRescan(workspace) });
 });
 
 app.post('/api/workspaces', async (req, res) => {
@@ -175,8 +168,7 @@ app.patch('/api/workspaces/:id', async (req, res) => {
     if ('policyProject' in patch) { emitChanged('workspaces-changed', 'policy-home'); emitChanged('team-policy-changed', 'policy-home'); }
     res.json({ workspace });
   } catch (err) {
-    const status = workspaceErrorStatus(err && err.code);
-    return res.status(status).json({ error: err && err.message ? err.message : String(err) });
+    return sendMapped(res, err, workspaceErrorStatus(err && err.code));
   }
 });
 
@@ -261,8 +253,7 @@ app.delete('/api/workspaces/:id', async (req, res) => {
     emitChanged('workspaces-changed', 'deleted');
     res.json({ ok: true, warnings: (report && report.warnings) || [] });
   } catch (err) {
-    const status = workspaceErrorStatus(err && err.code);
-    return res.status(status).json({ error: err && err.message ? err.message : String(err) });
+    return sendMapped(res, err, workspaceErrorStatus(err && err.code));
   }
 });
 
@@ -381,16 +372,16 @@ app.post('/api/workspaces/scan', async (req, res) => {
   try {
     target = checkNewWorkspace({ name: body.name, projectPaths });
   } catch (err) {
-    return res.status(workspaceErrorStatus(err && err.code)).json({ error: err && err.message ? err.message : String(err) });
+    return sendMapped(res, err, workspaceErrorStatus(err && err.code));
   }
   // A scan never inits or commits a member (scan D5): every member must be its own repository with a commit.
-  const problems = scanMemberProblems(target.projectPaths);
+  const problems = await scanMemberProblems(target.projectPaths);
   if (problems.length) return badRequest(res, `read-only workspace scan: ${problems.join('; ')}`);
   const via = scanEngineOf(body);
   if (via.error) return badRequest(res, via.error);
   let models;
   try { models = await scanModelsFor(via.body, target.projectPaths, null, via.engine); }
-  catch (err) { return badRequest(res, err && err.message ? err.message : String(err)); }
+  catch (err) { return badRequest(res, errText(err)); }
   models = withConsent(models, via.consent);
   if (models && models.needsModel) return res.status(428).json({ code: 'SCAN_MODEL_REQUIRED', engine: via.engine, error: needsModelText(via.engine) });
   if (via.engine === 'claude' && await refuseSignedOutScan(res, models)) return;
@@ -406,58 +397,54 @@ app.post('/api/workspaces/scan', async (req, res) => {
 app.post('/api/workspaces/:id/scan', async (req, res) => {
   const id = req.params.id;
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
-  try {
-    const ws = await readWorkspace(id);
-    if (!ws) return res.status(404).json({ error: 'workspace not found' });
-    // ws.id is the stored id (a renamed workspace keeps its id; never recompute workspaceKey here).
-    // Plain create accepts any git work tree; a scan also needs each member to be its own repository with a commit.
-    const problems = scanMemberProblems(ws.projectPaths);
-    if (problems.length) return badRequest(res, `read-only workspace scan: ${problems.join('; ')}`);
-    const via = scanEngineOf(req.body || {}, ws);
-    if (via.error) return badRequest(res, via.error);
-    const { engine } = via;
-    let models;
-    try { models = await scanModelsFor(via.body, ws.projectPaths, ws, engine); }
-    catch (err) { return badRequest(res, err && err.message ? err.message : String(err)); }
-    models = withConsent(models, via.consent);
-    if (engine === 'claude' && await refuseSignedOutScan(res, models)) return;
-    if (models && models.needsModel) {
-      return res.status(428).json({
-        code: 'SCAN_MODEL_REQUIRED', engine, workspace: ws,
-        error: engine === 'claude' ? 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' : needsModelText(engine),
-      });
-    }
-    // Consent: this request's, else the stored one for the same engine (D8).
-    const stored = ws.scanModels && ws.scanModels.allowUnguardedEngine === true && pickEngine(ws.scanModels) === engine;
-    const scanOpts = { id: ws.id, name: ws.name, projectPaths: ws.projectPaths, rescan: true, models, engine, allowUnguardedEngine: via.consent || stored };
-    // A consented start that keeps the stored pick records the consent on it, only after the start answered 200 (I3).
-    const keepConsent = async () => {
-      if (via.consent && !stored && !models.replacesPick && models.source !== 'explicit' && ws.scanModels && pickEngine(ws.scanModels) === engine) {
-        await recordScanConsent(ws.id, { engine, pick: ws.scanModels });   // re-reads the pick inside the write (R-3)
-      }
-    };
-    if (req.body && req.body.autoRescan === true) {
-      // The prompted add/remove flow: start it like startAutoRescan would (same stub-res capture,
-      // same autoRescan tag) so a next member change supersedes this run exactly like a
-      // server-started auto-rescan.
-      let out = { status: 200, body: null };
-      const stub = {
-        statusCode: 200, headersSent: false,
-        status(c) { this.statusCode = c; return this; },
-        json(p) { out = { status: this.statusCode, body: p }; this.headersSent = true; return this; },
-      };
-      await scanRequest(req, stub, scanOpts);
-      const runId = out.body && out.body.runId;
-      const entry = runId ? runs.get(runId) : null;
-      if (entry) { entry.autoRescan = true; await keepConsent(); }
-      return res.status(out.status).json(out.body || {});
-    }
-    const answered = await scanRequest(req, res, scanOpts);
-    if (res.statusCode === 200) await keepConsent();
-    return answered;
-  } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  const ws = await readWorkspace(id);
+  if (!ws) return res.status(404).json({ error: 'workspace not found' });
+  // ws.id is the stored id (a renamed workspace keeps its id; never recompute workspaceKey here).
+  // Plain create accepts any git work tree; a scan also needs each member to be its own repository with a commit.
+  const problems = await scanMemberProblems(ws.projectPaths);
+  if (problems.length) return badRequest(res, `read-only workspace scan: ${problems.join('; ')}`);
+  const via = scanEngineOf(req.body || {}, ws);
+  if (via.error) return badRequest(res, via.error);
+  const { engine } = via;
+  let models;
+  try { models = await scanModelsFor(via.body, ws.projectPaths, ws, engine); }
+  catch (err) { return badRequest(res, errText(err)); }
+  models = withConsent(models, via.consent);
+  if (engine === 'claude' && await refuseSignedOutScan(res, models)) return;
+  if (models && models.needsModel) {
+    return res.status(428).json({
+      code: 'SCAN_MODEL_REQUIRED', engine, workspace: ws,
+      error: engine === 'claude' ? 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' : needsModelText(engine),
+    });
   }
+  // Consent: this request's, else the stored one for the same engine (D8).
+  const stored = ws.scanModels && ws.scanModels.allowUnguardedEngine === true && pickEngine(ws.scanModels) === engine;
+  const scanOpts = { id: ws.id, name: ws.name, projectPaths: ws.projectPaths, rescan: true, models, engine, allowUnguardedEngine: via.consent || stored };
+  // A consented start that keeps the stored pick records the consent on it, only after the start answered 200 (I3).
+  const keepConsent = async () => {
+    if (via.consent && !stored && !models.replacesPick && models.source !== 'explicit' && ws.scanModels && pickEngine(ws.scanModels) === engine) {
+      await recordScanConsent(ws.id, { engine, pick: ws.scanModels });   // re-reads the pick inside the write (R-3)
+    }
+  };
+  if (req.body && req.body.autoRescan === true) {
+    // The prompted add/remove flow: start it like startAutoRescan would (same stub-res capture,
+    // same autoRescan tag) so a next member change supersedes this run exactly like a
+    // server-started auto-rescan.
+    let out = { status: 200, body: null };
+    const stub = {
+      statusCode: 200, headersSent: false,
+      status(c) { this.statusCode = c; return this; },
+      json(p) { out = { status: this.statusCode, body: p }; this.headersSent = true; return this; },
+    };
+    await scanRequest(req, stub, scanOpts);
+    const runId = out.body && out.body.runId;
+    const entry = runId ? runs.get(runId) : null;
+    if (entry) { entry.autoRescan = true; await keepConsent(); }
+    return res.status(out.status).json(out.body || {});
+  }
+  const answered = await scanRequest(req, res, scanOpts);
+  if (res.statusCode === 200) await keepConsent();
+  return answered;
 });
 
 // PUT /api/workspaces/:id/scan-models — the workspace's OWN scan-model pick (the page's "Scan
@@ -476,12 +463,12 @@ app.put('/api/workspaces/:id/scan-models', async (req, res) => {
     if (!hasKey) return badRequest(res, 'give workspaceScan: { scanModel, scanEffort, agentModel, agentEffort } or null to clear');
     let pick;
     try { pick = assertWorkspaceScanInput(raw, await listModels(primaryMemberOf(ws.projectPaths))); }
-    catch (err) { return badRequest(res, err && err.message ? err.message : String(err)); }
+    catch (err) { return badRequest(res, errText(err)); }
     const workspace = await setWorkspaceScanPick(id, pick);
     emitChanged('workspaces-changed', 'scan-models');
     res.json({ workspace });
   } catch (err) {
-    if (!res.headersSent) return res.status(workspaceErrorStatus(err && err.code)).json({ error: err && err.message ? err.message : String(err) });
+    if (!res.headersSent) return sendMapped(res, err, workspaceErrorStatus(err && err.code));
   }
 });
 }

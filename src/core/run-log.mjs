@@ -1,6 +1,7 @@
 // src/core/run-log.mjs
-import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { firstLine } from '../shared/error-text.mjs';
+import { appendRegularFile } from './regular-file.mjs';
 
 /** Per-run live-log file (NDJSON) — dir-relative artifact, mirrors prompt.md. */
 export const RUN_LOG_FILE = 'live-log.ndjson';
@@ -15,7 +16,9 @@ export const RUN_LOG_KIND = 'live-log';
  * - Appends are serialized through a single FIFO promise chain, so two flushes
  *   can never interleave or reorder bytes (race-safe).
  * - UNCAPPED: the full stream is persisted (no MAX_LOG_LINES equivalent).
- * - Best-effort: a failed append never rejects into the run (mirrors recordArtifact).
+ * - Best-effort: a failed append never rejects into the run (mirrors recordArtifact),
+ *   but the first failure says so on the console, naming the file. It goes to the
+ *   console and not to the run's own log: that log is the file that just failed.
  *
  * Lifecycle: push() from construction (pre-bind lines are retained in the buffer);
  * bind(dir) once the pipeline dir exists; close() at run end (flushes + stops timer).
@@ -24,15 +27,22 @@ export function createRunLogWriter({ flushMs = 1000, maxBuffer = 256, fileName =
   let buf = [];
   let file = null;
   let timer = null;
-  let chain = Promise.resolve(); // serializes appendFile calls (FIFO)
+  let chain = Promise.resolve(); // serializes the appends (FIFO)
   let closed = false;
+  let warned = false;   // one console line per writer: a full disk would fail every flush after it
+
+  function noteFailure(err) {
+    if (warned) return;
+    warned = true;
+    try { console.warn(`[run-log] could not append to ${file}: ${firstLine(err, 200)}`); } catch { /* never into the run */ }
+  }
 
   function flush() {
     if (!file || buf.length === 0) return chain; // pre-bind: keep buffering
     const batch = buf;
     buf = [];
     const text = batch.map((e) => JSON.stringify(e)).join('\n') + '\n';
-    chain = chain.then(() => appendFile(file, text, 'utf8')).catch(() => {});
+    chain = chain.then(() => appendRegularFile(file, text)).catch(noteFailure);
     return chain;
   }
 
@@ -69,5 +79,5 @@ export function createRunLogWriter({ flushMs = 1000, maxBuffer = 256, fileName =
 
 /** Append one event to <dir>/live-log.ndjson once the run's own writer is closed (the PR step runs after the run settled). Never rejects. */
 export async function appendRunLog(dir, evt) {
-  try { await appendFile(join(dir, RUN_LOG_FILE), `${JSON.stringify(evt)}\n`, 'utf8'); } catch { /* best effort */ }
+  try { await appendRegularFile(join(dir, RUN_LOG_FILE), `${JSON.stringify(evt)}\n`); } catch { /* best effort */ }
 }

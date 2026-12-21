@@ -10,17 +10,19 @@
 // the project and the checkout (else tests would run against other dependencies). Windows is skipped.
 
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { guardedGitEnvSync } from './git-guard.mjs';
+import { readRegularBytesSync } from './regular-file.mjs';
+import { redactHead } from './ask/redact.mjs';
 
 const run = promisify(execFile);
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
 const CLONE_TIMEOUT_MS = 120_000;
 
-const readOrNull = (file) => { try { return readFileSync(file); } catch { return null; } };
+const readOrNull = (file) => { try { return readRegularBytesSync(file, { follow: true }); } catch { return null; } };
 
 /** Why the checkout cannot take the project's node_modules, or null when it can. Pure fs reads, exported for tests. */
 export function seedRefusal(projectDir, worktreeDir) {
@@ -61,6 +63,6 @@ export async function seedNodeModules({ projectDir, worktreeDir }) {
   let err = await attempt(process.platform === 'darwin' ? ['-c', '-R', src, dst] : ['-R', '--reflink=auto', src, dst]);
   // macOS off APFS refuses -c: a plain copy still beats every agent installing.
   if (err && process.platform === 'darwin') err = await attempt(['-R', src, dst]);
-  if (err) return { seeded: false, reason: `cp failed: ${String(err?.message || err).slice(0, 200)}` };
+  if (err) return { seeded: false, reason: `cp failed: ${redactHead(err?.message || err, 200)}` };
   return { seeded: true, ms: Date.now() - t0 };
 }

@@ -7,6 +7,7 @@
 // like the run lines (chat/run-source.mjs: store events, plus a REST re-read of an unfinished run every 30 s).
 import { refFromHref, refsInText, REFS_MAX } from '../../src/shared/chip-refs.mjs';
 import { runPill, TERMINAL_RUN_STATUS } from './ask-run-card.mjs';
+import { textNodes } from './ask-file-links.mjs';
 
 /** A resolved ref is asked again after this long (on the next render; the server's own cache answers it). */
 export const CHIP_TTL_MS = 60_000;
@@ -14,7 +15,6 @@ export const CHIP_TTL_MS = 60_000;
 export const CHIP_REHYDRATE_MS = 30_000;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SHOW_TEXT = 4;                                     // NodeFilter.SHOW_TEXT
 const SKIP = new Set(['A', 'CODE', 'PRE']);             // never chip-ify code, or a link's own words
 const RING = 'a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0';
 /** 24-grid stroked glyphs (module literals only — never data). */
@@ -197,17 +197,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     return t;
   }
 
-  function textNodes(container) {
-    const out = [];
-    const walker = doc.createTreeWalker(container, SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      let skip = false;
-      for (let p = n.parentNode; p && p !== container; p = p.parentNode) if (SKIP.has(p.nodeName)) { skip = true; break; }
-      if (!skip && n.data.trim()) out.push(n);
-    }
-    return out;
-  }
-
   function need(ref, live) {
     if (live || inflight.has(ref.key) || fresh(ref.key)) return;
     want.add(ref.key);
@@ -226,7 +215,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
       need(ref, live);
       runs ||= ref.kind === 'run';
     }
-    for (const node of textNodes(container)) {
+    for (const node of textNodes(container, SKIP)) {
       const hits = refsInText(node.data);
       if (!hits.length) continue;
       const frag = doc.createDocumentFragment();

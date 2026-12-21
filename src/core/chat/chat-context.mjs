@@ -1,11 +1,12 @@
 // src/core/chat/chat-context.mjs
 // Per-chat persisted state, ported from pre-1.0 integrations/chat_context.js.
 // Keys are "platform:chatId"; state is {active_project, mute_until,
-// muted_messages}. Atomic tmp+rename writes. Default storage lives at
+// muted_messages}. Atomic writes (fs-atomic.mjs). Default storage lives at
 // worcaHome()/chat-context.json (callers may inject a path for tests).
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { writeFileAtomicSync } from '../fs-atomic.mjs';
 import { worcaHome } from '../projects.mjs';
 
 const SCHEMA_VERSION = 1;
@@ -60,7 +61,5 @@ function load(filePath) {
 
 function save(filePath, data) {
   mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  renameSync(tmp, filePath);
+  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2));
 }

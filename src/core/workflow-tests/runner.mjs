@@ -18,6 +18,7 @@ import { WORKTREE_STAGE } from '../setup-stages.mjs';
 import { releaseCopy } from './project-copy.mjs';
 import { beforeSpecOf } from './before-run.mjs';
 import { CHECKING_TEXT } from '../../shared/workflow-tests/criteria-text.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 export const MAX_PARALLEL = 3;   // D36. Library script checks stay one at a time (result.mjs), inside runBenchOnce's limit of 2.
 export const COST_POLL_MS = 2000;
@@ -30,7 +31,6 @@ export { changedText, editedText };
 /** A stored detail (no full stop): the UI says "Stopped: Worca could not save how this test ended." */
 export const CLOSE_FAILED_TEXT = 'Worca could not save how this test ended';
 const err = store.testError;
-const msgOf = (e) => (e && e.message ? e.message : String(e));
 /** The start handler's 403s are spending refusals (the total cost limit, the team total cap); any other 403 is a refusal. */
 const SPENDING_RE = /cost limit|cost cap|total cap|spending/i;
 /** Why a refused start stops the test: 503 is a drain, a spending 403 the budget, anything else 'refused'. */
@@ -158,7 +158,7 @@ export function createTestRunner(deps) {
     const onProgress = (p) => { if (p) c.progress = { ...p }; };
     c.done = Promise.resolve()
       .then(() => deps.judgeMissing(run, { stopped, overCap: () => overCap(run), signal: abort.signal, onProgress }))
-      .catch((e) => console.error(`[workflow-tests] could not check the criteria of test ${run.id}: ${msgOf(e)}`))
+      .catch((e) => console.error(`[workflow-tests] could not check the criteria of test ${run.id}: ${errText(e)}`))
       .finally(() => { if (checkingCriteria.get(run.workflowId) === c) checkingCriteria.delete(run.workflowId); notify(run); });
     return c.done;
   }
@@ -174,7 +174,7 @@ export function createTestRunner(deps) {
       // Board 59 B: `stopped()` gives the stop's reason ('person', 'cap', …), so a check a Stop cut short says why.
       await deps.judgeCriteria(example, t, { testRunId: run.id, mock: !!t.mock,
         stopped: () => st.stopping, overCap: () => overCap(run), signal: st.judgeAbort.signal });
-    } catch (e) { console.error(`[workflow-tests] could not check the criteria of try ${tryId}: ${msgOf(e)}`); }
+    } catch (e) { console.error(`[workflow-tests] could not check the criteria of try ${tryId}: ${errText(e)}`); }
   }
 
   function requestStop(st, reason, detail = null) {
@@ -281,21 +281,21 @@ export function createTestRunner(deps) {
     st.freeAtStart = null;   // D60, board 35's "Disk in use": free disk now minus free disk later
     if (deps.freeDisk) Promise.resolve().then(() => deps.freeDisk()).then((n) => { st.freeAtStart = n; }, () => {});
     st.done = loop(runId, st)
-      .catch((e) => { st.stopping = st.stopping || 'error'; st.detail = st.detail || msgOf(e); })
+      .catch((e) => { st.stopping = st.stopping || 'error'; st.detail = st.detail || errText(e); })
       .finally(() => {
         // Fix rounds 1, 2 (P4-M5): what this test never checked is 'unchecked', not 'new'; its cell says why ('cap', 'limit' or 'failed').
         if (deps.leaveUnchecked) {
           try {
             const run = store.readTestRun(runId);
             if (run) deps.leaveUnchecked(run, { overCap: () => overCap(run), stopReason: st.stopping });
-          } catch (e) { console.error(`[workflow-tests] could not record the criteria test ${runId} left unchecked: ${msgOf(e)}`); }
+          } catch (e) { console.error(`[workflow-tests] could not record the criteria test ${runId} left unchecked: ${errText(e)}`); }
         }
         try {
           store.updateTestRun(runId, st.stopping
             ? { status: 'stopped', stopReason: st.stopping, stopDetail: st.detail, finishedAt: nowIso() }
             : { status: 'done', stopReason: null, stopDetail: null, finishedAt: nowIso() });
         } catch (e) {
-          console.error(`[workflow-tests] could not close test ${runId}: ${msgOf(e)}`);
+          console.error(`[workflow-tests] could not close test ${runId}: ${errText(e)}`);
           // M4: a row left running holds the workflow BUSY. Try the smallest close; if that fails too, Stop testing
           // ends it (stop() on a test nothing drives), and recover() does on the next boot.
           try { closeAsError(runId); } catch { /* the store is not writable: stop() or recover() */ }
@@ -348,7 +348,7 @@ export function createTestRunner(deps) {
         if (!st.stopping && run.capUsd !== null && costOf(runId) > run.capUsd) requestStop(st, 'cap');
       }
     } catch (e) {
-      requestStop(st, 'error', msgOf(e));   // its running tries are stopped, never left to run unwatched
+      requestStop(st, 'error', errText(e));   // its running tries are stopped, never left to run unwatched
     } finally {
       await Promise.allSettled([...inflight]);
     }
@@ -358,7 +358,7 @@ export function createTestRunner(deps) {
       notify(run);
       const onProgress = (p) => { st.criteriaProgress = p; notify(run); };   // P4-M5: board 20's "7 of 12 tries"
       try { await deps.judgeMissing(run, { stopped: () => st.stopping, overCap: () => overCap(run), onProgress, signal: st.judgeAbort.signal }); }
-      catch (e) { console.error(`[workflow-tests] could not check the criteria of test ${run.id}: ${msgOf(e)}`); }
+      catch (e) { console.error(`[workflow-tests] could not check the criteria of test ${run.id}: ${errText(e)}`); }
       finally { st.criteriaPhase = false; st.criteriaProgress = null; notify(run); }
     }
   }
@@ -396,7 +396,7 @@ export function createTestRunner(deps) {
         notify(run);
         let project;
         try { project = await deps.prepareProject(ex); } catch (e) {
-          requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', msgOf(e));
+          requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', errText(e));
           return;
         }
         let rec;
@@ -407,7 +407,7 @@ export function createTestRunner(deps) {
           const onPhase = (p) => { if (st.beforeNow && st.beforeNow.phase !== p) { st.beforeNow.phase = p; notify(run); } };
           rec = await deps.beforeRun(spec, { signal: st.beforeAbort.signal, onPhase });
         } catch (e) {
-          rec = { ran: false, reason: 'error', text: msgOf(e) };
+          rec = { ran: false, reason: 'error', text: errText(e) };
         } finally {
           if (project) releaseCopy(ex.project.key);
         }
@@ -582,7 +582,7 @@ export function createTestRunner(deps) {
       } else {
         store.updateTry(t.id, { status: 'waiting', startedAt: null });
       }
-      requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', msgOf(e));
+      requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', errText(e));
     } finally {
       detach();
       if (rec.project) await cleanUp(rec);   // D61: however it ended
@@ -698,7 +698,7 @@ export function createTestRunner(deps) {
       return { status: 'passed' };
     } catch (e) {
       if (rec.runKey) stopQuietly(rec.runKey);
-      requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', msgOf(e));
+      requestStop(st, e && e.code === 'NOT_READY' ? 'refused' : 'error', errText(e));
       return { status: 'waiting' };
     } finally {
       if (rec.detach) rec.detach();

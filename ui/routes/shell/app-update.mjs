@@ -2,6 +2,9 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { updateCheckEnabled } from '../../../src/core/settings.mjs';
 import { readUpdateRecord, startCommand, writeUpdateRecord } from '../../../src/core/ui-update.mjs';
+import { agentIdentity } from '../../../src/core/agent-user.mjs';
+import { writeFileAtomic } from '../../../src/core/fs-atomic.mjs';
+import { inRealFolder } from '../../../src/core/real-folder.mjs';
 import { AUTO_RESTART_MIN, annotateVersions, canAutoRestart, canonicalVersion, compareVersions, parseVersion } from '../../../src/core/update-check.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -18,11 +21,10 @@ app.post('/api/install', async (req, res) => {
   const projectDir = resolveProjectDir((req.body || {}).projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   if (!(await requireFsAllowed(req, res, [projectDir]))) return;
-  try {
-    const result = await installAgents(projectDir);
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  try { res.json(await installAgents(projectDir)); }
+  catch (err) {
+    if (err?.code !== 'ENOTDIR') throw err;
+    res.status(409).json({ error: `${err.message}. Worca installs into real folders of the project only.`, code: 'INSTALL_LINKED' });
   }
 });
 
@@ -76,30 +78,22 @@ async function installAgents(projectDir) {
   const claudeDir = path.join(projectDir, '.claude');
   const agentsTarget = path.join(claudeDir, 'agents');
   const skillTarget = path.join(claudeDir, 'skills', 'worca');
-  await fsp.mkdir(agentsTarget, { recursive: true });
-  await fsp.mkdir(skillTarget, { recursive: true });
-
   const copied = [];
 
   // Copy agents/*.md
-  if (fs.existsSync(AGENTS_DIR)) {
-    const entries = await fsp.readdir(AGENTS_DIR);
-    for (const name of entries) {
+  await inInstallFolder(projectDir, agentsTarget, async (folder) => {
+    if (!fs.existsSync(AGENTS_DIR)) return;
+    for (const name of await fsp.readdir(AGENTS_DIR)) {
       if (!name.endsWith('.md')) continue;
-      const from = path.join(AGENTS_DIR, name);
-      const to = path.join(agentsTarget, name);
-      await fsp.copyFile(from, to);
-      copied.push(path.relative(projectDir, to));
+      await writeFileAtomic(folder.at(name), await fsp.readFile(path.join(AGENTS_DIR, name)));
+      copied.push(path.relative(projectDir, path.join(agentsTarget, name)));
     }
-  }
+  });
 
   // Copy skills/worca/** recursively
   const skillSrc = path.join(SKILLS_DIR, 'worca');
-  if (fs.existsSync(skillSrc)) {
-    await copyDir(skillSrc, skillTarget, projectDir, copied);
-    // Personalize the copied SKILL.md so /worca targets this repo's path.
-    await rewriteSkillRepoPath(skillTarget, PROJECT_ROOT);
-  }
+  await inInstallFolder(projectDir, skillTarget, async () => {});
+  if (fs.existsSync(skillSrc)) await copyDir(skillSrc, skillTarget, projectDir, copied);
 
   return {
     ok: true,
@@ -110,32 +104,31 @@ async function installAgents(projectDir) {
 }
 
 /**
- * Rewrite the `<WORCA_REPO>` placeholder in an installed SKILL.md to this repo's
- * absolute path. Best-effort; never throws.
+ * Runs `fn(folder)` in `dir` of the project, made where missing. A person's own link on the way (a shared `.claude`) is
+ * followed; where agents run as another user one of them may have planted it, so there no link is (ENOTDIR).
  */
-async function rewriteSkillRepoPath(skillTarget, repoRoot) {
-  const skillMd = path.join(skillTarget, 'SKILL.md');
-  try {
-    const original = await fsp.readFile(skillMd, 'utf8');
-    const rewritten = original.split('<WORCA_REPO>').join(repoRoot);
-    if (rewritten !== original) await fsp.writeFile(skillMd, rewritten, 'utf8');
-  } catch {
-    /* no SKILL.md or unreadable — skip */
+async function inInstallFolder(projectDir, dir, fn) {
+  if (agentIdentity()) {
+    const root = await fsp.realpath(projectDir);
+    return inRealFolder(root, path.join(root, path.relative(projectDir, dir)), fn);
   }
+  await fsp.mkdir(dir, { recursive: true });
+  const real = await fsp.realpath(dir);
+  return inRealFolder(real, real, fn);
 }
 
-async function copyDir(srcDir, destDir, baseForRel, copiedOut) {
-  await fsp.mkdir(destDir, { recursive: true });
+/** Copies the skill. Its SKILL.md names this repo by a `<WORCA_REPO>` placeholder: the copy gets the absolute path. */
+async function copyDir(srcDir, destDir, projectDir, copiedOut, top = true) {
   const entries = await fsp.readdir(srcDir, { withFileTypes: true });
-  for (const ent of entries) {
-    const from = path.join(srcDir, ent.name);
-    const to = path.join(destDir, ent.name);
-    if (ent.isDirectory()) {
-      await copyDir(from, to, baseForRel, copiedOut);
-    } else if (ent.isFile()) {
-      await fsp.copyFile(from, to);
-      copiedOut.push(path.relative(baseForRel, to));
+  await inInstallFolder(projectDir, destDir, async (folder) => {
+    for (const ent of entries) {
+      if (!ent.isFile()) continue;
+      const bytes = await fsp.readFile(path.join(srcDir, ent.name));
+      const text = top && ent.name === 'SKILL.md' ? bytes.toString('utf8').split('<WORCA_REPO>').join(PROJECT_ROOT) : bytes;
+      await writeFileAtomic(folder.at(ent.name), text);
+      copiedOut.push(path.relative(projectDir, path.join(destDir, ent.name)));
     }
-  }
+  });
+  for (const ent of entries) if (ent.isDirectory()) await copyDir(path.join(srcDir, ent.name), path.join(destDir, ent.name), projectDir, copiedOut, false);
 }
 }

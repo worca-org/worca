@@ -5,11 +5,13 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join, dirname } from 'node:path';
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { writeFileAtomicSync } from './fs-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 import { DEFAULT_UI_PORT } from './ui-instance.mjs';
 import { canonicalVersion } from './update-check.mjs';
 import { runNpm } from './npm-command.mjs';
+import { redactTail } from './ask/redact.mjs';
 
 const execFileP = promisify(execFile);
 export const UPDATE_EXIT_CODE = 75;
@@ -32,9 +34,7 @@ export function readUpdateRecord(file = updateRecordPath()) {
 
 export function writeUpdateRecord(rec, file = updateRecordPath()) {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(rec, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  writeFileAtomicSync(file, `${JSON.stringify(rec, null, 2)}\n`, { mode: 0o600 });
 }
 
 export function npmInstallArgs(version) {
@@ -52,7 +52,7 @@ export function manualUpdateCommand(version) {
   return `npm install -g @worca/app@${canonicalVersion(version)} && worca ui restart`;
 }
 
-const tail = (s) => (s.length > OUTPUT_TAIL ? s.slice(-OUTPUT_TAIL) : s);
+const tail = (s) => redactTail(s, OUTPUT_TAIL);
 
 export function summarizeNpmFailure(output = '', err = null) {
   const code = /npm (?:ERR!|error) code (\S+)/.exec(output)?.[1] || (typeof err?.code === 'string' ? err.code : '');

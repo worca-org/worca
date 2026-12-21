@@ -31,6 +31,7 @@ import { renderDocumentsForPrompt } from './attachments.mjs';
 import {
   briefSystemPrompt, BRIEF_OUT_OF_STEPS, buildBriefPrompt, normalizeBrief, mergeBrief, mockBrief, touchedAreas,
 } from './brief.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 /** At most this many briefs are made at once (separate from the interview's MAX_JOBS), one per scope. */
 export const MAX_BRIEF_JOBS = 2;
@@ -65,7 +66,6 @@ export const isBriefBusy = (scopeType, scopeKey) => jobs.has(jobKey(scopeType, s
 /** Resolves when the scope's running brief job (if any) has finished. */
 export const briefSettled = (scopeType, scopeKey) => jobs.get(jobKey(scopeType, scopeKey)) || Promise.resolve();
 
-const message = (err) => (err && err.message ? err.message : String(err));
 const coded = (code, msg) => Object.assign(new Error(msg), { code });
 const joinAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const byKey = (a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey > b.projectKey ? 1 : 0);
@@ -80,7 +80,7 @@ function within(p, ms, fallback) {
 }
 
 function notify(d, scopeType, scopeKey) {
-  try { d.onChange(scopeType, scopeKey); } catch (e) { console.error('requirements: brief onChange failed:', message(e)); }
+  try { d.onChange(scopeType, scopeKey); } catch (e) { console.error('requirements: brief onChange failed:', errText(e)); }
 }
 
 // ---------------------------------------------------------------- the model and the call: A1.1's (design §9)
@@ -167,10 +167,10 @@ function assertBriefBudget(d) {
 
 function failureOf(err) {
   if (err instanceof RoundError) {
-    const m = message(err);
+    const m = errText(err);
     return { code: 'BAD_REPLY', message: m === BRIEF_OUT_OF_STEPS ? m : `Worca's reply could not be read (${m}). Try again.` };
   }
-  return { code: (err && typeof err.code === 'string' && err.code) || 'FAILED', message: message(err) };
+  return { code: (err && typeof err.code === 'string' && err.code) || 'FAILED', message: errText(err) };
 }
 
 /** The look's cost on the brief row and its ledger row, in one transaction: both or neither. A look that `made` the brief also
@@ -183,7 +183,7 @@ function book(id, costUsd, model, extra = null, made = false) {
       if (made && extra && extra.costKind) setBriefMadeCost(id, { costUsd, costKind: extra.costKind });
       recordRequirementsCostDelta({ briefId: id, amountUsd: costUsd, model: model || null, ...ledgerExtra(extra) });
     });
-  } catch (e) { console.error('requirements: could not book a brief look:', message(e)); }
+  } catch (e) { console.error('requirements: could not book a brief look:', errText(e)); }
 }
 
 /** The checkout's own path and its real path (the Read tool may report either). */
@@ -264,11 +264,11 @@ function runJob(row, target, scopeType, scopeKey, by, d, choice = null) {
       saveBriefResult(row.id, { sections: merged.sections, edited: merged.edited, sources, files: fresh.files, seed: target.seed || null, model, engine }, { by });
       made = true;
     } catch (err) {
-      try { failBrief(row.id, failureOf(err)); } catch (e) { console.error('requirements: could not record a failed brief:', message(e)); }
+      try { failBrief(row.id, failureOf(err)); } catch (e) { console.error('requirements: could not record a failed brief:', errText(e)); }
     } finally {
       clearTimeout(timer);
       book(row.id, cost, model, spent && spent.costKind && engine ? { engine, step: 'brief', costKind: spent.costKind, inputTokens: spent.inputTokens, outputTokens: spent.outputTokens } : null, made);
-      if (look) { try { await look.close(); } catch (e) { console.error('requirements: could not close a brief look:', message(e)); } }
+      if (look) { try { await look.close(); } catch (e) { console.error('requirements: could not close a brief look:', errText(e)); } }
       if (jobs.get(key) === self) jobs.delete(key);
       notify(d, scopeType, scopeKey);
     }

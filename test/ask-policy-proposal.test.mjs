@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import {
   createPolicyChangeValidator, normalizeEditOps, applyEditOps, describeChanges, describeEntry,
-  policyEventPrompt, policyNoticeText, POLICY_CHANGE_KINDS,
+  policyEventPrompt, policyNoticeText, POLICY_CHANGE_KINDS, POLICY_ERRORS,
 } from '../src/core/ask/policy-proposal.mjs';
 
 const DOC = {
@@ -185,6 +185,18 @@ test('the pure edit: normalise, apply (a copy), describe', () => {
   assert.deepEqual(describeChanges(DOC, next).map((c) => c.key), ['guardrails.default', 'run.humanInLoop', 'notes']);
   assert.equal(describeEntry('guardrails.default', { kind: 'default', value: 'secure' }), 'default Strict');
   assert.equal(describeEntry('bogus', { kind: 'soft', value: 1 }), null);
+});
+
+test('a title or notes that hold what the chat was shown in place of a credential are refused, never published', () => {
+  const doc = { ...DOC, title: 'Policy https://bot:Sup3rSecretPw@git.example.test', notes: 'Mirror: https://bot:Sup3rSecretPw@git.example.test\nAsk Mara' };
+  assert.deepEqual(normalizeEditOps({ notes: 'Mirror: https://***@git.example.test\nAsk Ivo' }, doc).errors, [POLICY_ERRORS.masked('notes')]);
+  assert.deepEqual(normalizeEditOps({ title: 'Our policy https://***@git.example.test' }, doc).errors, [POLICY_ERRORS.masked('title')]);
+  assert.equal(normalizeEditOps({ notes: 'Ask Ivo' }, doc).ops.notes, 'Ask Ivo');
+  const listed = { ...DOC, fields: { ...DOC.fields, 'plugins.marketplaces': { kind: 'default', value: ['https://bot:Sup3rSecretPw@git.example.test/m'] } } };
+  const list = (...value) => normalizeEditOps({ set: [{ key: 'plugins.marketplaces', value }] }, listed);
+  assert.deepEqual(list('https://***@git.example.test/m', 'https://git.example.test/n').errors, [POLICY_ERRORS.masked('plugins.marketplaces')]);
+  assert.deepEqual(list('https://git.example.test/n').ops.set[0].entry.value, ['https://git.example.test/n']);
+  assert.equal(normalizeEditOps({ notes: 'Shown as https://***@host' }, DOC).ops.notes, 'Shown as https://***@host', 'it hides nothing here');
 });
 
 test('event and notice text', () => {

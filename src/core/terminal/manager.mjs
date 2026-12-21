@@ -4,8 +4,9 @@
 // ActionRegistry: live state in memory, a pid file so the next boot reaps a crashed server's shells.
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { writeFileAtomicSync } from '../fs-atomic.mjs';
 import { MarkerParser } from './markers.mjs';
 import { pickShell, shellLaunch, ensureZshDir, noBlocksMessage } from './shell.mjs';
 import { spawnTerminal, loadPty, killDescendants, descendantPids, signalPids, signalDescendants,
@@ -415,10 +416,9 @@ export class TerminalManager extends EventEmitter {
     const rows = this.live().filter((s) => s.proc.pid).map((s) => ({ pid: s.proc.pid, ownerPid: process.pid, sessionId: s.snap.id,
       ...(s.snap.runId ? { instanceId: `term:${s.snap.runId}:${s.snap.id}` } : {}),
       ...(this.platform === 'win32' ? { shell: s.snap.shell } : {}) }));   // the boot reap checks the pid is still this program
-    try {                                    // tmp + rename, like ActionRegistry: the harness reads it from another process
+    try {                                    // atomic, like ActionRegistry: the harness reads it from another process
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(`${file}.tmp`, JSON.stringify(rows));
-      renameSync(`${file}.tmp`, file);
+      writeFileAtomicSync(file, JSON.stringify(rows));
     } catch { /* best-effort, like actions */ }
   }
 

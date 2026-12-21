@@ -11,6 +11,7 @@ import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS }
 import { workflowPlanRefusal as planRefusalOf } from '../shared/plan-input.mjs';
 import { isWorkspaceScanWorkflow } from './graph/builtin-workflows.mjs';
 import { validateMemoryScope } from './memory-sync.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 const PR_OPEN = ['none', 'draft', 'ready'];
 const PR_MODE = ['one', 'stacked'];
@@ -135,7 +136,7 @@ export async function prepareRunSequence(input, deps) {
 
   const pf = given(inp.plansFirst) ? inp.plansFirst : null;
   const members = pf
-    ? [{ k: 1, m: { title: given(pf.title) ? pf.title : `Plan: ${trimmed(inp.title)}`.slice(0, SEQUENCE_LIMITS.title), prompt: pf.prompt },
+    ? [{ k: 1, m: { title: given(pf.title) ? pf.title : proseHead(`Plan: ${trimmed(inp.title)}`, SEQUENCE_LIMITS.title), prompt: pf.prompt },
       workflowId: pf.workflowId }]
     : inp.members.map((m, i) => ({ k: i + 1, m, workflowId: given(m.workflowId) ? m.workflowId : inp.workflowId }));
   // Plans first: the build workflow names no member yet, and gets every check a member's workflow gets (C15).

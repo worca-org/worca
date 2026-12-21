@@ -1,7 +1,7 @@
 // test/requirements-markdown-save.test.mjs — the rendered spec and Save to specs/ (design D11).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync, statSync, symlinkSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { emptySpec } from '../src/core/requirements/spec.mjs';
 import { renderSpecMarkdown, renderTaskMarkdown } from '../src/core/requirements/markdown.mjs';
@@ -66,6 +66,15 @@ test('save: refuses specs/ outside the project, a dangling link, and a symlinked
   assert.deepEqual(await saveSpecToCheckout({ projectDir: p3, feature, markdown: 'x', overwrite: true }), { ok: false, status: 409, error: 'refusing to write through a symlink' });
   assert.equal(readFileSync(join(outside, 'victim.md'), 'utf8'), 'keep');
   assert.equal(existsSync(join(outside, specFileName(feature))), false);
+});
+
+test('save: an overwritten spec keeps the permissions it had', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp('req-mode-');
+  await saveSpecToCheckout({ projectDir: dir, feature, markdown: 'a' });
+  const file = join(dir, 'specs', specFileName(feature));
+  chmodSync(file, 0o660);
+  assert.equal((await saveSpecToCheckout({ projectDir: dir, feature, markdown: 'b', overwrite: true })).ok, true);
+  assert.equal(statSync(file).mode & 0o777, 0o660);
 });
 
 test('save: specs/ as a regular file, or the spec path as a directory, is a 409, not a throw', async () => {

@@ -7,6 +7,7 @@
 import { classifyExtension, sniffMime } from '../ask/attachment-kind.mjs';
 import { ASK_LIMITS } from '../ask/limits.mjs';
 import { validateAttachmentBuffer } from '../attachment-upload.mjs';
+import { readBodyCapped } from '../http-body.mjs';
 
 const MB = 1024 * 1024;
 /** Chat downloads (clarify answer 3), each also bounded by Ask's own upload limits. */
@@ -93,25 +94,17 @@ export function planChatFiles({ link = null, attachments = [], replyTo = null, h
   return { take, skipped };
 }
 
-/** The body, or {tooBig} as soon as it passes `cap` bytes (a declared size is not trusted). */
+/** The body, or {tooBig} as soon as it passes `cap` bytes (a declared size is not trusted); a body over the cap is
+ *  released at once, a declared one too. */
 async function readCapped(res, cap) {
-  const declared = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(declared) && declared > cap) return { tooBig: true };
-  const reader = res.body?.getReader?.();
-  if (!reader) {
+  const declaredLength = Number(res.headers?.get?.('content-length'));
+  if (typeof res.body?.getReader !== 'function') {
+    if (declaredLength > cap) return { tooBig: true };
     const buf = Buffer.from(await res.arrayBuffer());
     return buf.length > cap ? { tooBig: true } : { buf };
   }
-  const chunks = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > cap) { await reader.cancel().catch(() => {}); return { tooBig: true }; }
-    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
-  }
-  return { buf: Buffer.concat(chunks, n) };
+  const { buf, tooBig } = await readBodyCapped(res.body, cap, { declaredLength });
+  return tooBig ? { tooBig: true } : { buf };
 }
 
 /** Download the planned files one at a time from the plugin's declared hosts (`redirect: 'error'`: a redirect can never

@@ -158,6 +158,7 @@ test('a good reply classifies on the first attempt; cost, usage, the raw reply a
   assert.deepEqual(o.tools, [], 'no built-in tools: pure reasoning');
   assert.equal(o.effort, 'medium');
   assert.equal(o.model, 'claude-sonnet-5');
+  assert.equal(o.spawnKind, 'aux', 'a helper call: the credential broker\'s short-lived token, not a run step\'s');
   assert.ok(o.systemPrompt.includes('Recipes') && o.systemPrompt.includes('purpose: ') && o.prompt.includes('Build the thing'));
 });
 

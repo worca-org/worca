@@ -112,7 +112,7 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
       : reachSentence(ctx.tracker, { kind, message: err && err.message });
     return res.status(502).json({ error, kind });
   }
-  /** F29 (ui/server.mjs): an async handler never lets a throw escape (Express 4, no unhandledRejection handler). */
+  /** A throw stays in the route: the log gets only a redacted first line, and the caller still gets a JSON answer. */
   const safe = (handler) => async (req, res) => {
     try { await handler(req, res); } catch (err) {
       console.error('ticket updates: route failed:', redactAskText(String((err && err.message) || err).split(/\r?\n/)[0]).slice(0, 200));

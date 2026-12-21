@@ -36,9 +36,9 @@ const login = (identity) => (identity && typeof identity === 'object' ? identity
 
 /** Work item HTML (Description, comments) as plain text: what an agent reads and what `/worca approve` is matched on. */
 export function htmlText(html) {
-  return String(html || '')
-    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<li[^>]*>/gi, '- ')
-    .replace(/<[^>]+>/g, '')
+  // No tag ends past the last ">", so what comes after it is not looked through: each step takes one away.
+  const tags = (s, re, to) => { const at = s.lastIndexOf('>') + 1; return s.slice(0, at).replace(re, to) + s.slice(at); };
+  return tags(tags(tags(tags(String(html || ''), /<\s*br\s*\/?>/gi, '\n'), /<\/(p|div|li|h\d|tr)>/gi, '\n'), /<li[^>]*>/gi, '- '), /<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .replace(/\n{3,}/g, '\n\n').trim();
 }

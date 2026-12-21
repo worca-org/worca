@@ -145,7 +145,7 @@ function handlerFor(rows, detail = DETAIL) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return null;
-    if (url.endsWith('/log')) return null;
+    if (url.split('?')[0].endsWith('/log')) return null;
     if (url.endsWith('/api/history')) return ok({ pipelines: rows, ghAvailable: false });
     for (const r of rows) {
       const key = String(r.projectKey || '');

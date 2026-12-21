@@ -1,6 +1,8 @@
 // src/core/ask/question-card.mjs — the `question` card (freeform chat D5): a bounded choice or a text answer the model
 // asks for with ask_question. Validated in the MCP child (what the model sees) and again in the parent (which alone
 // mints the card); answered on the cards route; continued by a `[worca event] question card …` turn. Pure.
+import { proseHead } from './redact.mjs';
+
 export const QUESTION_LIMITS = Object.freeze({ question: 300, options: 25, optionId: 40, optionLabel: 100, optionDescription: 100, placeholder: 100, answerText: 2000 });
 const OPTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const L = QUESTION_LIMITS;
@@ -54,5 +56,5 @@ export function questionEventPrompt({ cardId, card, answerText, choice = null })
 }
 
 export function questionNoticeText({ card, answerText }) {
-  return `Answered: ${String(answerText).slice(0, 120)}${card.answer === 'text' && answerText.length > 120 ? '…' : ''}`;
+  return `Answered: ${proseHead(answerText, 120)}${card.answer === 'text' && answerText.length > 120 ? '…' : ''}`;
 }

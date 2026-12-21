@@ -79,7 +79,7 @@ export function historyArms(box, detailUrls = () => [`/api/history/${KEY}/${ROW.
     if (/\/api\/pr\/remotes\?/.test(url)) return box.remotes ? ok(box.remotes) : fail(500, { error: 'git remote failed' });
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (url.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: box.gh, ...(box.prHosts ? { prHosts: box.prHosts } : {}) });
     if (detailUrls().some((d) => url.endsWith(d))) return ok(box.detail);
     if (url.endsWith('/api/budget')) return ok(box.budget);

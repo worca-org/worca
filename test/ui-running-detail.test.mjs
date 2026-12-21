@@ -611,7 +611,7 @@ test('the Live log tab is the CARD pipeline: bar, switch, hydrated lines, shared
     ['log-f-source', 'log-f-level', 'log-f-step', 'log-f-cycle', 'log-f-exec', 'log-f-session', 'log-search', 'log-copy']);
   assert.ok(sec.querySelector('.switch.autoscroll'), 'the auto-scroll switch rides along');
   // Lines come from r.logLines, not from a fetch: no /log request was made.
-  assert.equal(ctx.calls.filter((c) => c.url.endsWith('/log')).length, 0);
+  assert.equal(ctx.calls.filter((c) => c.url.split('?')[0].endsWith('/log')).length, 0);
   // Exactly the two seeded lines. `openRun` deliberately carries `phase` on the
   // STATE frame rather than firing a separate `{type:'phase'}` one: `onPhase`
   // synthesizes a log record of its own, which would put a third, `source:'phase'`

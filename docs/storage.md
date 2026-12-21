@@ -268,6 +268,9 @@ project's working tree, so nothing is ever committed to your repo.
   proxy-login.json                      the saved corporate proxy login (domain, user, NT hash; 0600); with the
                                         secret vault on, the NT hash is a worca:vault:v1:… reference, and
                                         logout removes its vault entry
+  chat-marks.key                        the secret behind the tags Chat's masked text carries (`***#1f3a9c20`; 0600), made on
+                                        first use. Deleting it is safe: a chat then has to read a note or a script again
+                                        before it can save it back
   worca-vault.enc                       the encrypted secret vault (AES-256-GCM, 0600; docs/secrets.md); its key is
                                         in the OS key store
   worca-vault.key                       WSL2 without a Secret Service: the vault key, wrapped by Windows DPAPI (0600)

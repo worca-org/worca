@@ -29,6 +29,7 @@ import { describeTitleModel } from '../../../src/core/title.mjs';
 import process from 'node:process';
 import { whereWorcaRuns } from '../../../src/core/security-posture.mjs';
 import { APP_INFO, REMOTE_MODE, actionsEnabledHere, agentMayBeCaller, applySettingsPatch, autoDetectedBuiltins, awayPersonOf, effectiveUiLevel, emitMemoryChanged, liveDefragRun, memoryError, previewPortMode, refuseAgentCaller, requireFsAllowed, teamOriginOk, teamWarn } from '../../server.mjs';
+import { sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -242,7 +243,7 @@ app.get('/api/credentials', async (req, res) => {
     const r = await personSlots(who.name);
     res.json({ ...base, person: r.person, slots: r.slots });
   } catch (err) {
-    res.status(502).json({ enabled: true, error: err && err.message ? err.message : String(err) });
+    sendMapped(res, err, 502, { enabled: true });
   }
 });
 

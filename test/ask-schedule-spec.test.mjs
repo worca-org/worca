@@ -132,6 +132,15 @@ test('schedule change: each action is checked against the row (before/after card
       assert.equal((await validate({ id: TICKET.id, action: 'cancel' }, { timeZone: 'UTC' })).card.summary, 'Cancel "Upgrade deps", scheduled for Sat Sep 19, 00:00');
       assert.equal((await validate({ id: SERIES.id, action: 'delete' })).card.summary, 'Delete the schedule "Nightly" (Every day at 04:00)');
     } },
+    { name: 'schedule change: a new title that holds a hidden credential\'s mark is refused; one that hides nothing is not', run: async () => {
+      rows.set('sch_secret00', { kind: 'recurring', item: { ...SERIES, id: 'sch_secret00', title: 'Sync https://bot:Sup3rSecretPw@git.example.test' } });
+      const bad = await validate({ id: 'sch_secret00', action: 'edit', title: 'Nightly sync https://***@git.example.test' });
+      assert.equal(bad.ok, false);
+      assert.match(bad.errors[0], /title holds a redacted value/);
+      assert.equal((await validate({ id: SERIES.id, action: 'edit', title: 'Mask test ghp_***' })).ok, true);
+      rows.set('sch_cut00000', { kind: 'recurring', item: { ...SERIES, id: 'sch_cut00000', title: `${'x'.repeat(99)} https://bot:Sup3rSecretPw@git.example.test` } });
+      assert.doesNotMatch(JSON.stringify((await validate({ id: 'sch_cut00000', action: 'delete' })).card), /bot|Sup/, 'masked before the 120 character cut');
+    } },
     { name: 'schedule change: the wrong kind, a finished row, an occurrence and an unknown id are refused with the way forward', run: async () => {
       const err = async (input) => (await validate(input, { timeZone: 'UTC' })).errors[0];
       assert.match(await err({ id: TICKET.id, action: 'rename' }), /action must be one of run_now, move, edit, cancel, delete/);

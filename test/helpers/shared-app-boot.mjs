@@ -13,7 +13,8 @@
 //   2. reinstall the recording fetch and the boot globals, and clear the intervals started after the boot (the app's
 //      import-time intervals, its 1 s tick, are kept);
 //   3. a hello from a "restarted server" (a new bootId) that lists every run id the file's frames named as paused,
-//      then the archive frame that evicts parked copies: the earlier tests' runs leave the app's run list;
+//      then the archive frame that evicts parked copies: the earlier tests' runs leave the app's run list; then the
+//      History reload window that frame (or an earlier test) opened is dropped;
 //   4. close open dialogs and remove menus, toasts and card alerts (never the app's host elements);
 //   5. storage cleared, then the file seed, then the test's;
 //   6. the boot flags and level back, through the app's own channels (applyFlags, applyLevel), then the test's;
@@ -125,7 +126,12 @@ export function useSharedApp(hooks, options = {}) {
     document: null,
     calls,
     wsBox,
-    recv(msg) { wsBox.ws.dispatch('message', { data: JSON.stringify(msg) }); },
+    // A test's list change stands for one that comes after the History reload window an earlier frame opened, so it
+    // reloads at once as the test expects; a test of the window itself sends on wsBox.ws directly.
+    recv(msg) {
+      if (msg?.type === 'pipelines-changed') app.window?.__np?.resetHistoryReload?.();
+      wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+    },
     dispatch(msg) { app.recv(msg); },
     go(hash) {
       app.window.location.hash = hash;
@@ -175,6 +181,8 @@ export function useSharedApp(hooks, options = {}) {
     app.recv({ type: 'hello', runs: seen.map((runId) => ({ runId, status: 'paused', kind: 'run' })), bootId: `shared-app-boot-${++resets}` });
     if (seen.length) app.recv({ type: 'pipelines-changed', removedRunIds: seen });
     await app.settle(3);
+    // the History reload window that frame (or the previous test's) opened ends here, so it never reloads into this test
+    window.__np?.resetHistoryReload?.();
     // 4. overlays
     for (const d of document.querySelectorAll('dialog[open]')) {
       try { d.close(); } catch { /* not a dialog jsdom can close */ }

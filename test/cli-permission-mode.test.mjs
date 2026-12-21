@@ -66,6 +66,35 @@ test('--permission-mode dontAsk with --mock is rejected (exit 2) before a run st
   }
 });
 
+// The env alone turns mock mode on by the server's rule: any value but the off words. No task is given, so a red run
+// stops at "Provide a task" and starts nothing.
+test('dontAsk with mock mode from the env: on for any value but an off word', async () => {
+  const proj = tmpDir('worca-cc-cli-pm-env-');
+  const cli = (mock) => {
+    const env = { ...process.env, WORCA_MOCK: mock };
+    delete env.ORCH_MOCK;
+    return spawnSync(process.execPath, [CLI, '--project', proj, '--permission-mode', ASK_PERMISSION_MODE],
+      { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+  };
+  try {
+    await checkRows([
+      { name: 'WORCA_MOCK=2 counts as mock mode, so the pair is refused', run: async () => {
+        const r = cli('2');
+        assert.equal(r.status, 2, r.stderr);
+        assert.match(r.stderr, /dontAsk cannot be combined with --mock/);
+      } },
+      ...['off', '0', 'no', 'FALSE'].map((v) => ({ name: `WORCA_MOCK=${v} is no mock mode, so dontAsk passes the check`, run: async () => {
+        const r = cli(v);
+        assert.equal(r.status, 2, r.stderr);
+        assert.doesNotMatch(r.stderr, /dontAsk cannot be combined/);
+        assert.match(r.stderr, /Provide a task/);
+      } })),
+    ]);
+  } finally {
+    await rm(proj, { recursive: true, force: true });
+  }
+});
+
 test('createOrchestrator refuses mock + dontAsk at construction (the programmatic hazard)', async () => {
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const proj = tmpDir('worca-cc-orch-pm-');

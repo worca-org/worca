@@ -3,7 +3,6 @@
 // swapped for a local stand-in (../mcp/mock-connector.mjs) under the same name, offering the tools the connector's last
 // passing Test recorded; a server Worca has no tools for is switched off. Also: the Test a version dialog's notes per
 // connector (board 30), what one try would have sent (board 31), and the claude.ai connector names Worca has seen.
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +18,9 @@ import { CLAUDE_AI_RE, plainName, serverName } from '../../shared/workflow-tests
 import { selectRunEngine } from '../engines/index.mjs';
 import { guardCall } from './guard-calls.mjs';
 import { createRedactor } from '../redact.mjs';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { inRealFolder } from '../real-folder.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { pendingTryLogRedactor } from '../engines/try-log-redaction.mjs';
 
 // Task 5 (M13): the stand-ins and the try guard write the calls raw (they hold no secret list); what Worca shows of them is
@@ -96,11 +98,10 @@ export async function pretendServers({ servers = {}, copies = [] } = {}, { pipel
       off.push(copy ? { name, reason: 'no-tools', why: NO_TOOLS_WHY } : { name, reason: 'file-server', why: FILE_SERVER_WHY });
       continue;
     }
-    await mkdir(dir, { recursive: true });
     n += 1;
-    const toolsFile = join(dir, `${String(n).padStart(2, '0')}-${name.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
-    await writeFile(toolsFile, JSON.stringify(tools), 'utf8');
-    out[name] = standInDef(name, toolsFile, join(pipelineDir, CONNECTOR_CALLS_FILE));
+    const file = `${String(n).padStart(2, '0')}-${name.replace(/[^A-Za-z0-9_-]/g, '_')}.json`;
+    await inRealFolder(pipelineDir, dir, (folder) => writeFileAtomic(folder.at(file), JSON.stringify(tools)));   // never through a link an agent planted there
+    out[name] = standInDef(name, join(dir, file), join(pipelineDir, CONNECTOR_CALLS_FILE));
     pretend.push(name);
   }
   return { servers: out, off, pretend };
@@ -262,7 +263,7 @@ export async function readConnectorCalls(pipelineId) {
   if (!row) return [];
   let text = '';
   let file = null;
-  try { file = join(await runDirForRow(row), CONNECTOR_CALLS_FILE); text = await readFile(file, 'utf8'); } catch { return []; }
+  try { file = join(await runDirForRow(row), CONNECTOR_CALLS_FILE); text = await readRegularText(file); } catch { return []; }
   const held = pendingTryLogRedactor(file);
   const out = [];
   for (const line of text.split('\n')) {

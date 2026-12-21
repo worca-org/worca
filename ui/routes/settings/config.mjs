@@ -7,6 +7,7 @@ import { effectiveNightConfig } from '../../../src/core/night/effective.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { isSafeWorkflowId } from '../../../src/core/workflows.mjs';
 import { badRequest, resolveProjectDir, runs } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
 
 export function register(app) {
 
@@ -40,31 +41,27 @@ app.get('/api/config', async (req, res) => {
   }
   const projectDir = resolveProjectDir(raw);
   if (!projectDir) return badRequest(res, 'projectDir is required');
-  try {
-    // readRunConfig returns the full per-project config: legacy steps/customModels
-    // PLUS the run-config workflows{} (node model/effort, feedback cycles) and
-    // activeWorkflowId. It is a superset of readConfig, so the client keeps using
-    // config.steps unchanged while gaining config.workflows / config.activeWorkflowId.
-    // NOTE: readRunConfig forwards unknown extra keys verbatim — a project
-    // configured under the REMOVED per-project guardrails model may still show
-    // its raw legacy blob under config.guardrails. It is inert: nothing
-    // interprets it (guardrails are selected per run via /api/guardrails).
-    const [config, models] = await Promise.all([
-      readRunConfig(projectDir), listModels(projectDir),
-    ]);
-    res.json({
-      config, models, premiumModels: premiumModels(models), steps: agentSteps(), efforts: EFFORTS,
-      // Night mode: the project's own layer plus what applies ({config, sources}) per field.
-      // Beside `config`, not in it: clients assign `config` to their whole config state.
-      nightMode: projectNightMode(projectDir),
-      // The sub-agent model policy vocabulary is a FIXED alias enum (the CLI's Task
-      // tool refuses catalog ids), so it ships beside `efforts` rather than being
-      // derived from `models`.
-      subagentModels: SUBAGENT_MODEL_VALUES,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  // readRunConfig returns the full per-project config: legacy steps/customModels
+  // PLUS the run-config workflows{} (node model/effort, feedback cycles) and
+  // activeWorkflowId. It is a superset of readConfig, so the client keeps using
+  // config.steps unchanged while gaining config.workflows / config.activeWorkflowId.
+  // NOTE: readRunConfig forwards unknown extra keys verbatim — a project
+  // configured under the REMOVED per-project guardrails model may still show
+  // its raw legacy blob under config.guardrails. It is inert: nothing
+  // interprets it (guardrails are selected per run via /api/guardrails).
+  const [config, models] = await Promise.all([
+    readRunConfig(projectDir), listModels(projectDir),
+  ]);
+  res.json({
+    config, models, premiumModels: premiumModels(models), steps: agentSteps(), efforts: EFFORTS,
+    // Night mode: the project's own layer plus what applies ({config, sources}) per field.
+    // Beside `config`, not in it: clients assign `config` to their whole config state.
+    nightMode: projectNightMode(projectDir),
+    // The sub-agent model policy vocabulary is a FIXED alias enum (the CLI's Task
+    // tool refuses catalog ids), so it ships beside `efforts` rather than being
+    // derived from `models`.
+    subagentModels: SUBAGENT_MODEL_VALUES,
+  });
 });
 
 app.post('/api/config', async (req, res) => {
@@ -84,7 +81,7 @@ app.post('/api/config', async (req, res) => {
     res.json({ config });
   } catch (err) {
     // setStep throws only on validation (unknown step/model/effort) -> client error.
-    return badRequest(res, err && err.message ? err.message : String(err));
+    return badRequest(res, errText(err));
   }
 });
 
@@ -159,7 +156,7 @@ app.patch('/api/config', async (req, res) => {
   } catch (err) {
     // The config.mjs setters throw only on validation (unknown model/effort,
     // maxCycles < 1) -> client error, mirroring POST /api/config.
-    return badRequest(res, err && err.message ? err.message : String(err));
+    return badRequest(res, errText(err));
   }
 });
 
@@ -176,12 +173,8 @@ app.delete('/api/config/workflow', async (req, res) => {
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const workflowId = typeof req.query.workflowId === 'string' ? req.query.workflowId.trim() : '';
   if (!workflowId) return badRequest(res, 'workflowId is required');
-  try {
-    await resetWorkflowConfig(projectDir, workflowId);
-    res.json({ config: await readRunConfig(projectDir) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  await resetWorkflowConfig(projectDir, workflowId);
+  res.json({ config: await readRunConfig(projectDir) });
 });
 
 // POST /api/config/models (the per-project ADD) is deliberately GONE: new
@@ -193,11 +186,7 @@ app.delete('/api/config/models', async (req, res) => {
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const id = typeof req.query.id === 'string' ? req.query.id : '';
   if (!id.trim()) return badRequest(res, 'id is required');
-  try {
-    const config = await removeCustomModel(projectDir, id);
-    res.json({ config, models: await listModels(projectDir) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const config = await removeCustomModel(projectDir, id);
+  res.json({ config, models: await listModels(projectDir) });
 });
 }

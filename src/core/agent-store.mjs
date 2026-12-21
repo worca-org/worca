@@ -4,8 +4,9 @@
 // Validation + persistence live here (thin-core pattern, mirrors workspaces.mjs);
 // HTTP mapping is the route's.
 
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { writeFileAtomic } from './fs-atomic.mjs';
 import { loadAgentRegistry, normalizeMeta, userAgentsDir } from './agent-registry.mjs';
 import { listWorkflows } from './workflows.mjs';
 import { validateMetaV2 } from '../shared/graph/agent-meta.mjs';
@@ -184,8 +185,8 @@ export async function createAgent({ meta: rawMeta, markdown } = {}) {
   }
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, `${key}.md`), markdown, 'utf8');
-  await writeFile(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n', 'utf8');
+  await writeFileAtomic(join(dir, `${key}.md`), markdown);
+  await writeFileAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
   return { meta: { ...meta, origin: 'user' }, markdown };
 }
 
@@ -267,7 +268,7 @@ async function propagateToVariants(key, baseMeta, dir) {
       continue;
     }
     try {
-      await writeFile(join(dir, `${variant.key}.meta.json`), JSON.stringify(merged, null, 2) + '\n', 'utf8');
+      await writeFileAtomic(join(dir, `${variant.key}.meta.json`), JSON.stringify(merged, null, 2) + '\n');
     } catch (e) {
       // Only the fs CODE: the message carries the absolute home path, which no
       // banner may surface. `updatedVariants` lists what was actually written.
@@ -349,9 +350,9 @@ export async function updateAgent(key, { meta: rawMeta, markdown } = {}) {
   const dir = requireUserDir();
   if (typeof markdown === 'string') {
     if (!markdown.trim()) throw err('markdown body cannot be empty', 'BAD_REQUEST');
-    await writeFile(join(dir, `${key}.md`), markdown, 'utf8');
+    await writeFileAtomic(join(dir, `${key}.md`), markdown);
   }
-  await writeFile(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n', 'utf8');
+  await writeFileAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
   const body = typeof markdown === 'string'
     ? markdown
     : await readFile(join(dir, `${key}.md`), 'utf8').catch(() => '');

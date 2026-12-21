@@ -21,6 +21,9 @@ import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
 import { askWordsOf } from '../../../src/shared/run-card.mjs';
 import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, isFinishingRun, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError } from '../http.mjs';
+import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
 export function register(app) {
 
@@ -34,7 +37,7 @@ app.post('/api/ask/commands', async (req, res) => {
   const fn = { run: askCommands.run, read: askCommands.read, wait: askCommands.wait, stop: askCommands.stop, list: askCommands.list }[op];
   if (!fn) return badRequest(res, 'commands: unknown op');
   try { res.json({ result: await fn(threadId, input) }); }
-  catch (e) { res.status(e?.code === 'NOT_FOUND' ? 404 : 409).json({ error: e?.message || String(e), code: e?.code || null }); }
+  catch (e) { res.status(e?.code === 'NOT_FOUND' ? 404 : 409).json({ error: errText(e), code: e?.code || null }); }
 });
 
 /** The panel's Agent switch: shown only where agent mode can work. Same-origin, like GET /api/terminal. */
@@ -67,7 +70,7 @@ app.put('/api/chat-home/pins', async (req, res) => {
     res.json({ pins: await setChatHomePinsFor(askViewer(req), (req.body || {}).pins) });
   } catch (err) {
     if (err && err.code === 'BAD_HOME_PINS') return badRequest(res, err.message);
-    res.status(500).json({ error: String((err && err.message) || err) });
+    sendError(res, err);
   }
 });
 app.post('/api/ask/proxy', async (req, res) => {
@@ -83,14 +86,14 @@ app.post('/api/ask/proxy', async (req, res) => {
       const r = await proxyHost.test();
       return res.json({ result: r.status === 200 ? r.body : { ok: false, ...r.body } });
     } catch (err) {
-      return res.status(500).json({ error: `the proxy test failed: ${err && err.message ? err.message : String(err)}` });
+      return res.status(500).json({ error: `the proxy test failed: ${scrubGitText(errText(err))}` });
     }
   }
   // The security readers (security-deps.mjs): the posture, the execution environments, a project's sandbox environment,
   // a live run's sandbox state and the sandbox preflight, answered here where the live state and the backend keys are.
   if (SECURITY_BRIDGE_OPS.includes(op)) {
     try { return res.json({ result: await securityBridgeOp(op, req.body || {}, { proxyStatus: () => proxyHost.status(), liveRun: (id) => liveRunEntry(id) }) ?? null }); }
-    catch (err) { return res.status(400).json({ error: String((err && err.message) || err) }); }
+    catch (err) { return res.status(400).json({ error: errText(err) }); }
   }
   return badRequest(res, 'proxy: unknown op');
 });
@@ -98,16 +101,12 @@ app.post('/api/ask/proxy', async (req, res) => {
 // Settings → "Delete all chat history": the counts the confirm dialog quotes,
 // read fresh right before it opens.
 app.get('/api/ask/history', (req, res) => {
-  try {
-    res.json({
-      threads: askCountThreads({ visibleTo: askViewer(req), mode: 'any' }),
-      worktrees: askCountWorktrees(),
-      attachments: askCountAttachments(),
-      inFlight: askRunningCount(),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({
+    threads: askCountThreads({ visibleTo: askViewer(req), mode: 'any' }),
+    worktrees: askCountWorktrees(),
+    attachments: askCountAttachments(),
+    inFlight: askRunningCount(),
+  });
 });
 
 /** Chat P3 (CONTRACT §5): what the chat run card's result region shows for a FINISHED run (done/stopped/error) —
@@ -178,19 +177,15 @@ const ASK_RUN_REF_RE = /^(?:[0-9a-f]{8}|[0-9a-zA-Z-]{9,64})$/;
 app.get('/api/ask/runs/:id', async (req, res) => {
   const id = String(req.params.id || '');
   if (!ASK_RUN_REF_RE.test(id)) return res.status(400).json({ error: 'invalid run id' });
-  try {
-    const entry = liveRunEntry(id);
-    const row = findPipelineRowById(entry && entry.pipelineId ? entry.pipelineId : id);
-    // A deleted run keeps an anonymised row (deleted_at) for Statistics; the chat card must still read it as gone.
-    if (!row || row.deleted_at) return res.status(404).json({ error: 'run not found' });
-    const state = readPipelineStateById(row.id);
-    const extras = await askRunCardExtras(row);
-    // Chat widgets fixes C1: the saved ending is in and the run's teardown has not settled yet (the card says Finishing).
-    const ended = ['done', 'stopped', 'error'].includes(String((state && state.status) || '').toLowerCase());
-    res.json({ state, live: askRunLive(entry, state), extras, finishing: ended && isFinishingRun(row.id) === true });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const entry = liveRunEntry(id);
+  const row = findPipelineRowById(entry && entry.pipelineId ? entry.pipelineId : id);
+  // A deleted run keeps an anonymised row (deleted_at) for Statistics; the chat card must still read it as gone.
+  if (!row || row.deleted_at) return res.status(404).json({ error: 'run not found' });
+  const state = readPipelineStateById(row.id);
+  const extras = await askRunCardExtras(row);
+  // Chat widgets fixes C1: the saved ending is in and the run's teardown has not settled yet (the card says Finishing).
+  const ended = ['done', 'stopped', 'error'].includes(String((state && state.status) || '').toLowerCase());
+  res.json({ state, live: askRunLive(entry, state), extras, finishing: ended && isFinishingRun(row.id) === true });
 });
 /** One run for a chip, by History id or app run id: the live entry's title, status and pause cause first (fresher
  *  than the row), the saved row's #history home. A saved run's pause cause rides resume_point, read the way
@@ -219,18 +214,14 @@ app.post('/api/ask/refs/resolve', async (req, res) => {
   if (!Array.isArray(refs) || refs.length > REFS_MAX || !refs.every((k) => typeof k === 'string' && k.length <= 300)) {
     return badRequest(res, `refs must be an array of at most ${REFS_MAX} ref keys`);
   }
-  try {
-    res.json({ refs: await askRefResolver.resolve(refs, {
-      run: askRefRun,
-      chat: (id) => {
-        const thread = askGetThread(id);
-        return thread && !isSurfaceMode(thread.mode) && askThreadVisible(thread, req) ? { title: thread.title || '' } : null;
-      },
-      external: !agentMayBeCaller(req),
-    }) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ refs: await askRefResolver.resolve(refs, {
+    run: askRefRun,
+    chat: (id) => {
+      const thread = askGetThread(id);
+      return thread && !isSurfaceMode(thread.mode) && askThreadVisible(thread, req) ? { title: thread.title || '' } : null;
+    },
+    external: !agentMayBeCaller(req),
+  }) });
 });
 
 // Show in folder (docs/show-files.md): a chat files card opens the file manager on the file a show_files copy was made
@@ -244,37 +235,29 @@ app.get('/api/ask/reveal', (req, res) => {
 // D8/§8.1: the chat model catalog. Fresh per request (the /api/config
 // precedent) — a cache would go stale against global-model edits.
 app.get('/api/ask/models', async (_req, res) => {
-  try {
-    res.json(await askCatalog());
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json(await askCatalog());
 });
 
 // MCP registry §9.4: the composer picker's data — the same targets in play and resolver as the turn. `threadId`
 // adds the thread's open worktrees and stored choices; a body `mcpOff` overrides them (a thread-less chat);
 // `model` (the composer's) sets the §5.6 tool-name limit.
 app.post('/api/ask/mcp-preview', async (req, res) => {
-  try {
-    const body = req.body || {};
-    const cv = validateClientContext(body.context);
-    if (!cv.ok) return badRequest(res, cv.error);
-    let thread = null;
-    if (body.threadId !== undefined) {
-      const tid = askIdParam(res, body.threadId, 'thread');
-      if (!tid) return;
-      thread = askGetThread(tid);
-      // Someone else's thread is a 404, like every /api/ask/threads/:id route on a shared deployment.
-      if (!thread || !askThreadVisible(thread, req)) return res.status(404).json({ error: 'thread not found' });
-    }
-    const mo = body.mcpOff === undefined ? { ok: true, value: thread ? thread.mcpOff : null } : validateMcpOff(body.mcpOff);
-    if (!mo.ok) return badRequest(res, mo.error);
-    if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) return badRequest(res, 'model must be a model id');
-    // The chat's engine (D12): the one it is locked to, else the picked model's — a Codex chat gets skills only (#635).
-    const previewEngine = (thread ? askTurnEngine(thread.id, thread, body.model ?? null) : askTurnEngine(null, null, body.model ?? null)) || 'claude';
-    res.json(await askMcpPreview({ ctx: cv.context, threadId: thread ? thread.id : null, off: mo.value, model: body.model ?? null, engine: previewEngine }));
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  const body = req.body || {};
+  const cv = validateClientContext(body.context);
+  if (!cv.ok) return badRequest(res, cv.error);
+  let thread = null;
+  if (body.threadId !== undefined) {
+    const tid = askIdParam(res, body.threadId, 'thread');
+    if (!tid) return;
+    thread = askGetThread(tid);
+    // Someone else's thread is a 404, like every /api/ask/threads/:id route on a shared deployment.
+    if (!thread || !askThreadVisible(thread, req)) return res.status(404).json({ error: 'thread not found' });
   }
+  const mo = body.mcpOff === undefined ? { ok: true, value: thread ? thread.mcpOff : null } : validateMcpOff(body.mcpOff);
+  if (!mo.ok) return badRequest(res, mo.error);
+  if (body.model !== undefined && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) return badRequest(res, 'model must be a model id');
+  // The chat's engine (D12): the one it is locked to, else the picked model's — a Codex chat gets skills only (#635).
+  const previewEngine = (thread ? askTurnEngine(thread.id, thread, body.model ?? null) : askTurnEngine(null, null, body.model ?? null)) || 'claude';
+  res.json(await askMcpPreview({ ctx: cv.context, threadId: thread ? thread.id : null, off: mo.value, model: body.model ?? null, engine: previewEngine }));
 });
 }

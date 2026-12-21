@@ -2,13 +2,13 @@
 // normalized snapshot; snapshotFromHarness() gathers that snapshot from a finished
 // harness, and recordRunMetrics() is the fail-soft terminal hook (§4.5).
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { roundUsd } from '../cost-budget.mjs';
 import { prepare } from '../db.mjs';
 import { isSharedIdentity } from '../identity.mjs';
 import { isGateName, isSignInAddress } from './shared-actors.mjs';
+import { proseHead, redactAskText } from '../ask/redact.mjs';
 import { readPrState, isTestPipeline } from '../artifacts.mjs';
 import { RESULTS_FILE } from '../results.mjs';
 import { UI_PHASE } from '../../shared/graph/manifest.mjs';
@@ -16,8 +16,10 @@ import {
   projectSlug, folderProjectSlug, gitUserName, gitUserEmail, resolveProjectSink, resolveWorkspaceSink, writeOutbox, scheduleFlush as realScheduleFlush,
 } from './sync.mjs';
 import { writeRunLedger } from './ledger.mjs';
+import { isMockEnv } from '../model-env.mjs';
 import { teamOverHttps, teamRepoState, teamRunDiscover } from '../git-free/team-repo.mjs';
 import { readPolicyState } from '../policy/state.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
 import { normaliseTags, parseTag } from '../../shared/run-tags.mjs';
 
@@ -55,7 +57,7 @@ export function cleanText(value, max = TEXT_MAX) {
   if (value == null) return null;
   const flat = String(value).replace(CONTROL_RE, ' ').replace(/ {2,}/g, ' ').trim();
   const chars = Array.from(flat);
-  return chars.length > max ? chars.slice(0, max).join('') : flat;
+  return chars.length > max ? Array.from(proseHead(flat, max * 2)).slice(0, max).join('') : flat;
 }
 
 function isoSec(v) {
@@ -69,6 +71,9 @@ const unique = (arr) => [...new Set(arr.filter((x) => typeof x === 'string' && x
 // failure-policy REASON codes of a cost-cap pause (src/core/failure-policy.mjs).
 const BUDGET_PAUSE = new Set(['cost_pipeline', 'cost_total', 'cost_pipeline_policy', 'cost_total_policy']);
 
+/** An error as the shared branch may carry it: it can quote a credential or a local path, and both go before the cut. */
+const failureText = (text) => cleanText(redactPaths(redactAskText(text)));
+
 /**
  * failure (§4.4). Cost caps and setup failures PAUSE the run, so the last pause reason is
  * part of the evidence. `commit` is never emitted in v1: commitFailed is only known after
@@ -77,14 +82,14 @@ const BUDGET_PAUSE = new Set(['cost_pipeline', 'cost_total', 'cost_pipeline_poli
 function buildFailure(snap, result, agentSteps) {
   const pauseBudget = BUDGET_PAUSE.has(snap.lastPause?.reason);
   if (result === 'stopped') {
-    return pauseBudget ? { kind: 'budget', message: cleanText(redactPaths(snap.lastPause.detail || snap.lastPause.reason)) } : null;
+    return pauseBudget ? { kind: 'budget', message: failureText(snap.lastPause.detail || snap.lastPause.reason) } : null;
   }
   if (result !== 'failed') return null;
   const raw = snap.error == null ? '' : String(snap.error);
   // Budget first: the Auto classifier's cost sits on the preflight row, so a cap can trip before any agent step.
   const kind = pauseBudget || BUDGET_RE.test(raw) ? 'budget'
     : agentSteps.length === 0 ? 'preflight' : 'error';
-  return { kind, message: cleanText(redactPaths(raw || snap.lastPause?.detail || '')) };
+  return { kind, message: failureText(raw || snap.lastPause?.detail || '') };
 }
 
 function buildTarget(t) {
@@ -259,10 +264,9 @@ function buildTags(list) {
 }
 
 const TERMINAL = new Set(['done', 'error', 'stopped']);
-const MOCK_ENV_RE = /^(1|true|yes|on)$/i;
 
 export function isMockRun(harness) {
-  return !!harness?.claude?.mock || MOCK_ENV_RE.test(String(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK ?? ''));
+  return !!harness?.claude?.mock || isMockEnv();
 }
 
 function log(harness, level, text) {
@@ -271,7 +275,7 @@ function log(harness, level, text) {
 
 async function readResults(pipelineDir) {
   if (!pipelineDir) return null;
-  try { return JSON.parse(await readFile(join(pipelineDir, RESULTS_FILE), 'utf8')); } catch { return null; }
+  try { return JSON.parse(await readRegularText(join(pipelineDir, RESULTS_FILE))); } catch { return null; }
 }
 
 // results.mjs: summary.filesChanged already includes deletions (filesDeleted counts the same rows).

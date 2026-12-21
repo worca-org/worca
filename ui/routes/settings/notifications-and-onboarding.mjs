@@ -10,21 +10,19 @@ import { listNotifications, markAllRead, markRead, resolveNotificationById, reso
 import { onboardingStatus } from '../../../src/core/onboarding.mjs';
 import { assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, setOnboardingPrefs } from '../../../src/core/settings.mjs';
 import { awayPersonOf, badRequest, emitChanged, isFreshInstall, isTruthy, notifReader, pinUiLevel, resolveProjectDir, serverMockMode } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { errorResponse } from '../http.mjs';
 
 export function register(app) {
 
 // GET /api/notifications?scope=schedule[&unread=1][&problems=1] -> { notifications, unread }
 app.get('/api/notifications', (req, res) => {
-  try {
-    const scope = typeof req.query.scope === 'string' && req.query.scope ? req.query.scope : 'schedule';
-    const flag = (v) => v === '1' || v === 'true';
-    res.json({
-      notifications: listNotifications({ scope, unread: flag(req.query.unread), problems: flag(req.query.problems), reader: notifReader(req) }),
-      unread: unreadCount(scope, { reader: notifReader(req) }),
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const scope = typeof req.query.scope === 'string' && req.query.scope ? req.query.scope : 'schedule';
+  const flag = (v) => v === '1' || v === 'true';
+  res.json({
+    notifications: listNotifications({ scope, unread: flag(req.query.unread), problems: flag(req.query.problems), reader: notifReader(req) }),
+    unread: unreadCount(scope, { reader: notifReader(req) }),
+  });
 });
 
 app.post('/api/notifications/read-all', (req, res) => {
@@ -73,17 +71,14 @@ app.post('/api/notifications/:id/resolve', (req, res) => {
 });
 
 app.get('/api/engines', async (req, res) => {
-  try { res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }) }); }
-  catch (err) { res.status(500).json({ error: String(err?.message || err) }); }
+  res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }) });
 });
 // One chat engine for its setup dialog (Connect <engine>): installed here (never a spawn), then its readiness above.
 // ?recheck=1 is the dialog's Check again (the readiness cache is skipped).
 app.get('/api/engines/:name/setup', async (req, res) => {
-  try {
-    const status = await engineSetupStatus(req.params.name, { force: req.query.recheck === '1' });
-    if (!status) return res.status(404).json({ error: 'not a chat engine', code: 'NOT_FOUND' });
-    res.json(status);
-  } catch (err) { res.status(500).json({ error: String(err?.message || err) }); }
+  const status = await engineSetupStatus(req.params.name, { force: req.query.recheck === '1' });
+  if (!status) return res.status(404).json({ error: 'not a chat engine', code: 'NOT_FOUND' });
+  res.json(status);
 });
 // Their live status (exec-env/status.mjs): reachable, key, sandboxes running of the cap, runs queued for a slot; one
 // `servers` entry per backend today. Cached a few seconds, so the chips' polling from many pages stays cheap.
@@ -124,8 +119,7 @@ app.get('/api/away-mode', (req, res) => {
 // ---------------------------------------------------------------------------
 // ?recheck=1 skips the remembered Claude sign-in answer (the dialog's Check again).
 app.get('/api/onboarding', async (req, res) => {
-  try { res.json({ ...(await onboardingStatus({ recheck: isTruthy(req.query.recheck) })), fresh: isFreshInstall() }); }
-  catch (err) { res.status(500).json({ error: err && err.message ? err.message : String(err) }); }
+  res.json({ ...(await onboardingStatus({ recheck: isTruthy(req.query.recheck) })), fresh: isFreshInstall() });
 });
 const SETUP_FLAG_ERROR = { error: 'setupFinished can only be set to true', code: 'ONBOARDING_BAD_FLAG' };
 app.post('/api/onboarding', async (req, res) => {
@@ -137,10 +131,10 @@ app.post('/api/onboarding', async (req, res) => {
     if (!isSeenOnlyPatch(body)) await pinUiLevel();   // before welcomeSeen flips and ends "fresh install"
     await setOnboardingPrefs(body);
   }
-  catch (err) { return badRequest(res, err && err.message ? err.message : String(err)); }
+  catch (err) { return badRequest(res, errText(err)); }
   emitChanged('onboarding-changed');
   try { res.json({ ...(await onboardingStatus()), fresh: isFreshInstall() }); }
-  catch (err) { res.status(500).json({ error: err && err.message ? err.message : String(err), ...onboardingPrefs() }); }
+  catch (err) { res.status(500).json({ ...errorResponse(err).body, ...onboardingPrefs() }); }
 });
 app.get('/api/exec-env/builds/:id', (req, res) => {
   const r = buildJobLog(req.params.id, Number(req.query.since) || 0);

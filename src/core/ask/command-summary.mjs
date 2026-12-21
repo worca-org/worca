@@ -29,7 +29,8 @@ export function buildSummaryPrompt(redacted) {
 /** The model's reply → one clean line, or null for empty / refusal / question. */
 export function parseSummary(raw, max = ASK_LIMITS.commandSummaryMaxChars) {
   const first = String(raw || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
-  const line = first.replace(/^["'`“]+|["'`”]+$/g, '').replace(/\.+$/, '').trim();
+  // Each end is matched from the first character of its run only: a long run is read once, not once per character.
+  const line = first.replace(/^["'`“]+/, '').replace(/(?<!["'`”])["'`”]+$/, '').replace(/(?<!\.)\.+$/, '').trim();
   if (!line || isRefusalTitle(line)) return null;
   return cleanCommandSummary(line, max);
 }

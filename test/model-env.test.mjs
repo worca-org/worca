@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RESERVED_MODEL_ENV_KEYS, isReservedModelEnvKey, modelEnvRef, prepareModelEnv,
-  envFlag, maskModelEnvValue, isReadableModelEnvKey, describeModelEnvEntry, describeModelEnv,
+  envFlag, envOptIn, isMockEnv, maskModelEnvValue, isReadableModelEnvKey, describeModelEnvEntry, describeModelEnv,
 } from '../src/core/model-env.mjs';
 
 test('isReservedModelEnvKey: exact keys, WORCA_ prefix, and the allowed rest', () => {
@@ -66,7 +66,7 @@ test('prepareModelEnv: empty/absent input is a no-op', () => {
 
 // ── envFlag / masking helpers (shared by claude-runner, plugin-shim, ui/server) ─
 
-test('envFlag: unset/""/0/false are off, anything else on; first SET name wins', () => {
+test('envFlag: unset/""/0/false/no/off are off, anything else on; first SET name wins', () => {
   const saved = { A: process.env.WORCA_T_A, B: process.env.WORCA_T_B };
   const restore = () => {
     for (const [k, v] of Object.entries(saved)) {
@@ -76,13 +76,26 @@ test('envFlag: unset/""/0/false are off, anything else on; first SET name wins',
   try {
     delete process.env.WORCA_T_A; delete process.env.WORCA_T_B;
     assert.equal(envFlag('WORCA_T_A'), false);
-    for (const off of ['', '0', 'false', 'FALSE', 'False']) { process.env.WORCA_T_A = off; assert.equal(envFlag('WORCA_T_A'), false, off); }
-    for (const on of ['1', 'true', 'yes', 'on', '2', 'no']) { process.env.WORCA_T_A = on; assert.equal(envFlag('WORCA_T_A'), true, on); }
+    for (const off of ['', ' ', '0', 'false', 'FALSE', 'False', 'no', 'No', 'off', 'OFF', ' off ']) { process.env.WORCA_T_A = off; assert.equal(envFlag('WORCA_T_A'), false, off); }
+    for (const on of ['1', 'true', 'yes', 'on', '2', 'none']) { process.env.WORCA_T_A = on; assert.equal(envFlag('WORCA_T_A'), true, on); }
     delete process.env.WORCA_T_A; process.env.WORCA_T_B = '1';
     assert.equal(envFlag('WORCA_T_A', 'WORCA_T_B'), true, 'falls through to the fallback name');
     process.env.WORCA_T_A = '0';
     assert.equal(envFlag('WORCA_T_A', 'WORCA_T_B'), false, 'a SET primary (even "0") outranks the fallback');
   } finally { restore(); }
+});
+
+test('isMockEnv: the envFlag rule over any env; WORCA_MOCK wins over ORCH_MOCK once it is set', () => {
+  for (const off of [{}, { WORCA_MOCK: 'off' }, { WORCA_MOCK: 'no' }, { WORCA_MOCK: '0', ORCH_MOCK: '1' }, { WORCA_MOCK: '', ORCH_MOCK: '1' }, { ORCH_MOCK: 'false' }]) {
+    assert.equal(isMockEnv(off), false, JSON.stringify(off));
+  }
+  for (const on of [{ WORCA_MOCK: '1' }, { WORCA_MOCK: '2' }, { ORCH_MOCK: 'yes' }, { WORCA_MOCK: 'on', ORCH_MOCK: '0' }]) assert.equal(isMockEnv(on), true, JSON.stringify(on));
+});
+
+test('envOptIn: on only for 1, true, yes and on (trimmed, any case); every other value leaves the opt-in off', () => {
+  for (const on of ['1', 'true', 'YES', ' On ', 'tRuE']) assert.equal(envOptIn('WORCA_T_A', { WORCA_T_A: on }), true, on);
+  for (const off of [undefined, '', ' ', '0', 'false', 'no', 'off', '2', 'enabled', '1x']) assert.equal(envOptIn('WORCA_T_A', { WORCA_T_A: off }), false, String(off));
+  assert.equal(envOptIn('WORCA_T_A', {}), false);
 });
 
 test('maskModelEnvValue: 6 bullets + last 4 when >8 chars, else 6 bullets (the UI echo contract)', () => {

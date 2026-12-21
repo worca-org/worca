@@ -1,6 +1,6 @@
 // test/engine-gate-harnesses-preflight.test.mjs — the start checks of a harness a run reaches only through a pinned
-// step, with a real (non-mock) preflight: a signed-out codex stand-in (WORCA_CODEX_BIN, read when engines/codex.mjs
-// loads, so every src/ import below is dynamic and comes after it is set).
+// step, with a real (non-mock) preflight: a signed-out codex stand-in (WORCA_CODEX_BIN). It is set, and WORCA_MOCK
+// cleared, before any src/ module loads, so every src/ import below is dynamic.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';

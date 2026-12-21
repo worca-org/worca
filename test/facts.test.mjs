@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
-import { writeFileSync, mkdirSync, rmSync, chmodSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { closeSync, constants as fsc, openSync, writeFileSync, mkdirSync, rmSync, chmodSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { collectFacts, fingerprintOf, quickFingerprint, presentFiles, INSTRUCTION_CANDIDATES, HEAVY_DIRS, MANIFEST_READ_CAP, TEXT_READ_CAP } from '../src/core/repo-readiness/facts.mjs';
@@ -40,6 +40,35 @@ describe('facts.collectFacts', () => {
       assert.strictEqual(f.isRepo, false);
       assert.strictEqual(f.tracked, null);
     } finally { rmRf(dir); }
+  });
+
+  it('a pipe in a file\'s place is not waited on and reads as no file; a link to a file is read', { skip: process.platform === 'win32' }, async () => {
+    const dir = tmpDir('pipe-');
+    const pipe = join(dir, 'CLAUDE.md');
+    let waited = false;   // a read that waits is let go, so the row fails instead of hanging
+    const free = setTimeout(() => { waited = true; closeSync(openSync(pipe, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
+    try {
+      execSync('mkfifo CLAUDE.md', { cwd: dir });
+      writeFileSync(join(dir, 'real.md'), 'rules');
+      symlinkSync('real.md', join(dir, 'AGENTS.md'));
+      const f = await collectFacts(dir, { folder: true });
+      assert.strictEqual(waited, false);
+      assert.deepStrictEqual(f.texts, { 'AGENTS.md': 'rules' });
+    } finally { clearTimeout(free); rmRf(dir); }
+  });
+
+  it('where agents run as another user, a link that leaves the project shows no file of the server\'s', { skip: process.platform === 'win32' }, async () => {
+    const dir = tmpDir('hosted-');
+    const away = tmpDir('hosted-away-');
+    try {
+      writeFileSync(join(away, 'private.md'), 'private');
+      writeFileSync(join(dir, 'real.md'), 'rules');
+      symlinkSync(join(away, 'private.md'), join(dir, 'CLAUDE.md'));
+      symlinkSync('real.md', join(dir, 'AGENTS.md'));
+      assert.deepStrictEqual((await collectFacts(dir, { folder: true })).texts, { 'CLAUDE.md': 'private', 'AGENTS.md': 'rules' }, 'a person\'s own link');
+      Object.assign(process.env, { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' });
+      assert.deepStrictEqual((await collectFacts(dir, { folder: true })).texts, { 'AGENTS.md': 'rules' });
+    } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; rmRf(dir); rmRf(away); }
   });
 
   it('collects instruction file status (committed, untracked, modified)', async () => {

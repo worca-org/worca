@@ -63,7 +63,7 @@ async function seedRun({ folders, gitMember = null, status = 'done', commitFaile
     const files = folderMemberFiles(dir, p.projectKey);
     mkdirSync(files.dir, { recursive: true });
     const { manifest } = await copyFolder(p.projectDir, copyDir);
-    await writeFolderManifest(files.manifest, manifest);
+    await writeFolderManifest(files, manifest);
     mkdirSync(join(copyDir, 'src'), { recursive: true }); mkdirSync(join(copyDir, 'test'), { recursive: true });
     writeFileSync(join(copyDir, 'src', 'feature.mjs'), 'export const x = 1;\n');
     writeFileSync(join(copyDir, 'test', 'feature.test.mjs'), 'ok\n');

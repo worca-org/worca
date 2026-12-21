@@ -6,7 +6,7 @@ import { latestBuildJob, publicBuildJob, startEnvironmentBuild } from '../../../
 import { defaultBuildBackend } from '../../../src/core/exec-env/index.mjs';
 import { clearProjectEnvSpec, projectExecEnvView, setProjectBackendConfig, setProjectEnvSpec } from '../../../src/core/exec-env/project-env.mjs';
 import { setTypedTeamRepo, teamOverHttps, teamRepoState } from '../../../src/core/git-free/team-repo.mjs';
-import { isSafeBranchName } from '../../../src/core/git-sync.mjs';
+import { isSafeBranchName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { ensureHouseBrief, writeHouseBriefPins } from '../../../src/core/house-brief.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { enableTeamMetrics, projectMetricsStatus, setRecordMyRuns } from '../../../src/core/metrics/sync.mjs';
@@ -16,7 +16,9 @@ import { readinessEnabled } from '../../../src/core/repo-readiness/evaluate.mjs'
 import { getReadiness } from '../../../src/core/repo-readiness/projects.mjs';
 import { DEFAULT_SYNC_SETTINGS, assertSyncSettingsInput, syncDefaults } from '../../../src/core/settings.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
-import { agentMayBeCaller, applyProjectSettingsPatch, badRequest, broadcast, projectSettingsState, sendMetricsError, sendPolicyError, syncProjectAction, syncRoute, terminalSameOrigin, tmProject, unsyncableBlock } from '../../server.mjs';
+import { agentMayBeCaller, applyProjectSettingsPatch, badRequest, broadcast, projectSettingsState, sendMetricsError, sendPolicyError, syncProjectAction, terminalSameOrigin, tmProject, unsyncableBlock } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 /** P6: the GitHub repository typed in the no-git setup dialog — used only for a Folder whose team repo is unknown. */
@@ -69,23 +71,23 @@ app.post('/api/projects/:key/team-metrics/enable', async (req, res) => {
   });
 });
 // By key — the Projects page (and the issue's API). tmProject answers the 404 itself.
-app.get('/api/projects/:key/sync', syncRoute(async (req, res) => {
+app.get('/api/projects/:key/sync', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;
   const base = typeof req.query.base === 'string' && req.query.base ? req.query.base : null;
   if (base && !isSafeBranchName(base)) return res.json({ sync: await unsyncableBlock(p.path, p.key, base) });
   res.json({ sync: await projectSyncBlock({ dir: p.path, projectKey: p.key, base, mode: 'status', details: req.query.details === '1' }) });
-}));
-app.post('/api/projects/:key/sync', syncRoute(async (req, res) => {
+});
+app.post('/api/projects/:key/sync', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;
   return syncProjectAction(res, p, req.body || {});
-}));
+});
 app.get('/api/projects/:key/readiness', async (req, res) => {
   if (!readinessEnabled()) return res.json({ disabled: true });
   const p = await tmProject(req, res); if (!p) return;
   if (!p.exists) return res.json({ readiness: null });          // missing folder: no chip
   res.json({ readiness: await getReadiness(p, { refresh: req.query.refresh === '1' }) });
 });
-app.put('/api/projects/:key/sync/settings', syncRoute(async (req, res) => {
+app.put('/api/projects/:key/sync/settings', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;
   const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
   if (!body) return badRequest(res, 'body must be an object');
@@ -96,13 +98,13 @@ app.put('/api/projects/:key/sync/settings', syncRoute(async (req, res) => {
   writeSyncPrefs(p.key, body);
   res.json(syncPrefsView(p.key));
   projectSyncEvents.emit('changed', { projectKey: p.key });
-}));
+});
 // The project's own sync keys (what it overrides), the instance defaults it otherwise follows,
 // and the effective result — the pill dialog's "This project" section needs all three.
-app.get('/api/projects/:key/sync/settings', syncRoute(async (req, res) => {
+app.get('/api/projects/:key/sync/settings', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;
   res.json(syncPrefsView(p.key));
-}));
+});
 
 // Run tags (#718): the project's default tags, a New run form prefill (the server applies them only as an enforced-tags pre-fill source).
 app.get('/api/projects/:key/tags/defaults', async (req, res) => {
@@ -124,7 +126,7 @@ app.get('/api/projects/:key/house-brief', async (req, res) => {
   try {
     const p = await tmProject(req, res); if (!p) return;
     res.json(await houseBriefOf(p));
-  } catch (err) { res.status(500).json({ error: err?.message || 'house brief could not be built' }); }
+  } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });
 app.put('/api/projects/:key/house-brief/pinned', async (req, res) => {
   try {
@@ -132,25 +134,25 @@ app.put('/api/projects/:key/house-brief/pinned', async (req, res) => {
     try { writeHouseBriefPins(p.key, req.body?.pinned); }
     catch (err) { if (err?.code === 'EPINS') return badRequest(res, err.message); throw err; }
     res.json(await houseBriefOf(p));
-  } catch (err) { res.status(500).json({ error: err?.message || 'house brief could not be built' }); }
+  } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });
 app.post('/api/projects/:key/house-brief/refresh', async (req, res) => {
   try {
     const p = await tmProject(req, res); if (!p) return;
     res.json(await houseBriefOf(p, true));
-  } catch (err) { res.status(500).json({ error: err?.message || 'house brief could not be built' }); }
+  } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });
 function syncPrefsView(key) {
   return { own: readSyncPrefs(key) || {}, defaults: syncDefaults(), settings: effectiveSyncSettings(key) };
 }
 app.get('/api/projects/:key/settings', async (req, res) => {
   const project = await tmProject(req, res); if (!project) return;
-  try { res.json(projectSettingsState(project.path)); } catch (error) { res.status(500).json({ error: error?.message || String(error) }); }
+  res.json(projectSettingsState(project.path));
 });
 app.patch('/api/projects/:key/settings', async (req, res) => {
   const project = await tmProject(req, res); if (!project) return;
   // A refused team-memory switch keeps its code (NO_GIT, FOLDER_PROJECT, NO_ORIGIN) so the client can say why.
-  try { res.json(await applyProjectSettingsPatch(project, req.body)); } catch (error) { res.status(400).json({ error: error?.message || String(error), ...(error?.status === 400 && typeof error.code === 'string' ? { code: error.code } : {}) }); }
+  try { res.json(await applyProjectSettingsPatch(project, req.body)); } catch (error) { res.status(400).json({ error: errText(error), ...(error?.status === 400 && typeof error.code === 'string' ? { code: error.code } : {}) }); }
 });
 
 // A project's sandbox environment (plans/e2b-execution-design.md §18, docs/e2b.md "Per-project templates"): the
@@ -161,7 +163,7 @@ const execEnvError = (res, err) => {
     return res.status(400).json({ error: err.message, code: err.code || 'EXEC_ENV_UNKNOWN' });
   }
   if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-  return res.status(500).json({ error: err?.message || String(err) });
+  return sendError(res, err);
 };
 app.get('/api/projects/:key/exec-env', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;
@@ -202,8 +204,8 @@ app.patch('/api/projects/:key/exec-env/config', async (req, res) => {
   try { setProjectBackendConfig(p.key, backend, values); res.json(execEnvView(p.key)); } catch (err) { execEnvError(res, err); }
 });
 // POST {backend?} -> 202 {job}: builds in the background (a clone-job twin: poll GET /api/exec-env/builds/:id,
-// 'exec-env-build-changed' broadcasts the start and the end). Everything after tmProject sits inside try:
-// Express 4 does not catch an async throw, and the server has no unhandledRejection handler.
+// 'exec-env-build-changed' broadcasts the start and the end). Everything after tmProject sits inside try, so
+// execEnvError answers a refused build with its own status. The server has no unhandledRejection handler.
 app.post('/api/projects/:key/exec-env/build', async (req, res) => {
   if (!execEnvWriteAllowed(req, res)) return;
   const p = await tmProject(req, res); if (!p) return;

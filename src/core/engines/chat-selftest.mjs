@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from '../projects.mjs';
 import { PROBE_TOOLS } from './chat-probe-mcp.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 export const PROBE_MCP_PATH = fileURLToPath(new URL('./chat-probe-mcp.mjs', import.meta.url));
 export const SELF_TEST_MODEL = 'worca-self-test';
@@ -193,7 +194,7 @@ async function runOnce({ label, bin, run, protocol, probeEnv, wireName, shellToo
       probe: { env: probeEnv(stub.url), url: stub.url }, signal: AbortSignal.timeout(timeoutMs), onEvent: () => {},
     });
   } catch (err) {
-    error = String(err?.message || err).split('\n')[0].slice(0, 300);
+    error = redactHead(String(err?.message || err).split('\n')[0], 300);
   } finally {
     await stub.close();
   }

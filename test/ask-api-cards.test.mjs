@@ -480,7 +480,7 @@ test('resolveAskContext: workspace members line carries names; no deployment lin
 // The whitelist in ui/server.mjs resolveAskContext: every summary-typed card is listed by type, state
 // and summary (one row per type; the four per-file "the context header lists a <type> card" tests were
 // copies of it). One thread per row: the header keeps only the last ASK_LIMITS.headerCards cards.
-test('resolveAskContext: every summary-typed card (metrics, policy, clone, web, workspace, actions, away, schedule) is listed by type + summary', async () => {
+test('resolveAskContext: every summary-typed card (metrics, policy, clone, web, workspace, actions, away, schedule, model, script-approval) is listed by type + summary', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const SUMMARIES = {
     metrics: 'Turn "Include my runs" off for demo',
@@ -491,6 +491,8 @@ test('resolveAskContext: every summary-typed card (metrics, policy, clone, web, 
     actions: 'Change the actions of p',
     away: 'Which runs: All runs',
     schedule: 'Run Daily triage every weekday at 09:00',
+    model: 'Add model Sonnet Fast',
+    'script-approval': 'Run the script "lint"',
   };
   await checkRows(Object.entries(SUMMARIES).map(([type, summary], i) => ({
     name: `the context header lists ${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type} card by its summary`,

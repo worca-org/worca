@@ -166,10 +166,14 @@ const removeNamedFile = async (path) => {
  * the SAME key in flight at once — a double-clicked Save, a save landing on a
  * delete — otherwise interleave their source/cases/meta writes and leave one
  * writer's program under the other's meta, while both responses report their own
- * bytes. Keyed by `<dir>/<key>`, so different scripts still save in parallel.
+ * bytes. Keyed by `<dir>/<key>` in small letters (two keys that differ only in case are one
+ * file on macOS and Windows), so different scripts still save in parallel. The checks a write
+ * rests on run inside: a check before the lock says nothing about what the write then finds.
+ * Not re-entrant.
  */
 const writing = new Map();
-function underKeyLock(lockKey, fn) {
+function underKeyLock(key, fn) {
+  const lockKey = join(userScriptsDir() || '', String(key).toLowerCase());
   const done = (writing.get(lockKey) || Promise.resolve()).then(fn, fn);
   const settled = done.then(() => {}, () => {});
   writing.set(lockKey, settled);
@@ -417,44 +421,72 @@ function staleScriptRefs(workflows, key, meta) {
   return hits;
 }
 
-/** Write one script's files in the crash-safe order: source -> cases -> meta. */
-async function persist(dir, key, meta, files, { cases = null, drop = [] } = {}) {
-  await mkdir(dir, { recursive: true });
-  return underKeyLock(join(dir, key), async () => {
-    if (files.def) await writeAtomic(join(dir, files.def), files.source);
-    if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
-    if (cases && cases.length) await writeAtomic(join(dir, casesFileFor(key)), JSON.stringify({ version: 1, cases }, null, 2) + '\n');
-    await writeAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
-    // Only AFTER the meta names the new program: a file the sidecar no longer uses
-    // (a runtime change, a dropped win32 variant) is dead weight, never a gap.
-    for (const name of drop) if (name) await removeFile(join(dir, name));
-  });
+/** The user's cases for `key`, whole; an empty list removes the file. Called under the key's lock. */
+async function writeCasesFile(dir, key, cases) {
+  const path = join(dir, casesFileFor(key));
+  if (cases.length) await writeAtomic(path, JSON.stringify({ version: 1, cases }, null, 2) + '\n');
+  else await removeFile(path);
 }
 
-/** Create a user script. `meta.key` is required and must be free in EVERY layer. `dryRun` runs every check and
- *  writes nothing (the chat's approval card, G6: the model hears a refusal before the user is asked). */
-export async function createScript({ meta: rawMeta, source, sourceWin32, by, dryRun = false } = {}) {
+/** Write one script's files in the crash-safe order: source -> cases -> meta. Called under the key's lock.
+ *  `cases` null leaves the stored ones. */
+async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
+  const dir = requireUserDir();
+  await mkdir(dir, { recursive: true });
+  if (files.def) await writeAtomic(join(dir, files.def), files.source);
+  if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
+  if (cases) await writeCasesFile(dir, key, cases);
+  await writeAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
+  // Only AFTER the meta names the new program: a file the sidecar no longer uses
+  // (a runtime change, a dropped win32 variant) is dead weight, never a gap.
+  for (const name of drop) if (name) await removeFile(join(dir, name));
+}
+
+/** A list of cases, or a { version, cases } document, as it is stored; every bad row is an error. */
+function checkedCases(raw, meta) {
+  const doc = Array.isArray(raw) ? { version: 1, cases: raw } : raw;
+  if (!isObject(doc) || !Array.isArray(doc.cases)) throw err('cases must be an array', 'BAD_REQUEST');
+  const { cases, errors } = normalizeCases({ version: 1, cases: doc.cases }, meta, { shipped: false });
+  if (errors.length) throw err(errors.join('; '), 'BAD_REQUEST');
+  return cases;
+}
+
+/** Create a user script, with its `cases` when it is given some. `meta.key` is required and must be free in EVERY
+ *  layer. `dryRun` runs every check and writes nothing (the chat's approval card, G6: the model hears a refusal
+ *  before the user is asked). */
+export async function createScript({ meta: rawMeta, source, sourceWin32, by, cases = null, dryRun = false } = {}) {
   const raw = stripNullKeys(isObject(rawMeta) ? { ...rawMeta } : {});
   const key = typeof raw.key === 'string' ? raw.key.trim() : '';
   if (!SCRIPT_KEY_RE.test(key)) throw err('script key must be alphanumeric (letters, digits, - or _)', 'BAD_REQUEST');
   assertKeyAllowed(key);
   const stamp = byStamp(by);
-  assertKeyFree(key);
   raw.key = key;
   if (!Number.isFinite(Number(raw.order))) raw.order = 99;      // sort after the built-ins
   raw.createdBy = stamp;
   raw.updatedBy = stamp;
-  const files = applyFileRules(raw, key, source, sourceWin32);
-  const meta = gate(raw);
-  if (!dryRun) await persist(requireUserDir(), key, meta, files);
-  return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32 };
+  return underKeyLock(key, async () => {
+    assertKeyFree(key);
+    const files = applyFileRules(raw, key, source, sourceWin32);
+    const meta = gate(raw);
+    const kept = cases === null ? null : checkedCases(cases, meta);
+    if (!dryRun) await writeFiles(key, meta, files, { cases: kept });
+    return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32 };
+  });
 }
 
-/** Update a user script (meta and/or either source). Built-ins -> BUILTIN (409). `dryRun`: as createScript's. */
-export async function updateScript(key, { meta: rawMeta, source, sourceWin32, by, dryRun = false } = {}) {
+/** Update a user script (meta, either source and/or its `cases`). Built-ins -> BUILTIN (409). `dryRun`: as
+ *  createScript's. `check(current)` is handed the script as this write finds it (readScript) and throws when it is
+ *  not the one the caller read; nothing is written then. */
+export async function updateScript(key, change = {}) {
+  requireUserScript(key, 'update');
+  return underKeyLock(key, () => updateNow(key, change));
+}
+
+async function updateNow(key, { meta: rawMeta, source, sourceWin32, by, cases = null, dryRun = false, check = null }) {
   const existing = requireUserScript(key, 'update');
   const stamp = byStamp(by);
   const current = await readScript(key);
+  check?.(current);
   // A program the READ had to cut at the cap (only a hand-edited file can be over
   // it) must never be written back: the page saves the source it was handed, so
   // even renaming the script would drop everything past MAX_SOURCE_BYTES.
@@ -479,7 +511,8 @@ export async function updateScript(key, { meta: rawMeta, source, sourceWin32, by
   const meta = gate(raw);
   const was = platformNames(existing.file);
   const drop = [was.def, was.win32].filter((n) => n && n !== files.def && n !== files.win32);
-  if (!dryRun) await persist(requireUserDir(), key, meta, files, { drop });
+  const kept = cases === null ? null : checkedCases(cases, meta);
+  if (!dryRun) await writeFiles(key, meta, files, { cases: kept, drop });
   const stale = staleScriptRefs(await listWorkflows({ includeArchived: true }), key, meta);
   const warnings = stale.length ? [`saved pipelines reference a removed port: ${stale.join(', ')}`] : [];
   return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32, warnings };
@@ -487,6 +520,11 @@ export async function updateScript(key, { meta: rawMeta, source, sourceWin32, by
 
 /** Delete a user script; REFERENCED (409) while a saved workflow places the key. */
 export async function deleteScript(key) {
+  requireUserScript(key, 'delete');
+  return underKeyLock(key, () => deleteNow(key));
+}
+
+async function deleteNow(key) {
   const existing = requireUserScript(key, 'delete');
   const refs = (await listWorkflows({ includeArchived: true }))
     .filter((wf) => (wf.nodes || []).some((n) => n && n.kind === 'script' && n.key === key))
@@ -497,18 +535,16 @@ export async function deleteScript(key) {
   }
   const dir = requireUserDir();
   const { def, win32 } = platformNames(existing.file);
-  await underKeyLock(join(dir, key), async () => {
-    // meta FIRST: after this line the registry no longer lists the script, so a
-    // crash leaves orphan files, never a sidecar naming a program that is gone.
-    await removeFile(join(dir, `${key}.meta.json`));
-    await removeFile(join(dir, casesFileFor(key)));
-    // Every entry the sidecar names (not just default + win32), each by the rule above.
-    const minted = new Set(['node', 'python', 'shell'].map((rt) => sourceFileFor(key, rt))
-      .concat(sourceFileFor(key, 'shell', { win32: true })));
-    const named = new Set([def, win32, ...(isObject(existing.file) ? Object.values(existing.file) : [])]
-      .filter((n) => typeof n === 'string' && n));
-    for (const name of named) await (minted.has(name) ? removeFile : removeNamedFile)(join(dir, name));
-  });
+  // meta FIRST: after this line the registry no longer lists the script, so a
+  // crash leaves orphan files, never a sidecar naming a program that is gone.
+  await removeFile(join(dir, `${key}.meta.json`));
+  await removeFile(join(dir, casesFileFor(key)));
+  // Every entry the sidecar names (not just default + win32), each by the rule above.
+  const minted = new Set(['node', 'python', 'shell'].map((rt) => sourceFileFor(key, rt))
+    .concat(sourceFileFor(key, 'shell', { win32: true })));
+  const named = new Set([def, win32, ...(isObject(existing.file) ? Object.values(existing.file) : [])]
+    .filter((n) => typeof n === 'string' && n));
+  for (const name of named) await (minted.has(name) ? removeFile : removeNamedFile)(join(dir, name));
   return { ok: true };
 }
 
@@ -522,7 +558,6 @@ export async function duplicateScript(key, newKey, by) {
   if (!src) throw err(`script not found: ${key}`, 'NOT_FOUND');
   if (src.sourceTruncated) throw err(sourceTooBig(key), 'BAD_REQUEST');
   if (src.sourceUnreadable) throw err(sourceNotRead(key), 'BAD_REQUEST');
-  assertKeyFree(target);
   const raw = { ...src.meta };
   for (const f of ['origin', 'scriptPath', 'scriptsDir', 'commandResolved', 'portSummary']) delete raw[f];
   raw.key = target;
@@ -534,7 +569,10 @@ export async function duplicateScript(key, newKey, by) {
   // collides with a shipped one loses (the shipped case is the original).
   const taken = new Set(src.cases.map((c) => c.id));
   const cases = [...src.cases, ...src.userCases.filter((c) => !taken.has(c.id))];
-  await persist(requireUserDir(), target, meta, files, { cases });
+  await underKeyLock(target, async () => {
+    assertKeyFree(target);
+    await writeFiles(target, meta, files, { cases: cases.length ? cases : null });
+  });
   return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32 };
 }
 
@@ -546,19 +584,13 @@ export async function duplicateScript(key, newKey, by) {
  * @param {string} key @param {Array|object} rawCases the array, or a { version, cases } document
  */
 export async function writeCases(key, rawCases) {
-  if (!SCRIPT_KEY_RE.test(String(key || ''))) throw err(`script not found: ${key}`, 'NOT_FOUND');
-  const meta = pick(registryNow(), key);
-  if (!meta) throw err(`script not found: ${key}`, 'NOT_FOUND');
-  const doc = Array.isArray(rawCases) ? { version: 1, cases: rawCases } : rawCases;
-  if (!isObject(doc) || !Array.isArray(doc.cases)) throw err('cases must be an array', 'BAD_REQUEST');
-  const { cases, errors } = normalizeCases({ version: 1, cases: doc.cases }, meta, { shipped: false });
-  if (errors.length) throw err(errors.join('; '), 'BAD_REQUEST');
-  const dir = requireUserDir();
-  await mkdir(dir, { recursive: true });
-  const path = join(dir, casesFileFor(key));
-  await underKeyLock(join(dir, key), async () => {
-    if (!cases.length) await removeFile(path);
-    else await writeAtomic(path, JSON.stringify({ version: 1, cases }, null, 2) + '\n');
+  return underKeyLock(key, async () => {
+    const meta = SCRIPT_KEY_RE.test(String(key || '')) ? pick(registryNow(), key) : null;
+    if (!meta) throw err(`script not found: ${key}`, 'NOT_FOUND');
+    const cases = checkedCases(rawCases, meta);
+    const dir = requireUserDir();
+    await mkdir(dir, { recursive: true });
+    await writeCasesFile(dir, key, cases);
+    return { cases };
   });
-  return { cases };
 }

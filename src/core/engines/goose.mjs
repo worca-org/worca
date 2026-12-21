@@ -47,18 +47,20 @@
 //   worca's MCP child gets the real HOME back. Provider keys then come from the env or the keyring, not ~/.config/goose.
 // - A provider that is itself an agent CLI (claude-acp, codex-acp, cursor-agent, gemini-cli, …) runs that CLI's own
 //   tools, out of goose's reach: a chat never runs on one.
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { GOOSE_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit } from './spawn.mjs';
+import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
 import { expandMcpRefs } from './codex.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
@@ -347,16 +349,18 @@ export function createGooseNormalizer({ model = null, sessionName, mcpServers = 
 
 // ── errors and preflight ─────────────────────────────────────────────────────
 
+/** goose's own failure words for the shared classifier (its provider errors arrive as "Ran into this error: …"). */
+const GOOSE_ERRORS = Object.freeze({
+  auth: /\b40[13]\b|unauthori[sz]ed|authentication (?:error|required|failed)|invalid authentication|api key not valid|invalid api key|api key is (?:missing|invalid)|not logged in|please run .*login/i,
+  usageLimit: /hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i,
+  quota: /credits? exhausted/i,
+  network: /error sending request/i,
+});
+
 /** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyGooseError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && typeof err === 'object' ? err.message : err) || '');
-  if (/\b40[13]\b|unauthori[sz]ed|authentication (?:error|required|failed)|invalid authentication|api key not valid|invalid api key|api key is (?:missing|invalid)|not logged in|please run .*login/i.test(msg)) return 'auth';
-  if (/hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i.test(msg)) return 'usage_limit';
-  if (/credits? exhausted|insufficient_quota|quota|billing|payment required|credit balance/i.test(msg)) return 'quota';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|error sending request/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && typeof err === 'object' ? err.message : err) || ''), GOOSE_ERRORS);
 }
 
 export const GOOSE_SIGNED_OUT_HINT = 'run `goose configure`, or set the provider\'s key (for example GOOGLE_API_KEY or OPENAI_API_KEY) in worca\'s environment';
@@ -431,7 +435,7 @@ export async function runGooseProcess({
   let mcpEnv = {};
   if (mcpConfigPath) {
     let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
     const all = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
     const problems = gooseMcpProblems(all);
     const skip = new Set(problems.map((p) => p.name));
@@ -482,10 +486,9 @@ export async function runGooseProcess({
   }
   if (probe) Object.assign(env, probe.env);
   if (effort) env.GOOSE_THINKING_EFFORT = String(effort);
-  // P3-D20: the run env stays out of this child's env, but the git ceiling of a run without a project must reach its git.
-  if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
-  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
-  if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
+  // The run env stays out of this child's env, but the run's scratch folders and the git ceiling of a run without a
+  // project must reach it.
+  carryRunScratch(env, runSpawnEnv);
 
   const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
   const turnCap = () => Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true });
@@ -540,7 +543,7 @@ export async function runGooseProcess({
       // A resumed session goose no longer knows (before any event): one fresh attempt, said out loud.
       // A chat's is the turn's to handle (ask/turn.mjs resumeNotFound: it retries from history).
       if (ask || !session || err?.sawSession || err?.name === 'AbortError' || !GOOSE_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: session ${session.slice(0, 24)}… is gone; starting a fresh one` });
+      safeEmit(onEvent, sessionGoneEvent('goose', session, { keep: 24 }));
       session = null;
       out = await attempt(null);
     }

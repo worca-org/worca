@@ -78,6 +78,18 @@ test('checkTask: found → title and an http(s) link; missing refuses; a transie
   assert.deepEqual(await checkTask(src, null), { ok: true, task: null }, 'the child does not look up');
 });
 
+test('a secret in a task is redacted before each field is cut', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+  const at = (n) => `${'x'.repeat(n - 11)} ${TOKEN}`;                         // the cut at n falls inside the token
+  const t = shapeTask({ id: 'P-1', title: at(300), url: `https://x/${'x'.repeat(480)}?${TOKEN}`, state: at(40), labels: [at(60)], body: at(20_000), meta: { note: at(3990) } },
+    { redact: redactAskText, withBody: true });
+  assert.doesNotMatch(JSON.stringify(t), /ghp_A/);
+  const src = { plugin: 'jira-source', sourceId: 'jira', taskId: 'PROJ-123', displayName: 'Jira' };
+  assert.doesNotMatch((await checkTask(src, async () => ({ title: at(200) }))).task.title, /ghp_A/);
+  assert.doesNotMatch((await checkTask(src, async () => { throw new Error(at(300)); })).error, /ghp_A/);
+});
+
 test('shapeTask / shapeSources: redacted, clipped, the task browser hidden', () => {
   const t = shapeTask({ id: 'P-1', title: 'T', url: 'https://x', state: 'open', labels: ['a', { name: 'b' }], body: 'secret ghp_abc'.padEnd(30_000, '.'), meta: { k: 'v' } },
     { redact: (s) => s.replace(/ghp_\w+/g, '[REDACTED]'), withBody: true });

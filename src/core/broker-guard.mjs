@@ -4,7 +4,9 @@
 // refuses to start while one does, and names each finding by WHERE it is — never by
 // its value. The pure part takes everything as input; the boot wrapper gathers it.
 import { existsSync, readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { classifyAddress } from './net-address.mjs';
 
 /** Env vars that authenticate a model provider. Empty values (as Compose sets them) don't count. */
 export const MODEL_CREDENTIAL_ENV_KEYS = Object.freeze([
@@ -87,11 +89,10 @@ export function findLocalCredentials({ env = {}, files = [], models = [], provid
 function isPrivateUrl(u) {
   try {
     const h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    if (h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local') || !h.includes('.')) return true;
-    const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
-    if (!m) return false;
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+    // The same rule as the broker's own slots: an address counts by what it reaches (a public IPv6 has no dot
+    // either), a name by the private-network spellings.
+    if (isIP(h)) return ['loopback', 'private'].includes(classifyAddress(h));
+    return h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local') || !h.includes('.');
   } catch { return false; }
 }
 

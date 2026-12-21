@@ -96,6 +96,8 @@ test('list_people over the fake and the real readers (grouping, local, you flagg
       const ins = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)');
       ins.run('bbbbbbb1', '2026-09-20T10:01:00Z', 'Step **plan** started.', null);
       ins.run('bbbbbbb1', '2026-09-20T10:02:00Z', 'Pipeline **paused** by grace@example.com.', 'grace@example.com');
+      ins.run('bbbbbbb2', '2026-09-20T10:03:00Z', `${'x'.repeat(289)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`, 'local');
+      assert.doesNotMatch(readRunActions({ id: 'bbbbbbb2' })[0].what, /ghp_A/, 'redacted before the cut at 300');
       ins.run('bbbbbbb1', '2026-09-20T10:03:00Z', 'Pipeline **resumed** (graph snapshot at seq 4).', 'local');
       assert.deepEqual(readRunActions({ id: 'bbbbbbb1' }), [
         { at: '2026-09-20T10:02:00Z', by: 'grace@example.com', what: 'Pipeline paused by grace@example.com.' },

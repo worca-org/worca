@@ -51,11 +51,15 @@ const ANIMATION_TAGS = Object.freeze(['animate', 'animatetransform', 'animatemot
 const UNSAFE_TAGS = Object.freeze(['script', 'foreignobject', 'iframe', 'embed', 'object', 'audio', 'video']);
 
 // Unambiguous at every position (the bare class excludes the quotes), so neither
-// can backtrack quadratically on hostile input.
-const TAG_RE = /<\s*(\/?)\s*([a-zA-Z_][\w.:-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
-const ATTR_RE = /([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
+// can backtrack quadratically on hostile input. A tag's name ends at its own end, an attribute's starts at its own start.
+const TAG_RE = /<\s*(?:(\/)\s*)?([a-zA-Z_][\w.:-]*)(?![\w.:-])((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
+const ATTR_RE = /(?<![^\s"'<>/=])([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
-const PROLOG_RE = /^(?:\s+|﻿|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>)+/i;
+const PROLOG_RE = /^(?:\s+|﻿|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^>[]|\[[^\]]*\])*>)+/i;
+/** A DOCTYPE with an internal subset (`[`), where entities are declared. */
+const DOCTYPE_SUBSET_RE = /<!DOCTYPE(?:(?!<!DOCTYPE)[^>[])*\[/i;
+/** `re` replaced in `text`, whose every match ends on `end`: nothing past the last `end` can match, so it is not scanned. */
+const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
 const JAVASCRIPT_RE = /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i;
 const SAFE_HREF_RE = /^(?:#|data:image\/(?:png|jpeg|svg\+xml)[;,])/i;
 const IMAGE_URL_RE = /^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -102,14 +106,17 @@ function walkPng(bytes) {
 }
 
 function scanSvg(text) {
-  if (/<!ENTITY/i.test(text) || /<!DOCTYPE[^>]*\[/i.test(text)) return unsafe('an entity declaration');
-  const body = text.replace(COMMENT_RE, '');
+  if (/<!ENTITY/i.test(text) || DOCTYPE_SUBSET_RE.test(text)) return unsafe('an entity declaration');
+  const body = replaceUpTo(text, '-->', COMMENT_RE, '');
   if (JAVASCRIPT_RE.test(body)) return unsafe('a javascript: link');
   if (/@import/i.test(body)) return unsafe('a stylesheet link');
-  for (const m of body.matchAll(/url\(\s*(['"]?)([^)]*?)\1\s*\)/gi)) {
-    if (!/^(?:#|data:)/i.test(m[2].trim())) return unsafe('a link to an outside resource');
+  for (const [, url] of body.slice(0, body.lastIndexOf(')') + 1).matchAll(/url\(([^)]*)\)/gi)) {
+    if (!/^(?:#|data:)/i.test(url.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim())) return unsafe('a link to an outside resource');
   }
-  let animated = /<style\b[^>]*>[\s\S]*?(?:@keyframes|animation)[\s\S]*?<\/style\s*>/i.test(body);
+  const style = /<style\b[^>]*>/i.exec(body.slice(0, body.lastIndexOf('>') + 1));
+  const css = style ? body.slice(style.index + style[0].length) : '';
+  const moves = css.search(/@keyframes|animation/i);
+  let animated = moves >= 0 && /<\/style\s*>/i.test(css.slice(moves));
   for (const m of body.matchAll(TAG_RE)) {
     const name = localName(m[2]);
     if (UNSAFE_TAGS.includes(name)) return unsafe(`<${name}>`);
@@ -191,11 +198,9 @@ function cleanAttrs(rawAttrs, allowed) {
  */
 export function checkPastedMarkup(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return unreadable(false);
-  if (/<!ENTITY/i.test(raw) || /<!DOCTYPE[^>]*\[/i.test(raw)) return unsafe('an entity declaration');
-  const src = raw
-    .replace(COMMENT_RE, '')
-    .replace(/<\?[\s\S]*?\?>/g, '')
-    .replace(/<!DOCTYPE[^>]*>/gi, '')
+  if (raw.length > ICON_IMAGE_MAX_BYTES) return refuse('ICON_TOO_BIG');   // an uploaded file's cap
+  if (/<!ENTITY/i.test(raw) || DOCTYPE_SUBSET_RE.test(raw)) return unsafe('an entity declaration');
+  const src = replaceUpTo(replaceUpTo(replaceUpTo(raw, '-->', COMMENT_RE, ''), '?>', /<\?[\s\S]*?\?>/g, ''), '>', /<!DOCTYPE[^>]*>/gi, '')
     .replace(/<(title|desc|metadata)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1\s*>)/gi, '');
   const out = [];
   const stack = [];

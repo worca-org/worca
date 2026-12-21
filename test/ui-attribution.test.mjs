@@ -201,7 +201,7 @@ async function clarifySec(extra, whoami = SHARED) {
   const ctx = await boot({ whoami, fetchHandler: (u) => {
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
     return null;
@@ -258,7 +258,7 @@ test('History run page Away-mode answers: no "Answered for you" section; the row
     const detail = { ...base, ...(decisions.length ? { awayAnswers: decisions } : {}) };
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
     return null;
@@ -310,7 +310,7 @@ async function detailNote(decisions) {
   const ctx = await boot({ whoami: SOLO, fetchHandler: (u) => {
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
     if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok({ ...detailOf({}), ...(decisions.length ? { awayAnswers: decisions } : {}) });
     return null;
@@ -347,7 +347,7 @@ test('the row that needs you: "Stopped by <name>" on the live page and on the sa
       const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
         if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...DETAIL_ROW, status: 'stopped' }], ghAvailable: false });
         if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
         return null;
@@ -455,7 +455,7 @@ test('the state line\'s chips: the person, then the run\'s kind, live and saved,
       const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
         if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...row }], ghAvailable: false });
         if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
         return null;

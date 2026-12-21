@@ -4,7 +4,7 @@
 // checkout.mjs; the git work is git-sync.mjs's. Nothing here force-pushes, rebases or resets.
 import { findPipelineRowById, appendAuditById } from './artifacts.mjs';
 import { membersOfRow, updateBranchRecords, withRunLock, isTestRow, assertNotTestRow } from './checkout.mjs';
-import { checkBaseMerge, mergeBaseInto, scrubGitText, INTERACTIVE_TTL_MS } from './git-sync.mjs';
+import { checkBaseMerge, mergeBaseInto, scrubGitTail, INTERACTIVE_TTL_MS } from './git-sync.mjs';
 import { branchPushedTo, branchTips, pushBranch, leftoverMarkers } from './git-info.mjs';
 import { conflictBrief } from './pr-watch.mjs';
 import { effectiveSyncSettings } from './project-sync.mjs';
@@ -89,7 +89,7 @@ export async function pushIfPublished(rowId, m, { by = null } = {}) {
   if (!tips?.local) return { pushed: false, reason: 'no-branch', remote };
   if (tips.local === tips.remote) return { pushed: false, reason: 'up-to-date', remote };
   const r = await pushBranch(m.projectDir, feature, remote);      // git push -u: a non-fast-forward is rejected
-  if (!r.ok) return { pushed: false, remote, error: scrubGitText(r.stderr, 300) };
+  if (!r.ok) return { pushed: false, remote, error: scrubGitTail(r.stderr, 300) };
   updateBranchRecords(rowId, [m.projectKey], (br) => { br.published = { remote, sha: tips.local, at: new Date().toISOString(), by }; });
   return { pushed: true, remote, sha: tips.local };
 }

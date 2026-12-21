@@ -7,9 +7,10 @@
 // mode answers from recipes.mjs without spawning.
 import { runClaude, mockEnabled } from '../claude-runner.mjs';
 import { normalizingOnEvent } from '../engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost, modelCostConfig, estimateCost } from '../config.mjs';
+import { resolveModelEnv, modelCostConfig, estimateCost } from '../config.mjs';
 import { modelFacts, factsBrief, contextText, MODEL_PICK_POLICY } from '../model-tiers.mjs';
 import { bridgeCostFor, forgetBridgeTag } from '../bridge/telemetry.mjs';
+import { helperCost } from '../title.mjs';
 import { safeParseJson } from '../protocol.mjs';
 import { classifyError } from '../recoverable-error.mjs';
 import { normalizeShape, ShapeError, cleanText, SHAPE_LIMITS } from '../../shared/graph/assemble.mjs';
@@ -355,6 +356,7 @@ export async function classifyTask(input, deps = {}) {
         // Legacy-mode workspace: the non-primary worktrees (on another engine they are file-tool roots above, never writable dirs).
         ...(repoLook && onClaude && addDirs.length ? { addDirs: [...addDirs] } : {}),
         signal: ctrl.signal, bin, mock, envScrub: askLockdown && !onClaude ? true : envScrub, envAllowlist,
+        spawnKind: 'aux',                                  // credential broker: a short-lived token (broker-client.mjs)
         onEvent: normalizingOnEvent((e) => {
           // ONLY the terminal `result` event is booked: its `usage` is the whole call
           // (per-message usage arrives separately), and it carries the cost — so cost
@@ -371,10 +373,8 @@ export async function classifyTask(input, deps = {}) {
           // A locked-down chat's engine that reports no cost: priced from its tokens with the chat's rates (chat-price.mjs).
           if (e.costUsd == null && rates && u) { const c = estimateCost(u, rates); if (Number.isFinite(c)) costUsd += c; return; }
           if (e.costUsd == null) return;
-          const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;   // a bridged model: the upstream's own figure wins
-          if (up) forgetBridgeTag(bridgeTag);
-          const c = up ? up.costUsd : resolveModelCost(model, Number(e.costUsd), u);
-          if (Number.isFinite(c)) costUsd += c;
+          const c = helperCost({ model, costUsd: e.costUsd, usage: u, bridgeTag });   // a bridged model: the upstream's own figure wins
+          if (c != null) costUsd += c;
         }),
       });
       text = res?.text || '';

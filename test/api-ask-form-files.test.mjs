@@ -8,7 +8,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { snapshotAskFiles } from '../src/core/ask-files.mjs';
@@ -162,6 +164,42 @@ test('GET /api/runs/:id/ask-files/:askId/:index: the sniffed type, inline, nosni
   assert.equal(txt.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(await txt.text(), NOTES, 'the bytes are the snapshot, decoded as UTF-8');
   assert.equal(png.headers.get('content-type'), 'image/png', 'a binary class stays bare');
+});
+
+test('a link or a pipe an agent plants among the answer files is a 404, never another file and never a wait', { skip: process.platform === 'win32' }, async () => {
+  const files = join(dir, 'ask-files');
+  const away = await mkdtemp(join(homeDir, 'private-'));
+  await writeFile(join(away, '2.txt'), 'private settings');
+  const get = async (url) => { const r = await fetch(base + url, { signal: AbortSignal.timeout(5000) }); return [r.status, (await r.text()).includes('private')]; };
+  const planted = [
+    ['the file', join(files, 'ask1', '2.txt'), (at) => symlink(join(away, '2.txt'), at)],
+    ['the answer\'s folder', join(files, 'ask1'), async (at) => { await writeFile(join(away, 'manifest.json'), JSON.stringify({ files: [{ index: 2, stored: '2.txt', mime: 'text/plain' }] })); await symlink(away, at); }],
+    ['a pipe for the list', join(files, 'ask1', 'manifest.json'), (at) => assert.equal(spawnSync('mkfifo', [at]).status, 0)],
+    ['a pipe for the file', join(files, 'ask1', '2.txt'), (at) => assert.equal(spawnSync('mkfifo', [at]).status, 0)],
+  ];
+  for (const [name, at, plant] of planted) {
+    await rename(at, `${at}.kept`);
+    try {
+      await plant(at);
+      for (const url of [`/api/runs/${id}/ask-files/ask1/2`, `/api/history/${key}/${id}/ask-files/ask1/2`]) assert.deepEqual(await get(url), [404, false], `${name}: ${url}`);
+    } finally { await rm(at, { force: true }); await rename(`${at}.kept`, at); }
+  }
+  assert.equal((await fetch(`${base}/api/runs/${id}/ask-files/ask1/2`)).status, 200, 'the real file is served again');
+});
+
+test('an answer file keeps its validators and its ranges', async () => {
+  const url = `${base}/api/runs/${id}/ask-files/ask1/0`;
+  const whole = await fetch(url);
+  await whole.arrayBuffer();
+  assert.equal(whole.headers.get('content-length'), String(PNG.length));
+  const status = (headers, method = 'GET') => new Promise((res, rej) => {
+    http.request(url, { method, headers }, (r) => { const parts = []; r.on('data', (c) => parts.push(c)); r.on('end', () => res([r.statusCode, r.headers['content-range'] ?? null, Buffer.concat(parts).length])); }).on('error', rej).end();
+  });
+  assert.deepEqual(await status({ 'If-None-Match': whole.headers.get('etag') }), [304, null, 0]);
+  assert.deepEqual(await status({ 'If-Modified-Since': whole.headers.get('last-modified') }), [304, null, 0]);
+  assert.deepEqual(await status({ Range: 'bytes=0-3' }), [206, `bytes 0-3/${PNG.length}`, 4]);
+  assert.deepEqual(await status({ Range: 'bytes=999-' }), [416, `bytes */${PNG.length}`, 0]);
+  assert.deepEqual(await status({}, 'HEAD'), [200, null, 0]);
 });
 
 test('the file route takes NO path input: bad ids, traversal shapes and unknown asks', async () => {

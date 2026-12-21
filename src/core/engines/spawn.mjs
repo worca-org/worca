@@ -23,6 +23,7 @@ import { withNoGitPath } from '../nogit-stub.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
 import { testWorkerCap } from '../settings.mjs';
+import { redactTail } from '../ask/redact.mjs';
 
 // Grace between the abort SIGTERM and the SIGKILL escalation. Claude Code shuts
 // down synchronously (fsync'd ~/.claude.json saves); a SIGKILL that lands inside
@@ -96,6 +97,22 @@ export function cleanRunEnv(env) {
   // TMPDIR is reserved for a MODEL's env; in the run env it is the run's own scratch folder (phases.mjs runOpts).
   for (const [k, v] of Object.entries(env)) if (typeof v === 'string' && (k === 'TMPDIR' || !isReservedModelEnvKey(k))) out[k] = v;
   return Object.keys(out).length ? out : null;
+}
+
+/** The run env keys an adapter that keeps the rest of the run env out of its child still hands on: none is a secret,
+ *  and without them the agent writes outside the run's scratch folder, or its own git walks up from a no-project
+ *  run's folder into a repository that holds worcaHome. */
+const RUN_SCRATCH_KEYS = ['TMPDIR', 'PWTEST_SOCKETS_DIR', 'GIT_CEILING_DIRECTORIES'];
+
+/**
+ * Copies the run's scratch keys (its TMPDIR, Playwright's short socket folder, the git ceiling) from the run-level
+ * spawn env onto a child env built without the run env. String values only; `env` is changed in place and returned.
+ * @param {Record<string,string>} env
+ * @param {Record<string,*>|undefined} runSpawnEnv
+ */
+export function carryRunScratch(env, runSpawnEnv) {
+  for (const k of RUN_SCRATCH_KEYS) if (typeof runSpawnEnv?.[k] === 'string') env[k] = runSpawnEnv[k];
+  return env;
 }
 
 let agentHomeDir = null;
@@ -418,7 +435,7 @@ export function superviseSpawn(o) {
         // Redacted before the tail cut below, which could leave a piece of a secret that no value matches (§5.5.3).
         const raw = redactText ? redactText(found) : found;
         // Tail, not head: the terminal cause sits at the END of a long stderr.
-        const detail = raw.length > STDERR_DETAIL_MAX ? `… ${raw.slice(-STDERR_DETAIL_MAX)}` : raw;
+        const detail = raw.length > STDERR_DETAIL_MAX ? `… ${redactTail(raw, STDERR_DETAIL_MAX)}` : raw;
         const err = new Error(`${displayBin} exited with code ${code}: ${detail}`);
         // The recovery class, judged on the FULL evidence: the per-line stream
         // class when stderr fed the detail, else the (already fully in-memory)

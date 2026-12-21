@@ -41,7 +41,7 @@ function sandboxSignIn(name, { backends, env }) {
  * signed-out Claude.
  * Codex's preflight runs with its default sign-in check: codex models that all sit on their own endpoint may read
  * "not ready"; the resume menu still lists Codex and the run-start gate decides.
- * `mock` defaults to the server's own rule (WORCA_MOCK, else ORCH_MOCK; '0'/'false' off): `!!WORCA_MOCK` would call
+ * `mock` defaults to the server's own rule (WORCA_MOCK, else ORCH_MOCK; '', '0', 'false', 'no' and 'off' are off): `!!WORCA_MOCK` would call
  * WORCA_MOCK=0 a mock and miss ORCH_MOCK=1.
  * @param {{force?:boolean, now?:number, mock?:boolean, preflights?:Record<string,()=>Promise<object>>,
  *   backends?:()=>object[], env?:object}} [o]

@@ -19,6 +19,8 @@ import { registerTicketUpdatesRoutes } from '../../../src/core/ticket-updates-ro
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 import { randomBytes } from 'node:crypto';
 import { MARKETPLACE_ID_RE, MARKET_JOBS, PLUGIN_NAME_RE, badRequest, broadcast, channelHost, emitPluginsChanged, isTruthy, marketJobFailure, pruneMarketJobs, readInstalledManifest, resolveProjectDir } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendMapped } from '../http.mjs';
 export function register(app) {
 
 /** Best-effort worker restart after any plugin mutation (enable/disable,
@@ -52,7 +54,7 @@ function requireMarketplace(req, res) {
 // Map plugin-core err.code -> HTTP (mirrors agentErrorStatus). The uninstall
 // guard's ReferencedError (plugin-workflows.mjs) is matched structurally so its
 // payload (the referencing list) reaches the client; everything uncoded is a
-// 500 with the verbatim message (spec §11: surface command output unchanged).
+// 500 with its logins masked (../http.mjs errorResponse); a file error answers its code only.
 function pluginErrorStatus(code) {
   if (code === 'NOT_FOUND') return 404;
   if (code === 'BAD_REQUEST') return 400;
@@ -65,9 +67,9 @@ function pluginErrorStatus(code) {
 }
 function sendPluginError(res, err) {
   if (res.headersSent) return;
-  const message = err && err.message ? err.message : String(err);
+  const message = errText(err);
   // A secret the vault refused: a pasted reference is 400, an unusable vault 503.
-  if (err?.name === 'SettingsVaultError') return res.status(err.code === 'VAULT_REF_REFUSED' ? 400 : 503).json({ error: message, code: err.code });
+  if (err?.name === 'SettingsVaultError') return sendMapped(res, err, err.code === 'VAULT_REF_REFUSED' ? 400 : 503, { code: err.code });
   if (err && (err.name === 'ReferencedError' || err.code === 'REFERENCED')) {
     return res.status(409).json({ error: message, references: err.references || [] });
   }
@@ -75,7 +77,7 @@ function sendPluginError(res, err) {
   if (err?.code === 'EXISTS') return res.status(409).json({ error: message, code: 'EXISTS', ...(err.existing ? { existing: err.existing } : {}) });
   // An fs failure (it has a syscall) names a path in its message: answer its code only.
   if (typeof err?.syscall === 'string') return res.status(500).json({ error: `the plugin data could not be read or saved (${err.code || 'error'})` });
-  res.status(pluginErrorStatus(err && err.code)).json({ error: message, ...(err?.code === 'GIT_MISSING' ? { code: 'GIT_MISSING' } : {}) });
+  sendMapped(res, err, pluginErrorStatus(err && err.code), err?.code === 'GIT_MISSING' ? { code: 'GIT_MISSING' } : {});
 }
 
 // The API row: core's installed row plus what only the server knows (the marketplace's name, this host's python
@@ -157,11 +159,8 @@ app.get('/api/marketplaces', (req, res) => {
 // Azure DevOps remotes inside WORCA_CLONE_ALLOW when set) and the rest with why — from the stored list, no network.
 // Without git none can take one: the export clones and pushes with git.
 app.get('/api/marketplaces/publish-targets', (_req, res) => {
-  try {
-    if (!gitAvailable()) return res.json({ targets: [], skipped: listMarketplaces().map((m) => ({ id: m.id, name: m.name || m.id, reason: 'needs git' })) });
-    res.json(listPublishTargets());
-  }
-  catch (err) { res.status(500).json({ error: err && err.message ? err.message : String(err) }); }
+  if (!gitAvailable()) return res.json({ targets: [], skipped: listMarketplaces().map((m) => ({ id: m.id, name: m.name || m.id, reason: 'needs git' })) });
+  res.json(listPublishTargets());
 });
 
 // Dev-mode link of a LOCAL plugin folder — the `worca plugin link <dir>` path

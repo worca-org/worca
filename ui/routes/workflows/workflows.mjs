@@ -15,6 +15,8 @@ import { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFL
 import { runsOn } from '../../../src/shared/connections.mjs';
 import { ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
 import { AGENTS_DIR, MARKETPLACE_ID_RE, badRequest, gitMissing, isTruthy, resolveProjectDir } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError, sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -31,7 +33,7 @@ export function register(app) {
 /** Error -> HTTP for the shared save/import/JSON path (workflow-share.mjs codes). */
 function sendWorkflowShareError(res, err) {
   const code = err && err.code;
-  const message = err && err.message ? err.message : String(err);
+  const message = errText(err);
   if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return badRequest(res, message);
   // The 422 body is the SHARED validator's issue list, by construction: the
   // composer renders exactly what it would have computed locally, so the server
@@ -55,26 +57,22 @@ function sendWorkflowShareError(res, err) {
   // with a confirmation not yet given; `scriptNodes` are the commands to show first.
   if (code === 'SCRIPTS_UNCONFIRMED') return res.status(409).json({ error: message, code, scriptNodes: err.scriptNodes || [] });
   if (code === 'NOT_FOUND') return res.status(404).json({ error: message });
-  return res.status(500).json({ error: message });
+  return sendError(res, err);
 }
 
 app.get('/api/workflows', async (req, res) => {
-  try {
-    if (isTruthy(req.query.archived)) {
-      const all = await listWorkflows({ includeArchived: true });
-      return res.json({ workflows: all.filter((w) => w.archivedAt) });
-    }
-    // CONTRACT: [ GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, then the saved rows ]. The
-    // built-ins are never persisted rows (listWorkflows filters their ids), so none appears twice. The seeded rows
-    // (Shaper among them) come from listWorkflows like any saved row: no workflow id is named here.
-    // P3 (U13): each row says whether one of its agents expects a code repository (the No-project note).
-    const registry = loadAgentRegistry(AGENTS_DIR);
-    res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
-      ...(await listWorkflows())]
-      .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  if (isTruthy(req.query.archived)) {
+    const all = await listWorkflows({ includeArchived: true });
+    return res.json({ workflows: all.filter((w) => w.archivedAt) });
   }
+  // CONTRACT: [ GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, then the saved rows ]. The
+  // built-ins are never persisted rows (listWorkflows filters their ids), so none appears twice. The seeded rows
+  // (Shaper among them) come from listWorkflows like any saved row: no workflow id is named here.
+  // P3 (U13): each row says whether one of its agents expects a code repository (the No-project note).
+  const registry = loadAgentRegistry(AGENTS_DIR);
+  res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
+    ...(await listWorkflows())]
+    .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
 });
 
 app.get('/api/workflows/:id', async (req, res) => {
@@ -110,7 +108,7 @@ app.get('/api/workflows/:id', async (req, res) => {
     // The row exists but its plugin is disabled: a conflict with the plugin's
     // state, not a missing row — the message names the fix.
     if (err && err.code === 'PLUGIN_DISABLED') return res.status(409).json({ error: err.message });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -205,7 +203,7 @@ app.patch('/api/workflows/:id/defaults', async (req, res) => {
     const workflow = await setWorkflowNodeDefaults(req.params.id, map);
     res.json({ workflow, defaults: workflowNodeDefaults(workflow) });
   } catch (err) {
-    const message = err && err.message ? err.message : String(err);
+    const message = errText(err);
     // "workflow not found" is a 404; the frozen-default refusal and any shape
     // complaint are caller errors — nothing here is a server fault.
     if (/not found/i.test(message)) return res.status(404).json({ error: message });
@@ -220,13 +218,9 @@ app.delete('/api/workflows/:id', async (req, res) => {
   if (id === LEAN_WORKFLOW_ID) return badRequest(res, 'the Lean workflow cannot be deleted');
   if (id === MEMORY_DEFRAG_WORKFLOW_ID) return badRequest(res, 'the Memory defragment workflow cannot be deleted');
   if (id === PR_FIX_WORKFLOW_ID) return badRequest(res, 'the PR fix workflow cannot be deleted');
-  try {
-    const removed = await deleteWorkflow(id); // CONV-1: await
-    if (!removed) return res.status(404).json({ error: 'workflow not found' });
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const removed = await deleteWorkflow(id); // CONV-1: await
+  if (!removed) return res.status(404).json({ error: 'workflow not found' });
+  res.json({ ok: true });
 });
 
 function workflowExportErrorStatus(code) {
@@ -269,8 +263,7 @@ app.post('/api/workflows/:id/export', async (req, res) => {
       });
       return res.json(result);
     } catch (err) {
-      return res.status(workflowExportErrorStatus(err && err.code)).json({
-        error: err && err.message ? err.message : String(err),
+      return sendMapped(res, err, workflowExportErrorStatus(err && err.code), {
         code: err?.code || null,
         ...(Array.isArray(err?.problems) ? { problems: err.problems } : {}),
         ...(Array.isArray(err?.errors) ? { errors: err.errors } : {}),
@@ -290,8 +283,7 @@ app.post('/api/workflows/:id/export', async (req, res) => {
       });
       return res.json(result);
     } catch (err) {
-      return res.status(workflowExportErrorStatus(err && err.code)).json({
-        error: err && err.message ? err.message : String(err),
+      return sendMapped(res, err, workflowExportErrorStatus(err && err.code), {
         ...(Array.isArray(err?.errors) ? { errors: err.errors } : {}),
       });
     }
@@ -325,7 +317,7 @@ app.post('/api/workflows/:id/export', async (req, res) => {
     });
     res.json(result); // Plan {created,noop,updated,conflicts,warnings,orphans} OR Apply {written,skipped,...}
   } catch (err) {
-    res.status(workflowExportErrorStatus(err && err.code)).json({ error: err && err.message ? err.message : String(err) });
+    sendMapped(res, err, workflowExportErrorStatus(err && err.code));
   }
 });
 }

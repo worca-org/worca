@@ -11,9 +11,10 @@
 // host so a server and a CLI run never write the same file, and the server's boot maintenance reaps the
 // groups whose owner is dead (reapAgentGroups). A row also carries the kernel boot id: after a reboot
 // (a `wsl --shutdown`) its pids may belong to anyone, so such a file is dropped without killing anything.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { writeFileAtomicSync } from './fs-atomic.mjs';
 
 /** The one folder for the per-host files. */
 export const agentGroupsDir = (home) => join(home, 'agent-groups');
@@ -57,8 +58,7 @@ export function createGroupTracker({ dir, ownerPid = process.pid, bootId = curre
       const file = fileOf();
       if (!rows.size) { rmSync(file, { force: true }); return; }
       mkdirSync(dir(), { recursive: true });
-      writeFileSync(`${file}.tmp`, JSON.stringify([...rows.values()]));
-      renameSync(`${file}.tmp`, file);
+      writeFileAtomicSync(file, JSON.stringify([...rows.values()]));
     } catch { /* best-effort: the in-process 'exit' reaper still covers a host that exits normally */ }
   };
   return {

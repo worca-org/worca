@@ -7,13 +7,14 @@
 // Never cached — the user regenerates on demand — and never submitted: the text
 // only fills the modal's textarea for the user to edit. Recorded in sub_agents for
 // cost parity with the overview agent.
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs';
+import { resolveModelEnv, modelForEngine } from './config.mjs';
 import { resolveJobModel, modelForJob, JobModelRefusal } from './model-roles.mjs';
+import { helperCost } from './title.mjs';
+import { forgetBridgeTag } from './bridge/telemetry.mjs';
 import { runsOn } from '../shared/connections.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
 import {
@@ -23,6 +24,7 @@ import { RESULTS_FILE, DIFF_PATCH_FILE, bucketFiles } from './results.mjs';
 import { findPrTemplate, templateRefs, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, scanBlocks, closeOpenBlocks } from './pr-template.mjs';
 import { DESCRIPTION_MAX } from './pr/azure.mjs';
 import { branchTips, commitMessages, diffNameStatus, diffNumstat, diffPatch } from './git-info.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 const PATCH_CAP = 60_000;  // chars; above this, send hunk headers only (fitPatch)
 const PROMPT_CAP = 8_000;  // chars of the run's original prompt
@@ -204,7 +206,7 @@ function commitLines(commits) {
     const subject = String(c?.subject || '').trim().slice(0, 200);
     if (!subject) continue;
     out.push(`- ${subject}`);
-    const body = String(c?.body || '').split(/^\s*\d+ files? changed,.*$/m)[0].trim().slice(0, COMMIT_BODY_CAP);
+    const body = String(c?.body || '').split(/^[^\S\r\n\u2028\u2029]*\d+ files? changed,.*$/m)[0].trim().slice(0, COMMIT_BODY_CAP);
     if (!body || body.length > room) continue;
     room -= body.length;
     out.push(body.split('\n').map((l) => (l.trim() ? `  ${l}` : '')).join('\n'));
@@ -310,8 +312,8 @@ export async function generatePrDescription(key, id, {
   const model = pick.model || '';
 
   const againstTarget = !!(diff && typeof diff.patch === 'string' && diff.patch);
-  const stored = await readFile(join(dir, RESULTS_FILE), 'utf8').then(JSON.parse).catch(() => null);
-  const patch = againstTarget ? diff.patch : await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');
+  const stored = await readRegularText(join(dir, RESULTS_FILE)).then(JSON.parse).catch(() => null);
+  const patch = againstTarget ? diff.patch : await readRegularText(join(dir, DIFF_PATCH_FILE)).catch(() => '');
   // The target's file counts over the run's own; the review counts are the run's either way.
   const results = againstTarget ? { summary: { ...(stored?.summary || {}), ...(diff.summary || {}) } } : stored;
   const reviews = readPipelineExtras(row.id).reviews || [];
@@ -338,6 +340,9 @@ export async function generatePrDescription(key, id, {
   let costUsd = null;
   let usage = null;
   const startedAt = new Date().toISOString();
+  // Names this call to worca's model bridge, so a bridged model's upstream cost can be read back below. A tag per call:
+  // two calls at once for one run would read each other's figure.
+  const bridgeTag = `pr-description:${row.id}:${randomUUID().slice(0, 8)}`;
   const { text } = await runClaudeImpl({
     cwd: dir,
     systemPrompt: prDescriptionSystemPrompt(forge, { template: !!template }),
@@ -350,7 +355,7 @@ export async function generatePrDescription(key, id, {
     tools: [],
     strictMcpConfig: true,
     model: model || undefined,
-    modelEnv: onClaude ? resolveModelEnv(model) : undefined,
+    modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
     ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
     effort: pick.effort ?? AUX_EFFORT,
     spawnKind: 'aux',                 // credential broker: a short-lived token (broker-client.mjs)
@@ -360,14 +365,11 @@ export async function generatePrDescription(key, id, {
       costUsd = e.costUsd;
       usage = e.usage ?? null;
     }),
-  });
+  }).catch((err) => { forgetBridgeTag(bridgeTag); throw err; });   // books nothing, so a later generation never takes its figure
 
-  // Cost parity with the overview agent, including the per-model cost override.
+  // Cost parity with the overview agent, including the per-model cost override and a bridged model's upstream figure.
   // Every generation is its own row: a fixed id would overwrite the earlier spend.
-  if (costUsd != null) {
-    const resolved = resolveModelCost(model, Number(costUsd), usage);
-    costUsd = Number.isFinite(resolved) ? resolved : null;
-  }
+  costUsd = helperCost({ model, costUsd, usage, bridgeTag });
   upsertSubAgent(row.id, {
     id: `pr-description-${randomUUID().slice(0, 8)}`,
     label: 'pr description',

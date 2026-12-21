@@ -1,5 +1,6 @@
 // Attached-feature cards under the composer. Pure DOM: one .ask-chip per feature, replaced on every call.
 import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
 
 const UNAVAILABLE = 'Requirements unavailable';
 const REMOVE_SUFFIX = ': remove to send/run';
@@ -14,13 +15,6 @@ const STATUS_LINES = Object.freeze({
 export const pullLabel = (n) => (n === 0 ? 'Pull from Requirements' : `${n} feature${n === 1 ? '' : 's'}`);
 
 const statusLine = (item, flagOn) => (flagOn() ? STATUS_LINES[item.status] ?? '' : UNAVAILABLE);
-
-function make(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 function buildCard(doc, item, { onRemove, flagOn }) {
   const id = item.id ?? `FEAT-${item.seq}`;

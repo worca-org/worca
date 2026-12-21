@@ -62,7 +62,7 @@ function stubWs(seen, { failPushIn = null, bodies = {} } = {}) {
     if (cmd === 'git' && args[0] === 'remote') return ok(REMOTES_V.replaceAll('REPO', repo));
     if (cmd === 'git' && args[0] === 'for-each-ref') return ok(`refs/remotes/origin/main\nrefs/remotes/origin/dev\n`);
     if (cmd === 'git' && args[0] === 'push') {
-      return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: 'denied', code: 1 }) : ok();
+      return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: `${'remote: Checking what was pushed.\n'.repeat(80)}denied`, code: 1 }) : ok();
     }
     if (cmd === 'gh' && args[1] === 'create') return ok(`https://github.com/o/${repo}/pull/${repo === 'web' ? 2 : 1}\n`);
     if (cmd === 'gh' && args[1] === 'view' && args.includes('body')) return ok(`${bodies[args[2]] ?? 'Cross repo'}\n`);
@@ -122,7 +122,7 @@ test('partial failure: one member fails, the other succeeds, the failed one is r
   const seen = []; stubWs(seen, { failPushIn: apiDir });
   const bad = await json('/api/pr', { projectKey: KEY, id: runId, memberKey: 'api-00000001' });
   assert.equal(bad.status, 500);
-  assert.match((await bad.json()).error, /git push failed: denied/);
+  assert.match((await bad.json()).error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
   assert.equal(readMemberPrStates(runId)['api-00000001'], undefined, 'nothing recorded for the failed member');
   assert.ok(readMemberPrStates(runId)['web-00000002'], 'the earlier PR is untouched (no rollback)');
   const seen2 = []; stubWs(seen2);

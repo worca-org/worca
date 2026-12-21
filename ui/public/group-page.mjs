@@ -5,6 +5,7 @@
 // use `gpage-`: group-picker.mjs owns `gp-`.
 import { fmtUsd } from './graph/run-decor.mjs';
 import { groupKindWord, paintCrumbs } from './run-page-head.mjs';
+import { h as el } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
 import { prChip } from './runs-list.mjs';
@@ -17,7 +18,6 @@ import { groupCard, groupClock, groupPrWords, memberLine, stageLineOf } from '..
 import { answerFieldOpen } from './ask/card-chrome.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
-const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 // Slice 3: replace a host's children only when their HTML changed. The last HTML is kept in a JS property, never in
 // the DOM. Contract: the member table (the Runs rows) and the Logs items carry no listeners, so a kept node acts
 // as a new one would. A row that gains a listener or other non-HTML state breaks that contract: bind it on the host.

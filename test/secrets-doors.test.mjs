@@ -14,7 +14,7 @@ const REPO = fileURLToPath(new URL('../', import.meta.url));
 // (PROXY_LOGIN_BASENAME, VAULT_NAME_PREFIX, WRAPPED_KEY_FILE and the constants' identifiers) plus `secrets.json` (the
 // MCP and plugin secret stores).
 const SECRET_NAME_RE = /proxy-login\.json|worca-vault|secrets\.json|\b(?:PROXY_LOGIN_BASENAME|PROXY_LOGIN_FILE|VAULT_NAME_PREFIX|WRAPPED_KEY_FILE|VAULT_FILE|VAULT_LOCK_FILE)\b/;
-const FS_CALL_RE = /\b(?:readFileSync|readFile|openSync|open|createReadStream|createWriteStream|writeFileSync|writeFile|writeJsonAtomic|copyFileSync|copyFile|cpSync|cp|renameSync|rename|rmSync|unlinkSync)\b(?=\s*\()|\bfs\.promises\b/;
+const FS_CALL_RE = /\b(?:readFileSync|readFile|openSync|open|createReadStream|createWriteStream|writeFileSync|writeFile|writeJsonAtomic|writeFileAtomicSync|writeFileAtomic|copyFileSync|copyFile|cpSync|cp|renameSync|rename|rmSync|unlinkSync)\b(?=\s*\()|\bfs\.promises\b/;
 /** The doors: the modules that own a secret file. */
 const DOORS = ['src/core/proxy-credentials.mjs', 'src/core/plugin-config.mjs', 'src/core/mcp/store.mjs'];
 const isDoor = (file) => DOORS.includes(file) || /^src\/core\/secrets\/[^/]+\.mjs$/.test(file);

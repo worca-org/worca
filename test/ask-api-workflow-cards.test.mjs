@@ -454,7 +454,7 @@ test('Ask graph card with thenRun: Save names thenRun=true and the event turn pr
   const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/workflows.mjs');
   const thread = await newThread();
   store.updateThread(thread.id, { context: { projectKey } });   // the event turn's [worca context]: the mock's propose_run target
-  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000b011', state: 'proposed', card: { type: 'workflow-build', sessionId: null, docToken: null, name: 'Ask run graph', domain: 'coding',
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000b011', state: 'proposed', card: { type: 'workflow-build', sessionId: null, docToken: null, name: `Ask run graph ghp_${'aB3'.repeat(12)}`, domain: 'coding',
     reasoning: 'r', workflow: { nodes: GRAPH_DEFAULT_WORKFLOW.nodes, wires: GRAPH_DEFAULT_WORKFLOW.wires }, counts: {}, loops: [], drafts: [], todo: 0, warnings: [], thenRun: true, projectKey } }] });
   const w = openWs(); await w.opened;
   const r = await post(`/api/ask/threads/${thread.id}/cards/card_0000b011`, { state: 'saved' });
@@ -463,8 +463,8 @@ test('Ask graph card with thenRun: Save names thenRun=true and the event turn pr
   await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
   const snap = await snapshot(thread.id);
   const notice = snap.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-  assert.equal(notice.text, `[worca event] workflow card card_0000b011 saved as ${body.block.workflowId} "Ask run graph"; thenRun=true; project=${projectKey}`);
-  assert.equal(notice.blocks[0].text, 'Workflow "Ask run graph" saved · Auto will propose a run next');
+  assert.equal(notice.text, `[worca event] workflow card card_0000b011 saved as ${body.block.workflowId} "Ask run graph ghp_<redacted>"; thenRun=true; project=${projectKey}`, 'the model reads no token');
+  assert.match(notice.blocks[0].text, /^Workflow "Ask run graph .*" saved · Auto will propose a run next$/);
   const runCard = (snap.messages.at(-1).blocks || []).find((b) => b.kind === 'card' && !b.card.type);
   assert.ok(runCard && runCard.state === 'proposed', 'the mock event arm proposed a run');
   assert.equal(runCard.card.workflowId, body.block.workflowId, 'with the saved workflow');

@@ -5,10 +5,11 @@
 // out of executor.mjs so the script runner needs no executor import and no cycle;
 // executor.mjs re-exports `readVerdict` and `publishable` for its existing importers.
 import { existsSync } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import { relative, basename } from 'node:path';
 
-import { normalizeReview } from '../protocol.mjs';
+import { fencedBlocks, normalizeReview } from '../protocol.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { isKnownSeverity, stoppedOf } from '../../shared/graph/verdict.mjs';
 import { firedOutputs } from '../../shared/graph/ports.mjs';
 
@@ -25,9 +26,9 @@ const BAD_VERDICT_TAIL = 'expected { "issues": [ \u2026 ] }';
 function parseVerdictText(text) {
   const raw = String(text ?? '').trim();
   try { return JSON.parse(raw); } catch { /* try one fence */ }
-  const fences = [...raw.matchAll(/```(?:json|JSON)?\s*([\s\S]*?)```/g)];
+  const fences = fencedBlocks(raw, 2);
   if (fences.length !== 1) return undefined;
-  try { return JSON.parse(fences[0][1].trim()); } catch { return undefined; }
+  try { return JSON.parse(fences[0]); } catch { return undefined; }
 }
 
 /**
@@ -49,7 +50,7 @@ export async function readVerdict(verdictPath) {
   if (!existsSync(verdictPath)) return { issues: [], summary: '', missing: true };
   let text;
   try {
-    text = await readFile(verdictPath, 'utf8');
+    text = await readRegularText(verdictPath);
   } catch (err) {
     throw Object.assign(new Error(`verdict file unreadable: ${verdictPath}: ${err?.message || err}`),
       { code: 'BAD_VERDICT' });

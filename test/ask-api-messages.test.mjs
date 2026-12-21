@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -336,6 +336,21 @@ test('attachments: stored + block on the user message; caps enforced', async () 
 });
 
 const b64 = (x) => Buffer.from(x).toString('base64');
+test('a file sent to a chat whose files folder is a link: 409 with the reason, and nothing is stored', { skip: process.platform === 'win32' && 'links' }, async () => {
+  const { attachmentsDir } = await import('../src/core/ask/store.mjs');
+  const t = await newThread();
+  const away = tmpDir('worca-ask-att-away-');
+  mkdirSync(join(attachmentsDir(t.id), '..'), { recursive: true });
+  symlinkSync(away, attachmentsDir(t.id), 'dir');
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [{ name: 'n.md', dataBase64: b64('secret') }] });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /was replaced by a link, so nothing was saved or read there; start a new chat/);
+  const snap = await snapshot(t.id);
+  assert.deepEqual([snap.messages, snap.attachments, readdirSync(away)], [[], [], []]);
+  rmSync(attachmentsDir(t.id));
+  assert.equal((await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [{ name: 'n.md', dataBase64: b64('mine') }] })).status, 202, 'the chat is free again');
+});
+
 test('an empty file is accepted: stored as a 0-byte text/plain attachment, listed on the message with bytes 0, downloads with an empty body', async () => {
   const t = await newThread();
   const { ws, msgs, opened } = openWs(`?threadId=${t.id}`);
@@ -479,6 +494,21 @@ test('binary attachments (#398): png + pdf stored with kind/mime, served with th
   const dlPdf = await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['spec.pdf'].id}`);
   assert.match(dlPdf.headers.get('content-type'), /^application\/pdf/);
   assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/att_ffffffff`)).status, 404);
+  // The chat's folder is the agent's to write in: a body or its folder swapped for a link to another file is no attachment.
+  if (process.platform !== 'win32') {
+    const att = join(homeDir, '.worca-cc', 'ask', t.id, 'att');
+    const file = `${rows['shot.png'].id}.png`;
+    const away = join(homeDir, 'private');
+    mkdirSync(away);
+    writeFileSync(join(away, file), 'private');
+    for (const [at, target] of [[join(att, file), join(away, file)], [att, away]]) {
+      renameSync(at, `${at}.kept`);
+      symlinkSync(target, at);
+      try { assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['shot.png'].id}`)).status, 404, at); }
+      finally { rmSync(at); renameSync(`${at}.kept`, at); }
+    }
+    assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['shot.png'].id}`)).status, 200);
+  }
 
   // refusals, all before any write (the all-or-nothing shape of the text test)
   const t2 = await newThread();

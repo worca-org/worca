@@ -18,13 +18,17 @@ import { pickTemplateExtras } from '../shared/graph/template.mjs';
 import { NOT_GRAPH_V2 } from './plugin-manifest.mjs';
 import { pluginCurrentDir } from './plugins-lock.mjs';
 
-/** Uninstall guard error: plugin workflows are still referenced by project state. */
+/** Uninstall guard error: plugin workflows are still referenced by project state. A route that lets it through
+ *  answers 409 with the references (ui/routes/http.mjs errorResponse reads status, expose and extra). */
 export class ReferencedError extends Error {
   constructor(message, references) {
     super(message);
     this.name = 'ReferencedError';
     this.references = references; // [{ workflowId, referencedBy: string[] }]
+    this.status = 409;
+    this.expose = true;
   }
+  get extra() { return { references: this.references || [] }; }
 }
 
 /** Mirrors workflows.mjs normDomain (deliberately duplicated one-liner, same rationale). */

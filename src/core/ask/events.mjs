@@ -22,7 +22,7 @@
 //  - result: subtype error_max_turns / error_max_budget_usd ⇒ stopped; the CLI
 //    exits 1 on those, so turn.mjs reads snapshot().resultSubtype on rejection.
 //    The LAST result wins (two arrive in background mode).
-import { redactAskText } from './redact.mjs';
+import { redactAskText, redactHead } from './redact.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { createSpokenSplitter, splitSpoken } from './spoken.mjs';
 import { isNormalized } from '../engines/events.mjs';
@@ -468,7 +468,7 @@ export function createTurnReducer({
   const agentsLabel = () => (runningAgents > 0 ? `Running ${runningAgents} sub-agent${runningAgents === 1 ? '' : 's'}` : 'Thinking');
   const clipStr = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
   const safeJson = (v) => { try { return JSON.stringify(v); } catch { return String(v); } };
-  const clipJson = (v, max) => { const s = safeJson(v); return s.length <= max ? v : { _truncated: true, preview: s.slice(0, max) }; };
+  const clipJson = (v, max) => { const s = safeJson(v); return s.length <= max ? v : { _truncated: true, preview: redactHead(s, max) }; };
   const msgEntry = (id) => { let e = messages.get(id); if (!e) { e = { deltas: '', blocks: [], split: null, textStarted: false, memo: null }; messages.set(id, e); } return e; };
   // e.deltas / e.blocks stay RAW; the shown text is the raw minus a leading <spoken> block (spoken.mjs).
   // Memoised on the raw text: mainText() runs on every textLength() call.
@@ -722,7 +722,7 @@ export function createTurnReducer({
         const agent = byId.get(evt.parentId);
         if (!agent || agent.kind !== 'agent') continue;
         childTools.set(c.toolUseId, { agentId: evt.parentId, t0: now(), name: c.name, input });
-        appendLog(agent, isAgentTool(c.name) ? `→ Task ${clipStr(input.description || '', 60)}` : `→ ${short(c.name)} ${clipStr(safeJson(input), 120)}`);
+        appendLog(agent, isAgentTool(c.name) ? `→ Task ${clipStr(redact(String(input.description || '')), 60)}` : `→ ${short(c.name)} ${clipStr(redact(safeJson(input)), 120)}`);
       }
     }
   }
@@ -738,7 +738,7 @@ export function createTurnReducer({
       startAt.set(evt.toolUseId, now());
       runningAgents += 1;
       label(agentsLabel());                                               // label first, then the block (the client shows both)
-      upsertBlock({ kind: 'agent', id: evt.toolUseId, label: clipStr(evt.description || evt.subagentType || evt.name, 80), type: evt.subagentType ?? null,
+      upsertBlock({ kind: 'agent', id: evt.toolUseId, label: clipStr(redact(String(evt.description || evt.subagentType || evt.name || '')), 80), type: evt.subagentType ?? null,
         model: evt.model ?? null, tokens: null, ctx: null, usage: null, costUsd: null, estimated: true, status: 'running', durationMs: null, log: [] });
       return;
     }
@@ -754,7 +754,7 @@ export function createTurnReducer({
     if (Number.isFinite(evt.durationMs)) b.durationMs = evt.durationMs;
     if (b.durationMs === null) b.durationMs = elapsed(b.id);
     b.status = evt.event === 'error' ? 'error' : 'done';
-    if (evt.event === 'error') b.error = redact(clipStr(evt.errorText ?? '', limits.blockIoMaxChars));
+    if (evt.event === 'error') b.error = clipStr(redact(String(evt.errorText ?? '')), limits.blockIoMaxChars);
     label(agentsLabel());                                                 // label first, then the block — same order as the spawn path
     upsertBlock(b);
   }
@@ -852,7 +852,7 @@ export function createTurnReducer({
         if (!ct) continue;
         childTools.delete(c.tool_use_id);
         const agent = byId.get(ct.agentId);
-        if (agent) appendLog(agent, c.is_error ? `← error: ${clipStr(text, 120)}` : `← ok ${((now() - ct.t0) / 1000).toFixed(1)}s`);
+        if (agent) appendLog(agent, c.is_error ? `← error: ${clipStr(redact(String(text ?? '')), 120)}` : `← ok ${((now() - ct.t0) / 1000).toFixed(1)}s`);
         pokeCommentWrite(ct.name, text, c.is_error);
         pokeWorktreeMutation(ct.name, ct.input, c.is_error);
         pokeMemoryWrite(ct.name, text, c.is_error);
@@ -875,7 +875,7 @@ export function createTurnReducer({
       if (b.kind === 'agent') continue;                                  // arrives as a `subagent` finish/error
       b.status = c.is_error ? 'error' : 'done';
       b.durationMs = elapsed(b.id);
-      if (c.is_error) b.error = redact(clipStr(text, limits.blockIoMaxChars));
+      if (c.is_error) b.error = clipStr(redact(String(text ?? '')), limits.blockIoMaxChars);
       const note = scriptResultNote(b.name, text, c.is_error);
       if (note) b.script = { ...(b.script || {}), ...note };                       // §9.3: the row shows what came back
       const widgetNote = widgetResultNote(b.name, text, c.is_error);

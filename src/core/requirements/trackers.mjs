@@ -9,6 +9,7 @@ import { readPluginsLock } from '../plugins-lock.mjs';
 import { listProfiles, configStamp } from '../plugin-config.mjs';
 import { resolveProfile, listBindingsForScope } from '../source-bindings.mjs';
 import { reachReason, reachSentence } from '../source-reach.mjs';
+import { firstLine as firstErrLine } from '../../shared/error-text.mjs';
 
 /** A capability probe's time limit (D3): it runs inside every feature view, so a slow connector must not hold the page. */
 export const PROBE_TIMEOUT_MS = 10_000;
@@ -174,6 +175,6 @@ export function connectionLabel(conn) {
   try { return (listProfiles(conn.plugin).find((p) => p.id === conn.profile) || {}).label || conn.profile; } catch { return conn.profile; }
 }
 
-/** What the server log may keep of a failure: its first line, at most 200 characters — never a plugin's whole stdout/stderr,
+/** What the server log may keep of a failure: its first non-blank line, at most 200 characters — never a plugin's whole stdout/stderr,
  *  which can carry config or environment fragments (A6's final review; A6.1 uses it for every import and download log line). */
-export const firstLine = (err) => String((err && err.message) || err).split(/\r?\n/)[0].slice(0, 200);
+export const firstLine = (err) => firstErrLine(err, 200);

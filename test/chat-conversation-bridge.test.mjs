@@ -41,6 +41,10 @@ test('turn-start refusals: the send route gates name Open in worca; budget and b
   assert.equal(turnRefusalText({ ok: false, status: 403, error: 'total cost limit reached' }), SAY.budget);
   assert.equal(turnRefusalText({ ok: false, status: 409, error: 'turn in flight' }), SAY.busy);
   assert.match(turnRefusalText({ ok: false, status: 503, error: 'no model available' }), /^That did not work: no model available/);
+  const raw = `${'x'.repeat(270)} https://bot:q0pw@git.example.test/o/r`;
+  for (const [what, line] of [['a turn', turnRefusalText({ ok: false, status: 500, error: raw })], ['a card', refusalText({ status: 500, body: { error: raw } })], ['the reply after an answer', SAY.answeredNoReply(raw)], ['a gate', SAY.gate(raw)]]) {
+    assert.equal(line.includes('q0pw'), false, `${what}: an error's text goes to the chat platform without its login`);
+  }
   assert.match(refusalText({ status: 409, body: { code: 'credential-missing', error: 'k' } }), /Open in worca/, 'the Request changes path maps the same');
 });
 

@@ -8,7 +8,7 @@ import {
   ASK_SYSTEM_RULES, ASK_HOSTING_RULE, buildSystemPrompt, validateClientContext, buildContextHeader,
   selectInlineAttachments, buildTurnPrompt, buildRestoredPrompt, SPOKEN_TURN_RULE, SUPERSEDE_TURN_RULE,
   renderScriptsSection, SCRIPTS_SECTION_MAX_BYTES, renderWebSection, renderCommandsSection, renderChatChannelSection, renderTabsSection,
-  renderWidgetsSection, renderRunsSection, VAULT_CHAT_RULE, buildHandoffPrompt,
+  renderWidgetsSection, renderRunsSection, VAULT_CHAT_RULE, buildHandoffPrompt, renderChatContextPrompt, renderAttachedRequirementsPrompt,
 } from '../src/core/ask/prompt.mjs';
 import { SANDBOX_NOTE } from '../src/core/ask/spawn.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -244,6 +244,46 @@ const FORGE_FIELDS = [
   ['attachment name', (evil) => ({ attachments: [{ id: 'att_00000001', name: evil, bytes: 10 }] })],
 ];
 
+const LOGIN = 'https://svc:q0pw@git.example.test/r';
+const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+
+test('context header: every stored text is redacted, before its clip: a login, and a token the cut would leave half of', async () => {
+  const more = [
+    ['linked run', (v) => ({ linkedRuns: [{ id: '8c3d12ab', title: v, status: 'running' }] })],
+    ['followed run', (v) => ({ followed: { run: { id: '8c3d12ab', title: v, status: 'done' } } })],
+    ['on-screen project', (v) => ({ pageProject: { key: 'k-0000abcd', name: v } })],
+    ['workflow card', (v) => ({ cards: [{ type: 'workflow', id: 'card_3f2a9c01', state: 'proposed', name: v, targetName: 'w' }] })],
+    ['summary card', (v) => ({ cards: [{ type: 'metrics', id: 'card_3f2a9c01', state: 'proposed', summary: v }] })],
+    ['card task', (v) => ({ cards: [{ id: 'card_3f2a9c01', state: 'proposed', workflowId: 'wf_x', targetName: 'w', task: v }] })],
+    ['widget', (v) => ({ widgets: { shown: [{ id: 'w1', title: v }], hidden: [] } })],
+  ];
+  await checkRows([...FORGE_FIELDS, ...more].map(([field, patch]) => ({ name: field, run: () => {
+    const h = buildContextHeader({ ...CTX, ...patch(`x ${LOGIN}`) });
+    assert.ok(!h.includes('q0pw') && h.includes('https://***@git.example.test/r'), h);
+    // Fields are cut at 60 or more characters: the token straddles each such cut.
+    for (const n of [60, 80, 120, 200]) assert.doesNotMatch(buildContextHeader({ ...CTX, ...patch(`${'x'.repeat(n - 10)} ${TOKEN}`) }), /ghp_A/, `cut at ${n}`);
+  } })));
+});
+
+test('the turn prompt and the replays redact stored text before any cut: files, a quoted chat, attached requirements, earlier messages; the words typed now stay', async () => {
+  const PEM = `-----BEGIN RSA PRIVATE KEY-----\n${'QUJD'.repeat(16)}\n-----END RSA PRIVATE KEY-----`;
+  const turn = buildTurnPrompt('', `Use ${LOGIN}`, [{ id: 'att_1', name: `${TOKEN}.env`, text: `URL=${LOGIN}\n${PEM}` }]);
+  assert.ok(turn.startsWith(`Use ${LOGIN}\n`), 'what the person typed is not changed');
+  assert.equal(turn.split('q0pw').length, 2);
+  assert.doesNotMatch(turn, /ghp_A|QUJD/);
+  assert.match(turn, /URL=https:\/\/\*\*\*@git\.example\.test\/r/);
+  const chat = renderChatContextPrompt({ kind: 'chat-context', platform: 'discord', replyTo: { author: 'A', at: 'now', link: null, text: `${PEM}\nsee ${LOGIN}`, files: [{ name: `${TOKEN}.txt`, note: 'too big' }] }, notes: [LOGIN] });
+  assert.doesNotMatch(chat, /q0pw|QUJD|ghp_A/);
+  assert.match(chat, /\| see https:\/\/\*\*\*@git/);
+  assert.doesNotMatch(renderAttachedRequirementsPrompt([{ kind: 'feature', markdown: `# FEAT-1\n${LOGIN}` }]), /q0pw/);
+  const prior = [{ role: 'user', text: `deploy with ${TOKEN}` }, { role: 'system', text: `Run failed: ${LOGIN}` }, { role: 'assistant', text: `I saw ${LOGIN}`, blocks: [{ kind: 'card', state: 'proposed', card: { title: LOGIN } }] }];
+  for (const p of [buildRestoredPrompt(prior, 'NEXT'), buildHandoffPrompt(prior, 'NEXT', { to: 'codex' }).prompt]) {
+    assert.doesNotMatch(p, /q0pw|ghp_A/);
+    assert.match(p, /deploy with ghp_<redacted>/);
+  }
+  assert.doesNotMatch(buildRestoredPrompt([{ role: 'user', text: `${'x'.repeat(14)} ${TOKEN}` }], 'N', { maxChars: 30 }), /ghp_A/, 'the one oversized entry is redacted before its cut');
+});
+
 test('context header: no field (names, titles, branch, cards, attachments, C1/U+2028 separators, signed-in, projects root) can open, close or forge the trusted block', async () => {
   await checkRows([
     ...FORGE_FIELDS.map(([field, patch]) => ({ name: `context header: every rendered line stays one line, so no field can forge or close the block — ${field}`, run: () => {
@@ -377,6 +417,14 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!h.includes('sequence of 1'));
     } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
+    { name: 'a model card and a script approval card name their type, state and summary, never a run line', run: async () => {
+      const h = buildContextHeader({ view: 'chat', noProject: true, cards: [
+        { id: 'card_0000ab0a', type: 'model', state: 'applied', summary: 'Add model Sonnet Fast' },
+        { id: 'card_0000ab0b', type: 'script-approval', state: 'proposed', summary: 'Run the script "lint"' },
+      ], now: CTX.now });
+      assert.ok(h.includes('\ncards: model card_0000ab0a applied "Add model Sonnet Fast", script-approval card_0000ab0b proposed "Run the script "lint""\n'), h);
+      assert.doesNotMatch(h, / on \)/);
+    } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
       const h = buildContextHeader({ view: 'chat', noProject: true, now: CTX.now, cards: [
         { id: 'card_1234abcd', type: 'design-questions', state: 'asking', summary: 'Your turn: pick a tone' },

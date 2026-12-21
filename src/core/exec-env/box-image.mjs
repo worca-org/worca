@@ -4,8 +4,9 @@
 // union of the projects' environment specs. This module is pure apart from the record, the .env helpers and the spec lookup at the end:
 // the union, the Dockerfile, the image tag, the current/stale verdict and the check of the finished image.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomicSync } from '../fs-atomic.mjs';
 import { normalizeEnvSpec } from './env-spec.mjs';
 import { renderSpecLayers } from './spec-dockerfile.mjs';
 import { MIN_NODE, cmpVersions } from '../preflight-node.mjs';
@@ -200,9 +201,7 @@ export function readBoxImageRecord(dir) {
   try { const v = JSON.parse(readFileSync(join(dir, RECORD_FILE), 'utf8')); return v && typeof v === 'object' && typeof v.image === 'string' ? v : null; } catch { return null; }
 }
 export function writeBoxImageRecord(dir, record) {
-  const file = join(dir, RECORD_FILE);
-  writeFileSync(`${file}.tmp`, JSON.stringify(record, null, 2) + '\n');
-  renameSync(`${file}.tmp`, file);
+  writeFileAtomicSync(join(dir, RECORD_FILE), JSON.stringify(record, null, 2) + '\n');
 }
 
 /** .env with `key` set to `value`, or removed when value is null. A live line is replaced (later duplicates

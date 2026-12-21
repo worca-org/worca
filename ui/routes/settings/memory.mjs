@@ -6,6 +6,7 @@ import { listProjects } from '../../../src/core/projects.mjs';
 import { memoryCaps } from '../../../src/core/settings.mjs';
 import { PROJECT_KEY_RE } from '../../../src/core/store.mjs';
 import { badRequest, emitMemoryChanged, liveDefragRun, memoryError, teamOriginOk } from '../../server.mjs';
+import { sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -68,7 +69,7 @@ function teamRouteError(res, err) {
   if (code === 'EBADREQ') return badRequest(res, err.message);
   if (code === 'STALE') return res.status(409).json({ error: err.message, code, names: Array.isArray(err.names) ? err.names : [] });
   if (code === 'ENOSEED') return res.status(404).json({ error: err.message, code });
-  if (code === 'FETCH_FAILED') return res.status(502).json({ error: err.message, code });   // a share needs the branch as it is now (502, as team metrics and policy)
+  if (code === 'FETCH_FAILED') return sendMapped(res, err, 502, { code });   // a share needs the branch as it is now (502, as team metrics and policy)
   return memoryError(res, err);   // MemoryError codes (ETOOBIG → 413, …), else 500
 }
 /** B23, like every memory write: a live defragment run's final sync wins over a store write to a note it changed. */

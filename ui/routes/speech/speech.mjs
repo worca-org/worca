@@ -5,6 +5,7 @@ import { speechAssetStore } from '../../../src/core/speech-assets.mjs';
 import { speechState, synthesize, transcribe } from '../../../src/core/speech.mjs';
 import express from 'express';
 import { badRequest } from '../../server.mjs';
+import { sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -13,7 +14,7 @@ export function register(app) {
 // route (:1131, :1144). They name no thread, so the thread-owner guard (:1181)
 // has nothing to check. Registered before /api/providers/:name so the param
 // routes never see "speech".
-const speechFail = (res, err) => res.status(err && err.status ? err.status : 502).json({ error: err && err.message ? err.message : String(err) });
+const speechFail = (res, err) => sendMapped(res, err, err && err.status ? err.status : 502);
 
 app.get('/api/speech', (_req, res) => {
   // downloaded: the voice chip says "Downloading…" only when the models really are fetched.
@@ -28,7 +29,7 @@ app.delete('/api/speech/cache', async (_req, res) => {
     const bytes = speechAssetStore().clear();
     res.json({ removed: bytes, providers: await providersState() });
   } catch (err) {
-    res.status(err && err.status === 409 ? 409 : 500).json({ error: err && err.message ? err.message : String(err) });
+    sendMapped(res, err, err && err.status === 409 ? 409 : 500);
   }
 });
 

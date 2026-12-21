@@ -88,6 +88,26 @@ test('generateOverview stays excluded from run context: no tools, no --mcp-confi
   await rm(home, { recursive: true, force: true });
 });
 
+// Under the credential broker the spawn kind sets the token's life: a helper call gets the 10-minute one, not the
+// 24-hour token of a run step.
+test('the overview asks the credential broker for a helper call\'s short-lived token', async () => {
+  const home = tmpDir('worca-cc-ov-aux-');
+  const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
+  _resetForTests();
+  try {
+    const { id, dir, key } = await seedPipeline(join(home, 'proj'));
+    await mkdir(dir, { recursive: true });
+    const seen = [];
+    const fake = async (o) => { seen.push(o); return { text: '{"narrative":"x","diffFindings":[],"diffCheckTruncated":false}' }; };
+    await generateOverview(key, id, { force: true, runClaudeImpl: fake });
+    assert.equal(seen[0].spawnKind, 'aux');
+  } finally {
+    _resetForTests();
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('the overview follows the Quick role with the project\'s team roles; a workspace row reads none', async () => {
   const { modelForJob } = await import('../src/core/model-roles.mjs');
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');

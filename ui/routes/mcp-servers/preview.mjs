@@ -19,49 +19,47 @@ app.post('/api/mcp/preview', async (req, res) => {
     return badRequest(res, 'models must be an array of model ids');
   }
   if (b.engine != null && !ENGINE_NAMES.includes(b.engine)) return badRequest(res, `engine must be one of ${ENGINE_NAMES.join(', ')}`);
-  try {
-    const target = await mcpTargetOf(b.target);
-    if (target === undefined) return badRequest(res, 'target must be { projectKey } or { workspaceId }');
-    if (!target) return res.status(404).json({ error: 'target not found' });
-    const { result, catalog, team } = await mcpRunPreview(target, { optOut: opt.list, models: b.models || [] });
-    const why = (sk) => skipReasonText(sk, catalog);
-    // Skills registry §4.5: the set skills beside the servers. A skills fault leaves `skills` null and the
-    // servers' answer intact (the run resolves again at start).
-    const sr = await skillRunPreview(target, { optOut: opt.list, engine: b.engine || 'claude' }).catch(() => null);
-    const count = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
-    const skillSets = new Map((sr?.result.sets || []).map((s) => [s.id, s]));
-    // Both halves collect the target's sets with one rule (P2 collectSets; the Team input carries the required skills
-    // too), so the servers' `sets` already list a set that holds only skills.
-    const sets = result.sets.map((s) => ({ ...s, skills: count(skillSets.get(s.id)?.skills), startedSkills: sr?.blocked ? 0 : count(skillSets.get(s.id)?.started) }));
-    const skillWhy = (s) => runSkillTexts.skillSkipReasonText(s);
-    const agyUserMcp = b.engine === 'gemini' && homeConfigsAllowed() ? agyUserMcpStatus() : null;
-    const engineUserMcp = agyUserMcp && (agyUserMcp.servers.length || agyUserMcp.error)
-      ? { engine: 'gemini', source: '~/.gemini/config/mcp_config.json', servers: agyUserMcp.servers, ...(agyUserMcp.error ? { error: agyUserMcp.error } : {}) }
-      : null;
-    res.json({
-      sets,
-      copies: result.copies,
-      skipped: result.skipped.map((sk) => ({ ...sk, message: skipMessage(sk, catalog), why: why(sk) })),
-      skippedTools: result.skippedTools,   // §5.6: `tool-name-too-long:<tool>`; the copy still starts
-      started: result.copies.length,
-      newer: !!result.newer,   // §4.5: a store written by a newer Worca resolves to nothing; say why
-      deviations: [
-        ...mcpDeviations(team ? { 'mcp.required': { value: team.required } } : {}, result, why),
-        // P5's skillDeviations (none until it lands: the namespace import keeps this module loading without it).
-        ...(sr && typeof runSkillPolicy.skillDeviations === 'function'
-          ? runSkillPolicy.skillDeviations(sr.team ? { 'skills.required': { value: sr.team.required } } : {}, sr.result, skillWhy) : []),
-      ],
-      skills: sr && {
-        // never a host path to the browser; on another engine, the name `.agents/skills` would give it
-        mounted: sr.result.mounted.map(({ dir, ...m }) => (sr.agentNames ? { ...m, agentName: sr.agentNames[m.qualifiedName] } : m)),
-        plugins: sr.result.plugins,
-        skipped: sr.result.skipped.map((s) => ({ ...s, message: runSkillTexts.skillSkipMessage(s), why: skillWhy(s) })),
-        started: sr.blocked ? 0 : sr.result.mounted.length,
-        layer: { blocked: sr.blocked, text: sr.blocked ? runSkillTexts.skillLayerText(sr.blocked) : null },
-        newer: !!sr.result.newer,
-      },
-      ...(engineUserMcp ? { engineUserMcp } : {}),
-    });
-  } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  const target = await mcpTargetOf(b.target);
+  if (target === undefined) return badRequest(res, 'target must be { projectKey } or { workspaceId }');
+  if (!target) return res.status(404).json({ error: 'target not found' });
+  const { result, catalog, team } = await mcpRunPreview(target, { optOut: opt.list, models: b.models || [] });
+  const why = (sk) => skipReasonText(sk, catalog);
+  // Skills registry §4.5: the set skills beside the servers. A skills fault leaves `skills` null and the
+  // servers' answer intact (the run resolves again at start).
+  const sr = await skillRunPreview(target, { optOut: opt.list, engine: b.engine || 'claude' }).catch(() => null);
+  const count = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
+  const skillSets = new Map((sr?.result.sets || []).map((s) => [s.id, s]));
+  // Both halves collect the target's sets with one rule (P2 collectSets; the Team input carries the required skills
+  // too), so the servers' `sets` already list a set that holds only skills.
+  const sets = result.sets.map((s) => ({ ...s, skills: count(skillSets.get(s.id)?.skills), startedSkills: sr?.blocked ? 0 : count(skillSets.get(s.id)?.started) }));
+  const skillWhy = (s) => runSkillTexts.skillSkipReasonText(s);
+  const agyUserMcp = b.engine === 'gemini' && homeConfigsAllowed() ? agyUserMcpStatus() : null;
+  const engineUserMcp = agyUserMcp && (agyUserMcp.servers.length || agyUserMcp.error)
+    ? { engine: 'gemini', source: '~/.gemini/config/mcp_config.json', servers: agyUserMcp.servers, ...(agyUserMcp.error ? { error: agyUserMcp.error } : {}) }
+    : null;
+  res.json({
+    sets,
+    copies: result.copies,
+    skipped: result.skipped.map((sk) => ({ ...sk, message: skipMessage(sk, catalog), why: why(sk) })),
+    skippedTools: result.skippedTools,   // §5.6: `tool-name-too-long:<tool>`; the copy still starts
+    started: result.copies.length,
+    newer: !!result.newer,   // §4.5: a store written by a newer Worca resolves to nothing; say why
+    deviations: [
+      ...mcpDeviations(team ? { 'mcp.required': { value: team.required } } : {}, result, why),
+      // P5's skillDeviations (none until it lands: the namespace import keeps this module loading without it).
+      ...(sr && typeof runSkillPolicy.skillDeviations === 'function'
+        ? runSkillPolicy.skillDeviations(sr.team ? { 'skills.required': { value: sr.team.required } } : {}, sr.result, skillWhy) : []),
+    ],
+    skills: sr && {
+      // never a host path to the browser; on another engine, the name `.agents/skills` would give it
+      mounted: sr.result.mounted.map(({ dir, ...m }) => (sr.agentNames ? { ...m, agentName: sr.agentNames[m.qualifiedName] } : m)),
+      plugins: sr.result.plugins,
+      skipped: sr.result.skipped.map((s) => ({ ...s, message: runSkillTexts.skillSkipMessage(s), why: skillWhy(s) })),
+      started: sr.blocked ? 0 : sr.result.mounted.length,
+      layer: { blocked: sr.blocked, text: sr.blocked ? runSkillTexts.skillLayerText(sr.blocked) : null },
+      newer: !!sr.result.newer,
+    },
+    ...(engineUserMcp ? { engineUserMcp } : {}),
+  });
 });
 }

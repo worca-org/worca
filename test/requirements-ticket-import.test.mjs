@@ -53,6 +53,17 @@ test('redactCounted: a GitHub token and a PEM block are hidden and counted', () 
   assert.equal(redactCounted('already ghp_<redacted>').hidden, 0, 'a marker that was there is not counted');
 });
 
+test('redactCounted: an npm token and a database login are hidden and counted; ticket prose about passwords stays', () => {
+  const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
+  const r = redactCounted(`Password: must be 8 chars\nnpm token ${npm}`);
+  assert.equal(r.text, 'Password: must be 8 chars\nnpm token npm_***');
+  assert.equal(r.hidden, 1);
+  const login = redactCounted(`clone https://x:${TOKEN}@github.com/o/r or postgres://u:pw@db`);
+  assert.equal(login.text, 'clone https://***@github.com/o/r or postgres://***@db');
+  assert.equal(login.hidden, 2, 'a login that held a marked token counts once');
+  assert.equal(redactCounted('rated *** stars').hidden, 0, 'stars that were there are not counted');
+});
+
 test('commentsMarkdown: one file in the ticket order, author and date, the body as Markdown; the file names', () => {
   const md = commentsMarkdown('SHOP-124', [
     { author: 'Ann Example', created: '2026-10-21T12:00:00.000Z', body: 'Warehouse confirms items are picked per parcel.' },

@@ -24,6 +24,9 @@ import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage, getThread } from '../src/core/ask/store.mjs';
 import { generateOverview } from '../src/core/overview-agent.mjs';
 import { generatePrDescription } from '../src/core/pr-description.mjs';
+import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
+import { generateTitle } from '../src/core/title.mjs';
+import { runNightAnalysis } from '../src/core/night/analysis.mjs';
 import { persistResults, persistDiffPatch } from '../src/core/results.mjs';
 import { listSubAgents } from '../src/core/artifacts.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -323,6 +326,50 @@ test('overview agent: a runner that emits the normalized vocabulary is priced fr
   });
   const row = listSubAgents(id).find((s) => s.id === `overview-${id}`);
   assert.equal(row.costUsd, 10, '2M input tokens at $5/Mtok, read from the normalized result');
+});
+
+test('overview agent: an unpriceable result (a per-token price, no usage), or none at all, books no cost', async () => {
+  await addGlobalModel({ id: 'per-nousage', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { perMtok: { input: 5 } } });
+  const { id, dir, key } = await seedPipeline(join(home, 'proj-nousage'));
+  await mkdir(dir, { recursive: true });
+  await generateOverview(key, id, {
+    model: 'per-nousage',
+    runClaudeImpl: async (opts) => {
+      opts.onEvent({ type: 'result', text: '', costUsd: 9, isError: false });
+      return { text: '{"narrative":"did x","diffFindings":[],"diffCheckTruncated":false}' };
+    },
+  });
+  const row = () => listSubAgents(id).find((s) => s.id === `overview-${id}`);
+  assert.ok(row(), 'the overview run is still recorded');
+  assert.equal(row().costUsd, null, 'an unknown cost, not the CLI\'s 9');
+
+  // A model with no cost override, on a runner that reported no cost: still unknown, never a made-up $0.
+  await generateOverview(key, id, {
+    force: true, pickModel: async () => ({ model: 'no-override', effort: null, refusal: null }),
+    runClaudeImpl: async () => ({ text: '{"narrative":"did x","diffFindings":[],"diffCheckTruncated":false}' }),
+  });
+  assert.equal(row().costUsd, null);
+});
+
+test('the other helper calls keep their own answer for a cost they cannot price', async () => {
+  await addGlobalModel({ id: 'per-helper', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { perMtok: { input: 5 } } });
+  const noUsage = (text) => async (opts) => { opts.onEvent({ type: 'result', text: '', costUsd: 9, isError: false }); return { text }; };
+  const { id, dir, key } = await seedPipeline(join(home, 'proj-helpers'));
+  await mkdir(dir, { recursive: true });
+  // The PR description and the PR comment check: their rows are booked with no cost.
+  await generatePrDescription(key, id, { model: 'per-helper', baseBranch: 'main', runClaudeImpl: noUsage('## Summary\nDid x.') });
+  await triagePrComment({ body: 'add a null check', author: 'bot', pipelineId: id, cwd: home, runClaudeImpl: noUsage('FEEDBACK'),
+    pickModel: async () => ({ model: 'per-helper', effort: null, refusal: null }) });
+  const booked = listSubAgents(id).filter((s) => s.subagentType.startsWith('pr-')).map((s) => [s.subagentType, s.costUsd]).sort();
+  assert.deepEqual(booked, [['pr-comment-check', null], ['pr-description', null]]);
+  // A title books the CLI's own figure, as titles always have.
+  const seen = [];
+  await generateTitle('add rate limiting', { model: 'per-helper', run: noUsage('Add Rate Limiting'), onCost: (c) => seen.push(c.costUsd) });
+  assert.deepEqual(seen, [9]);
+  // The Away review stays unpriced, so its caller books a list-price floor instead.
+  const r = await runNightAnalysis({ questions: [{ id: 'q1', question: '?', options: ['A'] }], cwd: home, model: 'per-helper', memory: '', task: 't',
+    run: noUsage('{"decisions":[]}') });
+  assert.deepEqual([r.priced, r.costUsd], [false, 0]);
 });
 
 test('pr description: a runner that emits the normalized vocabulary is priced from its usage', async () => {

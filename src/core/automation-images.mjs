@@ -9,6 +9,7 @@
 // Pure apart from the injected `fetch`: the server passes its own (held to the instance's proxy variables) and the
 // instance's outbound policy (`allowHost`). Nothing here throws: a picture that cannot be read is left out and named.
 import { createHash } from 'node:crypto';
+import { readBodyCapped } from './http-body.mjs';
 
 /** Hosts a picture of an issue may come from: GitHub's attachment hosts. Anything else in the HTML (a picture the
  *  author linked from elsewhere) is never fetched by Worca. */
@@ -58,26 +59,16 @@ export function sniffImage(bytes) {
   return null;
 }
 
-/** Read a body up to `max` bytes; null past it. */
+/** Read a body up to `max` bytes; null past it (a declared length over it is never read, and the body is let go). */
 async function readCapped(res, max) {
-  const len = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(len) && len > max) return null;
+  const declaredLength = Number(res.headers?.get?.('content-length'));
   if (!res.body || typeof res.body.getReader !== 'function') {
+    if (declaredLength > max) return null;
     const buf = new Uint8Array(await res.arrayBuffer());
     return buf.length > max ? null : buf;
   }
-  const reader = res.body.getReader();
-  const parts = []; let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > max) { try { await reader.cancel(); } catch { /* gone */ } return null; }
-    parts.push(value);
-  }
-  const out = new Uint8Array(size); let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
+  const { buf, tooBig } = await readBodyCapped(res.body, max, { declaredLength });
+  return tooBig ? null : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
 /**

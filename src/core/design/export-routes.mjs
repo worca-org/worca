@@ -27,6 +27,7 @@ import { isFilmKind } from './kinds.mjs';
 import { distDir, thumbFile } from './paths.mjs';
 import { designChrome, renderQueue } from './render.mjs';
 import { getDesign } from './store.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 const FORMAT_TEXT = 'format must be html, zip, pdf, mp4 or project';
 const NOT_VIDEO = 'Only a video exports as MP4.';
@@ -37,7 +38,6 @@ const NO_PROJECT = 'That project is not available.';
 const FAILED = 'Could not make the file.';
 const NO_THUMB = 'thumbnail not found';
 
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
 function abortError() {
   const e = new Error('the person closed the connection');
@@ -260,11 +260,11 @@ export function registerDesignExportRoutes(app, {
         return;
       }
       // A file system error names server paths: the log keeps it, the browser gets words.
-      console.error(`[worca-design] export of ${design.id} as ${body.format} failed: ${messageOf(e)}`);
+      console.error(`[worca-design] export of ${design.id} as ${body.format} failed: ${errText(e)}`);
       if (res.headersSent) res.destroy();
       else res.status(500).json({ error: FAILED });
     } finally {
-      try { snap?.cleanup(); } catch (e) { console.error(`[worca-design] export copy of ${design.id} not removed: ${messageOf(e)}`); }
+      try { snap?.cleanup(); } catch (e) { console.error(`[worca-design] export copy of ${design.id} not removed: ${errText(e)}`); }
     }
   });
 }

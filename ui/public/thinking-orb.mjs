@@ -40,11 +40,13 @@ export function orbFrame(pts, t, { speed = ORB_SPEED, tilt = ORB_TILT } = {}) {
 }
 
 /**
- * @returns {{el: Element, start: () => void, stop: () => void, morphTo: (f: number, ms?: number) => void, morph: () => number}}
+ * @returns {{el: Element, start: () => void, stop: () => void, destroy: () => void, morphTo: (f: number, ms?: number) => void, morph: () => number}}
  * — `el` is a bare inline-block span. It survives being re-parented (the panel
  * moves the one orb into each rebuilt live row) because the phase is `now - t0`,
  * not a frame counter, so a move never rewinds the spin. `morphTo` drives the
  * 0..1 morph factor the launcher pill uses to grow the sphere out of its mark.
+ * `stop` is a pause; an orb that is dropped for good needs `destroy`, or the
+ * document keeps it (and its canvas) alive through the theme listener.
  */
 export function createThinkingOrb({ doc, win, size = 28.5, ink = '25,25,27' }) {
   const el = doc.createElement('span');
@@ -143,7 +145,11 @@ export function createThinkingOrb({ doc, win, size = 28.5, ink = '25,25,27' }) {
     if (handle != null && caf) caf(handle);
     handle = null;
   }
+  function destroy() {
+    stop();
+    if (typeof doc.removeEventListener === 'function') doc.removeEventListener('worca:theme', refreshInk);
+  }
 
   start();
-  return { el, start, stop, ink: () => inkRgb, morphTo, morph: () => morphFactor(clock()) };
+  return { el, start, stop, destroy, ink: () => inkRgb, morphTo, morph: () => morphFactor(clock()) };
 }

@@ -58,7 +58,7 @@ const withMockEnv = (env, fn) => async () => {
   try { await fn(); } finally { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; }
 };
 
-test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset → false, WORCA_MOCK=1 → true, ORCH_MOCK=1 → true, WORCA_MOCK=0 → false)', async () => {
+test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset → false, WORCA_MOCK=1 → true, ORCH_MOCK=1 → true, WORCA_MOCK=0 → false, WORCA_MOCK=2 → true, WORCA_MOCK=off → false)', async () => {
   await checkRows([
     { name: 'hello: serverMock is false when neither WORCA_MOCK nor ORCH_MOCK is set', run: withMockEnv({}, async () => {
       assert.equal((await hello()).serverMock, false);
@@ -72,6 +72,10 @@ test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset →
     { name: 'hello: a falsy WORCA_MOCK is off', run: withMockEnv({ WORCA_MOCK: '0' }, async () => {
       assert.equal((await hello()).serverMock, false);
     }) },
+    { name: 'hello: WORCA_MOCK=2 is on and WORCA_MOCK=off is off, as the runner reads them', run: async () => {
+      await withMockEnv({ WORCA_MOCK: '2' }, async () => { assert.equal((await hello()).serverMock, true); })();
+      await withMockEnv({ WORCA_MOCK: 'off' }, async () => { assert.equal((await hello()).serverMock, false); })();
+    } },
   ]);
 });
 

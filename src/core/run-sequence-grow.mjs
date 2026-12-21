@@ -17,6 +17,7 @@ import {
 import { firedWorkflowRefusal, leavesNoPlansRefusal, memberRequest } from './run-sequence-prepare.mjs';
 import { SEQUENCE_REFUSALS, requestOf } from './run-sequence-verbs.mjs';
 import { workflowPlanRefusal } from '../shared/plan-input.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 /** The most build runs a growth adds: the sequence's limit (SEQUENCE_LIMITS.max, 20), less its planning run. A literal:
  *  run-sequence-verbs.mjs imports this module while run-sequences.mjs may still be loading. */
@@ -150,7 +151,7 @@ async function growLocked(id, { force, now, isLive, d }) {
     const built = [];
     for (const [i, m] of membersFromIndex(index).entries()) {
       const k = i + 2;
-      const title = m.title.trim().slice(0, SEQUENCE_LIMITS.title);
+      const title = proseHead(m.title.trim(), SEQUENCE_LIMITS.title);
       staged.push(k);            // before the await: a staging that throws after writing leaves no folder behind
       const r = await memberRequest({ id, k, n: i + 1, title, workflowId: g.workflowId, member: m, common: g.shared || {},
         overlay: g.overlay || null, projectDir, projectKey: f.seq.project_key, actor: owner.createdBy || null, actorSource,

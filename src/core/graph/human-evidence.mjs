@@ -4,7 +4,7 @@
 // TYPES and filename templates, the allocated output paths, the bound input paths and the
 // worktree — never an agent key. All file reads are best-effort: a missing or unreadable file
 // contributes nothing.
-import { readFile } from 'node:fs/promises';
+import { readRegularText } from '../regular-file.mjs';
 import { proseWords, jsonItems } from '../../shared/human-estimate.mjs';
 
 const REVISION_RE = /-v\d+\.md$/i;   // `{vsuffix}` renders as `-vN` for N > 1 (executor.mjs resolveTemplate)
@@ -87,7 +87,7 @@ export function codeDelta(now, prev) {
 
 async function readText(read, path) {
   if (!path) return null;
-  try { return await read(path, 'utf8'); } catch { return null; }
+  try { return await read(path); } catch { return null; }
 }
 
 function jsonItemsOf(text) {
@@ -100,7 +100,7 @@ function jsonItemsOf(text) {
  *   bindings, verdict. cursorPrev = the cumulative cursor at the previous terminal (this step's
  *   start), cursorNow = the cursor measured at this step's terminal.
  */
-export async function collectStepEvidence({ ctx, cursorPrev = null, cursorNow = null, read = readFile }) {
+export async function collectStepEvidence({ ctx, cursorPrev = null, cursorNow = null, read = readRegularText }) {
   const nodeKind = ctx?.node?.kind || 'agent';
   const isAgent = nodeKind === 'agent';
   const meta = ctx?.meta || {};

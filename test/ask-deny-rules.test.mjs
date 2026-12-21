@@ -12,6 +12,7 @@ const CASES = [
   ['Read(//**/worca.db*)', `${W}/worca.db`],
   ['Read(//**/secrets.json)', '/repo/plugins/p/data/secrets.json'],
   ['Read(//**/worca-vault*)', '/srv/worca/worca-vault.enc'],
+  ['Read(//**/chat-marks.key)', '/srv/worca/chat-marks.key'],
   ['Read(//**/.env*)', '/repo/sub/.env.local'],
   ['Read(//**/.worca-cc/settings.json)', `${W}/settings.json`],
   ['Read(//**/.worca-cc/store/**)', `${W}/store/k/run/log.txt`],

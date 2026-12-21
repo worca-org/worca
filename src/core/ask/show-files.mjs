@@ -7,8 +7,9 @@
 // TEXT body into markdown / csv / html). The trust table is this file's own, SHOW_FILE_KINDS, and differs on purpose
 // from both neighbours: unlike the run-form table it keeps HTML as source text, and unlike the chat-upload table it
 // shows SVG (drawn through <img> only) and media.
-import { realpath, stat, readFile } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
+import { readRegularBytes } from '../regular-file.mjs';
 import { refusePathShape, isInside, sniffMime, decodePlainText } from '../ask-files.mjs';
 import { isSecretPath } from '../secret-paths.mjs';
 import { SECRET_FILE_GLOBS, VAULT_NAME_PREFIX } from '../secrets/files.mjs';
@@ -251,7 +252,8 @@ export async function showFiles(req, deps) {
   let threadBytes = deps.listAttachments().reduce((n, a) => n + (Number(a.bytes) || 0), 0);
   const refuse = (source, reason) => { refused.push({ source: clip(source, 200), reason }); };
   const outDir = deps.outDir();
-  const threadRoots = await realRoots([outDir, deps.worktreesDir(), await deps.pinnedProjectDir()]);
+  // The chat's own two folders are roots as they are, never followed: a link the agent put in their place holds nothing to show.
+  const threadRoots = [outDir, deps.worktreesDir(), ...await realRoots([await deps.pinnedProjectDir()])].filter(Boolean);
   const overBudget = (n) => (cardBytes + n > L.cardBytes ? `the card would pass ${mib(L.cardBytes)}`
     : threadBytes + n > L.threadBytes ? `this chat's files would pass ${mib(L.threadBytes)}` : null);
 
@@ -269,7 +271,7 @@ export async function showFiles(req, deps) {
       if (st.size > MAX_KIND_BYTES) return refuse(source, 'too large to show');
       const pre = overBudget(st.size);                        // before reading: a huge file is never loaded
       if (pre) return refuse(source, pre);
-      buf = await readFile(real);                             // what is checked below is what gets stored
+      buf = await readRegularBytes(real, { root });                   // in that root still, once open; what is checked below is what gets stored
     } catch {
       return refuse(source, 'the file could not be read');
     }
@@ -311,7 +313,7 @@ export async function showFiles(req, deps) {
     } catch (e) { refuse(source, String(e?.message || e).replace(/^show_files: /, '')); continue; }
     const scoped = [];                                                        // [{ root, origin }], realpath'd
     for (const s of scope) { const root = await realDir(s.dir); if (root && !scoped.some((x) => x.root === root)) scoped.push({ root, origin: s.origin }); }
-    const roots = parsed.outOnly ? await realRoots([outDir]) : [...scoped.map((s) => s.root), ...threadRoots];
+    const roots = parsed.outOnly ? [outDir] : [...scoped.map((s) => s.root), ...threadRoots];
     const hit = await locate(parsed, roots, fold);
     if (!hit) { refuse(source, "not found inside this chat's output folder, its worktrees, the run or the project"); continue; }
     await admit(source, hit.real, hit.root, scoped.find((s) => s.root === hit.root)?.origin ?? null);
@@ -340,7 +342,7 @@ export async function showFiles(req, deps) {
     // Already in this thread's store: no copy, no budget. Sized from the row first, then re-sniffed from the body.
     if (att.bytes > MAX_KIND_BYTES || (att.kind === 'text' && att.bytes > L.textBytes)) { refuse(att.name, 'too large to show'); continue; }
     let buf;
-    try { buf = await readFile(file); } catch { refuse(att.name, 'attachment not found in this chat'); continue; }
+    try { buf = await readRegularBytes(file); } catch { refuse(att.name, 'attachment not found in this chat'); continue; }
     const k = kindOf(buf, att.name, L);
     if (k.error) { refuse(att.name, k.error); continue; }
     items.push(itemOf(att, k.entry, buf, k.mime));

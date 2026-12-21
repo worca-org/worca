@@ -18,17 +18,21 @@
 // the server can map codes -> HTTP (BAD_REQUEST->400, DUPLICATE_*->409,
 // NOT_FOUND->404). workspacesFile() is retained (vestigial) for import-compat.
 
-import { realpathSync, statSync } from 'node:fs';
-import { copyFile, rename, rm } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { realpath, rename, rm, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
+import { atomicTmpName } from './fs-atomic.mjs';
+import { copyRegularFile } from './regular-file.mjs';
 import { worcaHome, normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
+import { probeContext } from './workspace-import.mjs';
 import { workModeForStart, normalizeVcs, effectiveWorkMode } from './project-kind.mjs';
-import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk } from './store.mjs';
+import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk, repoFromFiles } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { NO_ANSWER_MS, SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
+import { blockedGitFile } from './git-pointer.mjs';
 import { teamOverHttps, teamRepoState } from './git-free/team-repo.mjs';
 import { slugify, retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor } from './artifacts.mjs';
 import { getDb, prepare, tx } from './db.mjs';
@@ -93,11 +97,14 @@ function isDir(p) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
-// isGitRepo's answers: resolve(p) -> { marker, ok, at }. A yes holds while the nearest .git marker is unchanged
+// isGitRepo's answers: resolve(p) -> { marker, ok, at[, until] }. A yes holds while the nearest .git marker is unchanged
 // (store.mjs gitMarker: created, removed or replaced re-asks git) and, for a .git file, the repository it points to is
 // still there (gitMarkerTargetOk); a no that git gave with a marker present
-// (an unusable .git file, a dubious-ownership refusal that safe.directory may lift) holds only IS_GIT_NO_MS.
+// (an unusable .git file, a dubious-ownership refusal that safe.directory may lift) holds only IS_GIT_NO_MS. Where git was
+// too slow and was ended, or would wait on a pipe, the repository's files answer, and git is asked again after `until`.
 const _isGitRepoCache = new Map();
+const known = (hit, marker) => !!hit && hit.marker === marker && !(hit.until <= Date.now())
+  && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS);
 const IS_GIT_REPO_MAX = 512;
 const IS_GIT_NO_MS = 5_000;
 let _isGitRepoSpawns = 0;
@@ -117,21 +124,23 @@ export function isGitRepo(p) {
   const marker = gitMarker(dir);
   if (noRepoFrom(dir, marker)) { _isGitRepoCache.delete(dir); return false; }
   const hit = _isGitRepoCache.get(dir);
-  if (hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS)) return hit.ok;
-  let ok;
-  let answered = true;
-  _isGitRepoSpawns += 1;
-  try {
-    execFileSync('git', ['rev-parse', '--is-inside-work-tree'],
-      { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    ok = true;
-  } catch (err) {
-    ok = false;
-    answered = typeof err?.status === 'number';   // git exited saying no; a spawn failure (EAGAIN) is remembered not at all
+  if (known(hit, marker)) return hit.ok;
+  let ok = false;
+  let held = blockedGitFile(dir) !== null;
+  if (!held) {
+    _isGitRepoSpawns += 1;
+    try {
+      execFileSync('git', ['rev-parse', '--is-inside-work-tree'],
+        { ...SYNC_GIT_LIMIT, cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      ok = true;
+    } catch (err) {
+      held = !!err?.signal;
+      if (!held && !gitAnswered(err)) { _isGitRepoCache.delete(dir); return false; }   // it could not start (EAGAIN): not remembered at all
+    }
   }
-  if (!answered) { _isGitRepoCache.delete(dir); return false; }
+  if (held) ok = repoFromFiles(marker) !== null;
   if (_isGitRepoCache.size >= IS_GIT_REPO_MAX && !_isGitRepoCache.has(dir)) _isGitRepoCache.delete(_isGitRepoCache.keys().next().value);
-  _isGitRepoCache.set(dir, { marker, ok, at: Date.now() });
+  _isGitRepoCache.set(dir, { marker, ok, at: Date.now(), ...(held ? { until: Date.now() + NO_ANSWER_MS } : {}) });
   return ok;
 }
 
@@ -147,9 +156,7 @@ export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
       if (!isDir(dir) || !gitAvailable()) return false;
       const marker = gitMarker(dir);
       if (noRepoFrom(dir, marker)) return false;
-      const hit = _isGitRepoCache.get(dir);
-      const known = hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS);
-      return !known || !canonicalRootKnown(dir);
+      return !known(_isGitRepoCache.get(dir), marker) || !canonicalRootKnown(dir);
     });
   let next = 0;
   const worker = async () => {
@@ -203,22 +210,21 @@ export function memberKind(path, { rowOf = getProjectByPath } = {}) {
  * both realpath'd (a folder inside a monorepo is not; neither is a bare repository) — and have a
  * commit. A Folder member (`modeOf(p) !== 'git'`; with git missing every member is one) is copied,
  * never inited, so it only has to exist. Both scan routes check it before a run starts; plain create
- * keeps its own contract (checkNewMembers). Never throws.
+ * keeps its own contract (checkNewMembers). Never rejects. Async on the import's bounded git (a timeout, no
+ * optional locks): it runs inside request handlers, where one hung git must not freeze the whole server.
  * @param {string[]} projectPaths
- * @returns {string[]} one `<path> <why>` per member a scan cannot run over ([] = every member can)
+ * @returns {Promise<string[]>} one `<path> <why>` per member a scan cannot run over ([] = every member can)
  */
-export function scanMemberProblems(projectPaths, { modeOf = memberWorkMode } = {}) {
-  const git = (cwd, args) => {
-    try { return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return null; }
-  };
-  const real = (p) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
+export async function scanMemberProblems(projectPaths, { modeOf = memberWorkMode } = {}) {
+  const ctx = await probeContext([]);
+  const real = (p) => realpath(p).catch(() => resolve(p));   // realpath(3), as the harness compares
   const out = [];
   for (const p of Array.isArray(projectPaths) ? projectPaths : []) {
-    if (!isDir(p)) { out.push(`${p} does not exist`); continue; }
+    if (!(await stat(p).catch(() => null))?.isDirectory()) { out.push(`${p} does not exist`); continue; }
     if (modeOf(p) !== 'git') continue;
-    const top = git(p, ['rev-parse', '--show-toplevel']);
-    if (!top || real(top) !== real(p)) out.push(`${p} is not its own git repository`);
-    else if (git(p, ['rev-parse', '--verify', '-q', 'HEAD']) === null) out.push(`${p} has no commit`);
+    const repo = await ctx.repo(p);
+    if (!repo || (await real(repo.top)) !== (await real(p))) out.push(`${p} is not its own git repository`);
+    else if (!(await ctx.head(p))) out.push(`${p} has no commit`);
   }
   return out;
 }
@@ -992,7 +998,7 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
   const map0 = p0.entry.mapDoc && p0.entry.mapDoc.map;
   const graphFile = storedGraphFile(id, map0);
   const stamp0 = mapStamp(map0);
-  const tmpGraph = graphFile ? `${graphFile}.${process.pid}.${Date.now()}.prune` : null;
+  const tmpGraph = graphFile ? atomicTmpName(graphFile) : null;
   const pruned = graphFile
     ? await pruneWorkspaceGraph(graphFile, { keep: p0.next.map((p) => keyOf.get(p) ?? projectKey(p)), outPath: tmpGraph })
     : undefined;
@@ -1029,7 +1035,7 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
     // Adopted: move the pruned file into place. A rename can fail where a copy works (EPERM/EBUSY on
     // Windows — adoptGraphFile's own fallback); if both fail, delete the stored graph, so no file on disk
     // still names the removed member (the map then points at a missing file until the next scan).
-    const moved = await rename(tmpGraph, _graphPath).then(() => true, () => copyFile(tmpGraph, _graphPath).then(() => true, () => false));
+    const moved = await rename(tmpGraph, _graphPath).then(() => true, () => copyRegularFile(tmpGraph, _graphPath).then(() => true, () => false));
     if (!moved) await rm(_graphPath, { force: true }).catch(() => {});
   } else if (_graphAfter === null) {
     await rm(_graphPath, { force: true }).catch(() => {});

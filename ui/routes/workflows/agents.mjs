@@ -4,6 +4,7 @@ import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { AGENT_KEY_RE, createAgent, deleteAgent, listAgents, readAgent, updateAgent } from '../../../src/core/agent-store.mjs';
 import { MOCK_WRITER_ROLES } from '../../../src/core/claude-runner.mjs';
 import { agentErrorStatus, badRequest, isTruthy, refuseSignedOutClaude, runs, startAgentGen } from '../../server.mjs';
+import { sendError, sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -15,27 +16,21 @@ export function register(app) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/agents', async (req, res) => {
-  try {
-    const all = await listAgents(); // merged builtin+user, origin stamped, .order ascending
-    // §6.6: workspace-only agents stay out of the Composer palette by default;
-    // the Agents management view passes ?all=1 to see them too.
-    const agents = isTruthy(req.query.all) ? all : all.filter((m) => m.scope !== 'workspace-only');
-    // mockWriterRoles drives ONE select in the agent form. It is a CLOSED list
-    // (the mock switch in claude-runner.mjs), unlike the open channel vocabulary
-    // it replaces in Task 12: an unknown mockRole is dropped by the registry
-    // with a warning, never rejected.
-    res.json({ agents, mockWriterRoles: [...MOCK_WRITER_ROLES] });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const all = await listAgents(); // merged builtin+user, origin stamped, .order ascending
+  // §6.6: workspace-only agents stay out of the Composer palette by default;
+  // the Agents management view passes ?all=1 to see them too.
+  const agents = isTruthy(req.query.all) ? all : all.filter((m) => m.scope !== 'workspace-only');
+  // mockWriterRoles drives ONE select in the agent form. It is a CLOSED list
+  // (the mock switch in claude-runner.mjs), unlike the open channel vocabulary
+  // it replaces in Task 12: an unknown mockRole is dropped by the registry
+  // with a warning, never rejected.
+  res.json({ agents, mockWriterRoles: [...MOCK_WRITER_ROLES] });
 });
 
-/** The error body: `{ error }` for every failure, plus the structured `errors`
- *  list when the store produced one (gate 1). Never adds an empty `errors`. */
-function agentErrorBody(err) {
-  const body = { error: err && err.message ? err.message : String(err) };
-  if (Array.isArray(err?.errors) && err.errors.length) body.errors = err.errors;
-  return body;
+/** The store's failure: `{ error }`, plus the structured `errors` list when the store produced one (gate 1). Never
+ *  adds an empty `errors`. */
+function sendAgentError(res, err) {
+  sendMapped(res, err, agentErrorStatus(err && err.code), Array.isArray(err?.errors) && err.errors.length ? { errors: err.errors } : {});
 }
 
 // POST /api/agents/generate. Registered BEFORE GET /api/agents/:key so the
@@ -65,7 +60,7 @@ app.post('/api/agents/generate', async (req, res) => {
     res.json({ genId });
   } catch (err) {
     if (err instanceof JobModelRefusal) return res.status(409).json({ code: err.code, error: err.message, role: err.role });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 
@@ -85,13 +80,9 @@ app.post('/api/agents/generate/stop', (req, res) => {
 app.get('/api/agents/:key', async (req, res) => {
   const key = req.params.key;
   if (!AGENT_KEY_RE.test(key)) return res.status(404).json({ error: 'agent not found' });
-  try {
-    const data = await readAgent(key);
-    if (!data) return res.status(404).json({ error: 'agent not found' });
-    res.json(data); // { meta (incl. origin), markdown }
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const data = await readAgent(key);
+  if (!data) return res.status(404).json({ error: 'agent not found' });
+  res.json(data); // { meta (incl. origin), markdown }
 });
 
 app.post('/api/agents', async (req, res) => {
@@ -100,7 +91,7 @@ app.post('/api/agents', async (req, res) => {
     const created = await createAgent({ meta: body.meta, markdown: body.markdown });
     res.status(201).json(created);
   } catch (err) {
-    res.status(agentErrorStatus(err && err.code)).json(agentErrorBody(err));
+    sendAgentError(res, err);
   }
 });
 
@@ -111,7 +102,7 @@ app.put('/api/agents/:key', async (req, res) => {
   try {
     res.json(await updateAgent(key, { meta: body.meta, markdown: body.markdown }));
   } catch (err) {
-    res.status(agentErrorStatus(err && err.code)).json(agentErrorBody(err));
+    sendAgentError(res, err);
   }
 });
 
@@ -121,7 +112,7 @@ app.delete('/api/agents/:key', async (req, res) => {
   try {
     res.json(await deleteAgent(key));
   } catch (err) {
-    res.status(agentErrorStatus(err && err.code)).json(agentErrorBody(err));
+    sendAgentError(res, err);
   }
 });
 }

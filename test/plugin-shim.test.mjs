@@ -515,6 +515,11 @@ test('an uncaught error BEFORE the answer is still a crash (protocol error)', as
   );
 });
 
+test('what a failing child printed is redacted before the error quotes the start of it', async () => {
+  const op = (args) => assert.rejects(callSource({ plugin: NAME, sourceId: 'main', op: 'writeThenExit', args, logger: () => {} }), (err) => !/ghp_A/.test(err.message) && /xx ghp_/.test(err.message));
+  await op({ out: `${'x'.repeat(189)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`, code: 0 });
+});
+
 test('a non-zero exit without a complete frame on stdout stays a protocol error', async () => {
   for (const out of ['garbage', '{"ok":true,"result":', '{"result":1}', '42', 'null', '', '{"ok":true}', '{"ok":false,"error":{}}']) {
     await rejectsKind(

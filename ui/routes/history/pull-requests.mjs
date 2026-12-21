@@ -10,7 +10,7 @@ import { readPrRemotePrefs, setPrRemotePrefs } from '../../../src/core/config.mj
 import { recordRunRelease, releaseVersionHint } from '../../../src/core/draft-release.mjs';
 import { FORGE_LABEL, forgeOfPrUrl } from '../../../src/core/forge.mjs';
 import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChecks, prMergeable, prProviderFor } from '../../../src/core/git-info.mjs';
-import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName } from '../../../src/core/git-sync.mjs';
+import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { helperEngineFor } from '../../../src/core/model-env.mjs';
 import { PR_BODY_MAX, generatePrDescription, readPrTargetDiff } from '../../../src/core/pr-description.mjs';
@@ -22,6 +22,8 @@ import { projectKey } from '../../../src/core/store.mjs';
 import { parseReleaseChoice } from '../../../src/shared/release-version.mjs';
 import { baseNotFetchedText } from '../../../src/shared/run-model.mjs';
 import { NO_PR_HOST, PR_TITLE_MAX, askThreadVisible, badRequest, broadcast, createRunPr, crosslinkMemberPrs, defaultPrRemotes, flipCard, isPrStoreKey, kickPrWatch, prTargetFor, prWatchFrame, prWatcher, resolvePrPipeline, resolveProjectDir, runSourceIssue } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -72,7 +74,7 @@ app.get('/api/pr/remotes', async (req, res) => {
   const defaultBase = stacked || chain[0] || null;
   if (!rl.ok) {
     const issue = runSourceIssue(pipelineId, { memberKey: target.memberKey });
-    return res.status(500).json({ error: `git remote failed: ${rl.error}`, chain, defaultBase, issue });
+    return res.status(500).json({ error: `git remote failed: ${scrubGitText(rl.error)}`, chain, defaultBase, issue });
   }
   const remembered = readPrRemotePrefs(repoDir);
   const defaults = defaultPrRemotes(rl.remotes, remembered);
@@ -255,35 +257,30 @@ async function prWatchTarget(src, res) {
   return { state, id: state.id || id, target, pr, forge };
 }
 app.get('/api/pr/watch', async (req, res) => {
-  try { const t = await prWatchTarget(req.query, res); if (t) res.json(watchView(getWatch(t.pr.url))); }
-  catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  const t = await prWatchTarget(req.query, res); if (t) res.json(watchView(getWatch(t.pr.url)));
 });
 // GET /api/pr/checks -> { checks: { state: passing|pending|failing|none, total, failed, pending, skipped, inherited }, mergeable,
 // base, status, watch } for a run's open GitHub, Azure DevOps or Bitbucket PR: the run page's PR card in one request (checks null when gh cannot
 // answer; with `rateLimitedUntil` (ISO) when the host's limit holds the read). `inherited` counts failures that also fail on the base branch head;
 // they are not in `failed`.
 app.get('/api/pr/checks', async (req, res) => {
-  try {
-    const t = await prWatchTarget(req.query, res); if (!t) return;
-    const read = await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url });
-    const held = read ? null : limitBlocked(readLimitKeyOfPrUrl(t.pr.url) || {});
-    res.json({ ...(read || { checks: null, mergeable: 'UNKNOWN' }), ...(held ? { rateLimitedUntil: new Date(held.until).toISOString() } : {}),
-      watch: watchView(getWatch(t.pr.url)) });
-  } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  const t = await prWatchTarget(req.query, res); if (!t) return;
+  const read = await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url });
+  const held = read ? null : limitBlocked(readLimitKeyOfPrUrl(t.pr.url) || {});
+  res.json({ ...(read || { checks: null, mergeable: 'UNKNOWN' }), ...(held ? { rateLimitedUntil: new Date(held.until).toISOString() } : {}),
+    watch: watchView(getWatch(t.pr.url)) });
 });
 app.post('/api/pr/watch', async (req, res) => {
-  try {
-    const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
-    const t = await prWatchTarget(body, res); if (!t) return;
-    // Re-homing keeps the remote the PR was pushed to: the existing watch's, else the published one.
-    const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
-    const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
-    const w = setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '', pushRemote, enabled: body.watch,
-      enabledBy: actorOf(req) });
-    broadcast(prWatchFrame(t.id, t.target.memberKey));
-    if (w.enabled) kickPrWatch();
-    res.json(watchView(w));
-  } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
+  const t = await prWatchTarget(body, res); if (!t) return;
+  // Re-homing keeps the remote the PR was pushed to: the existing watch's, else the published one.
+  const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
+  const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
+  const w = setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '', pushRemote, enabled: body.watch,
+    enabledBy: actorOf(req) });
+  broadcast(prWatchFrame(t.id, t.target.memberKey));
+  if (w.enabled) kickPrWatch();
+  res.json(watchView(w));
 });
 // POST /api/pr/resolve { id, projectKey, memberKey? } -> watchView: Resolve on a PR card with merge
 // conflicts. One fix run merges the base into the PR branch and pushes, Watch on or off.
@@ -299,21 +296,19 @@ const resolveRefusals = (host) => ({
   NOT_STARTED: [409, 'The fix run could not start now (the branch is busy, or git did not answer). Try again.'],
 });
 app.post('/api/pr/resolve', async (req, res) => {
-  try {
-    const body = req.body || {};
-    const t = await prWatchTarget(body, res); if (!t) return;
-    const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
-    const cur = getWatch(t.pr.url);
-    // No watch row yet: a switched-off one to own the run (setWatch leaves an existing row's switch alone).
-    const w = cur || setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '',
-      pushRemote: published?.remote || 'origin', enabled: false, enabledBy: actorOf(req) });
-    const r = await prWatcher.resolveOnce(w);
-    broadcast(prWatchFrame(t.id, t.target.memberKey));
-    if (r.ok) return res.json(watchView(r.watch));
-    const [status, error] = resolveRefusals(FORGE_LABEL[forgeOfPrUrl(t.pr.url)] || 'GitHub')[r.code] || [500, 'Could not start the conflict fix.'];
-    const why = r.code === 'NEEDS_PERSON' ? r.watch?.reason : null;
-    res.status(status).json({ error: why ? `${error} (${baseNotFetchedText(why) || why})` : error, code: r.code, watch: watchView(r.watch) });
-  } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  const body = req.body || {};
+  const t = await prWatchTarget(body, res); if (!t) return;
+  const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
+  const cur = getWatch(t.pr.url);
+  // No watch row yet: a switched-off one to own the run (setWatch leaves an existing row's switch alone).
+  const w = cur || setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '',
+    pushRemote: published?.remote || 'origin', enabled: false, enabledBy: actorOf(req) });
+  const r = await prWatcher.resolveOnce(w);
+  broadcast(prWatchFrame(t.id, t.target.memberKey));
+  if (r.ok) return res.json(watchView(r.watch));
+  const [status, error] = resolveRefusals(FORGE_LABEL[forgeOfPrUrl(t.pr.url)] || 'GitHub')[r.code] || [500, 'Could not start the conflict fix.'];
+  const why = r.code === 'NEEDS_PERSON' ? r.watch?.reason : null;
+  res.status(status).json({ error: why ? `${error} (${baseNotFetchedText(why) || why})` : error, code: r.code, watch: watchView(r.watch) });
 });
 
 // ---------------------------------------------------------------------------
@@ -394,12 +389,12 @@ app.post('/api/pr/describe', async (req, res) => {
   } catch (err) {
     if (life.signal.aborted) return;                 // the client is gone; nobody to answer
     if (err instanceof JobModelRefusal) return res.status(409).json({ code: err.code, error: err.message, role: err.role });
-    const msg = err && err.message ? err.message : String(err);
+    const msg = errText(err);
     // Only a Claude run's failure can be the Claude sign-in (§4.3).
     if (msg !== 'pipeline not found' && helperEngineFor(state.runEngine || 'claude') === 'claude' && await failedBecauseSignedOut({ message: msg })) {
       return res.status(409).json({ code: CLAUDE_SIGNED_OUT_CODE, error: CLAUDE_SIGNED_OUT_MESSAGE });
     }
-    res.status(msg === 'pipeline not found' ? 404 : 500).json({ error: msg });
+    sendMapped(res, err, msg === 'pipeline not found' ? 404 : 500);
   }
 });
 

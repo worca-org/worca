@@ -18,21 +18,17 @@ app.post('/api/workspaces/import-candidates', async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   if (body.paths !== undefined && !Array.isArray(body.paths)) return badRequest(res, 'paths must be an array of paths');
   if (body.text !== undefined && typeof body.text !== 'string') return badRequest(res, 'text must be a string');
-  try {
-    // Picked and pasted paths, duplicates removed BEFORE the count: the same 60 paths picked and
-    // pasted are 60 inputs. parsePathList stops just past the limit, so a huge paste stays cheap.
-    const inputs = [...new Set([
-      ...(body.paths || []).filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim()),
-      ...parsePathList(body.text || '', IMPORT_MAX_INPUTS),
-    ])];
-    if (!inputs.length) return badRequest(res, 'give at least one path (paths or text)');
-    if (inputs.length > IMPORT_MAX_INPUTS) return badRequest(res, `at most ${IMPORT_MAX_INPUTS} paths per import`);
-    // On a hosted Worca the import reads only inside Worca's own folders, like the folder browser.
-    const roots = fsLimitedHere(req) ? await fsAllowedRoots() : null;
-    const outsideProblem = roots ? async (p) => ((await checkInside(p, roots)).inside ? null : outsideAllowedMessage(p)) : null;
-    res.json(await importCandidates(inputs, { depth: body.depth === 2 ? 2 : 1, projects: await listProjects(), outsideProblem }));
-  } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  // Picked and pasted paths, duplicates removed BEFORE the count: the same 60 paths picked and
+  // pasted are 60 inputs. parsePathList stops just past the limit, so a huge paste stays cheap.
+  const inputs = [...new Set([
+    ...(body.paths || []).filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim()),
+    ...parsePathList(body.text || '', IMPORT_MAX_INPUTS),
+  ])];
+  if (!inputs.length) return badRequest(res, 'give at least one path (paths or text)');
+  if (inputs.length > IMPORT_MAX_INPUTS) return badRequest(res, `at most ${IMPORT_MAX_INPUTS} paths per import`);
+  // On a hosted Worca the import reads only inside Worca's own folders, like the folder browser.
+  const roots = fsLimitedHere(req) ? await fsAllowedRoots() : null;
+  const outsideProblem = roots ? async (p) => ((await checkInside(p, roots)).inside ? null : outsideAllowedMessage(p)) : null;
+  res.json(await importCandidates(inputs, { depth: body.depth === 2 ? 2 : 1, projects: await listProjects(), outsideProblem }));
 });
 }

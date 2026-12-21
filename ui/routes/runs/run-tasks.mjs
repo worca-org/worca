@@ -10,12 +10,8 @@ import { taskEntryOf } from '../../../src/shared/chat-widgets/facts.mjs';
 export function register(app) {
 
 app.get('/api/runs/:id/tasks', (req, res) => {
-  try {
-    const row = findPipelineRowById(req.params.id);
-    if (!row || row.deleted_at || row.is_test) return res.status(404).json({ error: 'pipeline not found' });
-    res.json({ tasks: listTasks(row.id).map(taskEntryOf) });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const row = findPipelineRowById(req.params.id);
+  if (!row || row.deleted_at || row.is_test) return res.status(404).json({ error: 'pipeline not found' });
+  res.json({ tasks: listTasks(row.id).map(taskEntryOf) });
 });
 }

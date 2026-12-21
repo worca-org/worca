@@ -10,6 +10,7 @@ import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
 import { worcaHome } from '../../../src/core/projects.mjs';
 import { badRequest, brokerStartRefusal } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 /** The route's seams, read only inside the handler (tests swap them): mock mode, the model pick, the spawn. */
 export const pinpointDeps = { mock: () => mockEnabled({}), model: pinpointModel, run: undefined };
@@ -54,7 +55,7 @@ app.post('/api/pinpoint', async (req, res) => {
   if (!mock) {
     try { pick = await pinpointDeps.model(); } catch (err) {
       if (err instanceof JobModelRefusal) return res.status(409).json({ code: err.code, error: err.message, role: err.role });
-      return res.status(500).json({ error: err && err.message ? err.message : String(err) });
+      return sendError(res, err);
     }
     const refusal = await brokerStartRefusal(req, [pick.model || '']);
     if (refusal) return res.status(409).json({ error: refusal, code: 'credential-missing' });

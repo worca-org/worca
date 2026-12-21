@@ -79,6 +79,15 @@ test('title and failure.message are truncated to 200 chars and stripped of contr
   assert.equal(cleanText('a\u2028b'), 'a b');
 });
 
+test('failure.message never carries a credential, not even one the 200-character cut goes through', () => {
+  const token = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+  const errored = (error) => buildRunRecord({ ...failedBudget, lastPause: null, error }, { now: new Date(NOW) }).failure.message;
+  assert.equal(errored('push https://bot:Sup3rSecretPw@git.example.test/x failed'), 'push https://***@git.example.test/x failed');
+  assert.doesNotMatch(errored(`${'x'.repeat(TEXT_MAX - 20)} ${token}`), /A1b2C3/);
+  const parked = { ...failedBudget, status: 'stopped', error: null, lastPause: { reason: 'cost_total', detail: `limit, ${token}` } };
+  assert.equal(buildRunRecord(parked, { now: new Date(NOW) }).failure.message, 'limit, ghp_<redacted>');
+});
+
 test('failure.message never carries a local path (§4.12, decision 34); URLs survive', () => {
   // Real text from run-harness.mjs:~1333 — verified leaking "/Users/<name>/…" in a scratch resume-error run.
   const err = "worktree missing: /Users/me/.worca-cc/runs/ab/repos/x — cannot resume; ENOENT open 'C:\\Users\\me\\p.md'; see https://github.com/a/b/issues/1";

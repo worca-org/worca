@@ -1775,7 +1775,12 @@ talks to answers at all.
 - **A rate-limited step** (429 / 529) retries three times, waiting 5s, 10s and
   20s (longer when the upstream sends `retry-after`, at most 40s a wait), on top
   of the CLI's own ~3 minutes of retries, then pauses as recoverable, resume it
-  once the limit clears.
+  once the limit clears. A 429 that says `insufficient_quota`, or OpenAI's
+  "You exceeded your current quota", is not a rate limit: the account has no credit
+  left, so worca does not retry it and the step pauses as a quota pause, on every
+  engine (on a bridged Claude model the CLI's own retries come first). Google words
+  its limits the same way but names the window: a per-minute limit retries; a daily
+  one on Gemini CLI and Qwen Code is a usage limit, so the step pauses.
 - **A step loses the network**: worca waits for the endpoint (up to 4 hours by
   default, Settings › General › Wait for the network) and retries by itself; see
   [When the network drops](#when-the-network-drops).

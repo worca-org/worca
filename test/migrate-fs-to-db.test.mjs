@@ -1,7 +1,7 @@
 // test/migrate-fs-to-db.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, mkdirSync, writeFileSync, existsSync, readdirSync, chmodSync } from 'node:fs';
+import { rmSync, mkdirSync, writeFileSync, existsSync, readdirSync, chmodSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -323,6 +323,17 @@ test('no-op when there is no legacy JSON at all', () => {
   assert.ok(existsSync(join(home, 'settings.json')), 'settings.json left in place');
   // No backup dir created when nothing was migrated.
   assert.equal(readdirSync(home).some((n) => n.startsWith('backup-')), false);
+});
+
+test('a projects.json that is a link is imported like the file it leads to', { skip: process.platform === 'win32' }, () => {
+  const home = worcaHome();
+  mkdirSync(home, { recursive: true });
+  const kept = join(home, 'dotfiles-projects.json');
+  writeJson(kept, [{ name: 'Linked', path: join(home, 'a-project') }]);
+  symlinkSync(kept, join(home, 'projects.json'));
+  const db = getDb();
+  maybeMigrateFromFs(db);
+  assert.deepEqual(db.prepare('SELECT name FROM projects').all().map((r) => r.name), ['Linked']);
 });
 
 test('no-op when legacy JSON is present but only corrupt (no importable rows)', () => {

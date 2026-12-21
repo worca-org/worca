@@ -13,6 +13,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, isAbsolute } from 'node:path';
+import { redactLastLines } from '../ask/redact.mjs';
 
 const FOLDER_RE = /(["']?)\{(?:folder|worktree)\}\1/g;
 const PLACEHOLDER_RE = /(["']?)\{(folder|worktree|file|line|branch|project|runId)\}\1/g;
@@ -298,7 +299,7 @@ export function launchAndWatch(cmd, { spawn, watchMs = 2000 } = {}) {
     child.once('error', (e) => done({ ok: false, code: null, error: e?.message || String(e) }));
     child.once('exit', (code) => {
       if (okCodes.includes(code)) return done({ ok: true });
-      const tail = err.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ');
+      const tail = redactLastLines(err.trim().split(/\r?\n/).filter(Boolean), 3).join(' ');
       done({ ok: false, code, error: tail || `the command exited with code ${code}` });
     });
   });

@@ -79,7 +79,9 @@ const usable = (row) => !!row && !row.deleted_at;
 const costOf = (row, runEngine, runEngines = null) => (runCostKnown(runEngine, runEngines) !== 'none' && Number.isFinite(row.total_cost_usd) ? row.total_cost_usd : null);
 
 const CODE_RE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-const LINK_RE = /\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+// A markdown link, its target captured. The other two arms take a "[…" that is no link (no target), so its text is read
+// once and not again from every "[" in it; a target has an end for the same reason.
+const LINK_RE = /\[[^\]\n]*(?:\]\(\s*<?([^)\s>]{1,2000})>?(?:\s+"[^"]*")?\s*\)|\]|(?![^\n]))/g;
 const HISTORY_TEXT_RE = /#history\/[^\s)\]>"'`]+/g;
 /**
  * The runs the chat's replies NAMED, in reply order: a run link (`[x](#history/…)`), a bare `#history/…` and an 8-hex
@@ -91,8 +93,8 @@ export function namedRunIds(messages) {
   for (const m of messages || []) {
     if (!m || m.role !== 'assistant' || typeof m.text !== 'string' || !m.text) continue;
     // A whole link goes: its href may name a run, its label never does (the browser chips no text inside a link).
-    const text = m.text.replace(CODE_RE, ' ').replace(LINK_RE, (_, href) => { const ref = refFromHref(href); if (ref?.kind === 'run') add(ref.id); return ' '; });
-    for (const h of text.matchAll(HISTORY_TEXT_RE)) { const ref = refFromHref(h[0].replace(/[.,;:!?]+$/, '')); if (ref?.kind === 'run') add(ref.id); }
+    const text = m.text.replace(CODE_RE, ' ').replace(LINK_RE, (whole, href) => { if (href === undefined) return whole; const ref = refFromHref(href); if (ref?.kind === 'run') add(ref.id); return ' '; });
+    for (const h of text.matchAll(HISTORY_TEXT_RE)) { const ref = refFromHref(h[0].replace(/(?<![.,;:!?])[.,;:!?]+$/, '')); if (ref?.kind === 'run') add(ref.id); }
     for (const { ref } of refsInText(text.replace(HISTORY_TEXT_RE, ' '))) if (ref.kind === 'run') add(ref.id);
   }
   return out;

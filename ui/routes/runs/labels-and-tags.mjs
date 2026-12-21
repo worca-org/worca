@@ -18,17 +18,13 @@ import { badRequest, emitChanged, labelsOn, notifReader, resolveProjectDir, runs
 export function register(app) {
 
 app.get('/api/counts', (req, res) => {
-  try {
-    res.json({
-      pipelines: countPipelines(),
-      archivedPipelines: countPipelines({ archived: true }),
-      projects: countProjects(),
-      workspaces: countWorkspaces(),
-      schedules: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
-    });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({
+    pipelines: countPipelines(),
+    archivedPipelines: countPipelines({ archived: true }),
+    projects: countProjects(),
+    workspaces: countWorkspaces(),
+    schedules: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
+  });
 });
 
 // Run tags (#718): replace a run's tags (any status; the UI offers it on finished runs), logging who
@@ -135,19 +131,17 @@ app.get('/api/tag-dimensions', async (req, res) => {
   if (rawDir && rawDir.includes('\0')) return badRequest(res, 'invalid projectDir');
   const projectDir = rawDir ? resolveProjectDir(rawDir) : null;
   if (rawDir && !projectDir) return badRequest(res, 'invalid projectDir');
-  try {
-    if (projectDir || workspaceId) {
-      const info = await dimensionsForTarget({ projectDir, workspaceId });
-      // D4: the form's pre-fill, dimension keys only (the form keeps project defaults for other keys itself).
-      // D19: enforce is flag-aware here, so the client gate needs no flag check of its own.
-      const src = prefillSources({ projectDir, person: startedByOf(req) });
-      const prefill = prefillTags(info.dims, [], src);
-      // s2 (D7, D8): the New run / Ask card fill, sent ONLY for a project target (a workspace has no single project).
-      // #923: the project's defaults plus the slots; the last run's tags only fill mandatory dimensions.
-      const autofill = projectDir ? autoFillTags({ dims: info.dims, lastUsed: src.lastUsed, projectDefaults: src.projectDefaults }) : undefined;
-      return res.json({ ...info, enforce: info.enforce === true, prefill, ...(autofill ? { autofill } : {}) });
-    }
-    res.json({ ...(await allTagDimensions()), team: await teamTagPolicy() });
-  } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  if (projectDir || workspaceId) {
+    const info = await dimensionsForTarget({ projectDir, workspaceId });
+    // D4: the form's pre-fill, dimension keys only (the form keeps project defaults for other keys itself).
+    // D19: enforce is flag-aware here, so the client gate needs no flag check of its own.
+    const src = prefillSources({ projectDir, person: startedByOf(req) });
+    const prefill = prefillTags(info.dims, [], src);
+    // s2 (D7, D8): the New run / Ask card fill, sent ONLY for a project target (a workspace has no single project).
+    // #923: the project's defaults plus the slots; the last run's tags only fill mandatory dimensions.
+    const autofill = projectDir ? autoFillTags({ dims: info.dims, lastUsed: src.lastUsed, projectDefaults: src.projectDefaults }) : undefined;
+    return res.json({ ...info, enforce: info.enforce === true, prefill, ...(autofill ? { autofill } : {}) });
+  }
+  res.json({ ...(await allTagDimensions()), team: await teamTagPolicy() });
 });
 }

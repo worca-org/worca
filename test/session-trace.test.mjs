@@ -174,8 +174,8 @@ test('v3 — a reopen continues after the LAST record with a seq; a read error o
   await a.close();
   appendFileSync(tracePath(d, SID), '{"note":"no seq"}\n');
   assert.equal(createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' }).lastSeq(), 3);
-  await assert.rejects(readTrace(d), { code: 'EISDIR' });
-  assert.throws(() => readTraceSync(d), { code: 'EISDIR' });
+  await assert.rejects(readTrace(d), { code: 'EINVAL' });
+  assert.throws(() => readTraceSync(d), { code: 'EINVAL' });
   const long = createSessionTrace({ pipelineDir: d, sid: 's_bbbbbbbb', runId: 'r'.repeat(300) });
   const lr = long.append('resume', { hostEpoch: 'e'.repeat(300), hostSessionId: 'h'.repeat(300), after: 'x' });
   assert.deepEqual([lr.runId.length, lr.hostEpoch.length, lr.hostSessionId.length, traceRecordProblems(lr)], [200, 200, 200, []], 'the stamped ids are cut too');
@@ -283,6 +283,7 @@ test('v5 — seqGaps: the first record follows seq 0; a forged line never become
 });
 
 // ── impl review, cycle 1: hostile shapes in the agent-writable pipeline dir ──
+import { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -308,17 +309,20 @@ test('review 1 — a deeply nested line is invalid, not a crash: both readers sk
 
 test('review 2 — a write that lands a fragment and then fails sets the torn tail: the next record starts on a line of its own', async () => {
   const fsp = createRequire(import.meta.url)('node:fs/promises');
-  const real = fsp.appendFile;
-  let calls = 0;
-  fsp.appendFile = async (file, data, enc) => {
-    calls += 1;
-    if (calls !== 2) return real(file, data, enc);
-    await real(file, data.slice(0, 40), enc);                     // ENOSPC after part of the line landed
-    throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+  const real = fsp.open;
+  fsp.open = async (...args) => {
+    const fh = await real(...args);
+    const write = fh.writeFile.bind(fh);
+    fh.writeFile = async (data) => {
+      if (!/"kind":"turn_start","runId":"torn"/.test(data)) return write(data);   // another row's trace may still be flushing
+      await write(data.slice(0, 40));                             // ENOSPC after part of the line landed
+      throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    };
+    return fh;
   };
   syncBuiltinESMExports();
   try {
-    const t = createSessionTrace({ pipelineDir: dir(), sid: SID, runId: 'p1' });
+    const t = createSessionTrace({ pipelineDir: dir(), sid: SID, runId: 'torn' });
     t.append('open', { hostEpoch: 1, hostSessionId: 'H' });
     t.append('turn_start', { hostEpoch: 1, hostSessionId: 'H', turnId: 't' });
     t.append('dispatch', { hostEpoch: 1, hostSessionId: 'H', turnId: 't', dispatchId: 'd' });
@@ -328,7 +332,24 @@ test('review 2 — a write that lands a fragment and then fails sets the torn ta
     const { records, torn, invalid, seqGaps } = readTraceSync(t.path);
     assert.deepEqual([records.map((r) => `${r.seq}:${r.kind}`), torn, invalid, seqGaps], [['1:open', '3:dispatch', '4:turn_end'], 1, 0, 1]);
   } finally {
-    fsp.appendFile = real;
+    fsp.open = real;
     syncBuiltinESMExports();
   }
+});
+
+test('a pipe planted where a trace belongs never stops the process: the writer starts a trace of its own, both readers throw', { skip: process.platform === 'win32' }, () => {
+  const d = dir();
+  const p = tracePath(d, SID);
+  mkdirSync(dirname(p), { recursive: true });
+  assert.equal(spawnSync('mkfifo', [p]).status, 0);
+  // The writer reads synchronously, so a blocked read would hold this process too: a child with a deadline does it.
+  const code = `import { createSessionTrace, readTrace, readTraceSync } from ${JSON.stringify(new URL('../src/core/session-trace.mjs', import.meta.url).href)};
+    const p = ${JSON.stringify(p)};
+    const out = [createSessionTrace({ pipelineDir: ${JSON.stringify(d)}, sid: '${SID}', runId: 'p1' }).lastSeq()];
+    try { readTraceSync(p); } catch (err) { out.push(err.code); }
+    await readTrace(p).catch((err) => out.push(err.code));
+    console.log(JSON.stringify(out)); process.exit(0);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.error, undefined, 'the child answered before its deadline');
+  assert.deepEqual(JSON.parse(r.stdout), [0, 'EINVAL', 'EINVAL'], r.stderr);
 });

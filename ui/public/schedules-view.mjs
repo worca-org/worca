@@ -18,6 +18,7 @@
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { splitMessage } from './feedback.mjs';
 import { actionError, httpError } from './action-errors.mjs';
+import { hx } from './dom.mjs';
 import { setRunButton } from './icons.mjs';
 import { pageModel, calendarRange } from './scheduled-runs/schedule-model.mjs';
 import { inWords, dayTitle, timeOf, headline, runningWords, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
@@ -55,19 +56,8 @@ function svgIcon(markup) {
   return document.importNode(doc.documentElement, true);
 }
 
-function h(tag, attrs = {}, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k === 'icon') node.append(svgIcon(v));
-    else if (k === 'hidden') node.hidden = !!v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat()) if (kid != null) node.append(kid);
-  return node;
-}
+/** The shared builder on this page's document, plus an `icon` prop: a drawing from ICON, put before the kids. */
+const h = (tag, { icon, ...props } = {}, ...kids) => hx(document, tag, props, icon ? svgIcon(icon) : null, ...kids);
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

@@ -119,6 +119,44 @@ test('fetchChatFiles: only declared hosts, no redirects, capped streams, validat
   assert.deepEqual(total.skipped.map((s) => s.why), ['not saved: over the 100 B limit per message']);
 });
 
+test('fetchChatFiles: a file over the cap releases its connection, declared too large or read past the cap', async () => {
+  const limits = { ...CHAT_FILE_LIMITS, perFileBytes: 64, turnBytes: 1000 };
+  const cancelled = [];
+  const pulled = [];
+  const declared = ref('declared.md', 1);
+  const streamed = ref('streamed.md', 1);
+  const fetchFn = async (url) => {
+    if (url === declared.url) {
+      return new Response(new ReadableStream({ pull() { pulled.push(url); }, cancel() { cancelled.push(url); } }, { highWaterMark: 0 }),
+        { status: 200, headers: { 'content-length': String(limits.perFileBytes + 1) } });
+    }
+    let n = 0;
+    return new Response(new ReadableStream({
+      pull(c) { n += 1; if (n > 10) c.close(); else c.enqueue(new Uint8Array(40)); },
+      cancel() { cancelled.push(url); },
+    }, { highWaterMark: 0 }), { status: 200 });
+  };
+  const r = await fetchChatFiles({ attachments: [declared, streamed] }, { fetchFn, allowedHosts: HOSTS, limits });
+  assert.deepEqual(r.skipped.map((s) => [s.name, s.why]), [
+    ['declared.md', 'not saved: over the 64 B limit per file'],
+    ['streamed.md', 'not saved: over the 64 B limit per file'],
+  ]);
+  assert.deepEqual(cancelled, [declared.url, streamed.url]);
+  assert.deepEqual(pulled, [], 'a declared size over the cap is never read');
+
+  // A response with no stream to read (a plain body): a declared size over the cap is not read either.
+  const plain = ref('plain.md', 1);
+  const bufferReads = [];
+  const plainRes = (url) => ({
+    ok: true, status: 200, body: null,
+    headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(limits.perFileBytes + 1) : null) },
+    arrayBuffer: async () => { bufferReads.push(url); return new ArrayBuffer(limits.perFileBytes + 1); },
+  });
+  const r2 = await fetchChatFiles({ attachments: [plain] }, { fetchFn: async (url) => plainRes(url), allowedHosts: HOSTS, limits });
+  assert.deepEqual(r2.skipped.map((s) => [s.name, s.why]), [['plain.md', 'not saved: over the 64 B limit per file']]);
+  assert.deepEqual(bufferReads, [], 'a declared size over the cap is never read without a stream either');
+});
+
 test('fitChatContext: the replied-to message is not quoted twice; history keeps its newest messages inside the text budget', () => {
   const reply = q('alice', 'r'.repeat(100));
   const history = [q('h0', 'a'.repeat(15000)), q('h1', 'b'.repeat(4000)), { ...reply }, q('h2', 'c'.repeat(4000))];

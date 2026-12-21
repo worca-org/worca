@@ -435,15 +435,16 @@ test('Δ11: a wake whose start throws posts the notice and never rejects', async
   } finally { wake._testing.start = null; process.off('unhandledRejection', count); }
 });
 
-test('Δ5: a deferred wake that fails says so once', async () => {
+test('Δ5: a deferred wake that fails says so once, and a login its error quotes is masked: the notice is replayed to the model', async () => {
   await idle();
-  wake._testing.start = async () => { throw new Error('boom'); };
+  wake._testing.start = async () => { throw new Error('boom at https://user:s3cretpw@git.example.test/o/r'); };
   try {
     const s = setup();
     const release = busy(s.thread.id);
     try { s.orch.emit('done', { status: 'done' }); await tick(); } finally { release(); }
     await mod._testing.drainAskDeferred(s.thread.id);
-    assert.deepEqual(couldNot(s.thread.id).map((m) => m.text), ['Chat could not reply to an event: boom']);
+    const said = 'Chat could not reply to an event: boom at https://***@git.example.test/o/r';
+    assert.deepEqual(couldNot(s.thread.id).map((m) => [m.text, m.blocks]), [[said, [{ kind: 'notice', text: said }]]]);
   } finally { wake._testing.start = null; }
 });
 

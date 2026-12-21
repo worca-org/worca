@@ -14,7 +14,7 @@ import { readActionsMeta, readProjectActions } from '../../../src/core/config.mj
 import { prAutoView } from '../../../src/core/pr-auto.mjs';
 import { attachmentDisposition } from '../../../src/core/download-filename.mjs';
 import { branchPushedTo, uncommittedPatch, withRefSnapshot } from '../../../src/core/git-info.mjs';
-import { INTERACTIVE_TTL_MS, branchCheckouts, checkBaseMerge, startConflictMerge } from '../../../src/core/git-sync.mjs';
+import { INTERACTIVE_TTL_MS, branchCheckouts, checkBaseMerge, startConflictMerge, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { FIX_WORKFLOW_ID, getWatch, watchActive } from '../../../src/core/pr-watch.mjs';
 import { createPresetFromRun, readRunSetup } from '../../../src/core/run-presets-store.mjs';
@@ -33,6 +33,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { actions, actionsEnabledHere, activeActionSnaps, askViewer, badRequest, bareWorkspaceKey, builtins, busyActionRunIds, checkoutRecOf, emitChanged, ensureSetup, isFinishingRun, isLiveRun, liveActionsOf, memberFor, noRawCommand, presetScopeOf, projectDirForKey, rejectRawTerminalFields, requireActions, requireTerminal, runRowForScope, runs, sendCheckoutError, sendPresetError, setupJobs, setupLate, stackStates, stackTokens, startOrQueue, startRunAs, stopCheckoutServices, terminalError, terminals } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { errorResponse, sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -163,14 +165,12 @@ app.get('/api/runs/:id/checkout/diff', async (req, res) => {
     // Against the folder's own HEAD: the run's branch while the folder is on it. A linked folder can be switched
     // to another branch and stay linked; a branch base would then hand back the run's commits reversed.
     const out = await uncommittedPatch(rec.worktreeDir, { base: 'HEAD', outFile: path.join(tmp, 'uncommitted.patch') });
-    if (!out.ok) return res.status(500).json({ error: `git ${out.step} failed: ${out.message}`, code: 'DIFF_FAILED' });
+    if (!out.ok) return res.status(500).json({ error: `git ${out.step} failed: ${scrubGitText(out.message)}`, code: 'DIFF_FAILED' });
     if (!out.file) return res.status(204).end();
     const name = `uncommitted-${String(rec.branch || row.id).replace(/[^a-zA-Z0-9._-]+/g, '-')}.patch`;
     res.setHeader('Content-Disposition', attachmentDisposition(name));
     res.setHeader('Cache-Control', 'no-store');
     res.type('text/x-diff').send(await fsp.readFile(out.file));
-  } catch (e) {
-    if (!res.headersSent) res.status(500).json({ error: e?.message || String(e) });
   } finally {
     if (tmp) await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
@@ -248,7 +248,7 @@ app.post('/api/runs/:id/stacks/:stackId/start', async (req, res) => {
       } catch (e) {
         // A throw here would reach runStack as a rejection, which it reports as "no longer has the action":
         // hand it the real reason instead (the branch is in the person's own folder, the run is not finished).
-        return { action, worktreeDir: null, error: `${nameOf[st.member]} could not be checked out: ${e?.message || String(e)}` };
+        return { action, worktreeDir: null, error: `${nameOf[st.member]} could not be checked out: ${errText(e)}` };
       }
       rec = checkoutRecOf(row.id, st.member);
       if (!rec) return { action, worktreeDir: null, error: `${nameOf[st.member]} is not checked out` };
@@ -313,60 +313,56 @@ const MAX_EDITOR_LINE = 10_000_000;
 const EDITOR_FILE_STATUS = { BAD_PATH: 400, PROTECTED_PATH: 400, FILE_NOT_FOUND: 404 };
 app.post('/api/runs/:id/open-in-editor', async (req, res) => {
   if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  try {
-    const row = runRowForScope(req, res); if (!row) return;
-    const body = req.body || {};
-    const file = body.file;
-    const line = body.line;
-    if (file !== undefined && (typeof file !== 'string' || !file)) return res.status(400).json({ error: 'file must be a path', code: 'BAD_REQUEST' });
-    if (line !== undefined) {
-      if (!Number.isInteger(line) || line < 1 || line > MAX_EDITOR_LINE) return res.status(400).json({ error: 'line must be a whole number from 1', code: 'BAD_REQUEST' });
-      if (file === undefined) return res.status(400).json({ error: 'line needs a file', code: 'BAD_REQUEST' });
-    }
-    const editorOff = (pk) => readProjectActions(pk).builtins.editor === false;
-    const offError = { error: 'editor is turned off for this project', code: 'DISABLED' };
-    let folder; let vars;
-    if (body.member === undefined && file === undefined && row.target === 'workspace') {
-      // The whole run: the folder that holds every member worktree (detached mode's runs/<id>/repos).
-      if (membersOfRow(row).some((m) => editorOff(m.projectKey))) return res.status(409).json(offError);
-      const t = terminalTargets(row, { isLive: isLiveRun });
-      if (t.finished) return badRequest(res, 'member is required for a workspace run');
-      const parents = new Set(t.members.map((m) => (m.state === 'worktree' && m.cwd ? path.dirname(m.cwd) : null)));
-      const [parent] = parents;
-      if (!t.members.length || parents.size !== 1 || !parent || path.basename(parent) !== 'repos') {
-        return res.status(409).json({ error: 'This run has no shared folder. Open a file from its list instead.', code: 'NO_FOLDER' });
-      }
-      folder = parent;
-      vars = { runId: row.id };
-    } else {
-      const m = memberFor(row, body.member);
-      if (!m) return badRequest(res, 'member is required for a workspace run');
-      if (editorOff(m.projectKey)) return res.status(409).json(offError);
-      const tm = terminalTargets(row, { isLive: isLiveRun }).members.find((x) => x.projectKey === m.projectKey);
-      if (tm?.state === 'needs-checkout') return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
-      if (!tm?.cwd) return res.status(409).json({ error: tm?.reason || 'This run has no folder.', code: 'NO_FOLDER' });
-      folder = tm.cwd;
-      vars = { branch: tm.branch, project: m.projectKey, runId: row.id };
-    }
-    let target = null;
-    if (file !== undefined) {
-      try {
-        const { abs } = await resolveEditorFile(folder, file);
-        target = { file: abs, line: line ?? null };
-      } catch (e) {
-        if (EDITOR_FILE_STATUS[e?.code]) return res.status(EDITOR_FILE_STATUS[e.code]).json({ error: e.message, code: e.code });
-        throw e;
-      }
-    }
-    let l;
-    try { l = builtinLaunch('editor', folder, builtins(), { vars, target }); }
-    catch (e) { return res.status(409).json({ error: e.message, code: e.code || 'NOT_AVAILABLE' }); }
-    const r = await launchAndWatch(l, { spawn });
-    if (!r.ok) return res.status(409).json({ error: `Editor did not open: ${r.error}`, code: 'LAUNCH_FAILED' });
-    res.json({ ok: true });
-  } catch (e) {
-    if (!res.headersSent) res.status(500).json({ error: e?.message || String(e) });
+  const row = runRowForScope(req, res); if (!row) return;
+  const body = req.body || {};
+  const file = body.file;
+  const line = body.line;
+  if (file !== undefined && (typeof file !== 'string' || !file)) return res.status(400).json({ error: 'file must be a path', code: 'BAD_REQUEST' });
+  if (line !== undefined) {
+    if (!Number.isInteger(line) || line < 1 || line > MAX_EDITOR_LINE) return res.status(400).json({ error: 'line must be a whole number from 1', code: 'BAD_REQUEST' });
+    if (file === undefined) return res.status(400).json({ error: 'line needs a file', code: 'BAD_REQUEST' });
   }
+  const editorOff = (pk) => readProjectActions(pk).builtins.editor === false;
+  const offError = { error: 'editor is turned off for this project', code: 'DISABLED' };
+  let folder; let vars;
+  if (body.member === undefined && file === undefined && row.target === 'workspace') {
+    // The whole run: the folder that holds every member worktree (detached mode's runs/<id>/repos).
+    if (membersOfRow(row).some((m) => editorOff(m.projectKey))) return res.status(409).json(offError);
+    const t = terminalTargets(row, { isLive: isLiveRun });
+    if (t.finished) return badRequest(res, 'member is required for a workspace run');
+    const parents = new Set(t.members.map((m) => (m.state === 'worktree' && m.cwd ? path.dirname(m.cwd) : null)));
+    const [parent] = parents;
+    if (!t.members.length || parents.size !== 1 || !parent || path.basename(parent) !== 'repos') {
+      return res.status(409).json({ error: 'This run has no shared folder. Open a file from its list instead.', code: 'NO_FOLDER' });
+    }
+    folder = parent;
+    vars = { runId: row.id };
+  } else {
+    const m = memberFor(row, body.member);
+    if (!m) return badRequest(res, 'member is required for a workspace run');
+    if (editorOff(m.projectKey)) return res.status(409).json(offError);
+    const tm = terminalTargets(row, { isLive: isLiveRun }).members.find((x) => x.projectKey === m.projectKey);
+    if (tm?.state === 'needs-checkout') return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
+    if (!tm?.cwd) return res.status(409).json({ error: tm?.reason || 'This run has no folder.', code: 'NO_FOLDER' });
+    folder = tm.cwd;
+    vars = { branch: tm.branch, project: m.projectKey, runId: row.id };
+  }
+  let target = null;
+  if (file !== undefined) {
+    try {
+      const { abs } = await resolveEditorFile(folder, file);
+      target = { file: abs, line: line ?? null };
+    } catch (e) {
+      if (EDITOR_FILE_STATUS[e?.code]) return sendMapped(res, e, EDITOR_FILE_STATUS[e.code], { code: e.code });
+      throw e;
+    }
+  }
+  let l;
+  try { l = builtinLaunch('editor', folder, builtins(), { vars, target }); }
+  catch (e) { return res.status(409).json({ error: e.message, code: e.code || 'NOT_AVAILABLE' }); }
+  const r = await launchAndWatch(l, { spawn });
+  if (!r.ok) return res.status(409).json({ error: `Editor did not open: ${r.error}`, code: 'LAUNCH_FAILED' });
+  res.json({ ok: true });
 });
 
 // Settings › Runs › Actions: what "Choose…" lists (found on THIS machine, which is where commands run),
@@ -375,60 +371,56 @@ const BUILTIN_NAMES = { editor: 'Editor', terminal: 'Terminal', fileManager: 'Th
 
 app.get('/api/runs/:id/actions', async (req, res) => {
   const row = runRowForScope(req, res); if (!row) return;
-  try {
-    const all = membersOfRow(row);
-    const finished = ['done', 'stopped', 'error'].includes(row.status);
-    // Change facts, so the tab can offer only what the run touched. The frozen results.json answers
-    // for a finished run with no git at all; `live:false` keeps a run still going from spawning
-    // rev-list per member (its counts are about to move anyway — it reports affected:null). In a ref
-    // snapshot, a finished run with no frozen summary costs one for-each-ref per repository per refresh:
-    // rev-list and diff --shortstat run again only when a branch tip has moved (git-info.mjs).
-    const results = await readRunResultsForRow(row);
-    const facts = await withRefSnapshot(() => memberChangeFacts(row, all, results, { live: finished }));
-    // A count is null when no changed member carries it (a run still going, or the live-git path, which has
-    // lines but no file count), so the header leaves it out instead of saying "0 files".
-    const totals = { members: all.length, changed: 0, files: null, added: null, removed: null };
-    const addTo = (k, v) => { if (v != null) totals[k] = (totals[k] ?? 0) + (v | 0); };
-    const members = await Promise.all(all.map(async (m) => {
-      const cfg = readProjectActions(m.projectKey);
-      const rec = checkoutRecordsFor(row)?.members.find((x) => x.projectKey === m.projectKey) || null;
-      const pushed = m.br?.feature && m.projectDir ? await branchPushedTo(m.projectDir, m.br.feature) : null;
-      // Not checked out, but the branch is in another folder (the person's own clone): Check out would be refused,
-      // so the card offers that folder instead ("Use that folder", checkout useExisting).
-      const held = !rec && m.br?.feature && m.projectDir ? await worktreePathForBranch(m.projectDir, m.br.feature).catch(() => null) : null;
-      // Coarse, server-side: 'no-branch' | 'not-checked-out' | 'checked-out'. The card's finer view state
-      // (setting-up / setup-failed / ready / running / task-result) is memberViewState() in the browser.
-      const state = !m.br?.feature ? 'no-branch' : rec ? 'checked-out' : 'not-checked-out';
-      const f = facts.get(m.projectKey) || { affected: null, files: null, added: null, removed: null, workMode: 'git' };
-      // Offered for checkout = the run changed it. Unknown (null) counts as changed, so a legacy row
-      // keeps working. The tab's own predicate, so the header count and the table cannot disagree.
-      if (isChangedMember({ affected: f.affected, state, workMode: f.workMode })) {
-        totals.changed += 1;
-        addTo('files', f.files); addTo('added', f.added); addTo('removed', f.removed);
-      }
-      return { projectKey: m.projectKey, projectName: m.projectName, projectDir: m.projectDir, state, branch: m.br?.feature || null,
-        ...(held ? { heldBy: held } : {}),
-        affected: f.affected, files: f.files, added: f.added, removed: f.removed, workMode: f.workMode,
-        worktreeDir: m.projectDir ? checkoutPathFor(row, m) : null, checkout: rec, pushed,
-        setupQueued: setupJobs.has(`${row.id}:${m.projectKey}`),
-        copyCommand: m.br?.feature && m.projectDir ? copyCommandText({ projectDir: m.projectDir, branch: m.br.feature, pushed }) : null,
-        setup: cfg.setup, actions: cfg.actions.map(({ id, label, kind, openUrl }) => ({ id, label, kind, openUrl })),
-        builtins: Object.entries(builtins()).filter(([k, v]) => v && cfg.builtins[k] !== false).map(([k, v]) => ({ key: k, label: v.label })) };
-    }));
-    res.json({
-      enabled: actionsEnabledHere(req), runStatus: row.status, finished,
-      workspace: row.target === 'workspace',
-      checkoutBlocked: checkoutBlocked(row),   // why Check out would be refused (the Diff tab's open icon hides then)
-      // A workspace row can have an empty projects list (old or partial rows): never index [0] blindly.
-      estimate: { lastSetupMs: (() => { const pk = all[0]?.projectKey; return pk ? readActionsMeta(pk).lastSetupMs || null : null; })() },
-      members, totals,
-      stacks: row.target === 'workspace' ? readWorkspaceStacks(bareWorkspaceKey(row)) : [],
-      stackStates: [...stackStates.values()].filter((s) => s.runId === row.id),
-      instances: actions.listFor(row.id),
-    });
-  } catch (e) {
-    res.status(500).json({ error: e?.message || String(e) });
-  }
+  const all = membersOfRow(row);
+  const finished = ['done', 'stopped', 'error'].includes(row.status);
+  // Change facts, so the tab can offer only what the run touched. The frozen results.json answers
+  // for a finished run with no git at all; `live:false` keeps a run still going from spawning
+  // rev-list per member (its counts are about to move anyway — it reports affected:null). In a ref
+  // snapshot, a finished run with no frozen summary costs one for-each-ref per repository per refresh:
+  // rev-list and diff --shortstat run again only when a branch tip has moved (git-info.mjs).
+  const results = await readRunResultsForRow(row);
+  const facts = await withRefSnapshot(() => memberChangeFacts(row, all, results, { live: finished }));
+  // A count is null when no changed member carries it (a run still going, or the live-git path, which has
+  // lines but no file count), so the header leaves it out instead of saying "0 files".
+  const totals = { members: all.length, changed: 0, files: null, added: null, removed: null };
+  const addTo = (k, v) => { if (v != null) totals[k] = (totals[k] ?? 0) + (v | 0); };
+  const members = await Promise.all(all.map(async (m) => {
+    const cfg = readProjectActions(m.projectKey);
+    const rec = checkoutRecordsFor(row)?.members.find((x) => x.projectKey === m.projectKey) || null;
+    const pushed = m.br?.feature && m.projectDir ? await branchPushedTo(m.projectDir, m.br.feature) : null;
+    // Not checked out, but the branch is in another folder (the person's own clone): Check out would be refused,
+    // so the card offers that folder instead ("Use that folder", checkout useExisting).
+    const held = !rec && m.br?.feature && m.projectDir ? await worktreePathForBranch(m.projectDir, m.br.feature).catch(() => null) : null;
+    // Coarse, server-side: 'no-branch' | 'not-checked-out' | 'checked-out'. The card's finer view state
+    // (setting-up / setup-failed / ready / running / task-result) is memberViewState() in the browser.
+    const state = !m.br?.feature ? 'no-branch' : rec ? 'checked-out' : 'not-checked-out';
+    const f = facts.get(m.projectKey) || { affected: null, files: null, added: null, removed: null, workMode: 'git' };
+    // Offered for checkout = the run changed it. Unknown (null) counts as changed, so a legacy row
+    // keeps working. The tab's own predicate, so the header count and the table cannot disagree.
+    if (isChangedMember({ affected: f.affected, state, workMode: f.workMode })) {
+      totals.changed += 1;
+      addTo('files', f.files); addTo('added', f.added); addTo('removed', f.removed);
+    }
+    return { projectKey: m.projectKey, projectName: m.projectName, projectDir: m.projectDir, state, branch: m.br?.feature || null,
+      ...(held ? { heldBy: held } : {}),
+      affected: f.affected, files: f.files, added: f.added, removed: f.removed, workMode: f.workMode,
+      worktreeDir: m.projectDir ? checkoutPathFor(row, m) : null, checkout: rec, pushed,
+      setupQueued: setupJobs.has(`${row.id}:${m.projectKey}`),
+      copyCommand: m.br?.feature && m.projectDir ? copyCommandText({ projectDir: m.projectDir, branch: m.br.feature, pushed }) : null,
+      setup: cfg.setup, actions: cfg.actions.map(({ id, label, kind, openUrl }) => ({ id, label, kind, openUrl })),
+      builtins: Object.entries(builtins()).filter(([k, v]) => v && cfg.builtins[k] !== false).map(([k, v]) => ({ key: k, label: v.label })) };
+  }));
+  res.json({
+    enabled: actionsEnabledHere(req), runStatus: row.status, finished,
+    workspace: row.target === 'workspace',
+    checkoutBlocked: checkoutBlocked(row),   // why Check out would be refused (the Diff tab's open icon hides then)
+    // A workspace row can have an empty projects list (old or partial rows): never index [0] blindly.
+    estimate: { lastSetupMs: (() => { const pk = all[0]?.projectKey; return pk ? readActionsMeta(pk).lastSetupMs || null : null; })() },
+    members, totals,
+    stacks: row.target === 'workspace' ? readWorkspaceStacks(bareWorkspaceKey(row)) : [],
+    stackStates: [...stackStates.values()].filter((s) => s.runId === row.id),
+    instances: actions.listFor(row.id),
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -442,7 +434,7 @@ const BASE_ERR_STATUS = { NOT_FOUND: 404, MEMBER_REQUIRED: 400, BAD_REQUEST: 400
   BRANCH_CHECKED_OUT: 409, RETAINED: 409, BRANCH_MISSING: 409, TARGET_EXISTS: 409, RESOLVING: 409,
   UNSUPPORTED_BRANCH: 409, PR_OPEN: 409, PR_FIXING: 409, PR_MERGED: 409, PR_CLOSED: 409, TEST_TRY: 409, CHECK_FAILED: 502 };
 function sendBaseError(res, e) {
-  res.status(BASE_ERR_STATUS[e?.code] || 500).json({ error: e?.message || String(e), code: e?.code || 'ERROR',
+  sendMapped(res, e, BASE_ERR_STATUS[e?.code] || 500, { code: e?.code || 'ERROR',
     ...(e?.baseCheck ? { baseCheck: e.baseCheck } : {}), ...(e?.holder ? { holder: e.holder } : {}),
     ...(e?.runId ? { runId: e.runId } : {}) });
 }
@@ -597,7 +589,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       out = await startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey }, ...(roundOf ? { _roundOf: roundOf } : {}),
         ...(parentInputs.extrasPaths.length ? { _extrasPaths: parentInputs.extrasPaths, _dropOnceCopied: parentInputs.drop } : {}),
         ...(typeof rec.baseRef === 'string' ? { _mergeIn: { ref: rec.baseRef } } : {}) });
-    } catch (e) { out = { status: 500, body: { error: e?.message || String(e) } }; }
+    } catch (e) { out = { status: 500, body: errorResponse(e).body }; }
     if (out.status !== 200 || !out.body?.runId) {
       await parentInputs.drop();   // the copies of the parent's files, for a run that did not start
       if (roundOf) releaseRound(roundOf.pipelineId, roundOf.round);
@@ -641,7 +633,7 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
     if (!tm?.cwd) return res.status(409).json({ error: 'This run has no checkout to open.', code: 'NO_FOLDER' });
     assertPrNotFinal(row, m);   // again after the awaits: the PR refresh can record a merge meanwhile
     const merge = await startConflictMerge(tm.cwd, { feature: m.br.feature, baseSha: c.baseSha, baseRef: c.baseRef, remote: c.remote });
-    if (!merge.ok) return res.status(merge.kind === 'failed' ? 500 : 409).json({ error: merge.error, code: merge.kind === 'dirty' ? 'DIRTY' : merge.kind === 'in-use' ? 'IN_USE' : 'MERGE_FAILED' });
+    if (!merge.ok) return res.status(merge.kind === 'failed' ? 500 : 409).json({ error: scrubGitText(merge.error), code: merge.kind === 'dirty' ? 'DIRTY' : merge.kind === 'in-use' ? 'IN_USE' : 'MERGE_FAILED' });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = resolveMark('terminal', rec, { by }); });
     const session = await terminals.open({ cwd: tm.cwd, scope: 'run', label: `Resolve conflicts · ${tm.projectName}`, runId: row.id,
       member: tm.projectKey, projectKey: tm.projectKey, branch: tm.branch, workspace: t.workspace, runLive: false, by,

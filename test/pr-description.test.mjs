@@ -341,6 +341,10 @@ test('buildPrDescriptionPrompt: the commits the pull request carries are listed,
   assert.doesNotMatch(p, /Worca-Run/);
   assert.match(p, /3 commits/, 'it says the task is one part of several');
   assert.ok(p.indexOf('## Commits') < p.indexOf('## Original prompt'), 'before the one run\'s own task');
+  const t = performance.now();
+  buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [], againstTarget: true,
+    commits: [{ subject: 'chore: blank lines', body: `${'\n'.repeat(200_000)}x` }] });
+  assert.ok(performance.now() - t < 1000, `a body of blank lines is read once: ${Math.round(performance.now() - t)} ms`);
   const stored = buildPrDescriptionPrompt({ title: 't', prompt: 'p', patch: 'diff --git a/x b/x', results: null, reviews: [], commits });
   assert.doesNotMatch(stored, /## Commits/, 'only with the diff against a target');
 });

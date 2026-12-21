@@ -6,7 +6,7 @@ import {
   isValidSegment, isValidMessage, isValidIncoming, isValidFrame,
   encodeFrame, decodeFrame, MAX_FRAME_BYTES, HOST_FRAMES,
 } from '../src/core/chat/channel-protocol.mjs';
-import { redactSecrets } from '../src/core/chat/redact.mjs';
+import { redactMessengerTokens } from '../src/core/chat/redact.mjs';
 
 const MSG = { title: 'Run done', body: [{ kind: 'text', value: 'ok' }], severity: 'success' };
 const HELLO = {
@@ -64,8 +64,8 @@ test('encode/decode round-trip; oversize refused both ways', () => {
   assert.equal(decodeFrame(JSON.stringify(big)), null);
 });
 
-test('redactSecrets scrubs every platform credential shape', () => {
-  const red = redactSecrets([
+test('redactMessengerTokens scrubs every platform credential shape', () => {
+  const red = redactMessengerTokens([
     'https://api.telegram.org/bot123456789:AAHnbEXAMPLEsecretEXAMPLEsecretEXAMPLE/getMe',
     'https://hooks.slack.com/services/T0ABC123/B0DEF456/XyZ123abc456',
     'xoxb-1234567890-abcdefghij', 'xapp-1-A123-xyz',
@@ -82,7 +82,7 @@ test('redactSecrets scrubs every platform credential shape', () => {
   assert.match(red, /bot<redacted>/);
   assert.match(red, /Bearer <redacted>/);
   assert.match(red, /client_secret=<redacted>/);
-  assert.equal(redactSecrets('plain message, no secrets'), 'plain message, no secrets');
+  assert.equal(redactMessengerTokens('plain message, no secrets'), 'plain message, no secrets');
 });
 import { isValidControls, isValidInteraction, isValidSendOptions, CONTROL_LIMITS, MAX_CHAT_ID } from '../src/core/chat/channel-protocol.mjs';
 import * as vendored from '../plugins/discord-chat/lib/message.mjs';

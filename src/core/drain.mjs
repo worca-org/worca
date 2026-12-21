@@ -12,7 +12,7 @@
 //
 // Pure helpers only; ui/server.mjs owns the live state.
 
-const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v ?? '').trim());
+import { envOptIn } from './model-env.mjs';
 
 export const DRAIN_TIMEOUT_DEFAULT_MS = 20_000;
 const DRAIN_TIMEOUT_MAX_MS = 600_000;
@@ -48,7 +48,7 @@ function boundedMs(value) {
 export function autoResumeMode(env = process.env) {
   const v = String(env.WORCA_AUTO_RESUME ?? '').trim();
   if (!v) return 'drain';
-  return truthy(v) ? 'all' : 'off';
+  return envOptIn('WORCA_AUTO_RESUME', env) ? 'all' : 'off';
 }
 
 /** Run statuses that a drain waits for (a run still on its way to a pause or a start). */

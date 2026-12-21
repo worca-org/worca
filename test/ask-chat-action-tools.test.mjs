@@ -47,7 +47,7 @@ function tools({ pin = null, composer = false } = {}) {
     resumeBlocker: (r) => (r.id === 'aaaa0004' ? 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm' : null),
     directionMaxChars: 50,
   };
-  const t = createAskTools({ limits: ASK_LIMITS, lookupPipelineRow: (_k, id) => ROWS[id] || null, findPipelineRowById: (id) => ROWS[id] || null,
+  const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, lookupPipelineRow: (_k, id) => ROWS[id] || null, findPipelineRowById: (id) => ROWS[id] || null,
     ...(pin ? { pinnedScope: () => pin } : {}), ...(composer ? { askMode: 'composer', composer: {} } : {}), chatActions });
   return { t, seen };
 }

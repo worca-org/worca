@@ -18,6 +18,7 @@
 
 import { EFFORTS, REASONING_EFFORT_LEVELS } from '../../model-env.mjs';
 import { GHE_COM_ACCOUNT_TYPE, copilotBlockHost, gheUrls, gheGatewayFallback, isTenantOrigin } from '../../ghe-host.mjs';
+import { redactHead } from '../../ask/redact.mjs';
 
 export const GITHUB_CLIENT_ID = 'Iv1.b507a08c87ecfe98';
 export const GITHUB_SCOPES = 'read:user';
@@ -168,7 +169,7 @@ export async function readGithubRefusal(res) {
       const msg = [d.message, body.message].find((m) => typeof m === 'string' && m.trim());
       if (msg) {
         const clean = msg.replace(/[\x00-\x1f\x7f]/g, ' ').trim();
-        out.message = clean.length > REFUSAL_MESSAGE_CAP ? `${clean.slice(0, REFUSAL_MESSAGE_CAP)}…` : clean || null;
+        out.message = clean.length > REFUSAL_MESSAGE_CAP ? `${redactHead(clean, REFUSAL_MESSAGE_CAP)}…` : clean || null;
       }
       out.url = httpsUrl(d.url);
       if (typeof d.notification_id === 'string' && d.notification_id && d.notification_id.length <= 100) out.notificationId = d.notification_id;

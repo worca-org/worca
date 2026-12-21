@@ -345,6 +345,66 @@ test('ask-panel-stream: big answers re-render at most every 250 ms', async () =>
   assert.ok(ctx.doc.querySelector('.ask-answer').textContent.includes('TAIL'), 'rendered once the window passed');
 });
 
+test('ask-panel-stream: a long answer re-renders at most every 100 ms, a short one on every flush', async () => {
+  const delta = (text, seq) => ({ type: 'ask-delta', text, threadId: TID, messageId: MID, seq });
+  // A first delta of `size` characters, then 49 one-word ones, each flushed, 2 ms of fake time apart: 98 ms in all.
+  const stream = async (size) => {
+    let t = 1_000_000;
+    const ctx = await openWith({ body: snapBody() }, { now: () => t });
+    const shown = () => ctx.doc.querySelector('.ask-answer').textContent;
+    const [start, first] = stampFrames([
+      { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' },
+      { type: 'ask-delta', text: 'x'.repeat(size) },
+    ], { threadId: TID, messageId: MID });
+    ctx.panel.pushServerFrame(start);
+    ctx.panel.pushServerFrame(first);
+    ctx.flush();
+    const seen = new Set([shown()]);
+    for (let i = 0; i < 49; i++) {
+      t += 2;
+      ctx.panel.pushServerFrame(delta(` w${i}`, 3 + i));
+      ctx.flush();
+      seen.add(shown());
+    }
+    const full = 'x'.repeat(size) + Array.from({ length: 49 }, (_, i) => ` w${i}`).join('');
+    return { ctx, shown, renders: seen.size, full, pass: (ms) => { t += ms; } };
+  };
+  await checkRows([
+    { name: 'over 8,000 characters: at most two renders in 100 ms, and the finished answer is whole', run: async () => {
+      const s = await stream(8_200);
+      assert.ok(s.renders <= 2, `${s.renders} renders`);
+      s.ctx.panel.pushServerFrame({ type: 'ask-done', text: s.full, status: 'done', threadId: TID, messageId: MID, seq: 52 });
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full, 'no time passed, and nothing is missing');
+    } },
+    { name: 'an answer that ends in an error keeps the words that waited', run: async () => {
+      const s = await stream(8_200);
+      s.ctx.panel.pushServerFrame({ type: 'ask-error', message: 'boom', threadId: TID, messageId: MID, seq: 52 });
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full);
+    } },
+    { name: 'over 8,000 characters: what waited shows once 100 ms passed, with no new frame', run: async () => {
+      const s = await stream(8_200);
+      s.pass(2);
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full);
+    } },
+    { name: 'over 32,000 characters the wait is still 250 ms', run: async () => {
+      const s = await stream(32_200);
+      s.pass(120);
+      s.ctx.flush();
+      assert.notEqual(s.shown(), s.full, 'after 218 ms');
+      s.pass(32);
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full, 'after 250 ms');
+    } },
+    { name: 'a short answer follows every flush', run: async () => {
+      const s = await stream(100);
+      assert.equal(s.renders, 50);
+    } },
+  ]);
+});
+
 test('ask-panel-stream: an active selection inside the answer defers the re-render', async (tst) => {
   const ref = { body: snapBody() };
   const ctx = await openWith(ref);

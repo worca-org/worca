@@ -40,7 +40,7 @@ import { stopPausedRun, StopPausedError } from '../src/core/stop-paused.mjs';
 import {
   listPipelines, readPipeline, listAllPipelines, readPipelineByKey,
   enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState, onPrRecorded, prTargetsOfRun,
-  readRunLogText, readRunArtifactText, countPipelines, isTestPipeline, runRootSweepLookups, legacySweepLookups, slugify, newPipelineId,
+  readRunArtifactText, countPipelines, isTestPipeline, runRootSweepLookups, legacySweepLookups, slugify, newPipelineId,
   listArtifacts, listRunArtifacts, lookupPipelineRow, findPipelineRowById, readPipelineStateById, resolveIndexedArtifact, resolveIndexedArtifactForRow,
   folderApplyRetainFor, bareWorkspaceKey,
   resolveIndexedArtifactFileForRow, openArtifactUnder, readPromptFile, runDirForRow, recordArtifact, appendAudit,
@@ -64,8 +64,10 @@ import {
   deleteDiffComment, unresolvedCounts, onDiffCommentsChanged, stampSentRunId,
   peekPendingCardComments, clearPendingCardComments, DiffCommentError, DC_ID_RE,
 } from '../src/core/diff-comments.mjs';
-import { listProjects, runOnboarded, addProject, addProjects, removeProject, normalizeProjectPath, countProjects, worcaHome, getProjectByPath, displayPath,
+import { listProjects, addProject, addProjects, removeProject, normalizeProjectPath, countProjects, worcaHome, getProjectByPath, displayPath,
   getProjectByName, ownsProjectFolder, removeProjectAndFolder, enclosingRepoOf, nestedInRepoMessage, worcaNestedRepoOf, worcaNestedRepoHint } from '../src/core/projects.mjs';
+import { ResumeError, projectDirForKey, resumeTargetDirs } from '../src/core/run-resume.mjs';
+import { projectAddedWork } from '../src/core/project-added.mjs';
 import { effectiveWorkMode, workModeOfRow, workModeForStart, samePath } from '../src/core/project-kind.mjs';
 import { renderIndexHtml, INDEX_THEME_ANCHOR, FLAG_GATES_ANCHOR, SHELL_CSP } from '../src/core/index-html.mjs';
 import { gitState, gitAvailable, currentGitState, onGitChange, GIT_MISSING } from '../src/core/git-available.mjs';
@@ -150,7 +152,7 @@ import {
   appendMessage as askAppendMessage, getMessage as askGetMessage,
   listMessages as askListMessages, setMessageBlocks as askSetMessageBlocks,
   findCard as askFindCard, updateCardBlock as askUpdateCardBlock,
-  addAttachment as askAddAttachment, listAttachments as askListAttachments,
+  addAttachment as askAddAttachment, threadFolder as askThreadFolder, listAttachments as askListAttachments,
   getAttachment as askGetAttachment, attachmentPath as askAttachmentPath, readAttachmentText as askReadAttachmentText,
   linkRun as askLinkRun, updateRunLink as askUpdateRunLink, listRunLinks as askListRunLinks, getRunLink as askGetRunLink,
   findRunLinksByPipeline as askFindRunLinksByPipeline, runLinkTarget,
@@ -193,6 +195,8 @@ import {
   sweepAskWorktrees,
 } from '../src/core/ask/worktrees.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
+import { deepStrings } from '../src/core/ask/mask-guard.mjs';
+import { proseHead, redactAskText } from '../src/core/ask/redact.mjs';
 import { cancelSuggestion } from '../src/core/ask/suggest.mjs';
 import { validateMcpOff, resolveAskMcp, askMcpPromptInput, askMcpPreview, askMcpJoinNotice, resolveAskSkills } from '../src/core/ask/mcp.mjs';
 import { attachRunFollower } from '../src/core/ask/follow.mjs';
@@ -303,7 +307,7 @@ import {
   readProjectActions, writeProjectActions, readActionsMeta, writeActionsMeta, writeTeamRepo,
 } from '../src/core/config.mjs';
 import { listGlobalModels, addGlobalModel, updateGlobalModel, readSettings } from '../src/core/settings.mjs';
-import { modelEnvRef, maskModelEnvValue, SUBAGENT_MODEL_VALUES, subagentModelIssue, UPSTREAM_PROVIDERS, MODEL_ENGINES, HELPER_ENGINES, CURSOR_EFFORTS, COPILOT_EFFORTS, GOOSE_EFFORTS, OPENCODE_EFFORTS, helperEngineFor, ASK_ENGINES, lockedChatEngine, isTranslatedApi } from '../src/core/model-env.mjs';
+import { modelEnvRef, maskModelEnvValue, SUBAGENT_MODEL_VALUES, subagentModelIssue, UPSTREAM_PROVIDERS, MODEL_ENGINES, HELPER_ENGINES, CURSOR_EFFORTS, COPILOT_EFFORTS, GOOSE_EFFORTS, OPENCODE_EFFORTS, helperEngineFor, ASK_ENGINES, lockedChatEngine, isTranslatedApi, isMockEnv, envOptIn } from '../src/core/model-env.mjs';
 import { engineLabel, ENGINE_NAMES, engineRefusalFor, ENGINES, chatAttachRefusal, chatSwitchChanges, modelImageNotice } from '../src/shared/engine-switch.mjs';
 import { engineReadiness, engineLocks } from '../src/core/engines/readiness.mjs';
 import { chatDescriptor, chatEngineGate } from '../src/core/engines/chat.mjs';   // #943: the switch route runs the turn's gate
@@ -346,6 +350,7 @@ import { applyPolicyChange } from '../src/core/ask/policy-deps.mjs';
 import { createAwaySwitch, applyAwayChange } from '../src/core/ask/away-deps.mjs';
 import { createChatActionHost } from '../src/core/ask/action-deps.mjs';
 import { askActorFor, chatActionSummary, prCardLinkRefusal, prCardResult } from '../src/core/ask/receipt.mjs';
+import { CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { describeAwayMode } from '../src/shared/away-mode/describe.mjs';
 import { createSettingsRegistry, createWriteQueue } from '../src/core/ask/settings-registry.mjs';
 import { defaultSettingsRegistryDeps } from '../src/core/ask/chat-action-deps.mjs';
@@ -415,7 +420,7 @@ import {
   sanitizeBranchName, suggestBranchName, branchWithSuffix,
 } from '../src/core/worktree.mjs';
 import {
-  fetchRemote, remoteInfo, syncStatus, fastForward, resolveSourceRef, commitsBetween, isSafeBranchName, isSafeRemoteName, scrubGitText,
+  fetchRemote, remoteInfo, syncStatus, fastForward, resolveSourceRef, commitsBetween, isSafeBranchName, isSafeRemoteName, scrubGitText, scrubGitTail,
   INTERACTIVE_TTL_MS, INTERACTIVE_TIMEOUT_MS, RUN_TIMEOUT_MS, checkBaseMerge, mergeBaseInto, startConflictMerge, branchCheckouts,
   checkCombine, writeCombinedBranch, fetchPullHead, prBaseRemote,
 } from '../src/core/git-sync.mjs';
@@ -921,6 +926,7 @@ const AGENTGEN_EVENT_NAMES = ['agentgen-progress', 'agentgen-done', 'agentgen-er
 // History entry, no ledger and no cost (W15) — only this buffer.
 const SCRIPTBENCH_EVENT_NAMES = ['scriptbench-line', 'scriptbench-done', 'scriptbench-error'];
 const MAX_BENCH_ENTRIES = 8;   // finished bench entries kept in the runs Map (startScriptBench evicts the rest)
+const MAX_AGENTGEN_ENTRIES = 8;   // settled agent generations kept in the runs Map (startAgentGen evicts the rest)
 const MAX_BUFFER = 5000;
 const FINISHED_RUN_CAP = 20;   // finished (done / stopped / error) pipeline entries kept in the runs Map and `hello`
 
@@ -1463,7 +1469,7 @@ function summarizeRuns() {
   // plumbing only — leaving it here puts "bench: <key>" in every hello and the
   // client's liveRuns() (which does NOT filter by kind) raises the rail's
   // Running badge over an empty Running list.
-  return [...runs.values()].filter((r) => r.kind !== 'scriptbench' && r.kind !== 'action' && !r.isTest).map((r) => ({
+  return [...runs.values()].filter((r) => r.kind !== 'scriptbench' && r.kind !== 'action' && !r.isTest && !(r.kind === 'agentgen' && r.settled)).map((r) => ({
     runId: r.id,
     stepper: r.orch?.state?.stepper ?? null,
     pipelineId: r.pipelineId || null,
@@ -1641,7 +1647,7 @@ function wireRun(entry) {
         // one demote a parked run.
         if (entry.status !== 'paused' && entry.status !== 'pausing') {
           entry.status = 'error';
-          entry.error = String((payload && payload.message) || '').split('\n')[0].slice(0, 200) || null;   // C7: why it failed
+          entry.error = redactAskText((payload && payload.message) || '').split('\n')[0].slice(0, 200) || null;   // C7: why it failed
           resolvePending(entry, { reason: 'error' });
         }
       }
@@ -2241,7 +2247,7 @@ const streamSpeechAsset = (res) => ({ type, length, body }) => {
 const speechAssetFail = (res, next) => (err) => {
   if (err && err.status === 404) return next();
   console.warn(`[worca-ui] speech asset: ${err && err.message ? err.message : err}`);
-  if (!res.headersSent) res.status(502).set('Cache-Control', 'no-store').type('text/plain').send(err && err.message ? err.message : 'download failed');
+  if (!res.headersSent) res.status(502).set('Cache-Control', 'no-store').type('text/plain').send(errorResponse(err).body.error);
 };
 app.get('/vendor/speech/lib/:name', (req, res, next) => {
   speechAssetStore().lib(req.params.name).then(sendSpeechAsset(res, next, 'public, max-age=31536000, immutable'), speechAssetFail(res, next));
@@ -2325,7 +2331,7 @@ async function pinUiLevel() {
 function sendIndex(res) {
   let html;
   try { html = renderIndexHtml(readIndexHtml(PUBLIC_DIR), storedTheme(), effectiveUiLevel(), allFlags(), { git: gitAvailable() }); }
-  catch (err) { return res.status(500).json({ error: err && err.message ? err.message : 'shell unavailable' }); }
+  catch (err) { return res.status(500).json({ error: scrubGitText(err?.message || '') || 'shell unavailable' }); }
   res.set('Content-Type', 'text/html; charset=utf-8');
   res.set('Cache-Control', 'no-store');
   res.set('X-Content-Type-Options', 'nosniff');
@@ -2403,13 +2409,6 @@ function runEngineOpts(body, scope = {}) {
 function resolveProjectDir(input) {
   return normalizeProjectPath(input);
 }
-
-/** Express 4 does not catch async rejections: every sync route answers 500 instead of crashing. */
-const syncRoute = (fn) => async (req, res) => {
-  try { await fn(req, res); } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: scrubGitText(err && err.message ? err.message : String(err), 500) });
-  }
-};
 
 /** The registered project whose path is `dir` (sync writes are limited to registered projects), or null. */
 async function registeredProjectForDir(dir) {
@@ -2517,7 +2516,7 @@ async function promptFileProblem(source, projectDir) {
     await readPromptFile(projectDir, source.promptFile);
     return null;
   } catch (err) {
-    return err && err.message ? err.message : String(err);
+    return errText(err);
   }
 }
 
@@ -2526,10 +2525,10 @@ async function promptFileProblem(source, projectDir) {
 // plugin source starts as "<plugin>: <taskId>" until the orchestrator resolves
 // the task and settles the real title via the title event.
 function fallbackRunTitle(effectivePrompt, source) {
-  if (effectivePrompt) return effectivePrompt.slice(0, 80);
+  if (effectivePrompt) return proseHead(effectivePrompt, 80);
   if (source && source.type === 'plugin') return sourcePlaceholderTitle(source);
   const text = (source && (source.prompt || source.promptText || source.promptFile)) || 'task';
-  return String(text).slice(0, 80);
+  return proseHead(text, 80);
 }
 
 // Wire an Ask Worca follower for a card-linked run: the orchestrator's
@@ -2662,7 +2661,7 @@ function askTrackRun(threadId, input, pin) {
       askUpdateRunLink(threadId, existing.runId, patch);
     }
   } catch (err) {
-    return { ok: false, error: `could not link the run: ${err && err.message ? err.message : String(err)}` };
+    return { ok: false, error: `could not link the run: ${errText(err)}` };
   }
   // Only a run that still drives its pipeline gets a follower: attachRunFollower subscribes unconditionally
   // (follow.mjs:111) and a settled orchestrator never emits again, so it would sit in askFollowers for the life
@@ -2980,7 +2979,7 @@ const startRunHandler = async (req, res) => {
     try {
       workflowRow = await assertRunnableWorkflow(workflowId, workflowTest ? { use: workflowTest.use } : {});   // D23: check what runs
     } catch (err) {
-      return badRequest(res, err && err.message ? err.message : String(err));
+      return badRequest(res, errText(err));
     }
 
     // The Workspace scan workflow starts only through scanRequest: a hand-built body would run
@@ -3642,7 +3641,7 @@ const startRunHandler = async (req, res) => {
     entry.launch = Promise.resolve()
       .then(() => orch.run())
       .catch((err) => {
-        const event = { runId, type: 'error', message: err && err.message ? err.message : String(err) };
+        const event = { runId, type: 'error', message: errText(err) };
         entry.status = 'error';
         entry.events.push(event);
         broadcastFor(entry, event);   // review I7: a tab would upsert a phantom run from this runId (app.js:1973)
@@ -3657,7 +3656,7 @@ const startRunHandler = async (req, res) => {
       ? { runId, workspaceId: entry.workspaceId, title: entry.title, projectDir: entry.projectDir, projectNames: entry.projectNames }
       : noProject ? { runId, pipelineId: entry.pipelineId } : { runId });
   } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 };
 
@@ -3676,6 +3675,7 @@ import * as runSkillHost from '../src/core/skills-registry/host.mjs';
 import * as runSkillTexts from '../src/core/skills-registry/texts.mjs';
 import * as runSkillPolicy from '../src/core/policy/effective.mjs';
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
+import { errorResponse, sendError, sendMapped } from './routes/http.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { startSecretVault } from '../src/core/secrets/flag.mjs';
 import { askCardRoute, askDesignHandoff } from './routes/chat/thread-cards.mjs';
@@ -3683,6 +3683,8 @@ import { carded, postOpenQuestion, runEventsSlotFreed, runFollowerEvent, runQues
 import { isPublicPart, publicRelPath } from '../src/core/public-assets.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
+import { errText } from '../src/shared/error-text.mjs';
+import { runBootStep, startQuietly } from '../src/core/boot-steps.mjs';
 
 /** `mcpOptOut` (D16): at most 100 '<setId>|<serverId>' or '<setId>|<skillId>' entries (the membership
  *  key grammar the skills registry widened), de-duplicated. */
@@ -3842,14 +3844,6 @@ function resumeTargetOf(ticket) {
   if (typeof ticket.resumePipelineId === 'string' && ticket.resumePipelineId) return ticket.resumePipelineId;
   const internal = ticket.request && ticket.request.internal;
   return internal && typeof internal.resumePipelineId === 'string' && internal.resumePipelineId ? internal.resumePipelineId : null;
-}
-
-/** The onboarded project dir for a pipelines.project_key, or null. */
-async function projectDirForKey(key) {
-  const list = await listProjects();
-  for (const p of list) if (p.key === key) return p.path;            // the stored key wins (S7)
-  for (const p of list) if (projectKey(p.path) === key) return p.path;
-  return null;
 }
 
 /**
@@ -4032,7 +4026,7 @@ function prFixRoundOf(r) {
   if (!r || typeof r !== 'object' || typeof r.pipelineId !== 'string' || !r.pipelineId) return null;
   try {
     const origin = roundOrigin(r.pipelineId);
-    return { pipelineId: origin, round: nextRound(origin), request: String(r.request || '').slice(0, 200),
+    return { pipelineId: origin, round: nextRound(origin), request: proseHead(r.request || '', 200),
       by: 'watch', kinds: Array.isArray(r.kinds) ? r.kinds.map(String) : [] };
   } catch { return null; }
 }
@@ -4104,7 +4098,7 @@ async function fireResumeTicket(ticket, pipelineId) {
     const engine = internal.resumeEngine;
     const out = await resumeRun(pipelineId, {
       by: scheduledBy || 'local',
-      mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
+      mock: serverMockMode(),
       ...(engine ? { engine } : {}),
       ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),   // --yes stays
     });
@@ -4117,7 +4111,7 @@ async function fireResumeTicket(ticket, pipelineId) {
     if (err instanceof ResumeError) {
       return { ok: false, error: (err.body && err.body.error) || err.message, transient: false };
     }
-    return { ok: false, error: err && err.message ? err.message : String(err), transient: false };
+    return { ok: false, error: errText(err), transient: false };
   }
 }
 
@@ -4146,7 +4140,7 @@ async function fireTicket(ticket) {
     try {
       await resolveTaskInput(body.source, { projectDir: ticket.projectDir || undefined });
     } catch (err) {
-      return { ok: false, error: err && err.message ? err.message : String(err), transient: TRANSIENT_SOURCE_KINDS.has(err && err.kind) };
+      return { ok: false, error: errText(err), transient: TRANSIENT_SOURCE_KINDS.has(err && err.kind) };
     }
   }
   if (ticket.after) {
@@ -4376,7 +4370,7 @@ function networkWatch() {
     resume: async (r) => {
       const out = await resumeRun(r.id, {
         by: NETWORK_ACTOR, auto: r.resumePoint.runAuto === true, resumeCause: 'network',
-        mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
+        mock: serverMockMode(),
       });
       const since = new Date(r.resumePoint.network.since);
       appendAuditById(r.id, `Network back: ${hostOf(r.resumePoint.network.origin)} answers again. Run resumed${byActor(NETWORK_ACTOR)} (waiting since ${since.toISOString().slice(11, 16)} UTC).`, { actor: NETWORK_ACTOR });
@@ -4495,7 +4489,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } 
       emitChanged('schedules-changed', 'updated');
       return out(200, { kind: 'recurring', item: s });
     } catch (err) {
-      return out(400, { error: err && err.message ? err.message : String(err) });
+      return out(400, { error: errText(err) });
     }
   }
   if (verb === 'delete') {
@@ -4591,7 +4585,7 @@ const chatActions = {
   // A paused run (chat `/stop *<ref>` on a History row): the same stop the UI's button runs.
   stopPaused: async (pipelineId, by) => {
     try { return await stopPausedPipeline(pipelineId, by || 'local'); }
-    catch (err) { return { ok: false, code: err?.code || null, error: err?.message || String(err) }; }
+    catch (err) { return { ok: false, code: err?.code || null, error: errText(err) }; }
   },
   pause: (runId, by) => pauseRun(runId, by || 'local'),
   // The long chain of budget/worktree/double-resume guards lives in resumeRun();
@@ -4770,7 +4764,7 @@ const chatBridge = createConversationBridge({
       try { await switchThreadScope(threadId, scope, { divider: true }); return { ok: true }; }
       catch (err) {
         const status = { TURN_IN_FLIGHT: 409, BAD_SCOPE: 400, NOT_FOUND: 404 }[err && err.code] || 500;
-        return { ok: false, status, error: err && err.message ? err.message : String(err) };
+        return { ok: false, status, error: errorResponse(err).body.error };
       }
     },
     stopTurn: (id) => { const job = askInFlight(id); try { job?.turn?.stop?.(); } catch { /* best effort */ } },
@@ -5104,7 +5098,7 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
         const r = await openMemberPr(m.pipelineId, { actor });
         if (!r.ok) {
           settleShipped(opened, watch, actor);           // the PRs made before the failure are watched and shown
-          return { status: r.status || 500, body: { error: `could not create run ${chain.members.indexOf(m) + 1}'s PR: ${r.error}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
+          return { status: r.status || 500, body: { error: `could not create run ${chain.members.indexOf(m) + 1}'s PR: ${scrubGitText(r.error)}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
         }
         opened.push({ url: r.pr.url, pipelineId: m.pipelineId, pushRemote: r.pushRemote || 'origin' });
       }
@@ -5116,7 +5110,7 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
       const base = chainRootFor(last.pipelineId, target);
       if (!base) return { status: 409, body: { error: 'the chain has no base branch' } };
       const r = await createRunPr({ id: last.pipelineId, state, target, base, title, description: body, draft, actor, preamble: false });
-      if (!r.ok) return { status: r.status || 500, body: { error: r.error } };
+      if (!r.ok) return { status: r.status || 500, body: { error: scrubGitText(r.error) } };
       // The one PR is every run's PR: the rows show its chip, prCount reads 1, and One stays disabled afterwards.
       for (const m of chain.members) {
         if (m === last) continue;
@@ -5180,7 +5174,7 @@ async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
         const r = await openMemberPr(m.pipelineId, { actor });
         if (!r.ok) {
           settleShipped(opened, watch, actor);
-          return { status: r.status || 500, body: { error: `could not create run ${numberOf(m.pipelineId)}'s PR: ${r.error}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
+          return { status: r.status || 500, body: { error: `could not create run ${numberOf(m.pipelineId)}'s PR: ${scrubGitText(r.error)}. Create PR again to continue.`, prs: opened.map((p) => p.url) } };
         }
         opened.push({ url: r.pr.url, pipelineId: m.pipelineId, pushRemote: r.pushRemote || 'origin' });
       }
@@ -5188,7 +5182,7 @@ async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
     } else {
       // Watch PR is set here, not by the opener: the opener's own watch is the finisher's, this one is the person's choice.
       const r = await openSequencePr(view, { actor, draft, title: title || '', description: body || '', watch });
-      if (!r.ok) return { status: r.error === NO_WORK ? 409 : 500, body: { error: r.error } };
+      if (!r.ok) return { status: r.error === NO_WORK ? 409 : 500, body: { error: scrubGitText(r.error) } };
       opened.push({ url: r.url });
       emitChanged('pipelines-changed', 'updated');
     }
@@ -5219,15 +5213,8 @@ function awayPersonOf(req) {
 // over loopback, which breaks under WORCA_HOST (the server may not be bound on
 // 127.0.0.1 at all) and, worse, can land on a DIFFERENT worca instance that
 // happens to own the port. Both callers now share this one function; the route
-// is a thin mapper from ResumeError -> (status, body).
+// is a thin mapper from ResumeError (src/core/run-resume.mjs) -> (status, body).
 // ---------------------------------------------------------------------------
-class ResumeError extends Error {
-  constructor(status, body) {
-    super(body.error || 'resume failed');
-    this.status = status;
-    this.body = body;
-  }
-}
 
 /** A workspace scan run, as the harness's _isWorkspaceScan() sees it once restored from the resume point. */
 function isWorkspaceScanResume(saved) {
@@ -5300,24 +5287,6 @@ function resumeEngineOpts(engine, allowUnguardedEngine) {
   const opts = allowUnguardedEngine === true ? { allowUnguardedEngine: true } : {};
   if (typeof engine !== 'string' || !engine) return opts;
   try { return { engine: selectRunEngine(engine), ...opts }; } catch (err) { throw new ResumeError(400, { error: err.message }); }
-}
-
-/** A saved run's resume target: workspace runs carry their dirs in workspace_meta; single-project runs map
- *  project_key back through the registry. Throws a ResumeError when neither resolves. */
-async function resumeTargetDirs(saved) {
-  if (saved.row.target === 'workspace' && saved.row.workspace_meta) {
-    const meta = JSON.parse(saved.row.workspace_meta);
-    const projects = (meta.projects || []).map((p) => ({ ...p }));
-    if (!projects.length) throw new ResumeError(400, { error: 'workspace metadata incomplete' });
-    if (!runOnboarded(saved.row)) throw new ResumeError(400, { error: 'workspace for this pipeline (or one of its members) is not onboarded on this machine' });
-    return {
-      projectDir: projects[0].projectDir,
-      workspace: { id: meta.workspaceId, key: saved.row.workspace_key, name: meta.workspaceName, description: meta.workspaceDescription || '', projects },
-    };
-  }
-  const projectDir = await runProjectDir(saved.row, projectDirForKey);   // P3: a run without a project is its own work folder
-  if (!projectDir) throw new ResumeError(400, { error: 'project for this pipeline is not onboarded on this machine' });
-  return { projectDir, workspace: undefined };
 }
 
 async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false, mock = false, pastTeamCap = false, policyReason = null, by = 'local', baseCheck = false, baseAck = false, engine = null, allowUnguardedEngine = undefined, model = null, effort = null, autoLimitResume = false, auto = false, resumeCause = null, confirmModel = null } = opts;
@@ -5417,7 +5386,7 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
     throw new ResumeError(pipeGate.code === 'reason_required' ? 400 : 403, { error: pipeGate.error, code: pipeGate.code, policy: pipeGate.policy, needsPolicyOverride: pipeGate.code === 'team_pipeline' });
   }
   // Who continued past a team cap, and why (the audit timeline; policy_state keeps it too).
-  const why = (r) => (r ? ` (reason: ${String(r).replace(/[\r\n]+/g, ' ').slice(0, 300)})` : '');
+  const why = (r) => (r ? ` (reason: ${proseHead(String(r).replace(/[\r\n]+/g, ' '), 300)})` : '');
   if (totalGate.ack) appendAuditById(pipelineId, `Continued past the team total cap${byActor(by)}${why(totalGate.ack.reason)}.`, { actor: by });
   if (pipeGate.fresh) appendAuditById(pipelineId, `Continued past the team cost cap${byActor(by)}${why(pipeGate.reason)}.`, { actor: by });
 
@@ -5550,7 +5519,7 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
         syncKeepAwake();
         return;
       }
-      const event = { runId, type: 'error', message: err && err.message ? err.message : String(err) };
+      const event = { runId, type: 'error', message: errText(err) };
       entry.status = 'error';
       entry.events.push(event);
       broadcast(event);
@@ -5569,9 +5538,9 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
 // Ask-form preview files (spec §7, D8). Served by (run, askId, index) — there is
 // NO path input on this surface: `:askId` is a token askIdToken() minted,
 // `:index` is a small integer, and the only string joined onto a directory is the
-// basename the snapshot's own manifest.json recorded. Posture copied from the Ask
-// attachment route: streamed sendFile, dotfiles denied, the SNIFFED type, nosniff,
-// inline, immutable private cache. Behind the loopback guard like every route.
+// basename the snapshot's own manifest.json recorded. Posture shared with the Ask
+// attachment route (sendImmutableFile): the SNIFFED type, nosniff, inline, immutable
+// private cache. Behind the loopback guard like every route.
 // ---------------------------------------------------------------------------
 const ASK_FILES_TOKEN_RE = /^[A-Za-z0-9_-]{1,96}$/;
 
@@ -5583,8 +5552,7 @@ async function serveAskFile(res, runDir, askId, index) {
   if (typeof index !== 'string' || !/^\d{1,2}$/.test(index)) {
     return res.status(400).json({ error: 'invalid file index' });
   }
-  const dir = path.join(runDir, ASK_FILES_DIR, askId);
-  const entry = await readAskFileEntry(dir, Number(index));
+  const entry = await readAskFileEntry(path.join(runDir, ASK_FILES_DIR, askId), Number(index));
   if (!entry) return res.status(404).json({ error: 'ask file not found' });
   // The text classes are PROVEN UTF-8 by the sniffer (a fatal decoder), so say so:
   // under nosniff a bare `text/plain` is decoded with the browser's legacy default
@@ -5594,16 +5562,54 @@ async function serveAskFile(res, runDir, askId, index) {
     'Content-Type': type,
     'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': 'inline',
-    'Cache-Control': 'private, max-age=31536000, immutable',
   };
   // §7's "inline, inert only" row: an SVG is drawn through <img> in the panel,
   // and a direct hit on this URL is inert too — no script, no fetch, no anything.
   if (entry.mime === 'image/svg+xml') headers['Content-Security-Policy'] = "sandbox; default-src 'none'";
-  res.sendFile(entry.stored, { root: dir, dotfiles: 'deny', cacheControl: false, headers }, (err) => {
-    if (!err || res.headersSent) return;
-    if (err.code === 'ENOENT' || err.status === 404) return res.status(404).json({ error: 'ask file not found' });
-    res.status(500).json({ error: err.message || String(err) });
-  });
+  // The run dir is agent-writable: the file itself, never one behind a link planted at its name or a folder above it.
+  const fh = await openArtifactUnder(runDir, `${ASK_FILES_DIR}/${askId}/${entry.stored}`);
+  if (!fh) return res.status(404).json({ error: 'ask file not found' });
+  return sendImmutableFile(res, fh, headers);
+}
+
+/** The bytes of an open file (`fh`, closed here) that never change under this URL: a year in the browser's cache, with
+ *  the validators and ranges of express's sendFile, which takes a path and would follow a link at it. */
+async function sendImmutableFile(res, fh, headers) {
+  let streaming = false;
+  try {
+    const { size, mtime } = await fh.stat();
+    res.set({ 'Cache-Control': 'private, max-age=31536000, immutable', ETag: `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`, 'Last-Modified': mtime.toUTCString() });
+    if (res.req.fresh) return res.status(304).end();
+    const range = startRange(res, size);
+    if (!range) return res.status(416).end();
+    res.set(headers);
+    if (res.req.method === 'HEAD' || size === 0) return res.end();
+    streaming = true;
+    streamHandle(fh, res, range);
+  } finally {
+    if (!streaming) await fh.close().catch(() => {});
+  }
+}
+
+/** The status, Content-Length and Content-Range for a file of `size` bytes, with one byte range honoured (express's
+ *  req.range; several ranges get the whole file). `{ start, end }` to stream, or null for a Range the file cannot
+ *  satisfy: the caller answers 416, with Content-Range set and no header that names the file. */
+function startRange(res, size) {
+  res.set('Accept-Ranges', 'bytes');
+  const ranges = res.req?.headers?.range ? res.req.range(size, { combine: true }) : null;
+  if (ranges === -1 || (ranges && size === 0)) {
+    res.set('Content-Range', `bytes */${size}`);
+    return null;
+  }
+  let range = { start: 0, end: size - 1 }, status = 200;
+  if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+    range = { start: ranges[0].start, end: ranges[0].end };
+    status = 206;
+    res.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
+  }
+  res.status(status);
+  res.set('Content-Length', String(size ? range.end - range.start + 1 : 0));
+  return range;
 }
 
 const ARTIFACT_RAW_MAX_BYTES = 25 * 1024 * 1024;   // the text route caps at 2 MB; why-worca.standalone.html is 7 MB
@@ -5647,22 +5653,8 @@ async function sendRawFile(res, { rel, open, download = false, asPdf = false, no
     const kind = viewerKindFor(rel);
     const anySize = download || kind === 'audio' || kind === 'video';
     if (!anySize && size > ARTIFACT_RAW_MAX_BYTES) return res.status(413).json({ error: 'artifact too large to preview', rel, size });
-    res.set('Accept-Ranges', 'bytes');
-    // One byte range for the players' seeks (express's req.range); a Range the file cannot satisfy is a 416
-    // with Content-Range, never the artifact's type or name. Several ranges get the whole file.
-    const ranges = res.req?.headers?.range ? res.req.range(size, { combine: true }) : null;
-    if (ranges === -1 || (ranges && size === 0)) {
-      res.set('Content-Range', `bytes */${size}`);
-      return res.status(416).end();
-    }
-    let start = 0, end = size - 1, status = 200;
-    if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
-      ({ start, end } = ranges[0]);
-      status = 206;
-      res.set('Content-Range', `bytes ${start}-${end}/${size}`);
-    }
-    res.status(status);
-    res.set('Content-Length', String(size ? end - start + 1 : 0));
+    const range = startRange(res, size);                        // the players seek with it
+    if (!range) return res.status(416).end();
     res.set('Content-Type', servedMime || 'application/octet-stream');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Disposition', download ? attachmentDisposition(rel)
@@ -5691,7 +5683,7 @@ async function sendRawFile(res, { rel, open, download = false, asPdf = false, no
     // not a header the caller chooses.
     if (res.req?.method === 'HEAD' || size === 0) return res.end();
     streaming = true;
-    streamHandle(fh, res, { start, end });
+    streamHandle(fh, res, range);
   } finally {
     if (!streaming) await fh.close().catch(() => {});
   }
@@ -5780,7 +5772,7 @@ async function postDirection(pipelineId, text, source) {
     // run that has left the runs Map (any server restart) shows up in History as
     // `direction:applied` after the resume with nothing saying it was ever posted.
     // That is the same gap the live branch falls back to appendAudit to close.
-    await appendAudit(dir, `Direction **${rec.id}** posted (${rec.source}): ${rec.text}`).catch(() => {});
+    await appendAudit(dir, `Direction **${rec.id}** posted (${rec.source}): ${rec.text}`);
     return rec;
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;   // run folder reclaimed → 404, not 500
@@ -5855,9 +5847,9 @@ function metricsErrorStatus(code) {
 }
 function sendMetricsError(res, err) {
   const code = (err && err.code) || 'INTERNAL';
-  res.status(metricsErrorStatus(code)).json({
-    error: err && err.message ? err.message : String(err), code,
-    ...(err && err.stderr ? { stderr: err.stderr } : {}),
+  sendMapped(res, err, metricsErrorStatus(code), {
+    code,
+    ...(err && err.stderr ? { stderr: scrubGitTail(err.stderr) } : {}),
     ...(err && err.hint ? { hint: err.hint } : {}),
   });
 }
@@ -5879,9 +5871,9 @@ const POLICY_ERROR_STATUS = {
 };
 function sendPolicyError(res, err) {
   const code = (err && err.code) || 'INTERNAL';
-  res.status(POLICY_ERROR_STATUS[code] || (String(code).startsWith('GITHUB_') ? 502 : 500)).json({
-    error: err && err.message ? err.message : String(err), code,
-    ...(err && err.stderr ? { stderr: err.stderr } : {}),
+  sendMapped(res, err, POLICY_ERROR_STATUS[code] || (String(code).startsWith('GITHUB_') ? 502 : 500), {
+    code,
+    ...(err && err.stderr ? { stderr: scrubGitTail(err.stderr) } : {}),
     ...(err && err.hint ? { hint: err.hint } : {}),
     ...(err && Array.isArray(err.warnings) ? { warnings: err.warnings } : {}),
   });
@@ -5955,7 +5947,7 @@ const commentIdParam = (res, value) => {
   }
   return value;
 };
-const commentsFail = (res, err) => res.status(500).json({ error: err && err.message ? err.message : String(err) });
+const commentsFail = (res, err) => sendError(res, err);
 
 /** The run row for a store key + id, or null after answering 404. */
 function commentRun(res, storeKey, id) {
@@ -6094,7 +6086,7 @@ const autoDetectedBuiltins = () => {
 
 /** D4: actions run locally, or on a hosted deployment that opted in. No isInContainer exemption. */
 const actionsEnabledHere = (req = null) =>
-  !agentMayBeCaller(req) && (!REMOTE_MODE || isTruthy(process.env.WORCA_ACTIONS_REMOTE));
+  !agentMayBeCaller(req) && (!REMOTE_MODE || envOptIn('WORCA_ACTIONS_REMOTE'));
 function requireActions(req, res) {
   if (agentMayBeCaller(req)) { refuseAgentCaller(res); return false; }
   if (actionsEnabledHere(req)) return true;
@@ -6561,7 +6553,7 @@ function terminalOriginOk(req, res) {
   return false;
 }
 const terminalEnabledHere = (req = null) =>
-  !agentMayBeCaller(req) && (!REMOTE_MODE || isTruthy(process.env.WORCA_TERMINAL_REMOTE));
+  !agentMayBeCaller(req) && (!REMOTE_MODE || envOptIn('WORCA_TERMINAL_REMOTE'));
 /** Same origin and not a possible agent: what even Stop and Close need (they skip only the hosted gate). */
 function terminalCallerOk(req, res) {
   if (!terminalOriginOk(req, res)) return false;
@@ -6585,9 +6577,9 @@ function rejectRawTerminalFields(req, res) {
 const TERMINAL_ERROR_STATUS = { TOO_MANY_SESSIONS: 409, NO_FOLDER: 409, WORKTREE_FAILED: 409, BAD_BRANCH: 400, BAD_PROJECT: 400, NO_BRANCH: 404 };
 function terminalError(res, e) {
   const status = TERMINAL_ERROR_STATUS[e?.code];
-  if (status) return res.status(status).json({ error: e.message, code: e.code });
+  if (status) return sendMapped(res, e, status, { code: e.code });
   console.error(`[worca-ui] terminal: ${e?.message || e}`);
-  return res.status(500).json({ error: e?.message || 'terminal failed' });
+  return res.status(500).json({ error: scrubGitText(e?.message || '') || 'terminal failed' });
 }
 const activeActionSnaps = (runId) => actions.listFor(runId).filter((s) => ['starting', 'running', 'ready'].includes(s.status));
 
@@ -6833,7 +6825,7 @@ function ensureSetup(runId, pk, { enabled, rerun = false }) {
 function sendCheckoutError(res, e) {
   const map = { NOT_FOUND: 404, BAD_REQUEST: 400, NOT_FINISHED: 409, RETAINED: 409, BRANCH_MISSING: 409,
     BRANCH_CHECKED_OUT: 409, TARGET_EXISTS: 409, SNAPSHOT_FAILED: 409, NOT_AFFECTED: 409, TEST_TRY: 409 };
-  res.status(map[e?.code] || 500).json({ error: e?.message || String(e), code: e?.code || 'ERROR',
+  sendMapped(res, e, map[e?.code] || 500, { code: e?.code || 'ERROR',
     ...(e?.holder ? { holder: e.holder, projectKey: e.projectKey || null } : {}) });
 }
 
@@ -6874,7 +6866,7 @@ async function startOrQueue(req, res, row, m, action, extra = {}) {
     res.json({ ...extra, ...(await actions.start(spec)) });
   } catch (e) {
     const status = e?.code === 'PORTS_EXHAUSTED' || e?.code === 'NOT_CHECKED_OUT' ? 409 : e instanceof ActionConfigError ? 400 : 500;
-    res.status(status).json({ error: e.message, code: e.code || 'ERROR' });
+    sendMapped(res, e, status, { code: e.code || 'ERROR' });
   }
 }
 
@@ -7000,8 +6992,7 @@ function askTabBridge({ threadId }) {
   const port = server.address()?.port || PORT;
   return { url: `http://127.0.0.1:${port}/api/ask/tabs`, token, ...(tabs ? { tabs: true } : {}), ...(design ? { design: true } : {}), dispose: () => { askTabBridges.delete(token); tabTools.endTurn(token); } };
 }
-const tabFailure = (res, e) => res.status(e instanceof TabToolError || e?.name === 'CaptureError' ? 409 : 500)
-  .json({ error: e?.message || String(e), code: e?.code || null });
+const tabFailure = (res, e) => sendMapped(res, e, e instanceof TabToolError || e?.name === 'CaptureError' ? 409 : 500, { code: e?.code || null });
 
 // ---------------------------------------------------------------------------
 // PR remotes (fork support). The ship-it dialog picks (1) the remote the feature
@@ -7030,7 +7021,7 @@ async function pickPrRemotes(body, repoDir) {
   const named = (v) => !(v === undefined || v === null || v === '');
   const rl = await listRemotes(repoDir);
   if (!rl.ok && (named(body.pushRemote) || named(body.baseRemote))) {
-    return { status: 500, error: `git remote failed: ${rl.error}` };
+    return { status: 500, error: `git remote failed: ${scrubGitText(rl.error)}` };
   }
   const remotes = rl.ok ? rl.remotes : [];
   const byName = new Map(remotes.map((r) => [r.name, r]));
@@ -7109,7 +7100,7 @@ async function resolvePrPipeline(src, res) {
       state = data && data.state;
     }
   } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
     return null;
   }
   if (!state) { res.status(404).json({ error: 'pipeline not found' }); return null; }
@@ -7216,7 +7207,7 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   // Push (idempotent) -> create PR. All args are passed as an argv array (no shell), so
   // branch/remote/source names cannot inject.
   const pushed = await pushBranch(repoDir, feature, pushRemote);
-  if (!pushed.ok) return { ok: false, status: 500, error: `git push failed: ${pushed.stderr}` };
+  if (!pushed.ok) return { ok: false, status: 500, error: `git push failed: ${scrubGitTail(pushed.stderr)}` };
 
   const pipelineIdForPr = state?.id || id;   // prefer the canonical state id
   // A run from the Azure Boards source links its work item to the PR.
@@ -7248,7 +7239,7 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   });
   if (!pr.ok) {
     return { ok: false, status: pr.kind === 'unsupported' ? 422 : 500,
-      error: `${provider.label} pull request failed: ${pr.error}`, ...(pr.kind ? { kind: pr.kind } : {}) };
+      error: `${provider.label} pull request failed: ${scrubGitText(pr.error)}`, ...(pr.kind ? { kind: pr.kind } : {}) };
   }
   // D6: draft only describes a PR this call created; an existing one is linked as-is.
   const newDraft = draft && !pr.existed;
@@ -7343,10 +7334,7 @@ async function crosslinkMemberPrs(pipelineId, state) {
 function afterProjectRegistered(project, action = 'created') {
   emitChanged('projects-changed', action);
   if (!project || project.vcs !== 'git') return;   // a Folder project has no origin to discover
-  discoverProject(project.path, { force: true })
-    .then(() => emitChanged('team-metrics-changed', 'discovered'))
-    .catch(() => { /* offline or no origin: discovery retries hourly */ });
-  discoverPolicy(project.path, { force: true }).catch(() => { /* offline: the background discovery retries */ });
+  void projectAddedWork(project.path, { vcs: project.vcs, readiness: false }).then((r) => { if (r.discovered) emitChanged('team-metrics-changed', 'discovered'); });
   detectTeamMemorySoon(project.path);
 }
 /** E10: whether origin already has a worca-memory branch, in the background (it never throws, never blocks the add,
@@ -7385,7 +7373,7 @@ async function startCloneJob(req) {
       void evaluateAddedProject(project.path);
       detectTeamMemorySoon(project.path);
     } catch (err) {
-      Object.assign(job, { state: 'error', code: err instanceof CloneError ? err.code : 'failed', error: err && err.message ? err.message : String(err) });
+      Object.assign(job, { state: 'error', code: err instanceof CloneError ? err.code : 'failed', error: errText(err) });
     }
     job.endedAt = new Date().toISOString();
     broadcast({ type: 'clone-changed', job: publicCloneJob(job) });
@@ -7713,7 +7701,7 @@ async function supersedeRescans(id) {
  * @returns {Promise<{runId:string}|{skipped:string}|{needsModel:boolean}>}
  */
 async function startAutoRescan(ws, { workflowId = WORKSPACE_SCAN_WORKFLOW_ID, seedPick = false } = {}) {
-  const problems = scanMemberProblems(ws.projectPaths);
+  const problems = await scanMemberProblems(ws.projectPaths);
   if (problems.length) return { skipped: `read-only workspace scan: ${problems.join('; ')}` };
   let models; let engine;
   try { const picked = scanEngineFor({}, { workspace: ws, settingsPick: workspaceScanModels(), runEngineDefault: () => resolveRunEngine({ workspace: true }).engine });
@@ -7721,11 +7709,11 @@ async function startAutoRescan(ws, { workflowId = WORKSPACE_SCAN_WORKFLOW_ID, se
     engine = picked.engine; models = await scanModelsFor({}, ws.projectPaths, ws, engine);
     if (models && models.needsModel && seedPick && !ws.scanModels) {   // a needsModel seed is never stored: it asks below
       const seed = await scanModelsFor({}, ws.projectPaths, null, engine); if (!seed.needsModel) await setWorkspaceScanPick(ws.id, seed); models = seed; } }
-  catch (err) { return { skipped: err && err.message ? err.message : String(err) }; }
+  catch (err) { return { skipped: errText(err) }; }
   if (models && models.needsModel) return { needsModel: true };   // legacy, or its model left the catalog: the page asks
   if (models && models.refusal) return { skipped: models.refusal.message };
   if (engine === 'claude' && !(models && modelHasBaseUrlRouting(models.scanModel))) {
-    const { state } = await probeClaudeAuth({ bin: configuredClaudeBin(), mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK) });
+    const { state } = await probeClaudeAuth({ bin: configuredClaudeBin(), mock: serverMockMode() });
     if (state === 'signed-out') return { skipped: CLAUDE_SIGNED_OUT_MESSAGE };
   }
   let out = { status: 200, body: null };
@@ -7796,7 +7784,7 @@ async function afterMembersChanged(workspace, added = [], { rescan = 'full', see
   if (!autoRescanOn) return { mode, ...told, skipped: 'automatic re-scans are off (test seam)' };
   const workflowId = mode === 'partial' ? WORKSPACE_RESYNTH_WORKFLOW_ID : WORKSPACE_SCAN_WORKFLOW_ID;
   try { return { mode, ...told, ...(await startAutoRescan(workspace, { workflowId, seedPick })) }; }
-  catch (err) { return { mode, ...told, skipped: err && err.message ? err.message : String(err) }; }
+  catch (err) { return { mode, ...told, skipped: errText(err) }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -8190,7 +8178,7 @@ function bootResumePicks({ interruptedIds = [], env = process.env } = {}) {   //
     WHERE status IN ('paused', 'interrupted') AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at ASC`).all().map((r) => { let rp = null; try { rp = r.resume_point ? JSON.parse(r.resume_point) : null; } catch { /* unreadable point */ } return { ...r, resumePoint: rp }; });
   return autoResumeCandidates(rows, { interruptedNow: new Set(interruptedIds), hasResumeTicket: (id) => resumeTicketsFor(id).length > 0, includeInterrupted: mode === 'all' });
 }
-async function autoResumeOnBoot({ interruptedIds = [], env = process.env, mock = isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK), resume = resumeRun } = {}) {
+async function autoResumeOnBoot({ interruptedIds = [], env = process.env, mock = serverMockMode(), resume = resumeRun } = {}) {
   if (autoResumeMode(env) === 'off') return { enabled: false, resumed: [], failed: [] };
   const picks = bootResumePicks({ interruptedIds, env }), resumed = [], failed = [];
   for (const p of picks) {
@@ -8225,7 +8213,7 @@ app.post('/api/app/update', async (req, res) => {
     writeUpdateRecord({ state: 'requested', from: RUNNING_VERSION, to: target, autoRestart, port, requestedAt: new Date().toISOString(), pid: process.pid });
   } catch (err) {
     updateRequested = false;
-    return res.status(500).json({ error: `Could not record the update request: ${err.message}`, code: 'UPDATE_RECORD_FAILED' });
+    return res.status(500).json({ error: `Could not record the update request: ${scrubGitText(err.message)}`, code: 'UPDATE_RECORD_FAILED' });
   }
   console.log(`[worca] update to ${target} requested; draining and handing over to worca ui`);
   res.status(202).json({ ok: true, target, autoRestart, startCommand: startCommand(port) });
@@ -8699,7 +8687,7 @@ app.post('/api/setup/apply', async (req, res) => {
   res.status(202).json({ id: job.id, written: plan.written, steps: [...plan.refused, ...plan.steps].map((s) => ({ id: s.id, label: s.label })) });
   runSetupSteps(plan, { deps, onResult: (r) => { job.results.push(r); broadcast({ type: 'setup-apply', id: job.id, result: r }); } })
     .then((out) => Object.assign(job, { ok: out.ok, retry: out.retry }))
-    .catch((err) => Object.assign(job, { ok: false, retry: null, error: err && err.message ? err.message : String(err) }))
+    .catch((err) => Object.assign(job, { ok: false, retry: null, error: errText(err) }))
     .finally(() => {
       Object.assign(job, { state: 'done', endedAt: Date.now() });
       setupRunning = null;
@@ -8735,9 +8723,10 @@ const askDeferred = new Map();  // threadId → Array<() => Promise>: workflow-c
 const askDeferredReplies = new Map();
 const ASK_DEFERRED_REPLIES_MAX = 200;
 
-/** A `role:'system'` notice row + its broadcast — the shape attachAskFollower posts. */
-function postAskSystemNotice(threadId, text) {
+/** A `role:'system'` notice row + its broadcast — the shape attachAskFollower posts. A later turn replays it to the model. */
+function postAskSystemNotice(threadId, said) {
   try {
+    const text = redactAskText(said);
     const m = askAppendMessage(threadId, { role: 'system', text, blocks: [{ kind: 'notice', text }] });
     broadcast({ type: 'ask-message', threadId, message: m });
   } catch { /* thread deleted */ }
@@ -8801,7 +8790,7 @@ async function drainAskDeferred(threadId) {
     const next = queue.shift();
     if (!queue.length) askDeferred.delete(threadId);
     let r = null;
-    try { r = await next(); } catch (e) { r = { ok: false, error: e && e.message ? e.message : String(e) }; }
+    try { r = await next(); } catch (e) { r = { ok: false, error: errText(e) }; }
     if (r && r.ok) return;                                        // its settleJob continues the chain
     if (r && r.skipped) continue;                                 // #574: the model already saw that end
     postAskSystemNotice(threadId, `Chat could not reply to an event: ${(r && r.error) || 'unknown error'}`);
@@ -8958,6 +8947,7 @@ async function deleteAskThreadFully(id) {
     const job = stopJob();
     const deleted = askDeleteThread(id);
     cancelSuggestion(id);                                     // no next-prompt call outlives a deleted chat
+    askBus.removeAllListeners(id); chatWatched.delete(id);    // nor the chat bridge's watch of it
     if (job) {
       if (job.graceTimer) clearTimeout(job.graceTimer);
       askJobs.delete(id);
@@ -9219,21 +9209,15 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
         // Workflows chat (D13): a composer card names its type, state and name — never the run-card shape.
         const cc = composerHeaderCard(b);
         if (cc) { cards.push(cc); continue; }
-        if (b.card && (b.card.type === 'metrics' || b.card.type === 'policy' || b.card.type === 'clone' || b.card.type === 'web' || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'proxy' || b.card.type === 'environment' || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound' || b.card.type === 'run-question')) {
-          cards.push({ id: b.id, type: b.card.type, state: b.state, summary: b.card.summary || '' });
-          continue;
-        }
         if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state === 'proposed' && b.starting ? 'starting' : b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '', ...(b.card.plansFirst ? { plansFirst: true } : {}) }); continue; }   // 05-5 (C15); chat flow C16
-        if (b.card && b.card.type === 'schedule') {
-          cards.push({ id: b.id, type: 'schedule', state: b.state, summary: b.card.summary || '' });
-          continue;
-        }
         // worca Chat P2: a receipt, a stop warning or a pull-request offer in one line — the next turn sees a revert.
         if (b.card && (b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request' || b.card.type === 'ship'
           || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change' || b.card.type === 'sequence-stop')) {
           cards.push({ id: b.id, type: b.card.type, state: b.state, summary: chatActionSummary(b.card) });
           continue;
         }
+        // Every other summary card (the one list the prompt reads too); a type missing here read as a run card.
+        if (b.card && CARD_TYPES.has(b.card.type)) { cards.push({ id: b.id, type: b.card.type, state: b.state, summary: b.card.summary || '' }); continue; }
         cards.push(wf
           ? {
             id: b.id, type: 'workflow', state: b.state, name: (b.card && b.card.name) || '',
@@ -9406,6 +9390,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
   let turn;
   let echoAttachments = [], superseded = [], userMsg;
   try {
+    if (files.length) askThreadFolder(id, 'att');   // a link in its place refuses the message before anything of it is stored
     // §7.4 — NOTHING is stamped on the row before the 202: the thread stays
     // untitled (the header reads "Ask Worca") until the D13 background title
     // announces itself. titleWasAuto gates that call: a title given at THREAD
@@ -9413,7 +9398,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // (§17 Q&A 1). deterministicTitle is only the turn's fallback for an
     // empty haiku result (turn.mjs _kickoffTitle), never written here.
     const titleWasAuto = thread.title == null;
-    const deterministicTitle = titleWasAuto && !synthetic ? ((dChat && getDesign(dChat)?.title) || capTitleWords(askSanitizeTitle(stripIntentLead(text).slice(0, 80))) || 'New chat') : thread.title;   // a design chat falls back to its design's title
+    const deterministicTitle = titleWasAuto && !synthetic ? ((dChat && getDesign(dChat)?.title) || capTitleWords(askSanitizeTitle(proseHead(stripIntentLead(text), 80))) || 'New chat') : thread.title;   // a design chat falls back to its design's title
     // P3: a synthetic row keeps the EVENT as its text (buildRestoredPrompt replays it truthfully) and carries the
     // human notice as a block the panel renders instead of a bubble.
     // Ask worca beside the page: the page a message was sent from ("on Run · Diff") leads its blocks; none for
@@ -9638,7 +9623,8 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         });
       } catch { /* thread gone */ }
     }
-    return { ok: false, status: err?.code === 'supersede-refused' ? 409 : 500, error: err && err.message ? err.message : String(err), ...(err?.code === 'supersede-refused' ? { code: err.code } : {}) };   // 409: the supersede re-check in the write's tx refused, nothing written
+    const refused = err?.code === 'supersede-refused' || err?.code === 'CHAT_FOLDER';   // 409, nothing written: the supersede re-check in the write's tx, or a link in place of the chat's files folder
+    return { ok: false, status: refused ? 409 : 500, error: errorResponse(err).body.error, ...(refused ? { code: err.code } : {}) };
   }
   const settleJob = (status) => {
     if (askJobs.get(id) !== job) return;
@@ -9725,7 +9711,7 @@ async function namingPick(scope = null) {
 // ---------------------------------------------------------------------------
 function chatGroupError(res, err) {
   if (err instanceof ChatGroupError) return res.status(err.status).json({ error: err.message, code: err.code });
-  return res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  return sendError(res, err);
 }
 /** `raw` as chat ids this person sees: 400 for a bad list, 404 for a missing or hidden chat; null after answering. */
 function askGroupThreads(req, res, raw) {
@@ -9768,7 +9754,9 @@ function askChangesAction(req, threadId) {
  *  with the reducer's stale copy. When no live reducer held the card (turn
  *  over, or the card sits on an earlier message), re-broadcast the whole
  *  message so tabs upsert the flipped block by message.id (§6.6 out-of-turn). */
-function flipCard(threadId, cardId, patch) {
+function flipCard(threadId, cardId, asked) {
+  // A failure's text can quote a tool's output, and the event turn hands it to the chat model: redacted for every card.
+  const patch = asked && asked.state === 'failed' ? deepStrings(asked, redactAskText) : asked;
   const block = askUpdateCardBlock(threadId, cardId, patch);
   if (!block) return null;
   if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
@@ -9811,8 +9799,8 @@ async function startTerminalEventTurn(threadId, block) {
   const thread = askGetThread(threadId);
   if (!thread) return null;
   const id = `${block.sessionId}:${block.seq}`;
-  const text = terminalEventPrompt(block);
-  const notice = terminalNoticeText(block);
+  const text = terminalEventPrompt(deepStrings(block, redactAskText));
+  const notice = terminalNoticeText(deepStrings(block, redactAskText));
   const mv = await askEventPick(threadId, thread);
   if (!mv) return failedEventTurn(threadId, { error: 'no model available', status: 503 });
   const start = async () => {
@@ -9836,7 +9824,7 @@ async function startTerminalEventTurn(threadId, block) {
 async function startMetricsEventTurn(threadId, block) {
   const thread = askGetThread(threadId);
   if (!thread) return null;
-  const card = block.card || {};
+  const card = deepStrings(block.card || {}, redactAskText);   // the event's text goes to the model: read as a tool's answer is
   const state = block.state === 'declined' ? 'declined' : block.state === 'failed' ? 'failed' : 'applied';
   const result = card.result || null;
   // One event turn for every non-workflow card; the type picks the wording. Metrics is the fallback.
@@ -9875,7 +9863,7 @@ async function startScopeEventTurn(threadId, { scope = null, text, notice, onDef
     if (scope) {
       const cur = askGetThread(threadId);
       try { await switchThreadScope(threadId, scope, { divider: !sameScope(chatScopeOf(cur?.context), chatScopeOf(scope)) }); }
-      catch (err) { return { ok: false, status: err.code === 'TURN_IN_FLIGHT' ? 409 : 500, error: err.message }; }
+      catch (err) { return { ok: false, status: err.code === 'TURN_IN_FLIGHT' ? 409 : 500, error: errorResponse(err).body.error }; }
     }
     // CONTRACT §4 / U7: the pick switches the chat even when no model can continue the message.
     if (!mv) return { ok: false, status: 503, error: 'no model available' };
@@ -9889,7 +9877,7 @@ async function startScopeEventTurn(threadId, { scope = null, text, notice, onDef
     // A caller that must know what its queued turn became (a chat answer's receipt) hears it when the drain runs it.
     const run = onDeferredStart ? async () => {
       let r;
-      try { r = await start(); } catch (e) { r = { ok: false, error: e && e.message ? e.message : String(e) }; }
+      try { r = await start(); } catch (e) { r = { ok: false, error: errText(e) }; }
       try { onDeferredStart(r); } catch { /* an observer never stops the drain */ }
       return r;
     } : start;
@@ -9961,6 +9949,10 @@ async function startAgentGen(input) {
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null,
   };
   runs.set(genId, entry);
+  // Nothing else deletes a generation: keep the newest few for a reconnect's replay. Gone means settled, not a status
+  // (status reads done while the run is still finishing).
+  const gens = [...runs.values()].filter((e) => e.kind === 'agentgen');
+  for (const old of gens.slice(0, Math.max(0, gens.length - MAX_AGENTGEN_ENTRIES))) if (old.settled) runs.delete(old.id);
   wireAgentGen(entry);
 
   Promise.resolve()
@@ -9969,7 +9961,7 @@ async function startAgentGen(input) {
       // run() should never throw (it emits agentgen-error), but a defensive
       // backstop surfaces an unexpected throw as a tagged
       // agentgen-error.
-      const event = { genId, type: 'agentgen-error', message: err && err.message ? err.message : String(err) };
+      const event = { genId, type: 'agentgen-error', message: errText(err) };
       entry.status = 'error';
       entry.events.push(event);
       broadcast(event);
@@ -10021,7 +10013,7 @@ function startScriptBench(request) {
       // It carries the entry's next `seq` like every other frame (C17), or a
       // subscribe replay would deliver this one twice.
       entry.seq = (entry.seq || 0) + 1;
-      const event = { benchId, seq: entry.seq, type: 'scriptbench-error', message: err && err.message ? err.message : String(err), code: null };
+      const event = { benchId, seq: entry.seq, type: 'scriptbench-error', message: errText(err), code: null };
       entry.status = 'error';
       entry.events.push(event);
       broadcast(event);
@@ -10089,7 +10081,7 @@ function pruneMarketJobs(now = Date.now()) {
 function marketJobFailure(err) {
   if (err?.code === 'EXISTS') return { code: 'EXISTS', error: safeErrorText(err.message), existing: err.existing ?? null };
   if (err?.syncError) return { code: err.syncError.code, error: err.syncError.message };
-  return { code: typeof err?.code === 'string' ? err.code : 'ERROR', error: safeErrorText(err?.message || String(err)) };
+  return { code: typeof err?.code === 'string' ? err.code : 'ERROR', error: safeErrorText(errText(err)) };
 }
 
 // ---------------------------------------------------------------------------
@@ -10226,7 +10218,7 @@ function isTruthy(v) {
  *  mock, whatever the request says. The WS hello carries it as `serverMock` so the UI locks its
  *  Mock switch on and shows the MOCK pill — the one reading both sides use, so they never disagree. */
 function serverMockMode() {
-  return isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK);
+  return isMockEnv();
 }
 for (const mod of ROUTE_SEGMENTS[4]) mod.register(app);   // feature routes (#919), segment 4 of 5: before the SPA fallback
 
@@ -10245,8 +10237,9 @@ app.use((req, res, next) => {
 // The LAST middleware, and the only GLOBAL error handler (`/vendor` keeps its
 // own path-scoped one): every failure answers { error } as JSON (MIN-108).
 // Without it express's default handler renders an HTML page carrying the thrown
-// stack — absolute node_modules paths included — for the two failures that happen
-// BEFORE any route runs: a malformed JSON body and a body past the cap. The
+// stack — absolute node_modules paths included. Express 5 hands every route's
+// thrown error and rejected promise here, so routes throw instead of catching and
+// the scrub and the status rule live in one place (routes/http.mjs). The
 // four-argument signature is what makes express treat this as an error handler,
 // so `next` stays even though only the headers-sent path uses it.
 // ---------------------------------------------------------------------------
@@ -10254,11 +10247,13 @@ app.use((err, _req, res, next) => {
   if (res.headersSent) return next(err);            // let express abort the stream
   if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'malformed JSON body' });
   if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'request body too large' });
-  // Anything else: honour a body-parser 4xx (charset.unsupported / encoding.unsupported
-  // are 415, request.aborted is 400) — a client error logged as a 500 misleads. Ours or
-  // not, it is one line, no stack, never HTML.
-  const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
-  return res.status(status).json({ error: err && err.message ? err.message : 'internal error' });
+  // A malformed %-escape in a path parameter: express marks its URIError 400 but not
+  // exposed, and it is the caller's mistake, so it keeps its 400.
+  if (err instanceof URIError && err.status === 400) err.expose = true;
+  // Anything else answers one scrubbed line, no stack, never HTML. Its status counts
+  // only when the error is exposed (body-parser's other 4xx are), so an upstream
+  // service's 401 carried on an error never becomes this route's own answer.
+  return sendError(res, err);
 });
 
 /**
@@ -10313,44 +10308,28 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
 
   // A DB stamped past 24 by a divergent ladder can still hold v1 resume points
   // (crash-reconciled runs keep theirs). One idempotent sweep per boot.
-  try {
-    const swept = sweepV1Runs();
-    summary.sweptV1 = swept.length;
+  // The steps up to the run-root sweep answer synchronously, so they run before the first await: never await them.
+  runBootStep(summary, { key: 'sweptV1', label: 'v1-run sweep', run: () => sweepV1Runs(), report: (swept) => {
     if (swept.length) console.log(`[worca-ui] retired ${swept.length} run(s) paused on the v1 engine`);
-  } catch (err) {
-    console.error(`[worca-ui] v1-run sweep failed: ${err && err.message ? err.message : err}`);
-  }
-
+    return swept.length;
+  } });
   // Requirements: a round cut short by this restart goes back to the product owner (design §4).
-  try {
-    const n = recoverRequirements();
+  runBootStep(summary, { label: 'requirements sweep', run: () => recoverRequirements(), report: (n) => {
     if (n) console.log(`[worca-ui] requirements: ${n} interrupted round(s) handed back`);
-  } catch (err) {
-    console.error(`[worca-ui] requirements sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  } });
   recoverTestsAtBoot(); startRunEventListeners();   // workflow tests (D27, 3b M2): interrupted tests and stale Claude staging folders; a sequence's stop and end wake its chat (06-4, once per process); synchronous, never throw
   // Requirements A7 (D15): a product brief left `making` by this restart gets INTERRUPTED. This runs before the
   // first await, but boot maintenance is not awaited before listen, so recoverBriefs skips a brief whose job runs.
-  try {
-    summary.recoveredBriefs = recoverBriefs();
-    if (summary.recoveredBriefs) console.log(`[worca-ui] requirements: ${summary.recoveredBriefs} interrupted product brief(s) marked`);
-  } catch (err) {
-    console.error(`[worca-ui] product brief sweep failed: ${err && err.message ? err.message : err}`);
-  }
-  try { summary.recoveredDesignBuilds = recoverDesignBuilds({ isLive: (id) => !!designBuilds.get(id) }); } catch (err) { console.error(`[worca-ui] design sweep failed: ${err?.message || err}`); }
+  runBootStep(summary, { key: 'recoveredBriefs', label: 'product brief sweep', run: () => recoverBriefs(), report: (n) => {
+    if (n) console.log(`[worca-ui] requirements: ${n} interrupted product brief(s) marked`);
+  } });
+  runBootStep(summary, { key: 'recoveredDesignBuilds', label: 'design sweep', run: () => recoverDesignBuilds({ isLive: (id) => !!designBuilds.get(id) }) });
   // Requirements A8 (D5): a file left `reading` by this restart fails with INTERRUPTED; Try again reads it again.
-  try {
-    summary.recoveredAttachmentReads = recoverAttachmentReads();
-    if (summary.recoveredAttachmentReads) console.log(`[worca-ui] requirements: ${summary.recoveredAttachmentReads} interrupted file read(s) marked`);
-  } catch (err) {
-    console.error(`[worca-ui] requirements file-read sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  runBootStep(summary, { key: 'recoveredAttachmentReads', label: 'requirements file-read sweep', run: () => recoverAttachmentReads(), report: (n) => {
+    if (n) console.log(`[worca-ui] requirements: ${n} interrupted file read(s) marked`);
+  } });
 
-  try {
-    const r = await sweepRunRoots({
-      worcaHome: worcaHome(), ...runRootSweepLookups(), log: sink('run-root'),
-    });
-    summary.runRoots = r;
+  await runBootStep(summary, { key: 'runRoots', label: 'run-root sweep', run: () => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: sink('run-root') }), report: (r) => {
     if (r.removed.length || r.quarantined.length) {
       console.log(`[worca-ui] run-root sweep: kept ${r.keep.length}, removed ${r.removed.length}, quarantined ${r.quarantined.length}`);
     }
@@ -10358,9 +10337,7 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
       console.error(`[worca-ui] run-root sweep: ${r.failed.length} run root(s) SKIPPED; run-root lookup failed; nothing was removed`);
       for (const w of r.warnings) console.error(`[worca-ui]   ${w}`);
     }
-  } catch (err) {
-    console.error(`[worca-ui] run-root sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  } });
   summary.testCopies = await sweepTestCopiesAtBoot(sink('workflow-tests'));   // workflow tests (D61): after the run-root sweep; never rejects
 
   // Orphan sandboxes of this instance, per backend (docs/e2b.md, sweep.mjs sweepAllBackends): before autoResumeOnBoot.
@@ -10396,7 +10373,7 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
   // Terminal (#573): kill shells a crashed server left (and the jobs under them), mark their rows
   // interrupted, and sweep the branch worktrees under the keep policy and cap. Before Actions: its keep
   // policy and checkout cap read the terminal pid file, which must not still hold the last server's rows.
-  try {
+  await runBootStep(summary, { key: 'terminal', label: 'terminal boot maintenance', fallback: { orphans: 0, interrupted: 0, removed: 0, evicted: 0 }, run: async () => {
     const termPidFile = terminalPidFileNow();
     // Windows checks each pid is still its recorded shell; the rows are read before reapOrphans rewrites the file.
     const orphans = await reapOrphans({ pidFile: termPidFile, ...terminalReapOptions(termPidFile) });
@@ -10406,17 +10383,13 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
     const interrupted = markInterruptedSessions({ isAlive: pidAlive, liveIds: new Set(terminals.live().map((t) => t.snap.id)) });
     const { keep, maxCheckouts } = actionsSettings();
     const swept = await sweepBranchWorktrees({ keep, maxCheckouts, busyDirs: () => terminals.busyDirs(), projectDirOf: projectDirForKey });
-    summary.terminal = { orphans, interrupted, ...swept };
-    if (orphans) console.log(`[worca-ui] terminal: stopped ${orphans} orphaned shell(s) from a previous server`);
-  } catch (err) {
-    summary.terminal = { orphans: 0, interrupted: 0, removed: 0, evicted: 0 };
-    console.error(`[worca-ui] terminal boot maintenance failed: ${err?.message || err}`);
-  }
+    return { orphans, interrupted, ...swept };
+  }, report: (t) => { if (t.orphans) console.log(`[worca-ui] terminal: stopped ${t.orphans} orphaned shell(s) from a previous server`); } });
   summary.agentGroups = await reapAgentGroupsAtBoot({ home: worcaHome });   // #1144: agents a SIGKILLed server/CLI left running
 
   // Actions (issue #529): reap orphaned action processes, mark interrupted setups, release
   // until-pr checkouts whose PR closed (D11) and apply the checkout cap (D12).
-  try {
+  await runBootStep(summary, { key: 'actions', label: 'actions boot maintenance', fallback: { orphans: 0, interrupted: 0, released: 0, evicted: 0 }, run: async () => {
     const orphans = await reapOrphans({ pidFile: actionsPidFileNow() });
     if (orphans) console.log(`[worca-ui] actions: stopped ${orphans} orphaned process(es) from a previous server`);
     const interrupted = markInterruptedSetups();
@@ -10426,14 +10399,11 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
     const { evicted } = maxCheckouts
       ? await enforceCheckoutCap({ max: maxCheckouts, busy: busyActionRunIds(), stopServices: stopCheckoutServices })
       : { evicted: [] };
-    summary.actions = { orphans, interrupted, released: released.length, evicted: evicted.length };
-  } catch (err) {
-    summary.actions = { orphans: 0, interrupted: 0, released: 0, evicted: 0 };
-    console.error(`[worca-ui] actions boot maintenance failed: ${err?.message || err}`);
-  }
+    return { orphans, interrupted, released: released.length, evicted: evicted.length };
+  } });
 
   // Ask Worca (§6.2): mark turns orphaned by a restart, sweep stale empty threads.
-  try {
+  await runBootStep(summary, { key: 'ask', label: 'ask sweep', fallback: { interrupted: 0, emptyThreads: 0 }, run: () => {
     const interrupted = askEarly ? askEarly.interrupted : 0;   // swept in the head (above)
     const emptyThreads = sweepEmptyThreads();
     // A clone job lives in this process: a clone card still `cloning` from the last one can never finish.
@@ -10441,88 +10411,46 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
     if (clones) console.log(`[worca-ui] ask sweep: ${clones} clone card(s) interrupted by the restart`);
     // After recoverDesignBuilds: each open receipt takes its build row's state (a build started meanwhile maps to running).
     sweepDesignRoundCards((bid) => { const row = getBuild(bid); return row ? ROUND_STATE_OF[row.status] ?? 'interrupted' : 'interrupted'; });
-    summary.ask = { interrupted, emptyThreads };
-    if (interrupted || emptyThreads) {
-      console.log(`[worca-ui] ask sweep: ${interrupted} interrupted turn(s), ${emptyThreads} empty thread(s)`);
-    }
-  } catch (err) {
-    summary.ask = { interrupted: 0, emptyThreads: 0 };
-    console.error(`[worca-ui] ask sweep failed: ${err && err.message ? err.message : err}`);
-  }
+    return { interrupted, emptyThreads };
+  }, report: ({ interrupted, emptyThreads }) => {
+    if (interrupted || emptyThreads) console.log(`[worca-ui] ask sweep: ${interrupted} interrupted turn(s), ${emptyThreads} empty thread(s)`);
+  } });
 
   // Ask worktrees (P4 §5): reconcile ask_worktrees rows vs on-disk checkouts
   // both ways. Three-state inside the sweep: a DB failure aborts with nothing
   // removed. `sink('ask-worktrees')` is undefined on a log-less boot, which is
   // exactly the sweep's own default — never call sink(...) directly.
-  try {
-    const r = await sweepAskWorktrees({ log: sink('ask-worktrees') });
-    summary.askWorktrees = r;
-    if (r.removedDirs || r.prunedRows) {
-      console.log(`[worca-ui] ask-worktree sweep: removed ${r.removedDirs} orphan dir(s), dropped ${r.prunedRows} stale row(s)`);
-    }
+  await runBootStep(summary, { key: 'askWorktrees', label: 'ask-worktree sweep', run: () => sweepAskWorktrees({ log: sink('ask-worktrees') }), report: (r) => {
+    if (r.removedDirs || r.prunedRows) console.log(`[worca-ui] ask-worktree sweep: removed ${r.removedDirs} orphan dir(s), dropped ${r.prunedRows} stale row(s)`);
     if (r.failed) console.error(`[worca-ui] ask-worktree sweep: ${r.failed} candidate(s) skipped`);
-  } catch (err) {
-    console.error(`[worca-ui] ask-worktree sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  } });
 
+  // Removed and failed lines of the folder sweeps below, which all answer { removed: [], failed: [] }.
+  const tally = (what, removedNoun, failedNoun = removedNoun) => (r) => {
+    if (r.removed.length) console.log(`[worca-ui] ${what}: removed ${r.removed.length} ${removedNoun}`);
+    if (r.failed.length) console.error(`[worca-ui] ${what}: ${r.failed.length} ${failedNoun} could not be removed`);
+  };
   // Chat repo looks (auto-look-*) a crashed MCP child left under <worcaHome>/tmp/ask.
-  try {
-    const r = await sweepRepoLooks(path.join(worcaHome(), 'tmp', 'ask'), { log: sink('repo-look') });
-    summary.repoLooks = r;
-    if (r.removed.length) console.log(`[worca-ui] repo-look sweep: removed ${r.removed.length} stale look dir(s)`);
-    if (r.failed.length) console.error(`[worca-ui] repo-look sweep: ${r.failed.length} dir(s) could not be removed`);
-  } catch (err) {
-    console.error(`[worca-ui] repo-look sweep failed: ${err && err.message ? err.message : err}`);
-  }
-
+  await runBootStep(summary, { key: 'repoLooks', label: 'repo-look sweep', run: () => sweepRepoLooks(path.join(worcaHome(), 'tmp', 'ask'), { log: sink('repo-look') }), report: tally('repo-look sweep', 'stale look dir(s)', 'dir(s)') });
   // Requirements code looks (plans/requirements-design.md D7) a restart cut short, under <worcaHome>/tmp/requirements.
-  try {
-    const r = await sweepRepoLooks(path.join(worcaHome(), 'tmp', 'requirements'), { log: sink('repo-look') });
-    summary.requirementsRepoLooks = r;
-    if (r.removed.length) console.log(`[worca-ui] requirements repo-look sweep: removed ${r.removed.length} stale look dir(s)`);
-    if (r.failed.length) console.error(`[worca-ui] requirements repo-look sweep: ${r.failed.length} dir(s) could not be removed`);
-  } catch (err) {
-    console.error(`[worca-ui] requirements repo-look sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  await runBootStep(summary, { key: 'requirementsRepoLooks', label: 'requirements repo-look sweep', run: () => sweepRepoLooks(path.join(worcaHome(), 'tmp', 'requirements'), { log: sink('repo-look') }), report: tally('requirements repo-look sweep', 'stale look dir(s)', 'dir(s)') });
   // Requirements A8 (D5, D9): read folders (att-read-*) a restart left under <worcaHome>/tmp/requirements, and temp bodies
   // a crash left between a replace's write and its rename, each older than an hour.
-  try {
-    const r = sweepReadFolders(path.join(worcaHome(), 'tmp', 'requirements'));
-    summary.attachmentReadFolders = r;
-    if (r.removed.length) console.log(`[worca-ui] requirements read-folder sweep: removed ${r.removed.length} folder(s)`);
-    if (r.failed.length) console.error(`[worca-ui] requirements read-folder sweep: ${r.failed.length} folder(s) could not be removed`);
-  } catch (err) {
-    console.error(`[worca-ui] requirements read-folder sweep failed: ${err && err.message ? err.message : err}`);
-  }
-  try {
-    const r = sweepTempBodies();
-    summary.attachmentTempBodies = r;
-    if (r.removed.length) console.log(`[worca-ui] requirements temp-body sweep: removed ${r.removed.length} file(s)`);
-    if (r.failed.length) console.error(`[worca-ui] requirements temp-body sweep: ${r.failed.length} file(s) could not be removed`);
-  } catch (err) {
-    console.error(`[worca-ui] requirements temp-body sweep failed: ${err && err.message ? err.message : err}`);
-  }
+  await runBootStep(summary, { key: 'attachmentReadFolders', label: 'requirements read-folder sweep', run: () => sweepReadFolders(path.join(worcaHome(), 'tmp', 'requirements')), report: tally('requirements read-folder sweep', 'folder(s)') });
+  await runBootStep(summary, { key: 'attachmentTempBodies', label: 'requirements temp-body sweep', run: () => sweepTempBodies(), report: tally('requirements temp-body sweep', 'file(s)') });
 
   // Script bench folders (workbench W11): the newest folder per script key
   // outlives its run so the output tabs can still read it; 24 h later it is
   // junk. os.tmpdir() would have been cleaned under us on macOS, hence
   // <worcaHome>/bench and this sweep.
-  try {
-    const removed = await sweepBenchDirs(benchRoot());
-    summary.bench = { removed: removed.length };
+  await runBootStep(summary, { key: 'bench', label: 'bench sweep', fallback: { removed: 0 }, run: () => sweepBenchDirs(benchRoot()), report: (removed) => {
     if (removed.length) console.log(`[worca-ui] bench sweep: removed ${removed.length} folder(s)`);
-  } catch (err) {
-    summary.bench = { removed: 0 };
-    console.error(`[worca-ui] bench sweep failed: ${err && err.message ? err.message : err}`);
-  }
+    return { removed: removed.length };
+  } });
 
   // MCP registry (§4.4): a plugin can become honoured with no install event (a
   // host API bump, a linked plugin's edit), so persist the bases it still lacks.
-  try {
-    await reconcileMcpStore();
-  } catch (err) {
-    console.error(`[worca-ui] MCP registry reconcile failed: ${err && err.message ? err.message : err}`);
-  }
+  await runBootStep(summary, { label: 'MCP registry reconcile', run: () => reconcileMcpStore() });
   return summary;
 }
 
@@ -10759,15 +10687,15 @@ if (isMain) {
       console.error(`[worca-ui] could not write the instance file (\`worca ui stop\` cannot stop this server; use Ctrl+C): ${err && err.message ? err.message : err}`);
     });
     ensureSetupMarker({ isFresh: isFreshInstall() }).catch((err) => console.error(`[worca-ui] setup marker at boot failed: ${err && err.message ? err.message : err}`));
-    try { channelHost.start(); } catch (err) {
-      console.error(`[worca-ui] chat channel host failed to start: ${err && err.message ? err.message : err}`);
-    }
-    try { for (const c of listActiveConversations()) { watchChatThread(c.askThreadId); enqueueChatWork(`${c.platform}:${c.chatId}`, () => chatBridge.reconcile(c)); } }
-    catch (err) { console.error(`[worca-ui] chat reconcile at boot failed: ${err && err.message ? err.message : err}`); }
-    try { startSecretsProbe({ log: (m) => console.log(m) }); } catch { /* never awaited; a hung OS key store cannot hold up the start */ }
-    try { startTeamMetricsBackground({ log: (m) => console.warn(m) }); }
-    catch (err) { console.warn(`[worca-ui] team metrics background: ${err?.message || err}`); }
-    try {
+    // Each loop starts on its own: one that throws or rejects is one line, and the rest still start.
+    startQuietly('chat channel host failed to start', () => { channelHost.start(); }, { log: console.error });
+    startQuietly('chat reconcile at boot failed', () => {
+      for (const c of listActiveConversations()) { watchChatThread(c.askThreadId); enqueueChatWork(`${c.platform}:${c.chatId}`, () => chatBridge.reconcile(c)); }
+    }, { log: console.error });
+    // Never awaited, and silent: a hung OS key store cannot hold up the start.
+    startQuietly('secrets probe', () => startSecretsProbe({ log: (m) => console.log(m) }), { log: null });
+    startQuietly('team metrics background', () => startTeamMetricsBackground({ log: (m) => console.warn(m) }));
+    startQuietly('team memory background', () => {
       startTeamMemoryBackground({ log: (m) => console.warn(m) });
       teamMemoryEvents.on('changed', ({ projectKey: key, action }) => {
         try {
@@ -10777,43 +10705,38 @@ if (isMain) {
           if (action === 'followed' && PROJECT_KEY_RE.test(key)) emitMemoryChanged(`projects/${key}`);
         } catch { /* best effort */ }
       });
-    } catch (err) { console.warn(`[worca-ui] team memory background: ${err?.message || err}`); }
-    try { startProjectSyncBackground({ log: (m) => console.warn(m) }); }
-    catch (err) { console.warn(`[worca-ui] project sync background: ${err?.message || err}`); }
+    });
+    startQuietly('project sync background', () => startProjectSyncBackground({ log: (m) => console.warn(m) }));
     // Watch PR (#619): its stop is awaited by shutdown's settleShutdownSteps.
-    try { prWatcher.runner.start(); }
-    catch (err) { console.warn(`[worca-ui] PR watch: ${err?.message || err}`); }
+    startQuietly('PR watch', () => prWatcher.runner.start());
     // Git event automations (#711): a project with no enabled rule polls nothing; held after a failed upgrade step.
-    try { if (!automationsHeld) automations.runner.start(); }
-    catch (err) { console.warn(`[worca-ui] automations: ${err?.message || err}`); }
+    startQuietly('automations', () => { if (!automationsHeld) automations.runner.start(); });
     // Model bridge (model-bridge-design.md §4.1): up before the first bridged
     // spawn so resolveModelEnv's synchronous start is the exception, not the rule.
-    startBridge({ log: (m) => console.warn(m) }).catch((err) => console.warn(`[worca-ui] model bridge: ${err?.message || err}`));
+    startQuietly('model bridge', () => startBridge({ log: (m) => console.warn(m) }));
     // Team policy discovery (design §9), then the marketplace seeding a policy asks for — metadata
     // only (a git archive), never an install; installs go through the setup checklist.
-    try {
-      startTeamPolicyBackground({
-        log: (m) => console.warn(m),
-        onTick: async () => {
-          const scopes = await listPolicyScopes();
-          const docs = [];
-          for (const s of scopes.projects) if (s.home && !docs.some((d) => d.slug === s.home)) {
-            const r = await resolveProjectPolicy(s.path, { discover: false }).catch(() => null);
-            if (r?.ok) docs.push({ slug: r.home, doc: r.doc });
-          }
-          const seeded = await seedPolicyMarketplaces(docs);
-          for (const s of seeded) if (s.added) { console.warn(`[worca-ui] team policy: added marketplace ${s.url} (asked for by ${s.homes.join(', ')})`); emitChanged('plugins-changed', 'marketplace-seeded'); }
-        },
-      });
-    } catch (err) { console.warn(`[worca-ui] team policy background: ${err?.message || err}`); }
+    startQuietly('team policy background', () => startTeamPolicyBackground({
+      log: (m) => console.warn(m),
+      onTick: async () => {
+        const scopes = await listPolicyScopes();
+        const docs = [];
+        for (const s of scopes.projects) if (s.home && !docs.some((d) => d.slug === s.home)) {
+          const r = await resolveProjectPolicy(s.path, { discover: false }).catch(() => null);
+          if (r?.ok) docs.push({ slug: r.home, doc: r.doc });
+        }
+        const seeded = await seedPolicyMarketplaces(docs);
+        for (const s of seeded) if (s.added) { console.warn(`[worca-ui] team policy: added marketplace ${s.url} (asked for by ${s.homes.join(', ')})`); emitChanged('plugins-changed', 'marketplace-seeded'); }
+      },
+    }));
     // Scheduled runs: boot catch-up + the 30 s tick (the server IS the scheduler).
-    try { startScheduler(); } catch (err) { console.warn(`[worca-ui] scheduler: ${err?.message || err}`); }
+    startQuietly('scheduler', () => startScheduler());
     scheduleRunRetention(60_000);
     if (startPlatformHeartbeat({ collect: collectPlatformHeartbeat, log: (m) => console.warn(m) })) {
       console.log('[worca-ui] heartbeat: reporting to WORCA_HEARTBEAT_URL every 60 s');
     }
     startAwayHoursWatch();
-    try { startNetworkWatch(); } catch (err) { console.warn(`[worca-ui] network watch: ${err?.message || err}`); }
+    startQuietly('network watch', () => startNetworkWatch());
     // Keep policy until-pr (D11): release kept checkouts whose PR merged or closed, hourly.
     const keptTimer = setInterval(() => {
       releaseKeptCheckouts({ busy: busyActionRunIds(), stopServices: stopCheckoutServices })
@@ -10826,10 +10749,10 @@ if (isMain) {
 }
 
 export { app, server, runs };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, autoStarter, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, releaseAskCard, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, autoStarter, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, releaseAskCard, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendImmutableFile, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
-  chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,
+  chatBridge, invokeAskCard, askBus, watchChatThread, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,
   updateChecker,
   // Chat context: tests never reach a CDN (null = the real fetch again).
   setChatFileFetch: (fn) => { chatFileFetch = typeof fn === 'function' ? fn : defaultChatFileFetch; },

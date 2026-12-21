@@ -2,26 +2,42 @@
 // JSON contracts + validators shared by agents and the orchestrator.
 //
 // All readers are tolerant: a missing or malformed file yields a safe empty
-// shape rather than throwing. Writers serialize canonical JSON shapes that the
+// shape rather than throwing. So does a link or a pipe: the files lie where an agent writes. Writers serialize canonical JSON shapes that the
 // agent prompts (agents/*.md) are instructed to produce.
 
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // The verdict vocabulary lives in the browser-safe shared core (this module
-// imports node:fs/promises and can never be loaded in a browser); re-exported
+// reads files and can never be loaded in a browser); re-exported
 // here so every existing importer of protocol.mjs keeps working unchanged.
 export {
   SEVERITIES, BLOCKING, normalizeSeverity, hasBlocking, blockingIssues,
 } from '../shared/graph/verdict.mjs';
 import { BLOCKING, normalizeSeverity, stoppedOf } from '../shared/graph/verdict.mjs';
 import { normalizeReviewChecklist } from '../shared/review/checklist.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 /** Coerce any value to a trimmed string (empty string for null/undefined). */
 function asString(value) {
   if (value === null || value === undefined) return '';
   return String(value);
 }
+
+/** The text of each ``` fenced block, trimmed and without its json label, at most `max` of them. An index walk: linear in the text. */
+export function fencedBlocks(text, max = Infinity) {
+  const out = [];
+  let open = text.indexOf('```');
+  while (open >= 0 && out.length < max) {
+    const close = text.indexOf('```', open + 3);
+    if (close < 0) break;
+    out.push(text.slice(open + 3, close).replace(/^(?:json|JSON)/, '').trim());
+    open = text.indexOf('```', close + 3);
+  }
+  return out;
+}
+
+/** The text from the first "{" to the last "}", or null: a model's JSON reply with words around it. Linear in the text. */
+export const outerBraces = (s) => { const a = s.indexOf('{'); const b = s.lastIndexOf('}'); return a >= 0 && b > a ? s.slice(a, b + 1) : null; };
 
 /**
  * Tolerant JSON parser.
@@ -44,11 +60,11 @@ export function safeParseJson(text) {
   if (direct !== undefined) return direct;
 
   // 2) Strip code fences (```json\n...\n``` or ```\n...\n```).
-  const fence = raw.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
-  if (fence && fence[1]) {
-    const inner = tryParse(fence[1].trim());
+  const [fence] = fencedBlocks(raw, 1);
+  if (fence) {
+    const inner = tryParse(fence);
     if (inner !== undefined) return inner;
-    raw = fence[1].trim();
+    raw = fence;
   }
 
   // 3) Find the first balanced JSON object or array in the remaining text.
@@ -208,7 +224,7 @@ export async function readClarify(pipelineDir) {
   const file = join(pipelineDir, 'clarify.json');
   let text;
   try {
-    text = await readFile(file, 'utf8');
+    text = await readRegularText(file);
   } catch {
     return { questions: [] };
   }
@@ -228,7 +244,7 @@ export async function readClarify(pipelineDir) {
 export async function readQuestionsFile(absPath) {
   let text;
   try {
-    text = await readFile(absPath, 'utf8');
+    text = await readRegularText(absPath);
   } catch {
     return { questions: [], malformed: false };
   }
@@ -271,7 +287,7 @@ export function classifyAskPayload(data) {
 export async function readAskFile(absPath) {
   let text;
   try {
-    text = await readFile(absPath, 'utf8');
+    text = await readRegularText(absPath);
   } catch {
     return { kind: 'none', malformed: false };
   }
@@ -341,7 +357,7 @@ function normalizeIssueList(list, withStatus = false) {
 export async function readReview(jsonPath) {
   let text;
   try {
-    text = await readFile(jsonPath, 'utf8');
+    text = await readRegularText(jsonPath);
   } catch {
     return { issues: [], summary: '' };
   }

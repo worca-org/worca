@@ -246,7 +246,7 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
   const runner = (o) => {
     if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
     // The adapter's retry: its "is gone" line, then a fresh session on the SAME prompt, which ends ok.
-    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId), sessionGone: true });
     return mockRun({ ...o, resumeSessionId: undefined });
   };
   const one = again(buildId, runner);
@@ -260,7 +260,7 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
 
   // The same line on a spawn that resumed nothing is no loss, and on a resumed one any other stderr line is none.
   const fresh = newBuild(newDesign({ engine: 'gemini' }), { brief: 'MOCK_SECTIONS=1', deps: { runClaude: (o) => {
-    if (isHero(o)) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', 'x'.repeat(20)) });
+    if (isHero(o)) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', 'x'.repeat(20)), sessionGone: true });
     return mockRun(o);
   } } });
   assert.deepEqual(await fresh.build.run(), { status: 'done', reason: null });
@@ -277,7 +277,7 @@ test('a gemini session the adapter restarted fresh counts as lost: the agent run
 test('a gemini session lost again after its fresh start fails the agent', async () => {
   const runner = (o) => {
     if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
-    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId), sessionGone: true });
     return mockRun({ ...o, resumeSessionId: undefined });
   };
   // hero asks on every process: answered, its resume restarts fresh (lost once), its first prompt asks again, and
@@ -290,6 +290,28 @@ test('a gemini session lost again after its fresh start fails the agent', async 
   assert.deepEqual(calls.filter(isHero).map((o) => Boolean(o.resumeSessionId)), [false, true, false, true]);
   assert.match(calls.filter(isHero)[2].prompt, /^Section: hero$/m);
   assert.match(getAgent(q.agentId).error, /lost again/);
+});
+
+test('the gone-session flag, not the line\'s words, marks a resumed spawn as restarted', async () => {
+  const reworded = await pausedHero('gemini');
+  const one = again(reworded.buildId, (o) => {
+    if (!isHero(o) || !o.resumeSessionId) return mockRun(o);
+    o.onEvent({ type: 'stderr', stream: 'err', text: '[worca] gemini: the old session went away, so this one is new', sessionGone: true });
+    return mockRun({ ...o, resumeSessionId: undefined });
+  });
+  assert.deepEqual(await one.b.continue(), { status: 'done', reason: null });
+  const heroCalls = one.calls.filter(isHero);
+  assert.equal(heroCalls.length, 2, 'the flagged resume was lost: the agent ran once more');
+  assert.match(heroCalls[1].prompt, /^Section: hero$/m, 'on its first prompt');
+
+  // The adapter's words with no flag are only a log line.
+  const words = await pausedHero('gemini');
+  const two = again(words.buildId, (o) => {
+    if (isHero(o) && o.resumeSessionId) o.onEvent({ type: 'stderr', stream: 'err', text: goneLine('gemini', o.resumeSessionId) });
+    return mockRun(o);
+  });
+  assert.deepEqual(await two.b.continue(), { status: 'done', reason: null });
+  assert.equal(two.calls.filter(isHero).length, 1);
 });
 
 test('read bundle: copies staged without following links, removed whole', () => {

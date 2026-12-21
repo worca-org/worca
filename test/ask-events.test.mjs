@@ -311,6 +311,11 @@ test('sub-agents: foreground Agent block (log, cost estimate, prompt never store
       assert.deepEqual(h.frames.at(-1).block.log.at(-1), { t: 600, text: '← ok 0.5s' });
       h.push(atool('msg_c1', 'toolu_c2', 'mcp__worca__get_run', { id: 'x' }, 'toolu_agent'), uresult('toolu_c2', 'error: get_run: run not found', { isError: true, ptu: 'toolu_agent' }));
       assert.equal(h.frames.at(-1).block.log.at(-1).text, '← error: error: get_run: run not found');
+      const cutToken = `${'x'.repeat(109)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`;                       // the log line's cut falls inside the token
+      h.push(atool('msg_c1', 'toolu_c3', 'mcp__worca__get_run', { id: cutToken.slice(10) }, 'toolu_agent'));
+      assert.doesNotMatch(h.frames.at(-1).block.log.at(-1).text, /ghp_A/);
+      h.push(uresult('toolu_c3', cutToken, { isError: true, ptu: 'toolu_agent' }));
+      assert.doesNotMatch(h.frames.at(-1).block.log.at(-1).text, /ghp_A/);
       h.push(ev({ type: 'system', subtype: 'task_progress', task_id: 't1', usage: { total_tokens: 3471, tool_uses: 2, duration_ms: 1600 }, last_tool_name: 'mcp__worca__get_run' }));
       h.push(ev({ type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_agent', status: 'completed', summary: 'done', usage: {} }));
       h.tick(2957);

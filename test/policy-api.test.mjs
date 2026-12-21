@@ -146,11 +146,12 @@ test('workspace: PATCH policyProject, scope payload uses workspaceRuns, route al
 });
 
 test('publish against a protected branch: 409 PUSH_REJECTED with stderr and the rights hint', { skip }, async () => {
-  rejectAllPushes(gwBare, 'GH006: Protected branch update failed');
+  rejectAllPushes(gwBare, 'GH006: Protected branch update failed for https://bot:q0pw@git.example.test/o/r');
   const r = await put('/api/policy', { scope: `project:${gwKey}`, doc: { schema: 1, fields: { 'worca.minVersion': { kind: 'soft', value: '1.4.0' } } } });
   assert.equal(r.status, 409);
   const j = await r.json();
   assert.equal(j.code, 'PUSH_REJECTED'); assert.match(j.stderr, /GH006/); assert.match(j.hint, /push rights/);
+  assert.match(j.stderr, /for https:\/\/\*\*\*@git\.example\.test/, 'a login the remote quotes is hidden');
 });
 
 test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 reason_required, then through', { skip }, async () => {

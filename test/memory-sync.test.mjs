@@ -745,6 +745,20 @@ test('restoreRulesCopy: a folder from the cwd down to the copy that is no real f
     await assert.rejects(restoreRulesCopy({ entries, cwd }), { code: 'ENOTDIR' }, linked.join('/'));
     assert.deepEqual(await treeOf(target), before, `${linked.join('/')} a link: nothing under its target is unlinked or written`);
   }
+  // The run's checkout itself, or a folder above it that the agent can rename: refused too, up to the folder of every run.
+  for (const swapped of [['r1'], ['r1', 'repos'], ['r1', 'repos', 'app']]) {
+    const runs = join(await tmp('worca-mem-home-'), 'runs');
+    const cwd = join(runs, 'r1', 'repos', 'app');
+    const target = await tmp('worca-mem-victim-');
+    const copy = join(target, ...['r1', 'repos', 'app'].slice(swapped.length), '.claude', 'rules', 'worca');
+    await mkdir(copy, { recursive: true });
+    await writeFile(join(copy, 'mine.md'), 'A rule of another project.\n');
+    const before = await treeOf(target);
+    await mkdir(join(runs, ...swapped.slice(0, -1)), { recursive: true });
+    await symlink(target, join(runs, ...swapped));
+    await assert.rejects(restoreRulesCopy({ entries, cwd }), { code: 'ENOTDIR' }, swapped.join('/'));
+    assert.deepEqual(await treeOf(target), before, `${swapped.join('/')} a link: nothing under its target is unlinked or written`);
+  }
 });
 
 test('restoreRulesCopy: two calls on one copy run one after the other: the first puts back, the second finds nothing', async () => {

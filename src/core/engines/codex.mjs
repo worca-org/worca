@@ -22,13 +22,14 @@ import { homedir, tmpdir } from 'node:os';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { CODEX_CLI } from './cli-specs.mjs';
 import { join, resolve, dirname, relative } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { toUsagePct, toResetMs, recordUsageReading } from '../usage-limits.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS, describeUnattachableMcp } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
 import { CODEX_DEFAULT_EFFORTS } from '../model-env.mjs';
@@ -39,7 +40,8 @@ import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
 
-export const CODEX_DEFAULT_BIN = process.env.WORCA_CODEX_BIN || 'codex';
+/** Read at call time (not import time), so a test or a server child can point it at a fake after import. */
+export const codexDefaultBin = () => process.env.WORCA_CODEX_BIN || 'codex';
 
 /** The instruction files Codex reads from its cwd (checked against codex-cli 0.146/0.154), in its order: Codex
  *  reads only the first non-empty one per directory (learn.chatgpt.com/docs/agent-configuration/agents-md). */
@@ -851,17 +853,20 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
 
 // ── errors and auth ──────────────────────────────────────────────────────────
 
+/** Codex's own failure words for the shared classifier. The model check comes first: OpenAI refuses a model it does
+ *  not offer with a 403, which would otherwise read as a sign-in problem. */
+const CODEX_ERRORS = Object.freeze({
+  model: /model[ _]not[ _]found|does not exist or you do not have access|no access to this model/i,
+  modelFirst: true,
+  auth: /\b40[13]\b|unauthorized|not logged in|please run .*login|codex login|invalid api key|authentication/i,
+  usageLimit: /usage_limit_exceeded|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[\s\S]*?(?:try again|resets?)/i,
+  network: /stream (?:error|disconnected)|unexpected EOF|other side closed/i,
+});
+
 /** @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCodexError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && err.message) || err || '');
-  if (/model[ _]not[ _]found|does not exist or you do not have access|no access to this model/i.test(msg)) return 'model';
-  if (/\b40[13]\b|unauthorized|not logged in|please run .*login|codex login|invalid api key|authentication/i.test(msg)) return 'auth';
-  if (/usage_limit_exceeded|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[\s\S]*?(?:try again|resets?)/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/credit balance|insufficient_quota|quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|stream (?:error|disconnected)|network|connection (refused|reset|closed|error)|unexpected EOF|other side closed|\btimed?[ -]?out\b|\btimeout\b|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), CODEX_ERRORS);
 }
 
 /** `codex login status` output -> true / false / null (unknown). It prints to stderr. */
@@ -880,7 +885,7 @@ export function parseLoginStatus({ code, stdout = '', stderr = '' } = {}) {
  * `{}` when it can. `signIn: false` (every model the run uses is on its own endpoint)
  * checks only that the binary runs.
  */
-export function codexPreflight({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000, signIn = true } = {}) {
+export function codexPreflight({ bin = codexDefaultBin(), timeoutMs = 10000, signIn = true } = {}) {
   return new Promise((resolve) => {
     execCli(CODEX_CLI, bin, ['login', 'status'], { timeout: timeoutMs }, (err, stdout, stderr) => {
       if (err && typeof err.code !== 'number') {
@@ -909,7 +914,7 @@ export function parseCodexFeatures(stdout = '') {
  * verification may have tools no flag here removes (codex-cli 0.146 has no `view_image` switch). Never rejects:
  * resolves `{refusal}` (no binary, an older codex) or `{}`.
  */
-export function codexAskSupport({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000 } = {}) {
+export function codexAskSupport({ bin = codexDefaultBin(), timeoutMs = 10000 } = {}) {
   return new Promise((resolve) => {
     execCli(CODEX_CLI, bin, ['features', 'list'], { timeout: timeoutMs }, (err, stdout) => {
       if (err && typeof err.code !== 'number') {
@@ -948,7 +953,7 @@ function storeUsage(dir, thread, usage) {
  */
 export async function runCodexProcess({
   cwd = process.cwd(), systemPrompt = '', prompt = '', model: namedModel, effort, onEvent = () => {}, signal,
-  bin = CODEX_DEFAULT_BIN, resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
+  bin = codexDefaultBin(), resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, images, askLockdown,
   permissionRules, allowedTools, agents, appendSubagentSystemPrompt, cliDefault, tryGuard = null, execEnv,
 } = {}) {
@@ -1012,12 +1017,12 @@ export async function runCodexProcess({
     // codex attaches command servers only, and those run on this machine; the sandbox keeps url servers only.
     // A remote codex attaches none: say why per server.
     let servers = {};
-    try { servers = JSON.parse(readFileSync(mcpConfigPath, 'utf8'))?.mcpServers || {}; } catch { /* no servers */ }
+    try { servers = JSON.parse(readRegularTextSync(mcpConfigPath))?.mcpServers || {}; } catch { /* no servers */ }
     const why = Object.entries(servers).map(([n, s]) => `${n} (${typeof s?.command === 'string' ? 'a command on the worca host' : 'codex attaches command servers only'})`);
     if (why.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex in the ${remote.label}: ${why.join(', ')}` });
   } else if (mcpConfigPath) {
     let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
     const all = doc && typeof doc.mcpServers === 'object' ? doc.mcpServers : {};
     const problems = codexMcpProblems(all);
     const unattachable = new Set(problems.map((p) => p.name));
@@ -1042,11 +1047,9 @@ export async function runCodexProcess({
     subagent: role ? { type: CODEX_INVESTIGATOR_ROLE, model: role.model } : null });
   // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
   const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(ownEnv).length ? { runEnv: ownEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  // P3-D20: the run env stays out of this child's env (its shell would read the registry secrets), but the git ceiling
-  // of a run without a project is no secret and must reach the agent's own git.
-  if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
-  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
-  if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
+  // The run env stays out of this child's env (its shell would read the registry secrets), but the run's scratch
+  // folders and the git ceiling of a run without a project are no secret and must reach the agent.
+  carryRunScratch(env, runSpawnEnv);
   // Command rules live in a worca-managed CODEX_HOME.
   if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
   // This machine's CODEX_HOME. A remote spawn never reads it: its threads and session files live in the sandbox.
@@ -1194,7 +1197,7 @@ export async function runCodexProcess({
 export const codexChat = makeChatDescriptor({
   engine: 'codex',
   lockdown: () => CODEX_ASK_LOCKDOWN,
-  bin: () => CODEX_DEFAULT_BIN,
+  bin: codexDefaultBin,
   noLockdownMessage: "Chat on Codex is unavailable: this codex version cannot switch off its image viewer (which reads any image on disk) or its sub-agents, and a chat must stay inside its own files. Use a Claude chat.",
   askSupport: (o, impl = codexAskSupport) => impl(o),
   preflight: ({ model } = {}, impl = codexPreflight) => impl({ signIn: !hasCodexEndpoint(model) }),

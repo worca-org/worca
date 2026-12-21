@@ -8,8 +8,9 @@ import { sequenceGroupFacts, sequenceOfPipeline } from './run-sequences.mjs';
 import { spendOfPipelines } from './stats.mjs';
 import { keptForPr } from './run-sequence-pr.mjs';
 
+// expose: the message and code are written for the person, so a route answers them with this status (ui/routes/http.mjs).
 export class RunGroupError extends Error {
-  constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; }
+  constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; this.expose = true; }
 }
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const qs = (list) => list.map(() => '?').join(', ');

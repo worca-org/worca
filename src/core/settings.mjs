@@ -65,7 +65,7 @@ import { join, resolve, dirname } from 'node:path';
 import { homedir, availableParallelism } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import {
-  EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
+  EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag, envOptIn,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
   assertModelUpstream, upstreamEnvConflict, modelEnvRef, codexUpstreamProblem,
   UPSTREAM_PROVIDERS, COPILOT_ACCOUNT_TYPES, DEFAULT_PROVIDER_CONCURRENCY, MAX_PROVIDER_CONCURRENCY,
@@ -1120,7 +1120,7 @@ export async function setNightModeToggle(v, { now = Date.now() } = {}) {
 // one instance-wide nightModeToggle above, exactly as before; a person with no record of their
 // own also follows that instance value.
 export function awayPerPerson(env = process.env) {
-  return /^(1|true|yes|on)$/i.test(String(env.WORCA_AWAY_PER_PERSON || '').trim());
+  return envOptIn('WORCA_AWAY_PER_PERSON', env);
 }
 
 /** The person key a record is stored under, or null ('local' and blanks are nobody in particular). */
@@ -2344,7 +2344,7 @@ export function debugSpawnEnabled() {
  * What the runner will actually do on the next spawn, and why. ONE precedence
  * rule, shared by the runner gate and the settings API: a NON-EMPTY
  * WORCA_DEBUG_SPAWN in the environment wins (parsed with the envFlag rule, so an
- * exported "0"/"false" is an explicit OFF override), otherwise the stored
+ * exported "0", "false", "no" or "off" is an explicit OFF override), otherwise the stored
  * preference applies. An empty export (`export WORCA_DEBUG_SPAWN=` in a profile
  * or a dotenv template) is NOT an override — the runner would read it as OFF
  * while the UI showed the stored value checked, with nothing explaining why.

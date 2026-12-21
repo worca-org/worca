@@ -13,7 +13,12 @@ const part = (path) => strip(readFileSync(new URL(`../ui/public/${path}`, import
 const listPart = part('projects/readiness.css');
 const settingsPart = part('projects/project-settings.css');
 // The readiness block of each part: from its first rule to the end of the file (both blocks close their part).
-const readinessBlocks = [listPart.slice(listPart.indexOf('.pl-rd{')), settingsPart.slice(settingsPart.indexOf('.rs-head{'))];
+const blockFrom = (text, first) => {
+  const at = text.indexOf(first);
+  assert.ok(at >= 0, `${first} starts the readiness block`);   // -1 would slice one character, and every check below would pass on it
+  return text.slice(at);
+};
+const readinessBlocks = [blockFrom(listPart, '.pl-rd{'), blockFrom(settingsPart, '.rs-set-head{')];
 
 function ruleBody(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

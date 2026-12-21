@@ -189,6 +189,13 @@ test('designPromptBlock: the design, its sections, the open build only and the p
   assert.match(await designPromptBlock(thread, io({ latestBuild: () => ({ id: 'b_1', round: 3, status: 'done' }) })), /^build: none running$/m);
   assert.equal(await designPromptBlock(thread, io({ getDesign: () => null })), '[design chat]\n(this chat has no design)\n[/design chat]');
 });
+test('designPromptBlock redacts the stored text it shows: titles, a section, a pin', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/r';
+  const thread = { id: 'ask_00000001', mode: null, composer: { designId: D.id, pins: [{ id: 'hero', path: 'sections/hero/index.html', tag: 'h1', text: LOGIN, html: `<h1>${LOGIN}</h1>` }] } };
+  const block = await designPromptBlock(thread, io({ getDesign: () => ({ ...D, title: `Site for ${LOGIN}` }), readPlan: () => PLAN }));
+  assert.equal(block.includes('q0pw'), false, block);
+  assert.match(block, /^design: d_0123456789ab "Site for https:\/\/\*\*\*@git/m);
+});
 test('designPromptBlock lists the other designs of a two-design chat and only them', async () => {
   const thread = { id: 'ask_00000001', mode: null, composer: null };
   const block = await designPromptBlock(thread, io({ ...TWO, latestBuild: (id) => (id === D2.id ? { id: 'b_2', round: 2, status: 'paused' } : null) }));

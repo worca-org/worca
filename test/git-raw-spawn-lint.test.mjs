@@ -29,7 +29,7 @@ const ALLOWED = {
   'src/core/git-lock.mjs': [1, 'plumbing: rev-parse / for-each-ref'],
   'src/core/in-base.mjs': [1, 'plumbing: merge-base / rev-parse'],
   'src/core/store.mjs': [2, 'plumbing: rev-parse --git-common-dir (sync, and primeGitFacts\' async one)'],
-  'src/core/workspaces.mjs': [2, 'plumbing: rev-parse'],
+  'src/core/workspaces.mjs': [1, 'plumbing: rev-parse (isGitRepo; the scan launch check asks through workspace-import)'],
   'src/core/workspace-import.mjs': [1, 'plumbing: rev-parse / remote get-url / for-each-ref, no optional locks'],
   'src/core/script-bench.mjs': [1, 'plumbing: rev-parse HEAD'],
   'src/core/checkout.mjs': [1, 'plumbing: worktree prune (removes stale registrations, runs no command)'],

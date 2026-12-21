@@ -91,7 +91,7 @@ import { existsSync } from 'node:fs';
 import { after } from 'node:test';
 import {
   listMemory, listMemoryDir, readMemory, writeMemory, removeMemory,
-  snapshotScope, listSnapshots, restoreSnapshot, readScopeState, bumpScopeState, hashText,
+  snapshotScope, listSnapshots, readPastNotes, restoreSnapshot, readScopeState, bumpScopeState, hashText,
 } from '../src/core/memory-store.mjs';
 
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 200, maxFilesPerScope: 50, hookMaxChars: 160 };
@@ -148,6 +148,27 @@ test('readMemory / removeMemory', async () => {
   const snaps = await listSnapshots(r, projectScope('k'));
   assert.deepEqual(snaps.map((s) => s.id), ['20260909-120000-ask-t1']);
   assert.deepEqual(snaps[0].files, ['conv.md']);
+});
+
+test('snapshots: two sources in one second are listed in the order they wrote, and a past note says whose changes made it past', async () => {
+  const r = await root();
+  const put = (name, body, source, now = NOW) => writeMemory(r, GLOBAL_SCOPE, name, body, { source, now, caps: CAPS });
+  await put('db', 'one', 'user');
+  await put('db', 'two', 'user');        // -user: one
+  await put('db', 'three', 'ask:t');     // -ask-t: two
+  await put('db', 'four', 'user');       // -user-02: three
+  await put('db', 'five', 'ask:t');      // -ask-t-02: four
+  const ids = (await listSnapshots(r, GLOBAL_SCOPE)).map((s) => s.id.slice('yyyymmdd-hhmmss-'.length));
+  assert.deepEqual(ids, ['user', 'ask-t', 'user-02', 'ask-t-02']);
+  const past = async (source) => Object.fromEntries((await readPastNotes(r, GLOBAL_SCOPE, { source })).map((n) => [n.body.trim(), n.by]));
+  assert.deepEqual(await past('ask:t'), { four: true, three: false, two: false, one: false }, 'every change since has to be the chat\'s own');
+  assert.deepEqual(await past('user'), { four: false, three: false, two: false, one: false });
+  // A change of another note is no change of this one; a note removed, and made again, is.
+  await put('other', 'x', 'user', '2026-09-09T11:00:00.000Z');
+  await put('other', 'y', 'user', '2026-09-09T12:00:00.000Z');
+  assert.equal((await past('ask:t')).four, true);
+  await removeMemory(r, GLOBAL_SCOPE, 'db', { source: 'user', now: '2026-09-09T13:00:00.000Z' });
+  assert.deepEqual([(await past('ask:t')).five, (await past('ask:t')).four], [false, false]);
 });
 
 test('snapshots: ring keeps the newest `keep`, same-second labels get a zero-padded suffix, restore replaces the scope', async () => {

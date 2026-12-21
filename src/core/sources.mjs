@@ -5,7 +5,6 @@
 // Feature-off bar: with zero plugins installed, 'prompt'/'markdown' resolution is
 // byte-identical to the old inline prompt||promptFile branching in createPipeline.
 
-import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callSource } from './plugin-shim.mjs';
@@ -18,6 +17,8 @@ import { RESULTS_FILE } from './results.mjs';
 import { anyPrHost, findPrForBranch } from './git-info.mjs';
 import { liveFeature } from './workspace-prs.mjs';
 import { moveFor } from './ticket-updates.mjs';
+import { readRegularText } from './regular-file.mjs';
+import { proseHead, redactHead } from './ask/redact.mjs';
 
 /** Profile roster for a plugin; never throws — the pane must render even when a
  *  plugin's data dir is unreadable (it degrades to "no profiles yet"). */
@@ -125,7 +126,7 @@ export function ticketRunTitle(meta) {
   if (!title) return null;
   const ref = String(meta?.taskId || '').trim().split('/').pop();
   const full = ref ? `[${ref}] ${title}` : title;
-  return full.length > 120 ? `${full.slice(0, 119).trimEnd()}…` : full;
+  return full.length > 120 ? `${proseHead(full, 119).trimEnd()}…` : full;
 }
 
 /**
@@ -276,7 +277,7 @@ const INVISIBLE_RE = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿]/g;
 export function pluginTextLine(v) {
   let s;
   try { s = String(v ?? ''); } catch { return ''; }
-  return s.replace(CONTROL_RE, ' ').replace(INVISIBLE_RE, '')
+  return redactHead(s.replace(CONTROL_RE, ' ').replace(INVISIBLE_RE, ''), 2000)
     .replace(/</g, '‹').replace(/>/g, '›').replace(/`/g, "'").replace(/[“”]/g, '"')
     .replace(/\s+/g, ' ').trim().slice(0, 300).trim();
 }
@@ -430,7 +431,7 @@ function featureBranchOf(row) {
 async function terminalBundle(row) {
   const dir = await runDirForRow(row);
   let results = null;
-  try { results = JSON.parse(await readFile(join(dir, RESULTS_FILE), 'utf8')); } catch { results = null; }
+  try { results = JSON.parse(await readRegularText(join(dir, RESULTS_FILE))); } catch { results = null; }
   const branch = featureBranchOf(row);
   // PR link, best-effort (same anyPrHost-gated pattern as artifacts.mjs#rowToHistoryEntry).
   let prUrl = null;

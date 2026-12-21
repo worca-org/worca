@@ -4,6 +4,7 @@ import { decideQuestion, gateRule, workflowRule, recoveryRule, planRule } from '
 import { recoveryDelayMs } from '../recovery-backoff.mjs';
 import { RECOVERY_MAX_AUTO_ATTEMPTS } from '../failure-policy.mjs';
 import { nightNeverDecides } from './config.mjs';
+import { proseHead } from '../ask/redact.mjs';
 
 const agg = (decisions) => ({
   flagged: decisions.some((d) => d.flagged),
@@ -52,7 +53,7 @@ export async function decideAsk(q, env) {
       const ds = [];
       for (const one of qs) { const d = await decideQuestion(one, config, { analyze }); values[one.id] = d.choice; ds.push(d); }
       return { payload: { form: q.form, version: q.version, values },
-        record: { ...(ds.length ? agg(ds) : { flagged: false, confidence: null, strategy: 'defaults' }), choice: JSON.stringify(values).slice(0, 500), questions: ds,
+        record: { ...(ds.length ? agg(ds) : { flagged: false, confidence: null, strategy: 'defaults' }), choice: proseHead(JSON.stringify(values), 500), questions: ds,
           rationale: ds.length ? ds.map((d) => `${d.id}: ${d.rationale}`).join('\n') : 'the form\'s default values' } };
     }
     case 'gate': {

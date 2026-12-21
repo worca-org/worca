@@ -14,10 +14,11 @@
 // Memory: member graphs are loaded ONE AT A TIME (never all at once); the merged output is
 // streamed to disk in ~1 MiB chunks (nodes to the file, links to a side file appended at the end).
 
-import { createReadStream } from 'node:fs';
-import { lstat, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { lstat, open, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { atomicTmpName } from '../fs-atomic.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { hash64 } from '../../shared/workspace-map/ids.mjs';
 import { LIMITS } from '../../shared/workspace-map/limits.mjs';
 import { redactSecrets } from '../../shared/workspace-map/redact.mjs';
@@ -284,21 +285,24 @@ function mergedNode(n, key, lid, root) {
 }
 
 /** Streams a node-link JSON document: nodes into the target's temp file, links into a side
- *  file (each buffered, written in ~1 MiB chunks), joined on close; then an atomic rename. */
-async function graphWriter(outPath, meta) {
-  const tmp = `${outPath}.tmp`;
-  const tmpLinks = `${outPath}.links.tmp`;
+ *  file (each buffered, written in ~1 MiB chunks), joined on close; then an atomic rename. Both
+ *  temp names are random and created exclusively: an agent can write in the folder, and a link it
+ *  planted at a name it could guess would be written through. `tmpNames`: test seam. */
+async function graphWriter(outPath, meta, tmpNames = {}) {
+  const tmp = tmpNames.nodes ?? atomicTmpName(outPath);
+  const tmpLinks = tmpNames.links ?? atomicTmpName(`${outPath}.links`);
   let fh = null;
   let lh = null;
   const abort = async () => {
     await lh?.close().catch(() => {});
     await fh?.close().catch(() => {});
-    await rm(tmpLinks, { force: true }).catch(() => {});
-    await rm(tmp, { force: true }).catch(() => {});
+    // Only what this writer made: a name that was already taken is not ours to remove.
+    if (lh) await rm(tmpLinks, { force: true }).catch(() => {});
+    if (fh) await rm(tmp, { force: true }).catch(() => {});
   };
   try {
-    fh = await open(tmp, 'w');
-    lh = await open(tmpLinks, 'w');
+    fh = await open(tmp, 'wx');
+    lh = await open(tmpLinks, 'wx+');   // read back through this handle: the name could be a link by then
     await fh.write(`{"directed":false,"multigraph":false,"graph":${JSON.stringify(meta)},"nodes":[`);
   } catch (err) {
     await abort();
@@ -328,10 +332,10 @@ async function graphWriter(outPath, meta) {
     async close() {
       await flushNodes();
       await flushLinks();
-      await lh.close();
       await fh.write('],"links":[');
-      for await (const chunk of createReadStream(tmpLinks)) await fh.write(chunk);
+      for await (const chunk of lh.createReadStream({ start: 0, autoClose: false })) await fh.write(chunk);
       await fh.write(']}\n');
+      await lh.close();
       await fh.close();
       await rm(tmpLinks, { force: true });
       await rename(tmp, outPath);
@@ -346,8 +350,9 @@ async function graphWriter(outPath, meta) {
  *  GRAPH_HOOD_MAX_NODES_PER_MEMBER per member; none when no member has a fresh graph, there is
  *  no edge to bridge, or the neighbourhood is empty. One bridge link per non-rejected edge,
  *  from the consumer's enclosing symbol to the provider's (`<key>::__member__` stub when a
- *  member has no fresh graph or no symbol for the cited line). Never throws (error → none). */
-export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMITS, loader = loadMemberGraph } = {}) {
+ *  member has no fresh graph or no symbol for the cited line). Never throws (error → none).
+ *  `tmpNames` ({ nodes, links }): the writer's two temp paths, a test seam. */
+export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMITS, loader = loadMemberGraph, tmpNames } = {}) {
   const none = { mode: 'none', file: null, nodes: 0, bridges: 0 };
   const done = (g) => {
     if (map && typeof map === 'object') map.graph = { mode: g.mode, file: g.file, nodes: g.nodes, bridges: g.bridges };
@@ -370,7 +375,7 @@ export async function mergeWorkspaceGraph(map, { members, outPath, limits = LIMI
     const mode = full ? 'full' : 'neighborhood';
     const names = new Map((Array.isArray(map.members) ? map.members : []).map((m) => [m.key, m.name || m.key]));
     writer = await graphWriter(outPath, { name: 'worca workspace graph', workspace: map.workspace?.name ?? '', mode,
-      members: list.map((m) => m.key), scannedAt: map.scannedAt ?? null });
+      members: list.map((m) => m.key), scannedAt: map.scannedAt ?? null }, tmpNames);
     // Pass 2 — emit: one member graph at a time; bridge ends resolved while it is loaded.
     const ends = new Map();
     for (const m of list) {
@@ -459,9 +464,7 @@ const repoOfId = (id) => String(id).split('::')[0];
 export async function pruneWorkspaceGraph(file, { keep, outPath, maxBytes = GRAPH_PRUNE_MAX_BYTES } = {}) {
   let writer = null;
   try {
-    const st = await lstat(file);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    const g = JSON.parse(await readFile(file, 'utf8'));
+    const g = JSON.parse(await readRegularText(file, { maxBytes }));   // an agent can write in the store: never through a link
     if (!g || typeof g !== 'object' || !Array.isArray(g.nodes) || !Array.isArray(g.links)) return null;
     const kept = new Set(keep);
     const meta = g.graph && typeof g.graph === 'object' ? g.graph : {};

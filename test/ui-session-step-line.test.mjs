@@ -135,7 +135,7 @@ test('v2 — History: a member card\'s drawer says where it ran (its newest row,
     .map((l) => JSON.stringify(l)).join('\n');
   const ctx = await bootDetail({
     detail: { ...DETAIL, artifacts: [{ kind: 'live-log', path: 'live-log.ndjson' }], state: { ...DETAIL.state, stepper: st.stepper, steps, active: [], sessionHosts: st.sessionHosts, runEngine: 'claude' } },
-    arms: (url) => (url.endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => NDJSON, json: async () => ({}) }) : null),
+    arms: (url) => (url.split('?')[0].endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => NDJSON, json: async () => ({}) }) : null),
   });
   const { window } = ctx;
   window.document.documentElement.dataset.level = 'expert';   // History's drawer follows its Logs tab (Expert)

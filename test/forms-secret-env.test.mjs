@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { validateFormDef } from '../src/shared/forms/form-def.mjs';
-import { prepareFormAsk, redactSecrets, formAnswerValidator } from '../src/core/ask-forms.mjs';
+import { prepareFormAsk, splitSecretAnswers, formAnswerValidator } from '../src/core/ask-forms.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -100,17 +100,17 @@ test('gate 3 accepts an empty secret (use the environment) and hides it unless a
   assert.equal(on.ok, true);
 });
 
-test('redactSecrets: typed wins, env is marked, and the real value is only ever held in memory', async () => {
+test('splitSecretAnswers: typed wins, env is marked, and the real value is only ever held in memory', async () => {
   const r = await ask({ ELEVENLABS_API_KEY: KEY });
-  const typed = redactSecrets({ audio: GEN, apiKey: 'typed-key-999' }, r.secrets);
+  const typed = splitSecretAnswers({ audio: GEN, apiKey: 'typed-key-999' }, r.secrets);
   assert.equal(typed.values.apiKey, '[typed]');
   assert.deepEqual(typed.held, { ELEVENLABS_API_KEY: 'typed-key-999' });
 
-  const viaEnv = redactSecrets({ audio: GEN, apiKey: '' }, r.secrets);
+  const viaEnv = splitSecretAnswers({ audio: GEN, apiKey: '' }, r.secrets);
   assert.equal(viaEnv.values.apiKey, '[env:ELEVENLABS_API_KEY]');
   assert.deepEqual(viaEnv.held, { ELEVENLABS_API_KEY: KEY });
 
-  const none = redactSecrets({ audio: 'No audio' }, (await ask({})).secrets);
+  const none = splitSecretAnswers({ audio: 'No audio' }, (await ask({})).secrets);
   assert.equal(none.values.apiKey, '');
   assert.deepEqual(none.held, {});
 

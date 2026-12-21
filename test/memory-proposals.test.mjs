@@ -3,7 +3,8 @@
 // own. Pure over temp dirs: the store root, the frozen set, the writable copy and the rules copy are all injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile, writeFile, mkdir, unlink, readdir } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, symlink, unlink, readdir } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -104,6 +105,30 @@ test('captureProposals: a new EMPTY file is ignored and removed; an unchanged co
   assert.equal(existsSync(join(mount, 'project', 'blank.md')), false);
   assert.equal(existsSync(join(proposalsDir(root), `${RUN}.json`)), false, 'nothing proposed, no proposals file');
   assert.deepEqual(await listProposals(root), []);
+});
+
+test('captureProposals: a scope folder or a note swapped for a link is neither read nor written through, and nothing in it counts as deleted', { skip: process.platform === 'win32' }, async () => {
+  for (const [what, swap] of [
+    ['the scope folder', async (mount, away) => { await rm(join(mount, 'global'), { recursive: true }); await symlink(away, join(mount, 'global')); }],
+    ['the writable copy', async (mount, away) => { await rm(mount, { recursive: true }); await mkdir(join(away, 'global')); await symlink(away, mount); }],
+    ['the note', async (mount, away) => { await unlink(join(mount, 'global', 'testing.md')); await symlink(join(away, 'testing.md'), join(mount, 'global', 'testing.md')); }],
+  ]) {
+    const { mount, capture, frozenText } = await fixture();
+    const away = await tmp('worca-prop-away-');
+    await writeFile(join(away, 'testing.md'), 'theirs');
+    await swap(mount, away);
+    const warned = [];
+    const res = await capture({ onWarn: (w) => warned.push(w) });
+    assert.equal(await readFile(join(away, 'testing.md'), 'utf8'), 'theirs', what);
+    assert.equal(existsSync(join(away, 'global', 'testing.md')), false, `${what}: nothing made behind it`);
+    if (what === 'the note') {
+      assert.deepEqual(refs(res.proposed), ['global/testing:delete']);
+      assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), frozenText('global/testing.md'));
+    } else {
+      assert.deepEqual(res.proposed, [], what);
+      assert.match(warned.join('\n'), /mount dir global is missing/, what);
+    }
+  }
 });
 
 test('captureProposals: a file whose name is not a memory name is rejected, removed and never proposed', async () => {
@@ -248,6 +273,49 @@ test('readFrozenSet: every note under a scope folder, sorted by path, with sha25
   assert.equal(by.p.alwaysOn, false, 'a paths note is not always on');
   assert.equal(by.t.rel, 'team');
   assert.deepEqual(await readFrozenSet(join(dir, 'missing')), []);
+});
+
+test('readFrozenSet: a link an agent put in place of the set, or of a folder in it, brings no other note into the run', { skip: process.platform === 'win32' }, async () => {
+  const theirs = await frozenDir();
+  const run = tmpDir('worca-frozen-link-');
+  const seen = [];
+  const read = () => readFrozenSet(join(run, 'memory-loaded'), { onError: (p, err) => seen.push([p, err.code]) });
+  await symlink(theirs, join(run, 'memory-loaded'));
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(seen, [[join(run, 'memory-loaded'), 'ENOTDIR']], 'and the run says so');
+  await unlink(join(run, 'memory-loaded'));
+  await mkdir(join(run, 'memory-loaded'));
+  await symlink(join(theirs, 'global'), join(run, 'memory-loaded', 'global'));
+  assert.deepEqual(await read(), []);
+});
+
+test('readFrozenSet: a workspace run\'s notes, two folders down, are in the set; nothing deeper is', async () => {
+  const dir = join(await tmp('worca-frozen-ws-'), 'memory-loaded');
+  for (const rel of ['projects/shop-0000000a/p.md', 'team/shop-0000000a/t.md', 'team/shop-0000000a/deep/x.md', 'global/deep/er/x.md']) {
+    await mkdir(join(dir, ...rel.split('/').slice(0, -1)), { recursive: true });
+    await writeFile(join(dir, ...rel.split('/')), `Rule ${rel}.\n`);
+  }
+  const set = await readFrozenSet(dir);
+  assert.deepEqual(set.map((e) => [e.path, e.rel]), [['projects/shop-0000000a/p.md', 'projects/shop-0000000a'], ['team/shop-0000000a/t.md', 'team/shop-0000000a']]);
+});
+
+test('readFrozenSet: a note swapped for a link after the folder was listed is not read', { skip: process.platform === 'win32' }, async () => {
+  const dir = await frozenDir();
+  const secret = join(await tmp('worca-frozen-secret-'), 'credentials.json');
+  await writeFile(secret, 'canary');
+  const note = join(dir, 'global', 'a.md');
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.readdir;
+  fsp.readdir = async (...a) => {
+    const out = await real(...a);
+    if (out.some((e) => e.name === 'a.md')) { await unlink(note); await symlink(secret, note); }
+    return out;
+  };
+  syncBuiltinESMExports();
+  const seen = [];
+  let set;
+  try { set = await readFrozenSet(dir, { onError: (p) => seen.push(p) }); } finally { fsp.readdir = real; syncBuiltinESMExports(); }
+  assert.deepEqual([set.map((e) => e.path), seen], [['global/r.md', 'project/p.md', 'team/t.md'], [note]]);
 });
 
 test('frozenManifest: the set hash is stable for identical input and changes with any file; roles ride only the role notes', async () => {

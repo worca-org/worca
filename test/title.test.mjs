@@ -40,6 +40,8 @@ test('sanitizeTitle: strips quotes/labels/fences, first line only, caps at 60 on
     } },
     { name: 'clipTitle cuts at a word at or after max/2, hard-cuts an unbroken word, drops trailing punctuation (review D)', run: () => {
       assert.equal(clipTitle('Customer perspective: upgrade safety, empty states', 40), 'Customer perspective: upgrade safety');
+      assert.equal(clipTitle('Add bearer authentication to the public API and to the admin API', 40), 'Add bearer authentication to the public', 'a plain word after "bearer" stays');
+      assert.equal(clipTitle('Log in with ghp_0123456789abcdefghijABCDEFGHIJ012345 on every call', 40), 'Log in with ghp_<redacted> on every', 'a login goes before the cut');
       assert.equal(clipTitle('Pin charts', 40), 'Pin charts');
       assert.equal(clipTitle('y'.repeat(50), 40), 'y'.repeat(40));
       assert.equal(clipTitle('ab ' + 'z'.repeat(50), 40), 'ab ' + 'z'.repeat(37), 'a space before max/2 is too early: hard cut');

@@ -5,7 +5,7 @@
 // message's skill mount, and for a Design chat its design's work/ folder and project, Design P8 L8.10). Present in the
 // MCP child only for a locked-down chat (WORCA_ASK_ENGINE names its engine); a Claude chat keeps its native Read/Grep/Glob.
 import { existsSync, realpathSync } from 'node:fs';
-import { join, isAbsolute, resolve, dirname, basename } from 'node:path';
+import { join, isAbsolute, resolve, relative, dirname, basename } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { isWithin } from '../fs-scope.mjs';
 import { DESIGN_ID_RE } from '../design/ids.mjs';
@@ -54,6 +54,14 @@ export function askFileRoots({ home = worcaHome(), threadId, skillRoot = null, d
   return roots;
 }
 
+/** The real path each root must keep. The chat's own folders (worktrees, attachments, skills) are the ones below the real
+ *  ask/ folder, there or not yet: the agent can write beside them, and a link in place of one is no root. */
+function rootPins(home, roots) {
+  const ask = join(home, 'ask');
+  const askReal = realOr(ask);
+  return roots.map((r) => (isWithin(r, ask) ? (askReal === ask && !existsSync(ask) ? null : join(askReal, relative(ask, r))) : realOr(r)));
+}
+
 /** WORCA_ASK_DESIGN_ROOTS (ask/spawn.mjs buildMcpConfig): JSON, or null when it is absent or does not parse. */
 function designFromEnv(raw) {
   if (typeof raw !== 'string' || !raw) return null;
@@ -70,7 +78,7 @@ export function defaultFileDeps({ threadId = null, env = process.env, signal = n
   const home = worcaHome();
   const design = designFromEnv(env.WORCA_ASK_DESIGN_ROOTS);
   const skillRoot = env.WORCA_ASK_SKILL_ROOT || null;
-  // The reader pins every root to its real path now (createAskFileReader). A design root missing now is dropped, so a
+  // The reader pins every root to its real path now (rootPins). A design root missing now is dropped, so a
   // folder that appears under its name later (a link an agent planted on a shared volume) is never one.
   const missing = new Set(designRootsOf(home, design).filter((p) => !existsSync(p)));
   const roots = askFileRoots({ home, threadId, skillRoot, design }).filter((r) => !missing.has(r));
@@ -79,5 +87,5 @@ export function defaultFileDeps({ threadId = null, env = process.env, signal = n
     : skillRoot && roots.at(-1) === skillRoot ? SKILLS_OUTSIDE : undefined;
   return { engine: env.WORCA_ASK_ENGINE, chatImages: chat.images === true, chatPdfs: chat.pdfs === true,
     mediaElsewhere: (what) => `${chatEnginesTaking(what)} chats can`,
-    files: createAskFileReader({ roots, ...(outsideText ? { outsideText } : {}), signal }) };
+    files: createAskFileReader({ roots, pinned: rootPins(home, roots), ...(outsideText ? { outsideText } : {}), signal }) };
 }

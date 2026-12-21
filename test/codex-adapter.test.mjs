@@ -3,11 +3,11 @@
 // estimation from cumulative usage, error classification, and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, chmodSync, rmSync, mkdirSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import {
   buildCodexArgs, tomlString, createCodexNormalizer, estimateCodexCostUsd, classifyCodexError,
-  parseLoginStatus, codexThreadOf, CODEX_SESSION_PREFIX, runCodexProcess, codexCapabilities, codexPreflight,
+  parseLoginStatus, codexThreadOf, CODEX_SESSION_PREFIX, runCodexProcess, codexCapabilities, codexPreflight, codexChat,
 } from '../src/core/engines/codex.mjs';
 import { EVENT_TYPES } from '../src/core/engines/events.mjs';
 import { fakeCodex as fakeCodexBin } from './helpers/fake-codex.mjs';
@@ -321,6 +321,28 @@ test('runCodexProcess: a stderr tracing line does not hide the usage limit the t
   assert.equal(err.errorClass, 'usage_limit');
   assert.ok(err.message.startsWith(`${f.bin}: ${limit}: `), err.message);
   assert.match(err.message, /apply_patch verification failed/, 'the stderr detail stays after it');
+});
+
+test('WORCA_CODEX_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
+  const dir = tmp();
+  const was = { bin: process.env.WORCA_CODEX_BIN, path: process.env.PATH };
+  // A stand-in first on PATH, so a default read at import time fails here instead of starting the real CLI.
+  const stand = join(dir, 'path');
+  mkdirSync(stand);
+  writeFileSync(join(stand, 'codex'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });
+  process.env.PATH = `${stand}${delimiter}${process.env.PATH}`;
+  const f = fakeCodexBin(dir, 'ok');
+  process.env.WORCA_CODEX_BIN = f.bin;
+  try {
+    assert.equal(codexChat.bin(), f.bin);
+    const res = await runCodexProcess({ cwd: dir, prompt: 'P', usageDir: dir });
+    assert.equal(res.text, 'ok');
+    process.env.WORCA_CODEX_BIN = join(dir, 'no-such-codex');
+    assert.match((await codexPreflight()).refusal, /no-such-codex \(ENOENT\)/);
+  } finally {
+    if (was.bin === undefined) delete process.env.WORCA_CODEX_BIN; else process.env.WORCA_CODEX_BIN = was.bin;
+    process.env.PATH = was.path;
+  }
 });
 
 test('codexPreflight: signed in passes; signed out and a missing binary refuse; an unreadable answer warns', POSIX, async () => {

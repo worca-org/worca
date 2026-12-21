@@ -13,6 +13,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { classifyDraftPath } from './draft.mjs';
 import { isSectionId } from './ids.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 const LEAD_FILES = Object.freeze(['tokens.css', 'global.css']);
 const SECTION_FILES = Object.freeze(['index.html', 'style.css', 'script.js']);
@@ -20,7 +21,6 @@ const SECTION_FILES = Object.freeze(['index.html', 'style.css', 'script.js']);
 /** Size and both times: a same-size edit on a filesystem with coarse mtimes still moves `ctimeMs`. */
 const fingerprint = (st) => `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 const sectionFiles = (id) => SECTION_FILES.map((f) => `sections/${id}/${f}`);
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
 /**
  * @param {{ workDir: string, onLand: (rel: string, o: { gone: boolean }) => void, debounceMs?: number,
@@ -60,7 +60,7 @@ export function createWorkWatcher({ workDir, onLand, debounceMs = 150, maxWaitMs
     try {
       onLand(rel, { gone });
     } catch (err) {
-      log(`[design] watch: landing ${rel} failed: ${messageOf(err)}`);
+      log(`[design] watch: landing ${rel} failed: ${errText(err)}`);
     }
   }
 
@@ -76,7 +76,7 @@ export function createWorkWatcher({ workDir, onLand, debounceMs = 150, maxWaitMs
     closeHandle(entry);
     if (entry.logged) return;
     entry.logged = true;
-    log(`[design] watch: ${dirRel || 'work'}/ is not watched (${err?.code ?? messageOf(err)}); rescans cover it`);
+    log(`[design] watch: ${dirRel || 'work'}/ is not watched (${err?.code ?? errText(err)}); rescans cover it`);
   }
 
   /** Watches folder `dirRel` (inode `ino`), unless it already is: a new inode closes the old watch first. */
@@ -220,7 +220,7 @@ export function createWorkWatcher({ workDir, onLand, debounceMs = 150, maxWaitMs
 
   function scanOnce() {
     const p = scanAll().catch((err) => {
-      log(`[design] watch: rescan failed: ${messageOf(err)}`);
+      log(`[design] watch: rescan failed: ${errText(err)}`);
       return 0;
     });
     running = p;

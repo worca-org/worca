@@ -17,6 +17,7 @@ import { featureModel } from './feature-model.mjs';
 import { promptFiles } from './attachment-job.mjs';
 import { editable, setSection, addCriterion, editCriterion, removeCriterion, setAssumption } from './edits.mjs';
 import { isStarting, STARTING_MESSAGE } from './starting.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 export const HELPER_TIMEOUT_MS = 180_000;
 export const HELPER_LIMITS = Object.freeze({ message: 2000, reply: 3000, why: 300, reason: 200, drafts: MAX_QUESTIONS, proposals: 5, history: 12000 });
@@ -262,9 +263,8 @@ export const isAnswering = (seq) => helperCalls.has(Number(seq));
 /** Resolves when the feature's helper call (if any) has finished. Tests and Stop await it. */
 export const helperSettled = (seq) => (helperCalls.get(Number(seq)) || {}).promise || Promise.resolve();
 
-const message = (err) => (err && err.message ? err.message : String(err));
 function notify(d, seq) {
-  try { d.onChange(seq); } catch (e) { console.error('requirements: onChange failed:', message(e)); }
+  try { d.onChange(seq); } catch (e) { console.error('requirements: onChange failed:', errText(e)); }
 }
 /** The round waiting for the product owner, as the feature view shows it (only while it is their turn). */
 const pendingOf = (f, turns) => (f.status === 'your_turn' ? pendingRound(turns) : null);
@@ -346,7 +346,7 @@ function startCall(seq, po, d, release) {
   helperCalls.set(seq, entry);
   entry.promise = (async () => {
     try { await answer(seq, po, d, ctrl.signal); } catch (err) {
-      console.error('requirements: a Feature chat call failed:', message(err));
+      console.error('requirements: a Feature chat call failed:', errText(err));
       // Worca's row could not be written as it should: an error row, else D20's line ("could not answer") shows anyway.
       try { insertHelperMessage({ featureSeq: seq, role: 'worca', error: { code: 'FAILED', message: COULD_NOT } }); } catch { /* D20 */ }
     } finally {
@@ -437,7 +437,7 @@ async function answer(seq, po, d, signal) {
       else if (err && (err.code === 'NOT_READY' || err.code === 'NOT_OFFERED')) error = { code: err.code, message: err.message };   // D13: the harness is not ready; nothing ran, nothing is booked
       else if (err && err.code === 'TIMEOUT') error = { code: 'TIMEOUT', message: COULD_NOT };
       else if (err && err.code === 'BUDGET') error = { code: 'BUDGET', message: err.message };
-      else { error = { code: 'FAILED', message: COULD_NOT }; console.error('requirements: a Feature chat call failed:', message(err)); }
+      else { error = { code: 'FAILED', message: COULD_NOT }; console.error('requirements: a Feature chat call failed:', errText(err)); }
     }
   }
   // D6: `dropped` is decided once, as the row is written: a draft is dropped only when its round was answered while Worca was

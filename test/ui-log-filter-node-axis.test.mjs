@@ -221,7 +221,7 @@ function historyArms({ detail = () => ok(DETAIL) } = {}) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'no diff' }) });
-    if (url.endsWith('/log')) return okText(NDJSON);
+    if (url.split('?')[0].endsWith('/log')) return okText(NDJSON);
     if (url.endsWith('/api/history')) return ok({ pipelines: [ROW], ghAvailable: false });
     if (url.endsWith(DETAIL_URL)) return detail();
     if (url.endsWith('/api/budget')) return ok(BUDGET);
@@ -343,7 +343,7 @@ test('History drawer (#911 slice 3): the head holds Summaries / Raw before Open 
     { source: 'planner', level: 'debug', text: '→ Bash npm test', desc: 'Run the tests', ts: 5, nodeId: 'n_a', executionId: 'x:n_a:2', cycle: 2 },
   ].map((l) => JSON.stringify({ ...l, ts: '2026-08-18T10:00:00Z' })).join('\n');
   const arms = historyArms();
-  const { window } = await boot({ fetchHandler: (u, o) => (u.endsWith('/log') ? okText(DESC_NDJSON) : arms(u, o)) });
+  const { window } = await boot({ fetchHandler: (u, o) => (u.split('?')[0].endsWith('/log') ? okText(DESC_NDJSON) : arms(u, o)) });
   applyFlags({ commandSummaries: true }, window.document);
   go(window, `history/${KEY}/${ID}`);
   await settle(6);

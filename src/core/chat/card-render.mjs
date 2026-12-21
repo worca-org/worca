@@ -6,6 +6,7 @@ import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 import { sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 import { reviewReasonLine } from '../../shared/reviewer-stop-words.mjs';
 import { oldShaperCard } from '../../shared/old-shaper-card.mjs';
+import { proseHead } from '../ask/redact.mjs';
 
 /** Run-card fields only worca can start. A task source (`source`, an issue-backed proposal) is NOT one: chat sends its
  *  reference exactly as the browser does (runBodyFromCard). src/core/ask/prompt.mjs renderChatChannelSection tells the
@@ -21,7 +22,7 @@ const OPTION_VALUE_MAX = 100;
 const NO_RETRY_CHOOSE = 'Choose in worca: Cancel the rest.';
 // 05-2a (C7): the Start body moved to src/shared/run-card-body.mjs, one builder for the browser and for chat channels.
 export { cardTarget, runBodyFromCard } from '../../shared/run-card-body.mjs';
-const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${proseHead(t, n - 1)}…` : t; };
 /** Free text as plain Markdown text: a backslash before each punctuation mark that could start markup. */
 const plainMd = (s) => String(s ?? '').replace(/[\\*_~`[\]<>|]/g, '\\$&');
 /** The reviewer's reason for a channel head: one line, at most 300 characters, no markup. */

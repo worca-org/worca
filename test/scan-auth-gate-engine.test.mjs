@@ -7,7 +7,7 @@
 // Real mode: under WORCA_MOCK the sign-in probe answers `unknown` and the engine preflight is skipped, so neither gate
 // can be pinned in a mock-mode file. WORCA_CLAUDE_BIN points at a fake `claude` that answers `auth status` as signed
 // out and fails everything else; WORCA_CODEX_BIN at a fake codex that answers `login status` as signed in and fails
-// every turn. Both are read at import, so the server is imported only after they are set. HOME is sandboxed.
+// every turn. The claude bin is read at import, so the server is imported only after both are set. HOME is sandboxed.
 // POSIX-only (shell scripts as the bins).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

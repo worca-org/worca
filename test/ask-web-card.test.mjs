@@ -205,6 +205,21 @@ test('route apply: "for this chat" is recorded on the card and joins this chat\'
   ]);
 });
 
+test('route: a failed card holds its error without credentials, for the chat model\'s next turn too', async () => {
+  const thread = (await (await post('/api/ask/threads', {})).json()).thread;
+  // An apply error quotes what it worked on: here an action name nothing knows.
+  const card = { type: 'schedule', action: 'push https://bot:Sup3rSecretPw@git.example.test/x', id: 'sch_none', title: 'T', summary: 'Change T' };
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_5ec4e700', state: 'proposed', card }] });
+  const r = await post(`/api/ask/threads/${thread.id}/cards/card_5ec4e700`, { state: 'applied' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const { block } = await r.json();
+  assert.equal(block.state, 'failed');
+  assert.equal(block.error, 'unknown schedule action "push https://***@git.example.test/x"');
+  assert.equal(block.card.result.error, block.error);
+  const [notice] = await waitFor(async () => { const n = await noticeOf(thread.id); return n.length ? n : null; });
+  assert.doesNotMatch(notice, /Sup3rSecretPw/);
+});
+
 test('route: with web access switched off since the proposal, the card fails and nothing is stored', async () => {
   const { threadId, cardId } = await seedCard('late.example');
   await settings.setAskWeb({ enabled: false, allowedDomains: ['a.com', 'always.example'], search: null });

@@ -26,7 +26,8 @@ import { WORCA_PLUGIN_API } from '../plugin-api.mjs';
 import { readPluginsLock, pluginCurrentDir } from '../plugins-lock.mjs';
 import { readPluginConfig, readPluginState, writePluginState } from '../plugin-config.mjs';
 import { encodeFrame, decodeFrame, isValidMessage, isValidSendOptions, isValidHistory, CONTROL_LIMITS, MAX_FRAME_BYTES, INBOUND_LIMITS, FILE_REF_RE, FILE_LIMITS } from './channel-protocol.mjs';
-import { redactSecrets } from './redact.mjs';
+import { redactMessengerTokens } from './redact.mjs';
+import { isMockEnv } from '../model-env.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./channel-worker-child.mjs', import.meta.url));
 
@@ -37,6 +38,8 @@ const PING_INTERVAL_MS = 30000;
 const SHUTDOWN_GRACE_MS = 5000;
 const MAX_OUT_QUEUE = 100;
 const DELIVERY_RING_SIZE = 50;
+/** One worker log line as it is printed: masked first, then cut. */
+const LOG_LINE_CHARS = 8 * 1024;
 
 const workerKey = (plugin, channelId) => `${plugin}/${channelId}`;
 
@@ -45,12 +48,6 @@ const workerKey = (plugin, channelId) => `${plugin}/${channelId}`;
 function refused(err) {
   err.permanent = true;
   return err;
-}
-
-/** Same env-flag semantics as plugin-shim.mjs#mockMode. */
-function mockMode() {
-  const v = process.env.WORCA_MOCK ?? process.env.ORCH_MOCK;
-  return !!v && v !== '0' && v.toLowerCase() !== 'false';
 }
 
 // ── mock hooks (tests / offline smoke) ───────────────────────────────────────
@@ -159,7 +156,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         .map((f) => cfg[f.key])
         .filter((v) => typeof v === 'string' && v.length >= 4);
     } catch { /* discovery already logged */ }
-    return (s) => values.reduce((acc, v) => acc.split(v).join('<redacted>'), redactSecrets(s));
+    return (s) => values.reduce((acc, v) => acc.split(v).join('<redacted>'), redactMessengerTokens(s));
   };
 
   const setStatus = (w, state, detail = null) => {
@@ -268,7 +265,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         w.missedPongs = 0;
         break;
       case 'log':
-        log(frame.level || 'info', `[chat:${w.key}] ${w.redact(frame.msg)}`);
+        log(frame.level || 'info', `[chat:${w.key}] ${w.redact(frame.msg).slice(0, LOG_LINE_CHARS)}`);
         break;
       default: // host->worker types echoed back: protocol noise, ignore
         break;
@@ -292,7 +289,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     proc.stdin.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
     let stderrTail = '';
     proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d).slice(-2000); });
+    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d).slice(-32_000); });
 
     const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
     rl.on('line', (line) => {
@@ -331,7 +328,8 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       const healthyLongEnough = w.healthySince && Date.now() - w.healthySince > _healthyAfterMs;
       w.consecutiveFailures = healthyLongEnough ? 1 : w.consecutiveFailures + 1;
       w.healthySince = null;
-      const detail = w.spawnErrorDetail || stderrTail.trim().split('\n').pop() || `exit ${signal || code}`;
+      // Masked before it is cut: the plugin's own secrets are known here, and a part of one is not.
+      const detail = w.spawnErrorDetail || w.redact(stderrTail.trim().split('\n').pop()).slice(-2000) || `exit ${signal || code}`;
       w.spawnErrorDetail = null;
       if (w.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         log('error', `[chat:${w.key}] giving up after ${w.consecutiveFailures} failures: ${w.redact(detail)}`);
@@ -408,7 +406,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       setStatus(w, 'unconfigured', `missing config: ${entry.missingConfig.join(', ')}`);
       return;
     }
-    if (mockMode()) {
+    if (isMockEnv()) {
       w.mock = true;
       w.identity = 'mock';
       setStatus(w, 'connected', null);
@@ -712,7 +710,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     async checkChannel(plugin, channelId, { timeoutMs = 30000 } = {}) {
       const entry = discoverChannels().find((e) => e.plugin === plugin && e.channelId === channelId);
       if (!entry) throw new PluginOpError('plugin', `no such chat channel "${plugin}/${channelId}"`);
-      if (mockMode()) return { ok: true, mock: true };
+      if (isMockEnv()) return { ok: true, mock: true };
       warnWithheldProxy();
       return new Promise((resolveCheck, rejectCheck) => {
         const run = pluginChildSpawn([CHILD_PATH, '--check']);

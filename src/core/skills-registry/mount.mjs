@@ -11,6 +11,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { PLUGIN_NAME_RE, RESERVED_SKILL_NAMES, SKILL_NAME_MAX, SKILL_NAME_RE } from './ids.mjs';
 import { SKILL_LIMITS } from './inspect.mjs';
 import { skillsDir } from './library.mjs';
+import { worcaHome } from '../projects.mjs';
+import { removeFolderTreeSync } from '../real-folder.mjs';
 
 /** The generated plugin's manifest (§4.1; `claude plugin validate` accepts it — its one warning is the missing author). */
 export const PLUGIN_MANIFEST = (name, setName) => ({ name, version: '1.0.0', description: `Worca set ${setName}` });
@@ -20,6 +22,12 @@ const validSkillName = (n) => typeof n === 'string' && n.length <= SKILL_NAME_MA
 /** A folder of the mount: 0750 whatever the umask, keeping a setgid bit it inherited (Linux: new files then keep the
  *  shared group). */
 const mkdirShared = (p) => { mkdirSync(p, { recursive: true }); chmodSync(p, 0o750 | (statSync(p).mode & 0o2000)); };
+
+/** The folder of the Worca home `base` stands in (`store` of a run's, `ask` of a chat's): no agent can rename an entry of
+ *  it, while it can below. The parent of a base that stands elsewhere. */
+function folderAbove(base) {
+  try { const home = worcaHome(); return join(home, relative(home, base).split(sep)[0]); } catch { return dirname(base); }
+}
 
 /** Folders a mount must never replace, because `<base>` is removed recursively first (§5 isolation): anything with a
  *  `.claude` segment (personal, project and skills-dir plugins), the `skills` and `plugins` folders of a relocated
@@ -99,11 +107,12 @@ export function materializeSkillMount({ result, base }) {
     throw new Error('materializeSkillMount: base must be an absolute path that is or sits right under a "skills" folder '
       + `(normalized; never in a .claude folder, the Claude config dir's skills or plugins, or the Worca skill library), got ${JSON.stringify(base)}`);
   }
-  rmSync(base, { recursive: true, force: true });
+  removeFolderTreeSync(folderAbove(base), base);
   const out = { base, pluginDirs: [], plugins: [], failed: [] };
   const mounted = Array.isArray(result?.mounted) ? result.mounted : [];
   const plugins = (Array.isArray(result?.plugins) ? [...result.plugins] : []).sort((a, b) => cmp(a?.pluginName, b?.pluginName));
   const seen = new Set();
+  let made = false;
   // A plugin's skills are the mounted rows of its set under its name (the resolver never gives two sets one name).
   const skillsOf = (p) => mounted.filter((x) => x?.pluginName === p?.pluginName && x?.setId === p?.setId);
   for (const p of plugins) {
@@ -116,6 +125,9 @@ export function materializeSkillMount({ result, base }) {
     }
     seen.add(p.pluginName);
     const dir = join(base, p.pluginName);
+    // Made here or not at all: a link an agent planted at `base` since the removal above throws (EEXIST) instead of being
+    // written through. Below it only this process writes (0750).
+    if (!made) { mkdirSync(dirname(base), { recursive: true }); mkdirSync(base); made = true; }
     mkdirShared(base);
     mkdirShared(dir);
     mkdirShared(join(dir, 'skills'));

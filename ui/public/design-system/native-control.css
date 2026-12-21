@@ -101,7 +101,6 @@ input[type="radio"]:focus-visible{outline:2px solid var(--ink);outline-offset:2p
 .opt-row:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:2px;}
 .opt-row .opt-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .opt-row .opt-sub{flex:0 0 auto;font:400 var(--fs-meta) var(--mono);color:var(--ink-3);}
-.wiz-proj-list{gap:8px;}
 
 /* ---- chips ----
    .chip-select (:1400) already drew the pill and never had a selected state,

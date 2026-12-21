@@ -8,8 +8,21 @@
 import { fileRefsInText, fileRefFromCode, clampLines, FILE_REFS_MAX } from '../../src/shared/file-refs.mjs';
 
 export const FILE_LINK_TTL_MS = 60_000;
-const SHOW_TEXT = 4;
+const SHOW_TEXT = 4;   // NodeFilter.SHOW_TEXT
 const SKIP = new Set(['A', 'PRE', 'CODE', 'BUTTON']);
+
+/** The text nodes of a rendered answer that hold words, outside every element named in `skip` (node names). Each
+ *  decorator walks for itself (ask-ref-chips.mjs too): the chips replace text nodes, so one walk cannot serve both. */
+export function textNodes(container, skip) {
+  const out = [];
+  const walker = container.ownerDocument.createTreeWalker(container, SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    let inside = false;
+    for (let p = n.parentNode; p && p !== container; p = p.parentNode) if (skip.has(p.nodeName)) { inside = true; break; }
+    if (!inside && n.data.trim()) out.push(n);
+  }
+  return out;
+}
 
 /**
  * @param {{doc: Document, fetch: Function, threadId: () => string|null, enabled?: () => boolean, root?: () => Element|null,
@@ -59,17 +72,6 @@ export function createFileLinks({ doc, fetch, threadId = () => null, enabled = (
     return span;
   }
 
-  function textNodes(container) {
-    const out = [];
-    const walker = doc.createTreeWalker(container, SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      let skip = false;
-      for (let p = n.parentNode; p && p !== container; p = p.parentNode) if (SKIP.has(p.nodeName)) { skip = true; break; }
-      if (!skip && n.data.trim()) out.push(n);
-    }
-    return out;
-  }
-
   /** Turn one rendered answer piece's paths into candidates or links. `live`: still streaming — links paint from the
    *  cache, nothing is asked until the finished answer renders. */
   /** The answer's http(s) links get an accessible name saying where a click goes (D11b). A link webHint says nothing
@@ -97,7 +99,7 @@ export function createFileLinks({ doc, fetch, threadId = () => null, enabled = (
       const ref = fileRefFromCode(code.textContent);
       if (ref) code.replaceChildren(candidate(thread, ref, code.textContent, live));
     }
-    for (const node of textNodes(container)) {
+    for (const node of textNodes(container, SKIP)) {
       const hits = fileRefsInText(node.data);
       if (!hits.length) continue;
       const frag = doc.createDocumentFragment();

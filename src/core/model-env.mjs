@@ -303,18 +303,44 @@ export function prepareModelEnv(modelEnv, sourceEnv = process.env, { resolveRef 
 
 // ── env flags + masking (shared by claude-runner.mjs, plugin-shim.mjs, ui/server.mjs)
 
+const OFF_WORDS = new Set(['', '0', 'false', 'no', 'off']);
+const ON_WORDS = new Set(['1', 'true', 'yes', 'on']);
+
 /**
  * The ONE "is this env flag on" rule for worca's own knobs (WORCA_MOCK,
  * WORCA_SUBAGENT_HOOKS, WORCA_DEBUG_SPAWN, …): a denylist — anything but unset,
- * "", "0" and "false" (any case) is on. Several names may be given; the first
- * one that is set wins (WORCA_MOCK ?? ORCH_MOCK). Lives in this zero-import leaf
- * so every gate shares it instead of hand-copying the comparison.
+ * "", "0", "false", "no" and "off" (any case) is on. Several names may be given;
+ * the first one that is set wins (WORCA_MOCK ?? ORCH_MOCK). Lives in this
+ * zero-import leaf so every gate shares it instead of hand-copying the comparison.
+ * @param {Record<string, string|undefined>} env
  * @param {...string} names
  */
-export function envFlag(...names) {
+export function envFlagIn(env, ...names) {
   let v;
-  for (const n of names) { v = process.env[n]; if (v !== undefined) break; }
-  return !!v && v !== '0' && v.toLowerCase() !== 'false';
+  for (const n of names) { v = env?.[n]; if (v !== undefined) break; }
+  return v != null && !OFF_WORDS.has(String(v).trim().toLowerCase());
+}
+
+/** envFlag over this process's env. */
+export function envFlag(...names) {
+  return envFlagIn(process.env, ...names);
+}
+
+/** Whether mock mode is on (WORCA_MOCK, else ORCH_MOCK): the server, the runner, the metrics and the CLI all read it
+ *  here, so a run the runner mocks is never shown or counted as a real one. */
+export function isMockEnv(env = process.env) {
+  return envFlagIn(env, 'WORCA_MOCK', 'ORCH_MOCK');
+}
+
+/**
+ * An opt-in that loosens a safety default (WORCA_ACTIONS_REMOTE, WORCA_INSECURE_NO_IDENTITY_CHECK, …): on
+ * only for 1, true, yes or on (trimmed, any case). An allowlist on purpose: a typo or a stray value keeps the
+ * safe default, where envFlag would read it as on.
+ * @param {string} name
+ * @param {Record<string, string|undefined>} [env]
+ */
+export function envOptIn(name, env = process.env) {
+  return ON_WORDS.has(String(env?.[name] ?? '').trim().toLowerCase());
 }
 
 /**

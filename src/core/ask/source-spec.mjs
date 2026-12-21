@@ -8,6 +8,7 @@
 // parent's authoritative re-validation build the same card. Nothing here writes or fetches; the
 // optional `lookupTask` (the parent only) is how the card learns the task's title and link.
 import { ASK_LIMITS } from './limits.mjs';
+import { redactAskText, redactProse } from './redact.mjs';
 
 // eslint-disable-next-line no-control-regex
 const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
@@ -118,35 +119,36 @@ export async function checkTask(source, lookupTask) {
   try {
     const t = await lookupTask({ plugin: source.plugin, sourceId: source.sourceId, taskId: source.taskId, profile: source.profile });
     if (!t) return { ok: false, error: `${source.displayName} has no task "${source.taskId}" — find_tasks lists what it has` };
-    return { ok: true, task: { title: clip(t.title || '', 200) || null, url: typeof t.url === 'string' && /^https?:\/\//i.test(t.url) ? t.url.slice(0, 500) : null } };
+    return { ok: true, task: { title: clip(redactProse(t.title), 200) || null, url: typeof t.url === 'string' && /^https?:\/\//i.test(t.url) ? redactAskText(t.url).slice(0, 500) : null } };
   } catch (err) {
     const kind = err && err.kind;
     if (TRANSIENT_SOURCE_KINDS.includes(kind)) {
       return { ok: true, task: null, warning: `could not reach ${source.displayName} just now (${kind}); the run fetches the task when it starts` };
     }
-    return { ok: false, error: `${source.displayName}: ${clip(err && err.message ? err.message : String(err), 300)}` };
+    return { ok: false, error: `${source.displayName}: ${clip(redactAskText(err && err.message ? err.message : String(err)), 300)}` };
   }
 }
 
 /** The POST /api/run `source` a card's reference becomes: pure, so it lives beside the card's Start body (05-2a Δ1). */
 export { runSourceOf } from '../../shared/run-card-body.mjs';
 
-/** A task as the model reads it (find_tasks rows / get_task): untrusted text, clipped. */
+/** A task as the model reads it (find_tasks rows / get_task): untrusted text, redacted and then clipped. */
 export function shapeTask(t, { redact = (x) => x, withBody = false } = {}) {
   if (!t || typeof t !== 'object') return null;
+  const shown = (v, n) => clip(redact(String(v ?? '')), n);
   const out = {
-    id: clip(t.id, 200), title: redact(clip(t.title, 300)),
-    ...(typeof t.url === 'string' ? { url: t.url.slice(0, 500) } : {}),
-    ...(t.state || t.status ? { state: clip(t.state || t.status, 40) } : {}),
-    ...(Array.isArray(t.labels) ? { labels: t.labels.slice(0, 12).map((l) => clip(typeof l === 'string' ? l : l && l.name, 60)) } : {}),
+    id: clip(t.id, 200), title: shown(t.title, 300),
+    ...(typeof t.url === 'string' ? { url: redact(t.url).slice(0, 500) } : {}),
+    ...(t.state || t.status ? { state: shown(t.state || t.status, 40) } : {}),
+    ...(Array.isArray(t.labels) ? { labels: t.labels.slice(0, 12).map((l) => shown(typeof l === 'string' ? l : l && l.name, 60)) } : {}),
     ...(t.updatedAt ? { updatedAt: clip(t.updatedAt, 40) } : {}),
   };
   if (withBody) {
-    const body = String(t.body ?? '');
-    out.body = redact(body.slice(0, ASK_LIMITS.taskBodyMaxChars ?? 20000));
+    const body = redact(String(t.body ?? ''));
+    out.body = body.slice(0, ASK_LIMITS.taskBodyMaxChars ?? 20000);
     if (body.length > (ASK_LIMITS.taskBodyMaxChars ?? 20000)) out.truncated = true;
     if (t.meta && typeof t.meta === 'object') {
-      try { out.meta = JSON.parse(redact(JSON.stringify(t.meta).slice(0, 4000))); } catch { /* an unparsable clip is dropped */ }
+      try { out.meta = JSON.parse(redact(JSON.stringify(t.meta)).slice(0, 4000)); } catch { /* an unparsable clip is dropped */ }
     }
   }
   return out;

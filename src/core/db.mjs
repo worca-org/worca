@@ -3323,6 +3323,12 @@ export function migrate(db) {
   }
 }
 
+// Modules that keep reads of this database (artifacts.mjs's shared History build) forget them when it closes. They
+// register here: db.mjs sits below them and imports none of them.
+const _closeHooks = new Set();
+/** Run `fn` each time the handle closes (and so on every _resetForTests). */
+export function onDbClose(fn) { _closeHooks.add(fn); }
+
 /** Close the singleton handle (no-op when already closed). */
 export function closeDb() {
   if (_db) {
@@ -3331,6 +3337,9 @@ export function closeDb() {
   }
   _stmtCache = new Map();
   _txDepth = 0;
+  for (const fn of _closeHooks) {
+    try { fn(); } catch { /* a forgetful cache never stops the close */ }
+  }
 }
 
 /**

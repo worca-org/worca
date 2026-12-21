@@ -10,14 +10,19 @@
 // matched to the writer's flush cadence; no fs.watch) — Ctrl-C detaches and
 // the run keeps going; the loop also ends on its own when the run settles.
 
-import { readFile, stat, open } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { getDb } from '../core/db.mjs';
 import { runDirForRow } from '../core/artifacts.mjs';
+import { readRegularText } from '../core/regular-file.mjs';
 import { RUN_LOG_FILE } from '../core/run-log.mjs';
 import { resolveRunRef } from './runs.mjs';
+
+/** The log of a run's folder, which an agent can write in: never through a link planted there, never waiting on a pipe. */
+const READ_LOG = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 
 export const LOGS_HELP = `worca logs: read a run's live log
 
@@ -182,17 +187,18 @@ async function follow(row, path, opts, startOffset, { out, c }) {
     // Streaming decode: a multi-byte character split across two reads stays whole.
     let decoder = new StringDecoder('utf8');
     const drain = async () => {
-      let s = null;
-      try { s = await stat(path); } catch {
+      let fh = null;
+      try { fh = await open(path, READ_LOG); } catch {
         // Not there (yet / any more). A run that has not started has no named
         // run dir yet, so re-resolve it: the dir appears under its final name.
         try { path = join(await runDirForRow(row), RUN_LOG_FILE); } catch { /* next tick */ }
         return;
       }
-      if (s.size < offset) { offset = 0; pending = ''; decoder = new StringDecoder('utf8'); }
-      if (s.size <= offset) return;
-      const fh = await open(path, 'r');
       try {
+        const s = await fh.stat();
+        if (!s.isFile()) return;                               // a pipe planted in the run's folder is no log
+        if (s.size < offset) { offset = 0; pending = ''; decoder = new StringDecoder('utf8'); }
+        if (s.size <= offset) return;
         const buf = Buffer.alloc(s.size - offset);
         const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
         offset += bytesRead;
@@ -238,7 +244,7 @@ export async function cmdLogs(rest, { out, c, fail }) {
   const dir = await runDirForRow(row);
   const path = join(dir, RUN_LOG_FILE);
   let text = null;
-  try { text = await readFile(path, 'utf8'); } catch { text = null; }
+  try { text = await readRegularText(path); } catch { text = null; }
 
   if (opts.follow) {
     if (text == null) {

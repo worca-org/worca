@@ -7,6 +7,7 @@ import { branchPushedTo, branchTips, pushBranch, tipsRelation } from '../../../s
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { liveFeature, workspaceMembers as prStateMembers } from '../../../src/core/workspace-prs.mjs';
 import { badRequest, emitChanged, forkPrRefusal, isFinishingRun, isLiveRun, pickPrRemotes, prTargetFor, resolvePrPipeline } from '../../server.mjs';
+import { scrubGitTail } from '../../../src/core/git-sync.mjs';
 
 export function register(app) {
 
@@ -57,12 +58,10 @@ async function publishStatus(m) {
 app.get('/api/runs/:id/publish', async (req, res) => {
   const resolved = await resolvePrPipeline({ ...(req.query || {}), id: req.params.id }, res);
   if (!resolved) return;
-  try {
-    const members = await Promise.all(publishMembers(resolved.state).map(async (m) => ({
-      memberKey: m.memberKey, name: m.name, branch: m.feature, ...(await publishStatus(m)), published: m.published,
-    })));
-    res.json({ ok: true, members });
-  } catch (e) { res.status(500).json({ error: e?.message || String(e) }); }
+  const members = await Promise.all(publishMembers(resolved.state).map(async (m) => ({
+    memberKey: m.memberKey, name: m.name, branch: m.feature, ...(await publishStatus(m)), published: m.published,
+  })));
+  res.json({ ok: true, members });
 });
 
 // POST /api/runs/:id/publish  body: { projectKey | projectDir, memberKey?, pushRemote?, baseRemote? }
@@ -93,7 +92,7 @@ app.post('/api/runs/:id/publish', async (req, res) => {
   const tips = await branchTips(repoDir, feature, pushRemote);
   if (!tips?.local) return res.status(409).json({ error: `The branch \`${feature}\` is no longer in the repository.` });
   const pushed = await pushBranch(repoDir, feature, pushRemote);
-  if (!pushed.ok) return res.status(500).json({ error: `git push failed: ${pushed.stderr}` });
+  if (!pushed.ok) return res.status(500).json({ error: `git push failed: ${scrubGitTail(pushed.stderr)}` });
 
   const by = actorOf(req);
   try {

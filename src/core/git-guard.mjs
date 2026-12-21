@@ -52,8 +52,9 @@
 
 import { execFile, execFileSync } from 'node:child_process';
 import { devNull, homedir } from 'node:os';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { blockedGitFile, gitPlace, realFrom } from './git-pointer.mjs';
 import { agentIdentity } from './agent-user.mjs';
 
 const LIST_ARGS = ['config', '--list', '--show-scope', '--show-origin', '-z'];
@@ -217,22 +218,21 @@ const refusal = (cwd, key) => Object.assign(
  *  that worktree's config.worktree. With it on, git applies the shared value there too, so it must name the checkout. */
 export function worktreeIsOwnCheckout(cwd, value, scope = 'local', worktreeConfig = false) {
   try {
-    let top = resolve(cwd);
-    while (!existsSync(join(top, '.git'))) {
-      const up = dirname(top);
-      if (up === top) return false;
-      top = up;
-    }
-    const dotGit = join(top, '.git');
-    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(existsSync(join(dotGit, 'HEAD')) ? '' : readFileSync(dotGit, 'utf8'));
-    const gitDir = pointer ? resolve(top, pointer[1]) : dotGit;
-    if (scope === 'local' && !worktreeConfig && existsSync(join(gitDir, 'commondir'))) return true;
-    return realpathSync(resolve(gitDir, value)) === realpathSync(top);
+    const place = gitPlace(cwd);
+    if (!place) return false;
+    if (scope === 'local' && !worktreeConfig && existsSync(join(place.gitDir, 'commondir'))) return true;
+    return realFrom(place.gitDir, value) === place.top;
   } catch { return false; }
 }
 
+const unreadable = (cwd, why) => Object.assign(new Error(`git config could not be read in ${cwd}: ${why}`), { code: 'GIT_CONFIG_UNREADABLE' });
+/** Throws where a pipe stands at a file git opens: git would wait on it until it is ended, and so would the server. */
+function refuseHeld(cwd, env) {
+  const file = cwd && blockedGitFile(cwd, { ownIndex: !!env.GIT_INDEX_FILE });
+  if (file) throw unreadable(cwd, `${file} is not a file`);
+}
 function finish(cwd, env, opts, listed) {
-  if (listed.error) throw Object.assign(new Error(`git config could not be read in ${cwd}: ${listed.error}`), { code: 'GIT_CONFIG_UNREADABLE' });
+  if (listed.error) throw unreadable(cwd, listed.error);
   const { entries, refused, worktrees, worktreeConfig } = guardEntries(listed.list || parseConfigList(listed.stdout, { origin: true }), { env, hooks: opts.hooks });
   if (refused) throw refusal(cwd, refused);
   if (worktrees.some((w) => !worktreeIsOwnCheckout(cwd, w.value, w.scope, worktreeConfig))) throw refusal(cwd, 'core.worktree');
@@ -249,7 +249,8 @@ const memo = new Map();   // key (cwd + the env git reads config locations from)
 let listings = 0;         // listings actually run (tests)
 
 // The env that picks which config files git reads, or adds config rows: part of the memo key.
-const memoKey = (cwd, env) => [resolve(cwd), ...Object.keys(env).filter((k) => /^GIT_/.test(k)
+const realOr = (p) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
+const memoKey = (cwd, env) => [realOr(cwd), ...Object.keys(env).filter((k) => /^GIT_/.test(k)
   || ['HOME', 'XDG_CONFIG_HOME', 'USERPROFILE', 'PREFIX'].includes(k)).sort().map((k) => `${k}=${env[k]}`)].join('\0');
 
 /** A file's identity and change stamp; '-' when it does not exist, 'dir' for a directory (a `.git` folder, whose
@@ -268,22 +269,12 @@ function stampOf(p) {
 function dependsOn(cwd, env, list) {
   if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_COMMON_DIR) return null;   // not the repository the walk below finds
   const files = new Set();
-  let top = resolve(cwd);
-  for (;;) {
-    files.add(join(top, '.git'));
-    if (existsSync(join(top, '.git'))) break;
-    const up = dirname(top);
-    if (up === top) return null;
-    top = up;
-  }
-  try {
-    const dotGit = join(top, '.git');
-    const pointer = existsSync(join(dotGit, 'HEAD')) ? null : /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
-    if (!pointer && !existsSync(join(dotGit, 'HEAD'))) return null;
-    const gitDir = pointer ? resolve(top, pointer[1]) : dotGit;
-    const commondir = existsSync(join(gitDir, 'commondir')) ? resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()) : gitDir;
-    for (const d of new Set([gitDir, commondir])) for (const f of ['config', 'config.worktree', 'HEAD', 'commondir']) files.add(join(d, f));
-  } catch { return null; }
+  let place;
+  try { place = gitPlace(cwd); } catch { return null; }
+  if (!place) return null;
+  const { top, gitDir, common } = place;
+  for (let d = realOr(cwd); ; d = dirname(d)) { files.add(join(d, '.git')); if (d === top) break; }
+  for (const d of new Set([gitDir, common])) for (const f of ['config', 'config.worktree', 'HEAD', 'commondir']) files.add(join(d, f));
   const home = env.HOME || homedir();
   if (env.GIT_CONFIG_GLOBAL) files.add(resolve(env.GIT_CONFIG_GLOBAL));
   else { files.add(join(env.XDG_CONFIG_HOME || join(home, '.config'), 'git', 'config')); files.add(join(home, '.gitconfig')); }
@@ -292,13 +283,13 @@ function dependsOn(cwd, env, list) {
     let from = null;
     if (e.origin?.startsWith('file:')) {
       from = e.origin.slice(5);
-      from = isAbsolute(from) ? from : resolve(top, from);
+      from = isAbsolute(from) ? from : `${top}/${from}`;   // never joined: stat follows a link before the `..` after it, as git does
       files.add(from);
     } else if (e.origin !== 'command line:') return null;   // a blob, stdin, …: not a file to watch
     if (!/^include(if\..*)?\.path$/i.test(e.key)) continue;
     const v = String(e.value ?? '');
     if (!v || !from || v.startsWith('%') || (v.startsWith('~') && !v.startsWith('~/'))) return null;
-    files.add(v.startsWith('~/') ? join(home, v.slice(2)) : isAbsolute(v) ? v : resolve(dirname(from), v));
+    files.add(v.startsWith('~/') ? join(home, v.slice(2)) : isAbsolute(v) ? v : `${dirname(from)}/${v}`);
   }
   return [...files];
 }
@@ -337,6 +328,7 @@ const listed = (key, cwd, env, startedAt, stdout, err, stderr) => {
  * `execFile` and `platform` are seams for the tests.
  */
 export async function guardedGitEnv(cwd, { env = process.env, hooks = false, timeout = 0, execFile: exec = execFile, platform = process.platform } = {}) {
+  refuseHeld(cwd, env);
   const key = cwd && exec === execFile ? memoKey(cwd, env) : null;   // a test's execFile seam is never memoized
   const hit = key && memoGet(key);
   if (hit) return finish(cwd, env, { hooks }, { list: hit });
@@ -383,6 +375,7 @@ const LIST_RETRY_MS = 150;
 
 /** guardedGitEnv, synchronously (for the sync git callers). Throws instead of rejecting. */
 export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeout = 0 } = {}) {
+  refuseHeld(cwd, env);
   const key = cwd ? memoKey(cwd, env) : null;
   const hit = key && memoGet(key);
   if (hit) return finish(cwd, env, { hooks }, { list: hit });

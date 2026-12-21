@@ -3,7 +3,8 @@
 // rows of ask-tools' write-free guard.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import fs, { existsSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -12,7 +13,7 @@ import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { defaultMemoryDeps, refreshAskMemoryMount } from '../src/core/ask/memory-deps.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { memoryRoot, GLOBAL_SCOPE, projectScope, readMemory, listMemory, listSnapshots, MemoryError } from '../src/core/memory-store.mjs';
+import { memoryRoot, GLOBAL_SCOPE, projectScope, readMemory, writeMemory, removeMemory, listMemory, listSnapshots, MemoryError } from '../src/core/memory-store.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { createThread, updateThread } from '../src/core/ask/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -182,6 +183,202 @@ test('the REAL memory bundle: remember/forget through the store (ask: source, sn
   ]);
 });
 
+test('remember, the REAL bundle: a credential read_memory hid is never replaced by its mark', async () => {
+  const p = (await addProject({ name: 'maskmem', path: gitDir('maskmem') })).find((x) => x.name === 'maskmem');
+  const th = createThread();
+  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });
+  const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });
+  const at = { scope: 'project', projectKey: p.key };
+  const URL_LINE = 'Staging: postgres://app:s3cretpw@staging-db:5433/app';
+  const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
+  const stored = `${URL_LINE}\nRegistry token ${npm}\nMigrate first.\n`;
+  await tools.call('remember', { ...at, name: 'staging', body: stored, description: `Login ghp_${'b'.repeat(24)}` });
+  const saved = (name = 'staging', scope = projectScope(p.key)) => readMemory(memoryRoot(), scope, name);
+  const shown = await tools.call('read_memory', { ...at, name: 'staging' });
+  const TAG = /#[0-9a-f]{8}/g;
+  assert.match(shown.body, /postgres:\/\/\*\*\*#[0-9a-f]{8}@staging-db:5433\/app\nRegistry token npm_\*\*\*#[0-9a-f]{8}\n/);
+  assert.equal((await tools.call('list_memory', at)).project.files.find((f) => f.name === 'staging').description, shown.description, 'the hook reads the same in the list');
+  await checkRows([
+    { name: 'an edit of another line keeps the stored lines behind the marks, and the hook sent back', run: async () => {
+      const r = await tools.call('remember', { ...at, name: 'staging', body: shown.body.replace('Migrate first.', 'Migrate, then warm up.'), description: shown.description });
+      assert.equal(JSON.stringify(r).includes('s3cretpw'), false, 'the answer never shows what was put back');
+      const f = await saved();
+      assert.equal(f.body, stored.replace('Migrate first.', 'Migrate, then warm up.'));
+      assert.equal(f.meta.description, `Login ghp_${'b'.repeat(24)}`);
+    } },
+    { name: 'a mark without its tag is refused, in the body and in the hook; nothing is written', run: async () => {
+      const before = (await saved()).text;
+      await assert.rejects(tools.call('remember', { ...at, name: 'staging', body: 'Staging moved: postgres://***@new-db:5433/app\n' }), /remember: .*redacted value.* without its tag/);
+      await assert.rejects(tools.call('remember', { ...at, name: 'staging', body: 'Migrate first.\n', description: 'Login ghp_<redacted> (staging)' }), /remember: .*redacted value.* without its tag/);
+      assert.equal((await saved()).text, before);
+    } },
+    { name: 'a line that ends in Bearer, and a folded header, go back as they were read', run: async () => {
+      const token = 'abcdEFGH0123.ijklMNOP4567.qrst';
+      const api = `scheme: bearer\nbearerFormat: JWT\nAuthorization: Bearer\n    ${token}\nMigrate first.\n`;
+      await tools.call('remember', { ...at, name: 'api', body: api });
+      const seen = (await tools.call('read_memory', { ...at, name: 'api' })).body;
+      assert.equal(seen.replace(TAG, ''), api.replace(token, '<redacted>'));
+      await tools.call('remember', { ...at, name: 'api', body: seen.replace('Migrate first.', 'Migrate, then warm up.') });
+      assert.equal((await saved('api')).body, api.replace('Migrate first.', 'Migrate, then warm up.'));
+    } },
+    { name: 'the same note under a new name keeps its values, a changed line too', run: async () => {
+      await tools.call('remember', { ...at, name: 'staging-db', body: shown.body });
+      assert.equal((await saved('staging-db')).body, stored);
+      await tools.call('remember', { ...at, name: 'staging-2', body: `DB is ${shown.body.split('\n')[0].slice('Staging: '.length)} now\n` });
+      assert.equal((await saved('staging-2')).body, 'DB is postgres://app:s3cretpw@staging-db:5433/app now\n');
+    } },
+    { name: 'two stored lines that read the same but for their tags keep their own values, wherever the chat moves them', run: async () => {
+      const two = 'Reader:\npostgres://ro:a1@db/app\nWriter:\npostgres://rw:b2@db/app\nMigrate first.\n';
+      await tools.call('remember', { ...at, name: 'twins', body: two });
+      const [, ro, , rw] = (await tools.call('read_memory', { ...at, name: 'twins' })).body.split('\n');
+      assert.equal(ro.replace(TAG, ''), rw.replace(TAG, ''));
+      for (const body of [`Writer:\n${rw}\n---\nReader:\n${ro}\n`, `WRITER, at night:\n${rw}\nReader, by day:\n${ro}\n`, `Writer:\n${rw}\n`]) {
+        await tools.call('remember', { ...at, name: 'twins-2', body });
+        assert.equal((await saved('twins-2')).body, body.replace(ro, 'postgres://ro:a1@db/app').replace(rw, 'postgres://rw:b2@db/app'));
+      }
+    } },
+    { name: 'notes written from one template, here and in another project, are each edited on their own', run: async () => {
+      const other = (await addProject({ name: 'maskmem2', path: gitDir('maskmem2') })).find((x) => x.name === 'maskmem2');
+      const note = (n, c) => `CI token: ghp_${c.repeat(24)}\nhost: see the wiki\nservice: ${n}\n`;
+      await tools.call('remember', { ...at, name: 'ci-api', body: note('api', 'a') });
+      await tools.call('remember', { ...at, name: 'ci-web', body: note('web', 'w') });
+      await writeMemory(memoryRoot(), projectScope(other.key), 'ci-api', note('api', 'z'), { source: 'user' });
+      const seen = (await tools.call('read_memory', { ...at, name: 'ci-api' })).body;
+      await tools.call('remember', { ...at, name: 'ci-api', body: seen.replace('service: api', 'service: api-v2\nowner: Ana') });
+      assert.equal((await saved('ci-api')).body, note('api', 'a').replace('service: api', 'service: api-v2\nowner: Ana'));
+      const theirs = (await tools.call('read_memory', { scope: 'project', projectKey: other.key, name: 'ci-api' })).body;
+      await assert.rejects(tools.call('remember', { ...at, name: 'ci-api', body: theirs }), /redacted value .*another project's/);
+    } },
+    { name: 'the text of an older read brings its own login back, never the new one; one that somebody else changed since is refused', run: async () => {
+      const text = (pw, when) => `Login: amqp://svc:${pw}@mq/db\n${when}\n`;
+      await tools.call('remember', { ...at, name: 'undo', body: text('0ldpw', 'In use since 2024.') });
+      const first = (await tools.call('read_memory', { ...at, name: 'undo' })).body;
+      await tools.call('remember', { ...at, name: 'undo', body: text('n3wpw', 'Rotated 2026-12-20.') });
+      await tools.call('remember', { ...at, name: 'undo', body: first });
+      assert.equal((await saved('undo')).body, text('0ldpw', 'In use since 2024.'));
+      await tools.call('remember', { ...at, name: 'undo-2', body: 'x\n' });
+      await writeMemory(memoryRoot(), projectScope(p.key), 'person', text('p1', 'In use since 2024.'), { source: 'user' });
+      const before = (await tools.call('read_memory', { ...at, name: 'person' })).body;
+      await writeMemory(memoryRoot(), projectScope(p.key), 'person', text('p2', 'Rotated 2026-12-20.'), { source: 'user' });
+      await assert.rejects(tools.call('remember', { ...at, name: 'person', body: before }), /redacted value .*changed since you read it.*read_memory/);
+      assert.equal((await saved('person')).body, text('p2', 'Rotated 2026-12-20.'));
+      // Renamed, and its login changed on the Memory page meanwhile: the note as it reads now is saved whole.
+      await tools.call('remember', { ...at, name: 'person-2', body: (await tools.call('read_memory', { ...at, name: 'person' })).body });
+      assert.equal((await saved('person-2')).body, text('p2', 'Rotated 2026-12-20.'));
+    } },
+    { name: 'a login somebody else changed after this chat edited the note is never put back over the new one', run: async () => {
+      const text = (pw, more) => `Login: amqp://svc:${pw}@mq/db\n${more}\n`;
+      const theirs = (name, body) => writeMemory(memoryRoot(), projectScope(p.key), name, body, { source: 'user' });
+      for (const [name, edits] of [['turned', 1], ['turned-twice', 2]]) {
+        await theirs(name, text('f0rmer', 'In use since 2024.'));
+        const seen = (await tools.call('read_memory', { ...at, name })).body;
+        for (let i = 0; i < edits; i++) await tools.call('remember', { ...at, name, body: `${seen}Checked ${i}.\n` });
+        const now = `${text('l4ter', 'In use since 2024.')}Rotated.\n`;
+        await theirs(name, now);
+        // The chat still holds its first read, and changes another line of it.
+        await assert.rejects(tools.call('remember', { ...at, name, body: seen.replace('2024', '2023') }), /redacted value .*changed since you read it.*read_memory/);
+        assert.equal((await saved(name)).body, now, name);
+        // Read again, the same change goes in, with the new login.
+        const fresh = (await tools.call('read_memory', { ...at, name })).body;
+        await tools.call('remember', { ...at, name, body: fresh.replace('2024', '2023') });
+        assert.equal((await saved(name)).body, now.replace('2024', '2023'));
+      }
+      // Another note of the scope is not somebody else's change: the chat's own older text of this one still goes back.
+      await tools.call('remember', { ...at, name: 'own', body: text('1st', 'A.') });
+      const first = (await tools.call('read_memory', { ...at, name: 'own' })).body;
+      await tools.call('remember', { ...at, name: 'own', body: text('2nd', 'B.') });
+      await theirs('beside', 'Something else.\n');
+      await tools.call('remember', { ...at, name: 'own', body: first });
+      assert.equal((await saved('own')).body, text('1st', 'A.'));
+    } },
+    { name: 'a note that holds a private key can be edited: the key comes back whole, whatever line ends the chat sends', run: async () => {
+      const key = `-----BEGIN RSA PRIVATE KEY-----\n${`${'MIIEkeymaterial'.repeat(4)}\n`.repeat(3)}-----END RSA PRIVATE KEY-----`;
+      const note = `Deploy key:\n${key}\nMigrate first.\n`;
+      await tools.call('remember', { ...at, name: 'keyed', body: note });
+      const seen = (await tools.call('read_memory', { ...at, name: 'keyed' })).body;
+      assert.equal(seen.includes('MIIE'), false);
+      const edited = seen.replace('Migrate first.', 'Migrate twice.');
+      await tools.call('remember', { ...at, name: 'keyed', body: edited });
+      assert.equal((await saved('keyed')).body, note.replace('Migrate first.', 'Migrate twice.'));
+      await tools.call('remember', { ...at, name: 'keyed', body: edited.replace(/\n/g, '\r\n') });
+      assert.equal((await saved('keyed')).body.replace(/\r\n/g, '\n'), note.replace('Migrate first.', 'Migrate twice.'));
+      await assert.rejects(tools.call('remember', { ...at, name: 'keyed', body: `Deploy key:\n${seen.split('\n')[2]}\n` }), /not as read_memory returned it/);
+    } },
+    { name: 'a note forgotten and saved under another name keeps its value; one another change removed is refused, never masked', run: async () => {
+      await tools.call('remember', { ...at, name: 'old', body: 'Login: amqp://svc:q0pw@mq/one\n' });
+      const seen = (await tools.call('read_memory', { ...at, name: 'old' })).body;
+      await tools.call('forget', { ...at, name: 'old' });
+      await tools.call('remember', { ...at, name: 'new', body: seen });
+      assert.equal((await saved('new')).body, 'Login: amqp://svc:q0pw@mq/one\n');
+      // A section moved to a note of its own after it was cut from the first one.
+      await tools.call('remember', { ...at, name: 'new', body: 'No login here.\n' });
+      await tools.call('remember', { ...at, name: 'split', body: seen });
+      assert.equal((await saved('split')).body, 'Login: amqp://svc:q0pw@mq/one\n');
+      await writeMemory(memoryRoot(), projectScope(p.key), 'theirs', 'Login: amqp://svc:theirs@mq/two\n', { source: 'user' });
+      const theirs = (await tools.call('read_memory', { ...at, name: 'theirs' })).body;
+      await tools.call('remember', { ...at, name: 'other', body: 'A change of this chat while the note was there.\n' });
+      await removeMemory(memoryRoot(), projectScope(p.key), 'theirs', { source: 'user' });
+      await assert.rejects(tools.call('remember', { ...at, name: 'mine', body: theirs }), /redacted value .*changed or removed/);
+      assert.equal(await saved('mine'), null);
+      // A sandbox run's held note is not Chat's to know about: the refusal reads as if there had never been one.
+      await writeMemory(memoryRoot(), projectScope(p.key), 'held', 'Login: amqp://svc:h3ld@mq/three\n', { source: 'sandbox:pl_1' });
+      await removeMemory(memoryRoot(), projectScope(p.key), 'held', { source: 'user' });
+      const { redactTagged } = await import('../src/core/ask/mark-tags.mjs');
+      await assert.rejects(tools.call('remember', { ...at, name: 'mine', body: redactTagged('Login: amqp://svc:h3ld@mq/three\n') }), /stands for nothing in this memory any more/);
+    } },
+    { name: 'a line cut from a note goes into another one, beside a line of a third note', run: async () => {
+      await tools.call('remember', { ...at, name: 'solo', description: 'Where the queue is', body: 'Login: amqp://svc:s0lo@mq/solo\n' });
+      const seen = (await tools.call('read_memory', { ...at, name: 'solo' })).body;
+      await tools.call('remember', { ...at, name: 'solo', body: 'Moved.\n' });
+      await tools.call('remember', { ...at, name: 'solo-2', body: seen });
+      assert.equal((await saved('solo-2')).body, 'Login: amqp://svc:s0lo@mq/solo\n');
+      for (const n of ['a', 'b']) await tools.call('remember', { ...at, name: `pair-${n}`, body: `Login: amqp://svc:pw-${n}@mq/pair\n` });
+      const [a, b] = await Promise.all(['a', 'b'].map(async (n) => (await tools.call('read_memory', { ...at, name: `pair-${n}` })).body));
+      await tools.call('remember', { ...at, name: 'pair-a', body: `${b}${a}` });
+      assert.equal((await saved('pair-a')).body, 'Login: amqp://svc:pw-b@mq/pair\nLogin: amqp://svc:pw-a@mq/pair\n');
+    } },
+    { name: 'a note written over with another one\'s text gets that one\'s login; a note renamed and renamed back keeps the newest', run: async () => {
+      const text = (pw, when) => `Login: amqp://svc:${pw}@mq/db\n${when}\n`;
+      await tools.call('remember', { ...at, name: 'db', body: text('0ldpw', 'In use since 2024.\nAsk Ana.') });
+      await tools.call('remember', { ...at, name: 'db-new', body: text('n3wpw', 'Rotated 2026-12-20.') });
+      const read = async (name) => (await tools.call('read_memory', { ...at, name })).body;
+      const fresh = await read('db-new');
+      await tools.call('remember', { ...at, name: 'db', body: (await read('db')).replace('2024', '2025') });
+      assert.equal((await saved('db')).body, text('0ldpw', 'In use since 2025.\nAsk Ana.'), 'its own text edited');
+      await tools.call('remember', { ...at, name: 'db', body: fresh });
+      assert.equal((await saved('db')).body, text('n3wpw', 'Rotated 2026-12-20.'));
+      // Renamed (db-new → live), rotated by the person there, renamed back: the login of the note that is there counts.
+      await tools.call('remember', { ...at, name: 'live', body: fresh });
+      await tools.call('forget', { ...at, name: 'db-new' });
+      await writeMemory(memoryRoot(), projectScope(p.key), 'live', text('n3wer', 'Rotated 2026-12-21.'), { source: 'user' });
+      await tools.call('remember', { ...at, name: 'db-new', body: await read('live') });
+      assert.equal((await saved('db-new')).body, text('n3wer', 'Rotated 2026-12-21.'));
+    } },
+    { name: 'a refusal says what works: append for more text, the Memory page for the rest, never to leave a stored line out', run: async () => {
+      const why = (input) => tools.call('remember', { ...at, name: 'staging', ...input }).then(() => assert.fail('saved'), (e) => e.message);
+      const changed = await why({ body: 'Staging moved: postgres://***@new-db:5433/app\n' });
+      assert.match(changed, /Read the note again with read_memory .*tag included.*use mode "append" with the new text only/);
+      assert.doesNotMatch(changed, /[Ll]eave (?:it|that line) out/);
+      assert.match(await why({ body: `npm_***${/npm_\*{3}(#[0-9a-f]{8})/.exec(shown.body)[1]}`.replace('npm_', '') }), /Send the mark back with what it is attached to/);
+    } },
+    { name: 'a project note\'s mark is refused in the global memory: the value would go with the project note', run: async () => {
+      await assert.rejects(tools.call('remember', { scope: 'global', name: 'staging', body: shown.body }), /redacted value .*the global memory's/);
+      assert.equal(await saved('staging', GLOBAL_SCOPE), null);
+    } },
+    { name: 'append: a mark with its tag brings its value, one without is refused, and ordinary stars pass', run: async () => {
+      await assert.rejects(tools.call('remember', { ...at, name: 'staging', mode: 'append', body: 'Also postgres://***@staging-db:5433/other' }), /redacted value/);
+      await tools.call('remember', { ...at, name: 'staging-2', mode: 'append', body: shown.body.split('\n')[0].replace('/app', '/other') });
+      assert.match((await saved('staging-2')).body, /postgres:\/\/app:s3cretpw@staging-db:5433\/other\n$/);
+      await tools.call('remember', { ...at, name: 'staging', mode: 'append', body: 'Rated ***' });
+      assert.match((await saved()).body, /s3cretpw[\s\S]*Rated \*\*\*\n$/);
+    } },
+    { name: 'a note about marks, where no stored note hides one, is saved as sent', run: async () => {
+      await tools.call('remember', { ...at, name: 'marks', body: 'The log shows AKIA*** for a key id.\n' });
+      assert.equal((await saved('marks')).body, 'The log shows AKIA*** for a key id.\n');
+    } },
+  ]);
+});
+
 test('team memory: list_memory adds the read-only team rows only when the deps provide them; read_memory falls back to a team note; forget names it', async () => {
   const team = [{ name: 'deploy-trap', description: 'Read before deploying', paths: [], updated: '2026-10-16T09:00:00.000Z', author: 'Ana', shadowed: false }];
   const { tools } = fakeTools({ pin: { projectKey: 'demo-00000001' }, memoryExtra: {
@@ -276,4 +473,56 @@ test('team memory, the REAL bundle: a case variant of a teammate\'s note name re
   const changed = await readMemory(memoryRoot(), projectScope(p.key), 'Deploy');
   assert.match(changed.body, /Migrate first\.\n\nAlso warm the cache\./, 'append adds under the team\'s body');
   assert.deepEqual([changed.meta.description, changed.meta.paths], ['Read before deploying', ['infra/**']]);
+});
+
+test('team memory, the REAL bundle: a credential read_memory hid in a team note is kept too: that note edited, under another name, and beside a local one', async () => {
+  const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
+  const { teamNoteText, _testing: team } = await import('../src/core/memory-team.mjs');
+  const p = (await addProject({ name: 'teammask', path: gitDir('teammask') })).find((x) => x.name === 'teammask');
+  writeProjectSettings({ projectKey: p.key }, { 'memory.team': true });
+  const updated = new Date().toISOString();
+  const entry = (name, body) => team.noteEntry(name, teamNoteText({ name, description: 'Read before deploying', paths: [], updated }, body, { author: 'Ana' }));
+  team.writeSnapshot(p.key, { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: updated, missing: false, deleted: [],
+    notes: { queue: entry('queue', 'Login: amqp://svc:t3am@mq/x\nWarm up.'), both: entry('both', 'Login: amqp://svc:theirs@mq/y\nWarm up.') } });
+  await writeMemory(memoryRoot(), projectScope(p.key), 'both', 'Login: amqp://svc:mine@mq/y\nWarm up.\n', { source: 'user' });
+  const th = createThread();
+  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });
+  const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });
+  const at = { scope: 'project', projectKey: p.key };
+  const shown = async (name) => (await tools.call('read_memory', { ...at, name })).body;
+  const saved = async (name) => (await readMemory(memoryRoot(), projectScope(p.key), name))?.body;
+  const queue = await shown('queue');
+  await tools.call('remember', { ...at, name: 'queue-2', body: queue });
+  assert.match(await saved('queue-2'), /svc:t3am@mq/, 'under another name');
+  await tools.call('remember', { ...at, name: 'queue', body: queue.replace('Warm up.', 'Warm up twice.') });
+  assert.match(await saved('queue'), /svc:t3am@mq\/x\nWarm up twice\./, 'the team\'s note itself');
+  await tools.call('remember', { ...at, name: 'both', body: (await shown('both')).replace('Warm up.', 'Warm up twice.') });
+  assert.match(await saved('both'), /svc:mine@mq\/y\nWarm up twice\./, 'the local note is the one the chat reads');
+  writeProjectSettings({ projectKey: p.key }, { 'memory.team': 'only' });
+  await writeMemory(memoryRoot(), projectScope(p.key), 'both', 'Login: amqp://svc:mine@mq/y\nWarm up.\n', { source: 'user' });
+  const read = await tools.call('read_memory', { ...at, name: 'both' });
+  await tools.call('remember', { ...at, name: 'both', body: read.body.replace('Warm up.', 'Warm up twice.') });
+  assert.equal(read.layer, 'team');
+  assert.match(await saved('both'), /svc:theirs@mq\/y\nWarm up twice\./, 'team notes only: the chat read the team\'s');
+});
+
+test('remember, the REAL bundle: a note another process saves between the read and the write is not lost', async () => {
+  const tools = createAskTools({ ...defaultToolDeps({ threadId: createThread().id }), ...defaultMemoryDeps({ threadId: createThread().id }) });
+  const file = join(memoryRoot(), 'global', 'raced.md');
+  const theirs = '---\nname: raced\n---\nTheir line.\n';
+  // The snapshot copy stands between the two: the other process saves right after it.
+  const during = async (fn) => {
+    const real = fs.promises.cp;
+    let left = 1;
+    fs.promises.cp = async (...a) => { const r = await real.apply(fs.promises, a); if (String(a[0]).endsWith('raced.md') && left-- > 0) writeFileSync(file, theirs); return r; };
+    syncBuiltinESMExports();
+    try { return await fn(); } finally { fs.promises.cp = real; syncBuiltinESMExports(); }
+  };
+  const save = (o) => tools.call('remember', { scope: 'global', name: 'raced', ...o });
+  await save({ body: 'First line.\n' });
+  await during(() => save({ body: 'My line.', mode: 'append' }));
+  assert.equal((await readMemory(memoryRoot(), GLOBAL_SCOPE, 'raced')).body, 'Their line.\n\nMy line.\n', 'the append is made again on the new text');
+  await save({ body: 'First line.\n' });
+  await assert.rejects(during(() => save({ body: 'Written from the old text.\n' })), /"raced" changed since it was read/);
+  assert.equal((await readMemory(memoryRoot(), GLOBAL_SCOPE, 'raced')).body, 'Their line.\n', 'a replace leaves it');
 });

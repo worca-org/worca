@@ -288,6 +288,22 @@ test('P4 the scope card: a pick switches the chat and continues the same message
         assert.equal((await answer(t, { choice: ios.key })).status, 409, 'a card answers once');
       } finally { w.ws.close(); }
     } },
+    { name: 'a picked project whose name holds a token: the event row the model reads masks it', run: async () => {
+      await idle();
+      const { addProject } = await import('../src/core/projects.mjs');
+      const dir = tmpDir('worca-cc-askscope-token-');
+      const name = `Shop ghp_${'aB3'.repeat(12)}`;
+      try {
+        const { key } = (await addProject({ name, path: dir })).find((p) => p.name === name);
+        const t = threadWithHistory({ pinned: false });
+        const block = CARD_BLOCK();
+        block.card.candidates = [{ projectKey: key, name, path: dir, vcs: 'none' }];
+        store.appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [block] });
+        assert.equal((await answer(t, { choice: key })).status, 200);
+        await idle();
+        assert.equal(store.listMessages(t.id)[3].text, scopeEventPrompt({ cardId: CARD, state: 'switched', projectKey: key, name: 'Shop ghp_<redacted>', userText: ROOM }));
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    } },
     { name: 'Continue without project: the card is answered with choice none, no divider, the message continues in No project and the decline is on record', run: async () => {
       await idle();
       const t = cardThread();
@@ -347,11 +363,12 @@ test('P4 the scope card: a pick switches the chat and continues the same message
         try {
           assert.deepEqual((await (await answer(t, { choice: android.key })).json()).turn, { deferred: true });
           if (kind === 'workflow') assert.equal((await answer(t, { state: 'declined' }, 'card_0000ab05')).status, 200);
-          else assert.deepEqual(await mod._testing.startTerminalEventTurn(t.id, { sessionId: 'ts_0000ab06', seq: 1, exitCode: 0, status: 'exited', command: 'echo hi' }), { deferred: true });
+          else assert.deepEqual(await mod._testing.startTerminalEventTurn(t.id, { sessionId: 'ts_0000ab06', seq: 1, exitCode: 0, status: 'exited', command: 'git push https://svc:q0pw@git.example.test/o/r' }), { deferred: true });
         } finally { mod._testing.askJobs.delete(t.id); }
         await mod._testing.drainAskDeferred(t.id);
         await waitFor(() => store.listMessages(t.id).filter((m) => m.role === 'assistant').length === 3 && ![...mod._testing.askJobs.values()].some((j) => j.status === 'running'));
         assert.deepEqual(store.getThread(t.id).context, { pinned: true, projectKey: android.key }, `the queued ${kind} event read the scope when it started`);
+        if (kind === 'terminal') assert.ok(store.listMessages(t.id).some((m) => m.role === 'user' && m.text.endsWith('exited 0; "git push https://***@git.example.test/o/r"')), 'the model reads the command redacted');
       }
     } },
     { name: 'the event quotes the newest TYPED message before the card: an event row between them, or a message typed after the card, never counts', run: async () => {

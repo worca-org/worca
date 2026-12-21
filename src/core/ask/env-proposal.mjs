@@ -64,7 +64,7 @@ export function createEnvProposalValidators(r = {}) {
       if (inp.tools !== undefined || inp.apt !== undefined) return { ok: false, errors: ['clear takes no tools or apt: it removes the whole spec'] };
       if (!before) return { ok: false, errors: [`${project.name || project.key} has no environment spec to clear`] };
       return { ok: true, card: { type: ENV_CARD_TYPE, kind: 'spec', ...target(project), summary: `Clear the environment spec of ${clip(project.name || project.key, 80)}`,
-        change: { clear: true }, changes: [{ label: 'Tools', before: toolsText(before), after: 'none' }, { label: 'Apt packages', before: aptText(before), after: 'none' }],
+        change: { clear: true, expect: before.hash ?? null }, changes: [{ label: 'Tools', before: toolsText(before), after: 'none' }, { label: 'Apt packages', before: aptText(before), after: 'none' }],
         ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
     }
     if (inp.tools === undefined && inp.apt === undefined) return { ok: false, errors: ['give tools and/or apt (the whole new list of each), or clear: true'] };
@@ -75,7 +75,7 @@ export function createEnvProposalValidators(r = {}) {
     if (before && before.hash === spec.hash) return { ok: false, errors: ['the spec already holds exactly these tools and packages'] };
     const { hash, ...body } = spec;
     return { ok: true, card: { type: ENV_CARD_TYPE, kind: 'spec', ...target(project), summary: `Set the environment spec of ${clip(project.name || project.key, 80)}`,
-      change: { clear: false, spec: body }, changes: [{ label: 'Tools', before: toolsText(before), after: toolsText(spec) }, { label: 'Apt packages', before: aptText(before), after: aptText(spec) }],
+      change: { clear: false, spec: body, expect: before?.hash ?? null }, changes: [{ label: 'Tools', before: toolsText(before), after: toolsText(spec) }, { label: 'Apt packages', before: aptText(before), after: aptText(spec) }],
       rebuildNote: 'A saved spec changes nothing until its template or image is built again (propose_environment_build).',
       ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
   }
@@ -129,7 +129,10 @@ export function createEnvProposalValidators(r = {}) {
       ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
   }
 
-  return { validateSpecChange, validateBuild, validateSandboxConfig };
+  /** The hash of the project's stored spec now, null without one: what a spec card's `expect` is checked against. */
+  const specHash = (key) => R.readProjectExecEnv(key).spec?.hash ?? null;
+
+  return { validateSpecChange, validateBuild, validateSandboxConfig, specHash };
 }
 
 const real = createEnvProposalValidators();
@@ -156,12 +159,19 @@ export async function applyEnvironmentChange(card, io = {}) {
   const invalid = (r) => Object.assign(new Error((r && r.errors ? r.errors : ['invalid proposal']).join('; ')), { code: 'INVALID' });
   const ch = (card && card.change) || {};
   if (card.kind === 'spec') {
+    // The card saves the whole spec it was made with: a change made since would be undone. Nothing is awaited between
+    // this check and the write. A card from before `expect` has none and applies.
+    const unchanged = () => {
+      if (ch.expect !== undefined && v.specHash(card.projectKey) !== ch.expect) throw Object.assign(new Error(`the environment spec of ${card.projectName || card.projectKey} changed since this card was made; ask the chat again`), { code: 'STALE' });
+    };
     if (ch.clear === true) {
+      unchanged();
       (io.clearSpec || clearProjectEnvSpec)(card.projectKey);
       return { ok: true, detail: 'The environment spec is cleared. Builds made from it stay until you build again.' };
     }
     const r = await v.validateSpecChange({ projectKey: card.projectKey, tools: ch.spec?.tools ?? [], apt: ch.spec?.apt ?? [] });
     if (!r.ok && !/already holds exactly/.test((r.errors || []).join(' '))) throw invalid(r);
+    unchanged();
     (io.setSpec || setProjectEnvSpec)(card.projectKey, ch.spec || {});
     return { ok: true, detail: 'Saved. Build the template or image again to use it.' };
   }

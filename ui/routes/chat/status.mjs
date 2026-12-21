@@ -4,6 +4,7 @@ import { parseIdList } from '../../../src/core/chat/allowlist.mjs';
 import { renderTest } from '../../../src/core/chat/renderers.mjs';
 import { readPluginConfig } from '../../../src/core/plugin-config.mjs';
 import { badRequest, channelHost, chatNotifier, chatRefusals } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
 
 export function register(app) {
 
@@ -29,11 +30,7 @@ function chatStatusRows() {
 }
 
 app.get('/api/chat/status', (_req, res) => {
-  try {
-    res.json({ channels: chatStatusRows() });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json({ channels: chatStatusRows() });
 });
 
 app.post('/api/chat/test', async (req, res) => {
@@ -45,7 +42,7 @@ app.post('/api/chat/test', async (req, res) => {
     // Connector-outcome convention: caller correctness -> HTTP status; delivery
     // outcomes ride a 200 envelope elsewhere, but a missing channel/config is
     // the caller's mistake here.
-    return badRequest(res, err && err.message ? err.message : String(err));
+    return badRequest(res, errText(err));
   }
 });
 }

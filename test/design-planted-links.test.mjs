@@ -30,6 +30,7 @@ import { assembleDesign } from '../src/core/design/assemble.mjs';
 import { DesignBuild } from '../src/core/design/build.mjs';
 import {
   asksDir, designDir, designWorkDir, distDir, ensureDesignFolders, inWorkFolder, removeSectionDir, sectionDir, versionDir,
+  versionsDir,
 } from '../src/core/design/paths.mjs';
 import { validatePlan } from '../src/core/design/plan.mjs';
 import { asksFileFor, readAskFile, removeAskFile } from '../src/core/design/questions.mjs';
@@ -832,6 +833,21 @@ test('cycle 4 major 1: a version\'s file swapped for a link after it was checked
   assert.deepEqual(readdirSync(work).filter((n) => n.endsWith('.tmp')), [], 'a failed rename removes its temp');
 });
 
+test('a work/ that goes away after the snapshot checked it fails the snapshot: no version, not an empty one', async () => {
+  const d = await firstBuild();
+  const before = readdirSync(versionsDir(d.id)).sort();
+  const work = designWorkDir(d.id);
+  const restore = patchFs('mkdir', (orig) => async (p, ...rest) => {   // versions/ is made right after the check
+    if (String(p) === versionsDir(d.id)) renameSync(work, `${work}-away`);
+    return orig(p, ...rest);
+  });
+  try { await assert.rejects(snapshotVersion({ designId: d.id }), { code: 'ENOTDIR' }); } finally { restore(); }
+  renameSync(`${work}-away`, work);
+  assert.deepEqual(readdirSync(versionsDir(d.id)).filter((n) => !n.endsWith('.tmp')).sort(), before);
+  assert.equal(await snapshotVersion({ designId: d.id }), getDesign(d.id).version);
+  assert.deepEqual(readdirSync(versionsDir(d.id)).filter((n) => n.endsWith('.tmp')), [], 'the next snapshot sweeps the leftover');
+});
+
 test('cycle 4 major 1: a copy never keeps its source\'s mode: 0600 in versions/ and dist/, 0660 back in work/, never setuid', POSIX, async () => {
   const d = await firstBuild();
   const work = designWorkDir(d.id);
@@ -856,7 +872,7 @@ test('cycle 4 major 2: an entry worca cannot read, or whose copy\'s path would b
   writeFileSync(join(img, 'a.png'), 'png');
   writeFileSync(join(assets, 'b.png'), 'png');
   writeFileSync(join(assets, 'keep.png'), 'png');
-  // A path that fits under work/ but not under dist.tmp-<8 hex>/ or versions/<n>.tmp/ (13 and 10 bytes longer). Sized
+  // A path that fits under work/ but not under dist.tmp-<8 hex>/ or versions/<n>.<8 hex>.tmp/ (13 and 19 bytes longer). Sized
   // from the real path: macOS counts a link it expands on the way (/var → /private/var) toward PATH_MAX.
   const pathMax = process.platform === 'linux' ? 4096 : 1024;
   const room = pathMax - 1 - 6 - Buffer.byteLength(join(realpathSync(assets), 'long', 'f.png'));

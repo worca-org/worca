@@ -12,7 +12,7 @@ import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readStoreMeta, writeStoreMeta, deleteStoreMeta } from '../src/core/artifacts.mjs';
 import { ensureArtifactDirs, writeState, appendAudit, createPipeline, updatePipelineTitle } from '../src/core/artifacts.mjs';
 import { recordArtifact, listArtifacts } from '../src/core/artifacts.mjs';
-import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify } from '../src/core/artifacts.mjs';
+import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify, _resetSoftWriteWarnsForTests } from '../src/core/artifacts.mjs';
 import { readRunLogText } from '../src/core/artifacts.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey, projectStorePath } from '../src/core/store.mjs';
@@ -263,6 +263,12 @@ test('updatePipelineTitle mutates only the title; blank or unknown id is a no-op
       assert.equal(after.prompt, before.prompt, 'prompt untouched');         // immutable column preserved
       assert.equal(after.started_at, before.started_at, 'started_at untouched');
     } },
+    { name: 'a title taken from the request is masked before it is cut, so no part of a login is kept', run: async () => {
+      const p = await createPipeline(process.cwd(), { prompt: `Mirror the repository of the old team from ${'x'.repeat(25)} https://bot:Sup3rSecretPw@git.example.test/repo.git` });
+      const { title } = getDb().prepare('SELECT title FROM pipelines WHERE id=?').get(p.id);
+      assert.equal(title.length, 80);
+      assert.doesNotMatch(title, /bot|Sup/);
+    } },
     { name: 'updatePipelineTitle is a no-op for blank input or unknown id', run: async () => {
       const p = await createPipeline(process.cwd(), { prompt: 'Keep me' });
       updatePipelineTitle(p.id, '');            // blank → ignored
@@ -446,6 +452,69 @@ test('writeReview upserts a per-cycle verdict keyed (kind,cycle)', async () => {
   writeReview('rrrr4444', 'impl', 1, { issues: [], summary: 'fixed' });
   assert.equal(readReviewRow('rrrr4444', 'impl', 1).summary, 'fixed');
   assert.equal(readReviewRow('rrrr4444', 'impl', 99), null);
+});
+
+// A record write that fails must never fail the run, but it must not vanish either: it says so once per kind.
+test('a failed review, clarify or audit write resolves, warns once with its label, then stays quiet', async () => {
+  const warns = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.join(' ')); };
+  try {
+    await checkRows([
+      { name: 'a dropped reviews table: writeReview resolves and warns once, naming the run and the error', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000001', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE reviews');
+        await assert.doesNotReject(writeReview('sw000001', 'impl', 1, { issues: [], summary: 's' }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] review write dropped \(sw000001\): .*no such table: reviews/);
+        await writeReview('sw000001', 'impl', 2, { issues: [], summary: 's' });
+        assert.equal(warns.length, 1, 'a second failure of the same kind warns no more');
+      } },
+      { name: 'a dropped clarify table: writeClarify resolves and warns once with its own label', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000002', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE clarify');
+        await assert.doesNotReject(writeClarify('sw000002', { questions: { questions: [] } }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] clarify write dropped \(sw000002\): .*no such table: clarify/);
+        await writeClarify('sw000002', { answers: { answers: [] } });
+        assert.equal(warns.length, 1, 'a second failure of the same kind warns no more');
+      } },
+      { name: 'a dropped events table: appendAudit resolves, with and without a person, and warns once', run: async () => {
+        // Most callers neither await it nor catch it, so a rejection here would end the process.
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'aaaa0004', projectKey: 'proj-00000001', status: 'running' });
+        getDb().exec('DROP TABLE pipeline_events');
+        const dir = '/x/store/k/pipelines/01-06-26-demo-aaaa0004';
+        await assert.doesNotReject(appendAudit(dir, 'Pipeline created.'));
+        await assert.doesNotReject(appendAudit(dir, 'Paused.', { actor: 'ada@example.com' }));
+        assert.equal(warns.length, 1, warns.join('\n'));
+        assert.match(warns[0], /^\[artifacts\] audit write dropped \(aaaa0004\): .*no such table: pipeline_events/);
+      } },
+      { name: 'a locked database is neither warned nor counted: the next real failure still warns', run: async () => {
+        _resetSoftWriteWarnsForTests();
+        warns.length = 0;
+        seedPipelineRow({ id: 'sw000003', projectKey: 'proj-00000001', status: 'running' });
+        const db = getDb();
+        const realPrepare = db.prepare;
+        db.prepare = () => { throw new Error('database is locked'); };
+        try {
+          await assert.doesNotReject(writeReview('sw000003', 'impl', 1, { issues: [], summary: 's' }));
+        } finally { db.prepare = realPrepare; }
+        assert.equal(warns.length, 0, warns.join('\n'));
+        getDb().exec('DROP TABLE IF EXISTS reviews');   // the rows share one home
+        await writeReview('sw000003', 'impl', 1, { issues: [], summary: 's' });
+        assert.equal(warns.length, 1, warns.join('\n'));
+      } },
+    ]);
+  } finally {
+    console.warn = realWarn;
+    _resetSoftWriteWarnsForTests();
+  }
 });
 
 // ── M1.1 — readPipelineExtras enumerates clarify + every review row ──────────────

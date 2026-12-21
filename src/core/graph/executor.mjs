@@ -33,16 +33,18 @@
 // document — including the prompt block that tells a producer where to write the
 // task files and what the manifest looks like.
 import { join, dirname, relative, basename, isAbsolute, resolve as resolvePath } from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdirSync, existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 
 import {
   runClaude, MOCK_WRITER_ROLES, MOCK_ROLE_CLARIFY, MOCK_ROLE_DECOMPOSER,
 } from '../claude-runner.mjs';
+import { writeFileAtomic, writeFileAtomicSync } from '../fs-atomic.mjs';
+import { readRegularText, readRegularTextSync } from '../regular-file.mjs';
 import { planPath, reviewPath, writeStepQuestions, writeClarify, appendAuditById } from '../artifacts.mjs';
 import { byActor } from '../identity.mjs';
 import { readReview, classifyAskPayload, readAskFile, safeParseJson } from '../protocol.mjs';
-import { prepareFormAsk, formAnswerValidator, downgradeQuestion, redactSecrets } from '../ask-forms.mjs';
+import { prepareFormAsk, formAnswerValidator, downgradeQuestion, splitSecretAnswers } from '../ask-forms.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
@@ -411,7 +413,7 @@ export function decompositionProblems(raw, pipelineDir) {
 export async function readDecomposition(path) {
   if (!path) return { phases: [] };
   try {
-    const raw = safeParseJson(await readFile(path, 'utf8'));
+    const raw = safeParseJson(await readRegularText(path));
     return Object.defineProperty(normalizeDecomposition(raw), 'raw', { value: raw, enumerable: false });
   } catch {
     return { phases: [] };
@@ -620,7 +622,7 @@ export function buildAgentPrompt(ctx) {
 // ── the agent executor ────────────────────────────────────────────────────────
 
 async function readJsonMaybe(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
+  try { return JSON.parse(await readRegularText(path)); } catch { return null; }
 }
 
 /** The answers already given, read off the bound `as:'answers'` port. */
@@ -1050,7 +1052,7 @@ export async function runClarifierExecution(ctx) {
       // script-runner's env merge). Typed wins over the field's `envDefault`; an empty answer
       // means "use the environment's", which is also what an unattended run gets.
       const rawValues = (answered && typeof answered === 'object' && answered.values) || {};
-      const { values, held } = redactSecrets(rawValues, gate.secrets);
+      const { values, held } = splitSecretAnswers(rawValues, gate.secrets);
       if (ctx.runCtx?.secretEnv && Object.keys(held).length) Object.assign(ctx.runCtx.secretEnv, held);
       if (ctx.pipelineId) {
         await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
@@ -1067,7 +1069,7 @@ export async function runClarifierExecution(ctx) {
         await writeClarify(ctx.pipelineId, { answers: answerRow });
       }
       await mkdir(dirname(answersPath), { recursive: true }).catch(() => {});
-      await writeFile(answersPath, JSON.stringify({ form: gate.ask.form, version: gate.ask.version, values }, null, 2) + '\n', 'utf8');
+      await writeFileAtomic(answersPath, JSON.stringify({ form: gate.ask.form, version: gate.ask.version, values }, null, 2) + '\n');
       return { outputs: publishable(ports, outputs), questions: [], answers: [],
         form: gate.ask.form, version: gate.ask.version, values,
         sessionId: gate.sessionId ?? sessionId, prompt, warnings };
@@ -1114,7 +1116,7 @@ export async function runClarifierExecution(ctx) {
   }
 
   await mkdir(dirname(answersPath), { recursive: true }).catch(() => {});
-  await writeFile(answersPath, JSON.stringify({ questions, answers }, null, 2) + '\n', 'utf8');
+  await writeFileAtomic(answersPath, JSON.stringify({ questions, answers }, null, 2) + '\n');
   return { outputs: publishable(ports, outputs), questions, answers, sessionId, prompt, warnings };
 }
 
@@ -1142,7 +1144,7 @@ function auditClarify(ctx, meta, node, by) {
  *  inline in the scheduler's walk. */
 function writeOut(path, text) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text, 'utf8');
+  writeFileAtomicSync(path, text);
 }
 
 /**
@@ -1161,7 +1163,7 @@ export function runTaskExecution({ node, taskArtifact, runCtx = {} }) {
   const given = taskArtifact?.path || null;
   let text = typeof taskArtifact?.text === 'string' ? taskArtifact.text : null;
   if (text === null && given) {
-    try { text = readFileSync(given, 'utf8'); } catch { text = null; }
+    try { text = readRegularTextSync(given); } catch { text = null; }
   }
   const missing = () => new Error(
     `task node "${node?.id}": no task artifact: the adapter must supply ctx.taskArtifact { path } or { text }`,
@@ -1234,12 +1236,12 @@ export async function runCombineExecution({ node, bindings = {}, allocatedPath, 
     const name = names[portId] || token.meta?.sourceName || portId;
     let body = typeof token.value === 'string' ? token.value : '';
     if (!body && token.path) {
-      try { body = await readFile(token.path, 'utf8'); } catch { body = ''; }
+      try { body = await readRegularText(token.path); } catch { body = ''; }
     }
     parts.push(`## From ${name}\n\n${body.trim()}\n`);
   }
   await mkdir(dirname(path), { recursive: true }).catch(() => {});
-  await writeFile(path, parts.join('\n'), 'utf8');
+  await writeFileAtomic(path, parts.join('\n'));
   return { outputs: { out: { path } } };
 }
 

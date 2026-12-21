@@ -343,7 +343,7 @@ function trimLink(u) {
     if (u[i] === '(') depth += 1;
     else if (u[i] === ')') { if (depth === 0) { u = u.slice(0, i); break; } depth -= 1; }
   }
-  return u.replace(/[.,;:!?]+$/, '');
+  return u.replace(/(?<![.,;:!?])[.,;:!?]+$/, '');
 }
 /** The http(s) links of a text, markdown or bare, in order, once each; closing punctuation is not part of a link. */
 export function linksIn(text) {

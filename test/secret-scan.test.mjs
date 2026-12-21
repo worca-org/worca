@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { scanSecrets, describeFindings, SECRET_SCAN_MAX_CHARS } from '../src/core/secret-scan.mjs';
 import { redactSecrets as redactWorkspace } from '../src/shared/workspace-map/redact.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
-import { redactSecrets as redactBroker } from '../src/core/redact.mjs';
+import { redactBrokerTokens as redactBroker } from '../src/core/redact.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
 
 // Built at run time: no token-shaped literal sits in the repo (push protection scans sources).

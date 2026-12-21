@@ -7,6 +7,7 @@ import { azureAuthHeader, azureWorkItemsAuthHeader, readAzureCredentials } from 
 import { azurePrUrl, parseAzurePrUrl } from '../../shared/azure-remote.mjs';
 import { sameRepo } from '../forge.mjs';
 import { limitBlocked, noteLimited, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { redactLastLines } from '../ask/redact.mjs';
 
 export const API_VERSION = '7.1';
 export const DESCRIPTION_MAX = 4000;
@@ -471,7 +472,7 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
       let log = '';
       if (Number.isSafeInteger(r.log?.id)) {
         const { text } = await adoFetch('read', `${build}/logs/${r.log.id}`, { env, text: true });
-        log = text.split(/\r?\n/).map((l) => l.replace(/^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')).slice(-LOG_LINES).join('\n');
+        log = redactLastLines(text.split(/\r?\n/).map((l) => l.replace(/^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')), LOG_LINES).join('\n');
       }
       parts.push([`## ${r.name || 'Task'}`, ...issues, log].filter(Boolean).join('\n'));
     }

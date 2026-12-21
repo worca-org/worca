@@ -8,6 +8,7 @@ import { SECTION_ID_RE } from '../design/ids.mjs';
 import { validateFormDef } from '../../shared/forms/form-def.mjs';
 import { collectAnswer } from '../../shared/forms/answer.mjs';
 import { walkLayout } from '../../shared/forms/layout.mjs';
+import { redactHead } from './redact.mjs';
 
 /** The room the upload names line (attachmentNote) takes at most. */
 export const ATTACH_NOTE_MAX = 600;
@@ -67,9 +68,9 @@ export function validateDesignPins(raw) {
     const p = raw[i];
     if (!isObj(p)) return fail(`design.pins[${i}]: must be an object`);
     if (typeof p.id !== 'string' || !SECTION_ID_RE.test(p.id)) return fail(`design.pins[${i}]: bad section id`);
-    value.push({ id: p.id, path: text(p.path).slice(0, DESIGN_LIMITS.path),
+    value.push({ id: p.id, path: redactHead(text(p.path), DESIGN_LIMITS.path),
       tag: typeof p.tag === 'string' && TAG_RE.test(p.tag) ? p.tag : '',
-      text: text(p.text).slice(0, DESIGN_LIMITS.text), html: text(p.html).slice(0, DESIGN_LIMITS.html) });
+      text: redactHead(text(p.text), DESIGN_LIMITS.text), html: redactHead(text(p.html), DESIGN_LIMITS.html) });
   }
   return { ok: true, value };
 }

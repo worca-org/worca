@@ -217,6 +217,21 @@ test('spawn on Windows: no wrapper folder; the server\'s command goes to --with-
   assert.deepEqual(readdirSync(base), [], 'no wrapper folder');
 });
 
+test('spawn: a gone session\'s line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const gone = fakeGoose(dir, null, { lines: [], exit: 1, stderr: "Error: No session found with name 'worca-1-abc'" });
+  // The retry must succeed: swap in a binary that answers once the first call has failed.
+  const second = fakeGoose(tmp(), 'fresh');
+  writeFileSync(gone.bin, `#!/bin/sh\nif [ -f ${JSON.stringify(join(dir, 'once'))} ]; then exec ${JSON.stringify(second.bin)} "$@"; fi\ntouch ${JSON.stringify(join(dir, 'once'))}\necho "Error: No session found with name 'worca-1-abc'" >&2\nexit 1\n`);
+  const events = [];
+  const r = await runGooseProcess({ cwd: tmp(), bin: gone.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp(), onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] goose: session worca-1-abc… is gone; starting a fresh one");
+});
+
 test('spawn: resume passes --resume --name; a gone session retries fresh once, said out loud', POSIX, async () => {
   const ok = fakeGoose(tmp(), 'again');
   await runGooseProcess({ cwd: tmp(), bin: ok.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp() });

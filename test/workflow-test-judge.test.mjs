@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
-import { judgeCriterion, modelCall } from '../src/core/workflow-tests/judge.mjs';
+import { judgeCriterion, modelCall, firstLine } from '../src/core/workflow-tests/judge.mjs';
 import { JUDGE_SYSTEM_PROMPT, judgeSystemPrompt, fenceTag, parseJudgeReply, proofFound, mockJudgement, clipText, judgePrompt, fenced, CHANGES_HEADING } from '../src/core/workflow-tests/judge-prompt.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -182,4 +182,9 @@ test('judgeCriterion: the limit, a failed call, no result and mock make no paid 
   assert.deepEqual([mock.met, mock.costUsd, f.calls.length], [true, 0, 0]);
   const env = await judgeCriterion({ criterion: 'Names a success metric', subject: RESULT, model: 'm' }, { ...f.d, mock: () => true });
   assert.deepEqual([env.met, f.calls.length], [true, 0], 'WORCA_MOCK=1: free');
+});
+
+test('firstLine: a failed call\'s detail is its first non-blank line, trimmed, at most 300 characters', () => {
+  assert.equal(firstLine(new Error('\n  no reply  \n    at x (y.mjs:1:1)')), 'no reply');
+  assert.equal(firstLine(new Error('y'.repeat(400))), 'y'.repeat(300));
 });

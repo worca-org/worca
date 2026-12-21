@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
+import { rm, mkdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -83,6 +83,20 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   const fr = await call('POST', `${WF}/examples/from-run`, { pipelineId: past.body.pipelineId, name: 'Saved filters', verdict: 'not-good', note: 'It ignored the usage data.' });
   assert.equal(fr.status, 201, JSON.stringify(fr.body));
   assert.deepEqual([fr.body.example.files.map((f) => f.name), fr.body.example.from.verdict, fr.body.example.from.use, fr.body.skipped], [['usage.csv'], 'not-good', 1, []]);
+  // The run's folder was its agent's to write in: a link in place of the folder its files sat in brings no other file in.
+  if (process.platform !== 'win32') {
+    const { findPipelineRowById, runDirForRow } = await import('../src/core/artifacts.mjs');
+    const extras = join(await runDirForRow(findPipelineRowById(past.body.pipelineId)), 'extras');
+    const away = tmpDir('worca-wft-away-');
+    await writeFile(join(away, 'usage.csv'), 'private');
+    await rename(extras, `${extras}.kept`);
+    await symlink(away, extras);
+    const linked = (await call('POST', `${WF}/examples/from-run`, { pipelineId: past.body.pipelineId, name: 'Linked' })).body;
+    await unlink(extras);
+    await rename(`${extras}.kept`, extras);
+    assert.deepEqual([linked.example.files, linked.skipped], [[], ['usage.csv']]);
+    assert.equal((await call('DELETE', `${WF}/examples/${linked.example.id}`)).status, 200);
+  }
 
   // A written example with a file.
   const ex = (await call('POST', `${WF}/examples`, { name: 'Bulk invoice export', request: 'Plan a bulk invoice export.', checks: [{ kind: 'words', min: 1 }], tries: 1 })).body.example;

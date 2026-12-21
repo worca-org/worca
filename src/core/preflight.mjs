@@ -13,14 +13,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { constants as FS, existsSync, mkdirSync, writeFileSync, statSync, accessSync } from 'node:fs';
-import { gitAvailable } from './git-available.mjs';
+import { constants as FS, existsSync, statSync, accessSync } from 'node:fs';
+import { SYNC_GIT_LIMIT, gitAvailable } from './git-available.mjs';
+import { writeFileAtomicSync } from './fs-atomic.mjs';
+import { inRealFolderSync } from './real-folder.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { cmpVersions } from './preflight-node.mjs';
 import { isNativeExe, resolveCliBin, GENERIC_CLI, explainUnspawnableCli, _testing as resolverTesting } from './cli-resolve.mjs';
 import { findOnPath } from './actions/builtins.mjs';
 import { CLAUDE_CLI, NPM_CLAUDE_EXE_SEGMENTS } from './engines/cli-specs.mjs';
+import { isMockEnv } from './model-env.mjs';
 
 const _probeChildren = new Set();
 /** Test seam: kill the probes still running (each resolves null), so a stopped run's preflight cannot hold a test process open. */
@@ -314,10 +317,10 @@ export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal, probe 
   try {
     if (!existsSync(dir)) throw new Error('no dir');
     // A repo that commits its graph keeps doing so: hiding only the NEW files would commit half a graph.
-    const tracked = gitAvailable() ? spawnSync('git', ['ls-files', '--', 'graphify-out'], { cwd: dir, encoding: 'utf8', timeout: 10000, env: guardedGitEnvSync(dir) }) : null;
+    const tracked = gitAvailable() ? spawnSync('git', ['ls-files', '--', 'graphify-out'], { ...SYNC_GIT_LIMIT, cwd: dir, encoding: 'utf8', env: guardedGitEnvSync(dir) }) : null;
+    if (tracked && tracked.status === null) return Promise.resolve({ ok: false, code: -1, timedOut: false, stderr: 'git gave no answer, so worca cannot tell whether the repository keeps its graphify-out/' });
     if (!(tracked && tracked.status === 0 && tracked.stdout.trim())) {
-      mkdirSync(join(dir, 'graphify-out'), { recursive: true });
-      writeFileSync(join(dir, 'graphify-out', '.gitignore'), '*\n', 'utf8');
+      inRealFolderSync(dir, join(dir, 'graphify-out'), (at) => writeFileAtomicSync(at('.gitignore'), '*\n'));
     }
   } catch { /* the build still runs; the output is just not hidden */ }
   const cmd = graphCliCommand('graphify', probe ?? {});
@@ -603,7 +606,7 @@ export function clearClaudeAuthCache() { _authCache.clear(); }
 export async function probeClaudeAuth({
   bin = 'claude', env = process.env, mock, force = false, now = Date.now, run = execAnyExit,
 } = {}) {
-  const isMock = mock ?? (flagOn(env.WORCA_MOCK ?? env.ORCH_MOCK));
+  const isMock = mock ?? isMockEnv(env);
   if (isMock) return { state: 'unknown', source: 'mock', detail: null };
   // Credential broker (broker-client.mjs): the CLI is signed in per spawn with a
   // broker token, never by worca's env or a stored login. Whether the PERSON has a

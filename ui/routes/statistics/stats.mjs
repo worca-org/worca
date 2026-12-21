@@ -3,6 +3,7 @@
 import { brokerEnabled, brokerUsageSummary, foldUsageByPerson } from '../../../src/core/broker-client.mjs';
 import { getStats, reviewQuality } from '../../../src/core/stats.mjs';
 import { badRequest } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 
@@ -26,7 +27,7 @@ app.get('/api/stats', async (req, res) => {
     });
   } catch (err) {
     if (err instanceof RangeError) return badRequest(res, err.message);
-    return res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    return sendError(res, err);
   }
   // Credential broker: model spend per person in the same window, as the broker metered it
   // (the authoritative figure: it saw every request). Absent with the broker off.

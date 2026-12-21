@@ -9,6 +9,7 @@ import { withRecoveryRetry } from './recovery-backoff.mjs';
 import { bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
 import { asData } from './requirements/round.mjs';
+import { proseHead, redactHead } from './ask/redact.mjs';
 
 const CLI_DEFAULT_LABEL = 'the CLI default model';
 
@@ -23,14 +24,14 @@ export function modelReady(id) {
 }
 const MAX_LEN = 60;
 
-/** Cap `text` at `max` chars: cut at the last space at or after max/2, else hard; drop trailing punctuation. The
+/** Cap `text` at `max` chars, masked before the cut: cut at the last space at or after max/2, else hard; drop trailing punctuation. The
  *  window is max+1 so a word ending exactly at the cap survives. */
 export function clipTitle(text, max) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (t.length <= max) return t;
-  const cut = t.slice(0, max + 1);
+  const cut = proseHead(t, max + 1);
   const sp = cut.lastIndexOf(' ');
-  return (sp >= Math.floor(max / 2) ? cut.slice(0, sp) : t.slice(0, max)).replace(/[\s,;:–—-]+$/, '').trim();
+  return (sp >= Math.floor(max / 2) ? cut.slice(0, sp) : cut.slice(0, max)).replace(/[\s,;:–—-]+$/, '').trim();
 }
 
 /** The most words a title Worca writes itself keeps: a run's, a chat's, a card's, a group's. A title a person, a plan
@@ -117,8 +118,8 @@ export function sanitizeTitle(raw) {
   let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, '')); // drop fence markers
   t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';        // first non-empty line
   t = t.replace(/^(?:title|task)\s*[:\-]\s*/i, '');                      // strip "Title:"/"Task:" label
-  t = t.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();                      // strip wrapping quotes/backticks
-  t = t.replace(/\s+/g, ' ').replace(/\.+$/, '').trim();                 // collapse ws, drop trailing dots
+  t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();                      // strip wrapping quotes/backticks
+  t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();                 // collapse ws, drop trailing dots
   // Cut at a word boundary instead of mid-word ("…you'd li"); one unbroken run hard-slices.
   t = clipTitle(t, MAX_LEN);
   return t.trim();
@@ -201,6 +202,22 @@ export async function generateTitle(prompt, opts = {}, deps) {
 }
 
 /**
+ * What one helper call (a title, the Overview, a PR description or comment check, the Away review, the Auto
+ * classifier) cost. A bridged model's upstream figure wins (the CLI prices an id it does not know at $0); it is read
+ * once, so the tag is forgotten after. Else the CLI's figure through the model's cost override (resolveModelCost).
+ * Null when neither gives a number (a per-token price and no usage): each caller decides what an unknown cost books.
+ * @param {{model?:string|null, costUsd?:number|null, usage?:object|null, bridgeTag?:string|null}} call
+ * @returns {number|null}
+ */
+export function helperCost({ model, costUsd, usage, bridgeTag }) {
+  const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;
+  if (up) { forgetBridgeTag(bridgeTag); return up.costUsd; }
+  if (costUsd == null) return null;
+  const c = resolveModelCost(model, Number(costUsd), usage);
+  return Number.isFinite(c) ? c : null;
+}
+
+/**
  * One tool-less helper text call (a run/chat title, an Ask next-prompt suggestion) on `model`
  * (undefined → no --model flag). Resolves the model's raw text. Throws when the call itself fails
  * (an AbortError on a stop). Every priced result — a 429 retry spawns again — is booked through
@@ -261,10 +278,9 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
         if (e?.type === 'result' && e.costUsd == null && engine && opts.rates && isPriceableUsage(e.usage)) e = { ...e, costUsd: estimateCost(e.usage, opts.rates) };
         if (e?.type !== 'result' || e.costUsd == null || typeof opts.onCost !== 'function') return;
         const usage = e.usage ?? null;
-        const up = opts.bridgeTag ? bridgeCostFor(opts.bridgeTag) : null;   // a bridged model: the upstream's own figure wins
-        if (up) forgetBridgeTag(opts.bridgeTag);
-        const c = up ? up.costUsd : resolveModelCost(model, Number(e.costUsd), usage);
-        try { opts.onCost({ costUsd: Number.isFinite(c) ? c : Number(e.costUsd), usage, model: model || null }); } catch { /* a sink never fails the call */ }
+        const c = helperCost({ model, costUsd: e.costUsd, usage, bridgeTag: opts.bridgeTag });
+        // An unpriceable call books the CLI's own figure here, as titles always have.
+        try { opts.onCost({ costUsd: c ?? Number(e.costUsd), usage, model: model || null }); } catch { /* a sink never fails the call */ }
       }),
     }), { classes: ['rate_limit'], signal: opts.signal });
     return typeof text === 'string' ? text : '';
@@ -323,12 +339,12 @@ async function titleAttempt(text, model, opts, engine = null) {
       model, engine,
     }, opts);
     const title = parseTitle(out);
-    if (title === null) return { error: new Error(`the model reply had no readable {"title": …} object: ${String(out).slice(0, 120)}`) };
+    if (title === null) return { error: new Error(`the model reply had no readable {"title": …} object: ${redactHead(out, 120)}`) };
     // An empty reply or a refusal is the model answering, not the model missing: not `thrown`, never retried.
     if (!title) return { error: new Error('the model returned an empty reply') };
-    if (isRefusalTitle(title)) return { error: new Error(`the model did not write a title: ${title.slice(0, 120)}`) };
+    if (isRefusalTitle(title)) return { error: new Error(`the model did not write a title: ${redactHead(title, 120)}`) };
     // D35: a mock engine's marker ("[mock] planner-plan: no MOCK_OUT given") is never a title; '' keeps the one the run has.
-    if (/^\[mock\]/i.test(title)) return { error: new Error(`the engine returned a mock marker, not a title: ${title.slice(0, 120)}`) };
+    if (/^\[mock\]/i.test(title)) return { error: new Error(`the engine returned a mock marker, not a title: ${redactHead(title, 120)}`) };
     // The refusal check above read the whole reply; a title that is one keeps at most TITLE_MAX_WORDS words.
     return { title: capTitleWords(title) };
   } catch (err) {

@@ -47,8 +47,8 @@ test('git on: registered Folder projects join; the stored kind rides the read; a
       const ws = await createWorkspace({ name: 'Grow', projectPaths: [g, f2] });
       assert.equal((await addWorkspaceMembers(ws.id, [f1])).projectPaths.length, 3);
     } },
-    { name: 'git on: a Folder member only has to exist for a scan', run: () => {
-      assert.deepEqual(scanMemberProblems([g, f1]), []);
+    { name: 'git on: a Folder member only has to exist for a scan', run: async () => {
+      assert.deepEqual(await scanMemberProblems([g, f1]), []);
     } },
     { name: 'git on: a registered Git project that lost its .git is refused as not a git repository', run: async () => {
       const lost = repo();
@@ -97,9 +97,9 @@ test('no git on this machine: Folder and orphan Git projects join; an unregister
         (e) => e.code === 'BAD_REQUEST' && e.message === `member path is not a registered project: ${loose}`);
       assert.equal((await addWorkspaceMembers(ws.id, [f1])).projectPaths.length, 3);
     } },
-    { name: 'git off: a scan only checks that each member exists', run: () => {
+    { name: 'git off: a scan only checks that each member exists', run: async () => {
       const missing = join(f1, 'gone');
-      assert.deepEqual(scanMemberProblems([f1, orphan, missing]), [`${missing} does not exist`]);
+      assert.deepEqual(await scanMemberProblems([f1, orphan, missing]), [`${missing} does not exist`]);
     } },
   ]);
 });

@@ -238,3 +238,14 @@ test('htmlToMarkdown, markdownToHtml, parseWorkItemRef, capabilities', () => {
   assert.equal(parseWorkItemRef('bad'), null);
   assert.deepEqual(createTaskSource(makeCtx(), { fetch: fakeFetch([]) }).capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true });
 });
+
+test('htmlToMarkdown keeps a work item\'s nested lists, tables, code blocks and pictures', async () => {
+  await checkRows([
+    { name: 'a nested list stays under its item, indented', got: () => htmlToMarkdown('<ul><li>A<ul><li>B</li></ul></li><li>C</li></ul>'), want: '- A\n  - B\n- C' },
+    { name: 'an ordered list nested in a bullet list', got: () => htmlToMarkdown('<p>Steps</p><ol><li>one<ul><li>detail</li></ul></li><li>two</li></ol>'), want: 'Steps\n\n- one\n  - detail\n- two' },
+    { name: 'a table row is one line of cells', got: () => htmlToMarkdown('<table><tr><th>Key</th><th>Value</th></tr><tr><td>a</td><td><b>b</b> c</td></tr></table>'), want: '| Key | Value |\n| a | b c |' },
+    { name: 'a code block keeps its text and its lines', got: () => htmlToMarkdown('<pre>const x = 1;\n<b>y</b> &lt; 2</pre>'), want: '```\nconst x = 1;\ny < 2\n```' },
+    { name: 'a picture says what it shows', got: () => htmlToMarkdown('<p>See <img src="a.png" alt="the login page"></p>'), want: 'See (image: the login page)' },
+    { name: 'every http(s) link stays a link, a profile path too', got: () => htmlToMarkdown('<a href="https://contoso.example/people/ann">Ann</a>'), want: '[Ann](https://contoso.example/people/ann)' },
+  ].map(({ name, got, want }) => ({ name, run: () => assert.equal(got(), want) })));
+});

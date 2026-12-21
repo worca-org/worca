@@ -8,12 +8,11 @@
 // inside the target folder is kept, and every command is checked against the folder the shell is really in;
 // a shell outside it is never used. The user's commands there never wake the chat: the next user turn lists
 // them (takePersonCommands), and their typing keeps the session from closing as idle.
-import { mkdirSync } from 'node:fs';
 import { checkAskCommand, askCommandEnv } from './command-policy.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { sameDir, insideDir } from '../terminal/same-dir.mjs';
-import { redactAskText } from './redact.mjs';
-import { askOutDir } from './store.mjs';
+import { redactAskText, redactCutText, redactHead } from './redact.mjs';
+import { threadFolder } from './store.mjs';
 
 const BLOCK_ID_RE = /^(t-[0-9a-f]{10}):(\d{1,9})$/;
 const codeError = (code, message) => Object.assign(new Error(message), { code });
@@ -22,14 +21,14 @@ export const blockIdOf = (sessionId, seq) => `${sessionId}:${seq}`;
 
 /** This chat's output folder, created on first use: $WORCA_ASK_OUT in every shell the chat opens (show_files shows
  *  what Ask saves there). A command must name the variable: the policy refuses a spelled-out .worca-cc path. */
-function defaultOutDir(threadId) { const d = askOutDir(threadId); mkdirSync(d, { recursive: true }); return d; }
+const defaultOutDir = (threadId) => threadFolder(threadId, 'out');
 
 export function parseBlockId(id) {
   const m = BLOCK_ID_RE.exec(String(id ?? '').trim());
   return m ? { sessionId: m[1], seq: Number(m[2]) } : null;
 }
 
-const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${redactHead(t, n - 1)}…` : t; };
 const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
 
 /** `[worca event] terminal block <id> exited <code>` — the event turn's prompt (issue #574). */
@@ -77,9 +76,17 @@ export function plainOutput(s) {
   }).join('\n');
 }
 
+/** A block's whole output as the chat may read it. Pages and tails are cut from THIS text: a secret that a cut runs
+ *  through is no longer recognised on either side of it. A capped block starts anywhere, so redactCutText drops what may be
+ *  the rest of one there, and never a line that is the output itself (a bundle, one line of JSON). */
+function shownOutput(rec, out) {
+  const text = plainOutput(out);
+  return rec.truncated ? redactCutText(text, { head: true }) : redactAskText(text);
+}
+
 /** Card-facing view of a block: state + redacted, ANSI-free tail. */
 export function commandView(rec, out, { tailChars = ASK_LIMITS.commandCardTailChars } = {}) {
-  const text = redactAskText(plainOutput(out));
+  const text = shownOutput(rec, out);
   return { blockId: blockIdOf(rec.sessionId, rec.seq), sessionId: rec.sessionId, seq: rec.seq, command: redactAskText(rec.command),
     status: rec.status, exitCode: rec.exitCode ?? null, startedAt: rec.startedAt ?? null, endedAt: rec.endedAt ?? null,
     durationMs: rec.durationMs ?? null, stoppedBy: rec.stoppedBy ?? null, runBy: rec.runBy ?? null,
@@ -307,7 +314,7 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
       const ref = refOf(blockId, 'read_output');
       const st = blockState(ref);
       if (!st) throw codeError('NOT_FOUND', 'read_output: no such block');
-      const text = plainOutput(st.out);
+      const text = shownOutput(st.rec, st.out);
       const start = Math.max(0, Math.min(Number(offset) || 0, text.length));
       const page = text.slice(start, start + Math.max(1, Math.min(maxChars, limits.commandOutputPageChars)));
       if (st.rec.status !== 'running') markSeen(blockIdOf(ref.sessionId, ref.seq));
@@ -323,8 +330,8 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
       for (;;) {
         const st = blockState(ref);
         if (!st) throw codeError('NOT_FOUND', 'wait_for: no such block');
-        const text = plainOutput(st.out);
-        const tail = text.slice(-2000);
+        const text = plainOutput(st.out);   // `match` is looked for in what the command printed
+        const tail = shownOutput(st.rec, st.out).slice(-2000);
         if (st.rec.status !== 'running') {
           markSeen(id);
           return { blockId: id, status: st.rec.status, exitCode: st.rec.exitCode ?? null, matched: match ? text.includes(match) : null, timedOut: false, tail };

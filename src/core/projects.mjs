@@ -8,7 +8,7 @@
 // persist inside a single db.mjs tx(). Each row is keyed by projectKey(path)
 // (store.mjs), so every worktree of a repo maps to one row.
 
-import { existsSync, statSync, realpathSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, statSync, realpathSync, lstatSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { getWorcaRoot, defaultRoot, worcaProjectsFolder } from './settings.mjs';
@@ -18,6 +18,7 @@ import { projectKey, canonicalProjectRoot, isNoProjectWorkDir, isNoProjectKey } 
 import { gitAvailable, gitState } from './git-available.mjs';
 import { detectVcs, normalizeVcs, samePath } from './project-kind.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
+import { readRegularTextSync } from './regular-file.mjs';
 import { WORKSPACE_SCAN_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 
 export { detectVcs, displayPath } from './project-kind.mjs';
@@ -281,7 +282,7 @@ export function worcaNestedRepoOf(dir) {
   const gitDir = join(dir, '.git');
   try { if (!lstatSync(gitDir).isDirectory()) return null; } catch { return null; }
   let config;
-  try { config = readFileSync(join(gitDir, 'config'), 'utf8'); } catch { return null; }
+  try { config = readRegularTextSync(join(gitDir, 'config'), { follow: true }); } catch { return null; }
   if (!/^\s*email\s*=\s*orchestrator@local\s*$/m.test(config)) return null;
   const repoRoot = nearestGitAncestor(real(dir));
   if (!repoRoot) return null;

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { closeSync, constants as fsc, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
 import { ABSENT, worktreeTree, treeChanges, idsAt, workLost, earlierContents } from '../src/core/slice-worktree.mjs';
@@ -34,6 +34,29 @@ test('worktreeTree reads new, changed and deleted files without touching the rea
   assert.equal(ids.get('keep.txt'), changes.find(([p]) => p === 'keep.txt')[2]);
   assert.equal(ids.has('gone.txt'), false);
   assert.deepEqual(await treeChanges(git, t1, t1), []);
+});
+
+test('worktreeTree copies the index git keeps, never a file an agent linked there, and waits on no pipe', { skip: process.platform === 'win32' }, async (t) => {
+  for (const what of ['a link', 'a pipe']) {
+    await t.test(what, async () => {
+      const dir = gitDir('slicewt');
+      const index = join(dir, '.git', 'index'); const secret = join(gitDir('slicewt-private'), 'secret.txt');
+      writeFileSync(secret, 'PRIVATE');
+      rmSync(index, { force: true });
+      if (what === 'a link') symlinkSync(secret, index); else execFileSync('mkfifo', [index]);
+      const copies = [];
+      const git = async (args, o = {}) => {
+        if (o.env?.GIT_INDEX_FILE) { copies.push(readFileSync(o.env.GIT_INDEX_FILE, 'utf8')); return { ok: false, stdout: '' }; }
+        return gitIn(dir)(args, o);
+      };
+      let waited = false;   // a copy that waits on the pipe is let go, so the row fails instead of hanging
+      const free = setTimeout(() => { waited = true; if (what === 'a pipe') closeSync(openSync(index, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
+      assert.equal(await worktreeTree(git, dir), null);
+      clearTimeout(free);
+      assert.equal(waited, false, 'no wait');
+      assert.deepEqual(copies, [], 'nothing was copied beside the index');
+    });
+  }
 });
 
 test('workLost: a path back at earlier content is lost, new content (a user edit) is not', () => {

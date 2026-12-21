@@ -2,6 +2,7 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { FlagError, listFlags, setFlags } from '../../../src/core/flags.mjs';
 import { APP_REPO_URL } from '../../server.mjs';
+import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
 export function register(app) {
 
@@ -21,7 +22,7 @@ app.patch('/api/flags', async (req, res) => {
   } catch (err) {
     if (err instanceof FlagError && err.code === 'locked') return res.status(409).json({ error: err.message, code: 'locked', key: err.key });
     if (err instanceof FlagError) return res.status(400).json({ error: err.message, ...(err.key ? { key: err.key } : {}) });
-    return res.status(500).json({ error: err && err.message ? err.message : 'could not save the flags' });
+    return res.status(500).json({ error: scrubGitText(err?.message || '') || 'could not save the flags' });
   }
 });
 }

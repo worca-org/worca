@@ -6,13 +6,14 @@
 // (ui/server.mjs wires the real ones), so this module does no I/O of its own.
 import { receiptCard } from './receipt.mjs';
 import { RUN_SWITCH_OPTIONS } from '../../shared/away-mode/labels.mjs';
+import { redactHead } from './redact.mjs';
 
 const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
 const FINISHED = new Set(['done', 'stopped', 'error']);
 const AWAY_WORDS = Object.freeze({ auto: 'Following away hours', here: "I'm back", on: "I'm away now", off: 'Paused' });
 const RUN_SWITCH_WORDS = Object.freeze(Object.fromEntries(RUN_SWITCH_OPTIONS.map((o) => [o.value, o.label])));
 const STATUS_WORDS = Object.freeze({ running: 'Running', paused: 'Paused', interrupted: 'Interrupted', pausing: 'Pausing', starting: 'Starting' });
-const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${redactHead(t, n - 1)}…` : t; };
 const msg = (err) => String((err && err.body && err.body.error) || (err && err.message) || err || 'unknown error');
 const parseObj = (v) => { if (v && typeof v === 'object') return v; try { const o = JSON.parse(v); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
 const nightOf = (entry) => (entry && entry.orch && entry.orch.state && entry.orch.state.night && entry.orch.state.night.override) || 'auto';

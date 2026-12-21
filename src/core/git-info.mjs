@@ -8,14 +8,17 @@
 
 import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mkdtemp, mkdir, writeFile, rm, readFile, copyFile, rename, stat } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, rm, rename, stat } from 'node:fs/promises';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute, dirname, resolve, resolve as resolvePath } from 'node:path';
+import { readGitPointer } from './git-pointer.mjs';
+import { copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
 import { githubEnv, credentialEnv } from './github-credentials.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripHostCredentials } from './host-credentials.mjs';
 import { parseRemoteUrl, parseGithubPrUrl, remoteRepoSlug, sshUrlHost, forgeOf, forgeOfPrUrl, FORGE_LABEL } from './forge.mjs';
-import { redactSecrets } from './redact.mjs';
+import { redactBrokerTokens } from './redact.mjs';
+import { redactAskText } from './ask/redact.mjs';
 import * as azurePr from './pr/azure.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
 import { parseAzurePrUrl } from '../shared/azure-remote.mjs';
@@ -365,7 +368,7 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
     env.GIT_INDEX_FILE = join(tmp, 'index');
     let seeded = false;
     if (realPath) {
-      seeded = await copyFile(isAbsolute(realPath) ? realPath : join(dir, realPath), env.GIT_INDEX_FILE)
+      seeded = await copyRegularFile(isAbsolute(realPath) ? realPath : join(dir, realPath), env.GIT_INDEX_FILE)
         .then(() => true, () => false);
     }
     if (!seeded) {
@@ -453,17 +456,17 @@ function commonGitDir(dir) {
       if (existsSync(dotGit)) {
         let gitDir = dotGit;
         if (!existsSync(join(dotGit, 'HEAD'))) {
-          const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
-          if (!m) return null;
-          gitDir = resolvePath(top, m[1]);
+          const pointer = readGitPointer(dotGit);
+          if (!pointer) return null;
+          gitDir = resolvePath(top, pointer);
         }
         const cd = join(gitDir, 'commondir');
-        return existsSync(cd) ? resolvePath(gitDir, readFileSync(cd, 'utf8').trim()) : gitDir;
+        return existsSync(cd) ? resolvePath(gitDir, readRegularTextSync(cd, { follow: true }).trim()) : gitDir;
       }
       // As git discovers: after `.git`, the folder itself as a git directory (a bare repository, the inside of a .git).
       if (existsSync(join(top, 'HEAD')) && existsSync(join(top, 'objects')) && existsSync(join(top, 'refs'))) {
         const cd = join(top, 'commondir');
-        return existsSync(cd) ? resolvePath(top, readFileSync(cd, 'utf8').trim()) : top;
+        return existsSync(cd) ? resolvePath(top, readRegularTextSync(cd, { follow: true }).trim()) : top;
       }
       const up = dirname(top);
       if (up === top) return null;
@@ -589,7 +592,7 @@ async function gcRunning(projectDir) {
   if (!r.ok) return false;
   const common = r.stdout.trim();
   let text;
-  try { text = await readFile(join(isAbsolute(common) ? common : join(projectDir, common), 'gc.pid'), 'utf8'); } catch { return false; }
+  try { text = await readRegularText(join(isAbsolute(common) ? common : join(projectDir, common), 'gc.pid')); } catch { return false; }
   const pid = Number.parseInt(String(text).trim().split(/\s+/)[0], 10);
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
@@ -1717,8 +1720,8 @@ export async function ghFailedJobLog({ projectDir, prUrl, databaseId } = {}) {
   const r = await ghRead('core', ['run', 'view', '--job', String(databaseId), '--log-failed', '--repo', repo], { cwd: projectDir, env: cred.env });
   if (!r.ok) return { ok: false, class: ghWatchFailure(r), error: (r.stderr || '').trim() || `gh exited ${r.code}` };
   // `--log-failed` prefixes every line with "<job>\t<step>\t<timestamp> ": keep only the message.
-  const text = redactSecrets(String(r.stdout || '').replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/gm, ''));
-  return { ok: true, text: failedLogTail(text) };
+  const text = String(r.stdout || '').replace(/(?<![^\n])[^\t\n]*\t[^\t\n]*\t\uFEFF?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/g, '');
+  return { ok: true, text: ciLogTail(jobPart(text)) };
 }
 
 export const PR_WATCH_LOG_BYTES = 12 * 1024;
@@ -1727,15 +1730,32 @@ export function tailBytes(text, max) {
   const buf = Buffer.from(String(text || ''));
   return buf.length <= max ? buf.toString() : buf.subarray(buf.length - max).toString().replace(/^\ufffd+/, '');
 }
+/** The end of a CI log as it goes into a fix run's prompt and its record: every credential shape a step may print is
+ *  masked, the broker's spawn tokens included. A log has no size limit, so only its last part is read; that part is
+ *  larger than what is kept, starts at a line (else at a word) and is redacted before the last cut, so no credential is
+ *  split at the edge of what is kept. */
+function ciLogTail(text) {
+  let part = tailBytes(text, 4 * PR_WATCH_LOG_BYTES);
+  if (part.length < text.length) {
+    const spare = part.slice(0, -PR_WATCH_LOG_BYTES);
+    const line = spare.indexOf('\n');
+    part = part.slice((line >= 0 ? line : spare.search(/\s/)) + 1);
+    // A private key whose first line was left out: give it one, or its body would be no key block to the redactor.
+    const end = part.search(/-----END [A-Z ]*PRIVATE KEY-----/);
+    const begin = part.search(/-----BEGIN [A-Z ]*PRIVATE KEY-----/);
+    if (end >= 0 && (begin < 0 || begin > end)) part = `-----BEGIN PRIVATE KEY-----\n${part}`;
+  }
+  return tailBytes(redactAskText(redactBrokerTokens(part)), PR_WATCH_LOG_BYTES);
+}
 /** What explains a failed job: without the runner's setup (through "Complete job name:") and the
- *  post-job cleanup, which gh prints whole when it cannot map steps; then the last `max` bytes. */
-export function failedLogTail(text, max = PR_WATCH_LOG_BYTES) {
-  let lines = String(text || '').split(/\r?\n/);
+ *  post-job cleanup, which gh prints whole when it cannot map steps. */
+function jobPart(text) {
+  let lines = text.split(/\r?\n/);
   const start = lines.findIndex((l) => l.startsWith('Complete job name: '));
   if (start >= 0) lines = lines.slice(start + 1);
   const post = lines.findIndex((l) => l === 'Post job cleanup.');
   if (post >= 0) lines = lines.slice(0, post);
-  return tailBytes(lines.join('\n').trim(), max);
+  return lines.join('\n').trim();
 }
 
 async function watchMutation({ projectDir, prUrl, query, vars }) {
@@ -1763,7 +1783,7 @@ export async function prWatchJobLog(opts = {}) {
   const rest = restWatch(opts.prUrl);
   if (!rest) return ghFailedJobLog(opts);
   const r = await rest.failedBuildLog(opts);
-  return r.ok ? { ok: true, text: tailBytes(redactSecrets(r.text), PR_WATCH_LOG_BYTES) } : r;
+  return r.ok ? { ok: true, text: ciLogTail(String(r.text || '')) } : r;
 }
 export function prWatchReply(opts = {}) {
   const rest = restWatch(opts.prUrl);

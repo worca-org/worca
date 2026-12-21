@@ -29,6 +29,7 @@ import process from 'node:process';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
+import { writeFileAtomic } from './fs-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 
 export const DEFAULT_UI_PORT = 4317;
@@ -51,16 +52,14 @@ export function newUiToken() {
 }
 
 /**
- * Persist the running instance's coordinates. Atomic (tmp + rename) and 0600:
+ * Persist the running instance's coordinates. Atomic (fs-atomic.mjs) and 0600:
  * the token authorizes a shutdown, so it must not be world-readable.
  */
 export async function writeUiInstance({ pid, host, port, token, version, startedAt }) {
   const file = uiInstanceFile();
   await fsp.mkdir(join(file, '..'), { recursive: true });
-  const tmp = `${file}.${pid}.tmp`;
   const body = JSON.stringify({ pid, host, port, token, version, startedAt }, null, 2) + '\n';
-  await fsp.writeFile(tmp, body, { mode: 0o600 });
-  await fsp.rename(tmp, file);
+  await writeFileAtomic(file, body, { mode: 0o600 });
   return file;
 }
 

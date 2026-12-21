@@ -20,6 +20,7 @@ import { SkillLibraryError, stagesDir, stageDirOf, skillsDir, readSkillLibrary }
 import { gitAvailable } from '../git-available.mjs';
 import { isRepoFolder, pickSkillFolder, skillTreeProblems } from './git-tree.mjs';
 import { fetchGitHttps } from '../git-free/skills.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 const fail = (status, message, extra) => { throw new SkillLibraryError(status, message, extra); };
 
@@ -266,7 +267,7 @@ async function gitFetch({ url, ref, subdir, dest, scratch }) {
 /** The fetchGit seam's default: git when it is installed, else GitHub over HTTPS (git-free/skills.mjs; other hosts 409). */
 const defaultFetchGit = (a) => (gitAvailable() ? gitFetch(a) : fetchGitHttps(a));
 
-const lastLine = (e) => String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop()?.slice(0, 300) ?? '';
+const lastLine = (e) => redactHead(String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop(), 300);
 
 // `exact` (updates): the origin's folder as recorded ('' = the root), never a fresh pick.
 async function stageGit(source, dir, fetchGit, exact) {

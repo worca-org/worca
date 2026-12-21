@@ -18,10 +18,10 @@ import { byActor } from './identity.mjs';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
 import { readRunManifest, updateRunManifest, copyRunManifestTo, rmGuarded } from './run-manifest.mjs';
+import { errText } from '../shared/error-text.mjs';
 
 const isWin = process.platform === 'win32';
 const sha1Text = (t) => createHash('sha1').update(String(t)).digest('hex');
-const msgOf = (err) => err?.message || String(err);
 
 /** The routes' refusal form (P5 S-P5-c): `status` is the HTTP status, `code` the machine code. */
 export class FolderApplyError extends Error {
@@ -386,7 +386,7 @@ async function pruneUp(t, p) {
 async function writeOne(t, manifest, p, kind, skipped, unreadable) {
   const dst = real(t, p);
   const src = inCopy(t, p);
-  const failed = (err, copySide = false) => { skipped.push({ path: p, reason: 'failed', message: msgOf(err) }); if (copySide) unreadable.add(p); };
+  const failed = (err, copySide = false) => { skipped.push({ path: p, reason: 'failed', message: errText(err) }); if (copySide) unreadable.add(p); };
   const changed = () => skipped.push({ path: p, reason: 'changed-in-folder' });
   let cst; let want;
   try { cst = await lstat(src); want = await copyFacts(t, p); } catch (err) { failed(err, true); return; }
@@ -474,7 +474,7 @@ async function saveSkipped(t, pipelineId, p) {
     else if (!(fh = await openRegular(src, st, { root }))) return copyChanged(p);
   } catch (err) { return err; }
   try {
-    await realFoldersUnder(t.files.dir, dirname(dst));
+    await realFoldersUnder(t.files.base ?? t.files.dir, dirname(dst));
     await rm(dst, { recursive: true, force: true });             // its folders are real: a link at dst itself only goes
     if (st.isSymbolicLink()) {
       if (isWin) { await rm(`${dst}.link`, { force: true }); await writeFile(`${dst}.link`, target, { encoding: 'utf8', flag: 'wx' }); }
@@ -511,7 +511,7 @@ export async function applyFolderChanges(target, { pipelineId, by = null } = {})
     try {
       if (await lstatMaybe(abs)) {
         if (!(await matchesManifest(t, manifest, p))) { skipped.push({ path: p, reason: 'changed-in-folder' }); continue; }
-        try { await withReadOnlyRetry(() => unlink(abs), abs); } catch (err) { skipped.push({ path: p, reason: 'failed', message: msgOf(err) }); continue; }
+        try { await withReadOnlyRetry(() => unlink(abs), abs); } catch (err) { skipped.push({ path: p, reason: 'failed', message: errText(err) }); continue; }
       }
     } catch { skipped.push({ path: p, reason: 'changed-in-folder' }); continue; }
     await pruneUp(t, p);                                         // a delete whose real file was already gone prunes the same way
@@ -527,7 +527,7 @@ export async function applyFolderChanges(target, { pipelineId, by = null } = {})
   for (const s of skipped) {
     if (!addOrUpdate.has(s.path) || unreadable.has(s.path)) continue;
     const err = await saveSkipped(t, pipelineId, s.path);
-    if (err) { s.reason = 'failed'; s.message = msgOf(err); }       // c5b: the copy could not be read: not saved
+    if (err) { s.reason = 'failed'; s.message = errText(err); }       // c5b: the copy could not be read: not saved
   }
 
   // 7) the record

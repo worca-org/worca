@@ -12,6 +12,8 @@ import { PROJECT_KEY_RE } from '../../../src/core/store.mjs';
 import { discoverForSettings, importMcpServers, previewMcpImport } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
 import { agentMayBeCaller, badRequest, isPlainObject } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError, sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -19,7 +21,7 @@ function sendMcpError(res, err) {
   if (err instanceof McpStoreError) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   // An fs failure (it has a syscall) names a path in its message: answer its code only.
   if (typeof err?.syscall === 'string') return res.status(500).json({ error: `the MCP data could not be read or saved (${err.code || 'error'})` });
-  res.status(500).json({ error: err?.message || String(err) });
+  sendError(res, err);
 }
 function mcpSetId(req, res) {
   const id = req.params.id;
@@ -226,7 +228,7 @@ async function mcpjsonProject(req, res) {
 app.get('/api/mcp/projects/:key/mcpjson', async (req, res) => {
   const p = await mcpjsonProject(req, res);
   if (!p) return;
-  try { res.json(await committedMcpStatus(p.path)); } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
+  res.json(await committedMcpStatus(p.path));
 });
 app.post('/api/mcp/projects/:key/mcpjson/approve', async (req, res) => {
   const p = await mcpjsonProject(req, res);
@@ -237,8 +239,7 @@ app.post('/api/mcp/projects/:key/mcpjson/approve', async (req, res) => {
     await approveCommittedMcp(p.path, names);
     res.json(await committedMcpStatus(p.path));
   } catch (err) {
-    const status = { UNKNOWN_SERVER: 400, LOCAL_TRACKED: 409, LOCAL_INVALID: 409 }[err?.code] || 500;
-    res.status(status).json({ error: err?.message || String(err), code: err?.code });
+    sendMapped(res, err, { UNKNOWN_SERVER: 400, LOCAL_TRACKED: 409, LOCAL_INVALID: 409, LOCAL_LINKED: 409 }[err?.code] || 500, { code: err?.code });
   }
 });
 
@@ -292,7 +293,7 @@ app.post(['/api/sets/teams/:home/skills/:skillId/turn-on', '/api/mcp/teams/:home
 
 // Import from other tools (docs/mcp-servers.md "From the Servers view"): the chat's discovery, import card and apply
 // (src/core/ask/mcp-deps.mjs), in a person's words. Every value stays masked; secrets become empty secret fields. Each
-// handler runs whole inside its try: an Express 4 async handler that throws outside it exits the server.
+// handler runs whole inside its try, so every failure answers importError's scrubbed text with a code.
 /** The optional registered project whose files are scanned too: [] for none, [{key, path}], or null after a 400 / 404. */
 async function discoverProjects(raw, res) {
   if (raw === undefined || raw === null || raw === '') return [];
@@ -315,7 +316,7 @@ app.get('/api/mcp/discover', async (req, res) => {
     const row = projects.length ? (await listProjects()).find((x) => x.key === projects[0].key) : null;
     const out = await discoverForSettings({ projects });
     res.json({ ...out, project: row ? { key: row.key, name: row.name } : null });
-  } catch (err) { importError(res, 500, err?.message || String(err), 'ERROR'); }
+  } catch (err) { importError(res, 500, errText(err), 'ERROR'); }
 });
 
 const DIGEST_RE = /^[0-9a-f]{64}$/;
@@ -355,7 +356,7 @@ app.post('/api/mcp/import', async (req, res) => {
     res.json({ ok: true, names: r.names, alreadyPresent: r.alreadyPresent, detail: r.detail });
   } catch (err) {
     if (err instanceof McpStoreError) return importError(res, err.status, err.message, 'STORE');
-    importError(res, 500, err?.message || String(err), err?.code || 'ERROR');
+    importError(res, 500, errText(err), err?.code || 'ERROR');
   }
 });
 }

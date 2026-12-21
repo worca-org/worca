@@ -1,17 +1,11 @@
 // A sent `feature` block as a card in the chat transcript. Click toggles a read-only panel in place with the frozen
 // snapshot markdown; nothing navigates. The snapshot is never replaced by server data — resolve only adds a note.
 import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
 
 const RESOLVE_URL = '/api/requirements/attach/resolve';
 const GONE_STATUSES = new Set(['archived', 'missing']);
 export const GONE_NOTE = 'This feature is no longer available.';
-
-function make(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 /** Fill `mount` with the snapshot: the injected markdown renderer, or plain text when it is missing or fails. */
 async function fillMarkdown(mount, markdown, renderMarkdown) {

@@ -16,7 +16,7 @@
 
 import { newMessageId, newToolUseId, parsesAsJson, truncatedToolNote } from './stream.mjs';
 import { encodeReasoningMarker } from './common.mjs';
-import { isFailedResponseOverflow, PROMPT_TOO_LONG } from '../errors.mjs';
+import { isFailedResponseOverflow, PROMPT_TOO_LONG, sayEmptyAccount } from '../errors.mjs';
 
 /** Responses usage -> Anthropic usage. */
 export function mapResponsesUsage(usage) {
@@ -234,7 +234,7 @@ export class ResponsesStreamTranslator {
         // only an overflow: a rate limit or a timeout keeps its own words (errors.mjs).
         out.push(...this._close(), isFailedResponseOverflow(e && e.code, e && e.message)
           ? { event: 'error', data: { type: 'error', error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG } } }
-          : errorEvent(`upstream stream error: ${msg}`));
+          : errorEvent(`upstream stream error: ${sayEmptyAccount(msg, e)}`));
         break;
       }
       default:

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { getExecBackend } from './registry.mjs';
 import { readProjectExecEnv } from '../config.mjs';
 import { recordProjectBuild } from './project-env.mjs';
+import { redactLastLines } from '../ask/redact.mjs';
 
 let serverProcess = false;
 export function markServerProcess(on = true) { serverProcess = !!on; }
@@ -24,7 +25,7 @@ const KEEP_MS = 3600_000;
 export function publicBuildJob(j) {
   if (!j) return null;
   const { id, projectKey, backend, name, specHash, state, startedAt, endedAt, error, record } = j;
-  return { id, projectKey, backend, name, specHash, state, startedAt, endedAt, error, record, tail: j.log.slice(-TAIL) };
+  return { id, projectKey, backend, name, specHash, state, startedAt, endedAt, error, record, tail: redactLastLines(j.log, TAIL) };
 }
 export const buildJob = (id) => JOBS.get(id) || null;
 /** Log lines from absolute index `since` (the log keeps its last MAX_LOG lines). */

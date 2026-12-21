@@ -280,7 +280,7 @@ button.tl-tile[aria-pressed="true"]{border-color:var(--ink);}
 .ws-member.home td{color:var(--ink);}
 .ws-members-more{margin-top:8px;}
 .ws-home-hint{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--ink-3);line-height:1.45;}
-.ws-home-hint.warn{color:var(--amber-ink);}
+.ws-home-hint.warn{color:var(--amber-ink-strong);}
 .ws-home-hint .tm-dot{flex:0 0 auto;}
 /* Group by, now in the Spend per week card head: compact, right-aligned by .card-head's space-between. */
 .chart-card .card-head .tm-group{margin:0;}

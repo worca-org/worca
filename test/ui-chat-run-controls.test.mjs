@@ -503,7 +503,7 @@ test('resume from a REST card seeds the new run\'s log from the run\'s own Histo
     await ctx.window.__np.chatRunControls.resume(ref, button(ctx));
     await ctx.settle();
     assert.equal(JSON.parse(ctx.calls.find((c) => c.url === '/api/resume').opts.body).pipelineId, ref.pipelineId);
-    assert.ok(ctx.calls.some((c) => c.url === log), `log seed from ${log}: ${ctx.calls.map((c) => c.url).filter((u) => u.endsWith('/log')).join(', ')}`);
+    assert.ok(ctx.calls.some((c) => c.url.split('?')[0] === log), `log seed from ${log}: ${ctx.calls.map((c) => c.url).filter((u) => u.split('?')[0].endsWith('/log')).join(', ')}`);
   } })));
 });
 

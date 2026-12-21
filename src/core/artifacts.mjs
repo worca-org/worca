@@ -8,7 +8,7 @@
 // timeline and machine state live in the DB (pipeline_events + the pipelines row),
 // which is the authoritative store (no more pipeline.md / state.json on disk).
 
-import { mkdir, writeFile, readFile, copyFile, readdir, access, open as openFile } from 'node:fs/promises';
+import { mkdir, readdir, access, open as openFile } from 'node:fs/promises';
 import { NON_BROWSABLE_KIND_LIST } from '../shared/artifact-kinds.mjs';
 import { join, basename, dirname, resolve, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -20,11 +20,13 @@ import { workModeOfRow } from './project-kind.mjs';
 import { rollupChanges } from './folder-members.mjs';
 import { harvestWork, WORK_ARTIFACT_KIND } from './no-project-work.mjs';
 import { updateRunManifest } from './run-manifest.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { copyRegularFile, readRegularBytes, readRegularText, regularFileUnder } from './regular-file.mjs';
 import { listProjects, worcaHome, runOnboarded } from './projects.mjs';
 import { claimRunDir, claimRunExtras, shareFailureReason } from './agent-pool.mjs';
 import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot } from './git-info.mjs';
 import { readPrStatusFor } from './pr-status-read.mjs';
-import { getDb, tx } from './db.mjs';
+import { getDb, tx, onDbClose } from './db.mjs';
 import { cleanOutcome } from './run-rounds.mjs';
 import { rollupMemberPrs, workspaceMembers, changedFileCount, liveFeature } from './workspace-prs.mjs';
 import { RUN_LOG_FILE } from './run-log.mjs';
@@ -41,6 +43,8 @@ import { readNightDecisions } from './night/store.mjs';
 import { planVersionOf } from '../shared/plan-version.mjs';
 import { parsePlanRef, planCopyName } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
+import { errText, firstLine } from '../shared/error-text.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 // ── DB row <-> state object mapping (Phase 3) ──────────────────────────────────
 // JSON columns are TEXT; (de)serialize at THIS boundary only. Reads are fail-safe:
@@ -55,6 +59,35 @@ function j(text, fallback = null) {
 function s(value) {
   return value == null ? null : JSON.stringify(value);
 }
+
+// Labels already warned about in this process. A record write (History, the PR description, the run report)
+// must never fail the run it records, so softWrite keeps the catch, but a lost row must leave a trace: one
+// console line per label until a restart, so a broken table cannot flood the log on every write.
+const _softWriteWarned = new Set();
+
+/**
+ * Run one synchronous record write and return its result. On a throw it returns undefined and warns once per
+ * label; a busy or locked database is the WAL contention every writer meets now and then, so it is neither
+ * warned nor counted. Its own catch never throws.
+ * @param {string} label  what was being written, e.g. 'review'
+ * @param {string} pipelineId
+ * @param {() => any} fn
+ */
+function softWrite(label, pipelineId, fn) {
+  try {
+    return fn();
+  } catch (err) {
+    try {
+      if (/locked|busy/i.test(errText(err)) || _softWriteWarned.has(label)) return undefined;
+      _softWriteWarned.add(label);
+      console.warn(`[artifacts] ${label} write dropped (${pipelineId}): ${firstLine(err, 200)}`);
+    } catch { /* the warning itself failed: the write is still dropped, never thrown */ }
+    return undefined;
+  }
+}
+
+/** Forget which labels already warned, so a test sees the first warning again. */
+export function _resetSoftWriteWarnsForTests() { _softWriteWarned.clear(); }
 
 /** The 8-hex pipeline id embedded as the final "-<id>" segment of a run dir name. */
 const DIR_ID_RE = /-([0-9a-f]{8})$/i;
@@ -387,14 +420,14 @@ export async function listRunArtifacts(pipelineId, filter = {}) {
   const isWs = row.target === 'workspace' || !!row.workspace_key;
   const storeRoot = isWs ? workspaceStorePath(row.workspace_key) : projectStorePath(row.project_key);
   const runDir = await runDirForRow(row);
-  // The same base rule as resolveIndexedArtifactFileForRow (artifactFileUnder): a
+  // The same base rule as resolveIndexedArtifactFileForRow (regularFileUnder): a
   // DIRECTORY at <runDir>/<rel> would otherwise fix the base here, so the row
   // would report a directory's inode size while the viewer reads the store-root
   // file, and a planted link would report the size of a file the viewer refuses.
   // The two must agree on which copy they mean.
   const sizeOf = (rel) => {
     for (const base of [runDir, storeRoot]) {
-      const st = artifactFileUnder(base, rel);
+      const st = regularFileUnder(base, rel);
       if (st) return st.size;
     }
     return 0;
@@ -431,27 +464,27 @@ export async function newestPlanPath(pipelineId, storeRoot) {
  * Upsert the clarify row for a pipeline. Pass { questions } and/or { answers }. A
  * partial call updates only the provided column, preserving the other. JSON-encoded
  * TEXT columns. The agent writes clarify.json as transient run-dir scratch;
- * runPlannerClarify ingests it here and reads it back, so this row is the
- * AUTHORITATIVE clarify store (questions + answers). The pipelines row must exist (FK).
+ * runPlannerClarify ingests it here, so this row is the AUTHORITATIVE clarify
+ * store (questions + answers). The live run keeps its answers in memory, so a
+ * failed write is warned about (softWrite) and dropped, never thrown into the
+ * run. The pipelines row must exist (FK).
  * @param {string} pipelineId
  * @param {{questions?:object, answers?:object}} payload
  */
 export async function writeClarify(pipelineId, { questions, answers } = {}) {
   if (!pipelineId) return;
-  try {
-    tx(() => {
-      getDb().prepare('INSERT INTO clarify (pipeline_id) VALUES (?) ON CONFLICT(pipeline_id) DO NOTHING')
-        .run(pipelineId);
-      if (questions !== undefined) {
-        getDb().prepare('UPDATE clarify SET questions = ? WHERE pipeline_id = ?')
-          .run(s(questions), pipelineId);
-      }
-      if (answers !== undefined) {
-        getDb().prepare('UPDATE clarify SET answers = ? WHERE pipeline_id = ?')
-          .run(s(answers), pipelineId);
-      }
-    });
-  } catch { /* defensive: keep the row write resilient under WAL contention; authoritative callers await + read back (M1), so a swallowed write is caught by tests, not a crashed run. */ }
+  softWrite('clarify', pipelineId, () => tx(() => {
+    getDb().prepare('INSERT INTO clarify (pipeline_id) VALUES (?) ON CONFLICT(pipeline_id) DO NOTHING')
+      .run(pipelineId);
+    if (questions !== undefined) {
+      getDb().prepare('UPDATE clarify SET questions = ? WHERE pipeline_id = ?')
+        .run(s(questions), pipelineId);
+    }
+    if (answers !== undefined) {
+      getDb().prepare('UPDATE clarify SET answers = ? WHERE pipeline_id = ?')
+        .run(s(answers), pipelineId);
+    }
+  }));
 }
 
 /**
@@ -599,7 +632,9 @@ export function reviewKindOf(base) { return REVIEW_KIND[base] || base; }
  * agent writes *-review-cycleN.json as transient scratch; the runner parses it once
  * and returns the verdict, which the orchestrator persists here (awaited). The live
  * loop gates on that returned verdict in-memory. Re-running a cycle REPLACES its
- * verdict (ON CONFLICT). The pipelines row must exist (FK).
+ * verdict (ON CONFLICT). Nothing reads the row back during the run, so a failed
+ * write costs the History, PR-description and run-report record only: it is warned
+ * about (softWrite) and dropped. The pipelines row must exist (FK).
  * @param {string} pipelineId
  * @param {string} kind
  * @param {number} cycle
@@ -607,14 +642,12 @@ export function reviewKindOf(base) { return REVIEW_KIND[base] || base; }
  */
 export async function writeReview(pipelineId, kind, cycle, verdict) {
   if (!pipelineId || !kind) return;
-  try {
-    tx(() => {
-      getDb().prepare(`
-        INSERT INTO reviews (pipeline_id, kind, cycle, verdict) VALUES (?, ?, ?, ?)
-        ON CONFLICT(pipeline_id, kind, cycle) DO UPDATE SET verdict = excluded.verdict
-      `).run(pipelineId, kind, cycle, s(verdict));
-    });
-  } catch { /* defensive: keep the row write resilient under WAL contention; authoritative callers await + read back (M1), so a swallowed write is caught by tests, not a crashed run. */ }
+  softWrite('review', pipelineId, () => tx(() => {
+    getDb().prepare(`
+      INSERT INTO reviews (pipeline_id, kind, cycle, verdict) VALUES (?, ?, ?, ?)
+      ON CONFLICT(pipeline_id, kind, cycle) DO UPDATE SET verdict = excluded.verdict
+    `).run(pipelineId, kind, cycle, s(verdict));
+  }));
 }
 
 /**
@@ -687,8 +720,8 @@ export function readPipelineExtras(pipelineId) {
  * writeState's pipeline_steps DELETE-all + re-INSERT (which is why the table FKs to
  * pipelines, not pipeline_steps). Best-effort under WAL contention (mirrors writeReview/
  * recordArtifact): the orchestrator's live `state.subAgents` snapshot is the reconcile
- * source of truth, so a swallowed write surfaces in tests, never as a crashed run. A
- * missing id/pipelineId is a no-op. The pipelines row must already exist (FK).
+ * source of truth, so a failed write is warned about (softWrite) and dropped, never a
+ * crashed run. A missing id/pipelineId is a no-op. The pipelines row must already exist (FK).
  * @param {string} pipelineId
  * @param {{id:string, label?:string, nodeId?:string, stepIndex?:number, cycle?:number,
  *          stepKey?:string, status?:string, startedAt?:string, finishedAt?:string,
@@ -697,7 +730,7 @@ export function readPipelineExtras(pipelineId) {
  */
 export function upsertSubAgent(pipelineId, rec) {
   if (!pipelineId || !rec || !rec.id) return;
-  try {
+  softWrite('sub-agent', pipelineId, () => {
     tx(() => {
       getDb().prepare(`
         INSERT INTO sub_agents (pipeline_id, id, step_key, node_id, step_index, cycle,
@@ -747,7 +780,7 @@ export function upsertSubAgent(pipelineId, rec) {
         run_model: rec.runModel ?? null,
       });
     });
-  } catch { /* best-effort: live state.subAgents is the reconcile source of truth; a swallowed write is caught by tests, not a crashed run. */ }
+  });
 }
 
 /**
@@ -795,14 +828,14 @@ export function listSubAgents(pipelineId) {
  * Idempotent UPSERT on the PKs (never the delete-all path), so a re-write or a later
  * status update never duplicates rows. Best-effort under WAL contention (mirrors
  * upsertSubAgent): the live decomposition is the runtime source of truth, so a
- * swallowed write surfaces in tests, not as a crashed run. The pipelines row must
+ * failed write is warned about (softWrite) and dropped, never a crashed run. The pipelines row must
  * already exist (FK). `phases` is [{ ordinal, tasks:[{ id, title, file, nodeId }] }].
  * @param {string} pipelineId
  * @param {Array<{ordinal:number, tasks:Array<{id:string,title?:string,file?:string,nodeId?:string}>}>} phases
  */
 export function writeDecomposition(pipelineId, phases) {
   if (!pipelineId || !Array.isArray(phases)) return;
-  try {
+  softWrite('decomposition', pipelineId, () => {
     tx(() => {
       const insPhase = getDb().prepare(`
         INSERT INTO pipeline_phases (pipeline_id, ordinal, status)
@@ -837,7 +870,7 @@ export function writeDecomposition(pipelineId, phases) {
         });
       }
     });
-  } catch { /* best-effort: live decomposition is the reconcile source of truth */ }
+  });
 }
 
 /** List a pipeline's phases, ordered by ordinal. Always an array. */
@@ -877,7 +910,7 @@ export function updateTaskStatus(pipelineId, taskId, status, ts) {
   if (!pipelineId || !taskId || !status) return;
   const startedCol = status === 'running' ? ts ?? null : null;
   const finishedCol = (status === 'done' || status === 'error') ? ts ?? null : null;
-  try {
+  softWrite('task status', pipelineId, () => {
     tx(() => {
       getDb().prepare(`
         UPDATE pipeline_tasks SET
@@ -887,7 +920,7 @@ export function updateTaskStatus(pipelineId, taskId, status, ts) {
         WHERE pipeline_id = ? AND id = ?
       `).run(status, startedCol, finishedCol, pipelineId, taskId);
     });
-  } catch { /* best-effort */ }
+  });
 }
 
 /** Set a phase's status + the matching timestamp. Best-effort. */
@@ -895,7 +928,7 @@ export function updatePhaseStatus(pipelineId, ordinal, status, ts) {
   if (!pipelineId || !Number.isFinite(Number(ordinal)) || !status) return;
   const startedCol = status === 'running' ? ts ?? null : null;
   const finishedCol = (status === 'done' || status === 'error') ? ts ?? null : null;
-  try {
+  softWrite('phase status', pipelineId, () => {
     tx(() => {
       getDb().prepare(`
         UPDATE pipeline_phases SET
@@ -905,7 +938,7 @@ export function updatePhaseStatus(pipelineId, ordinal, status, ts) {
         WHERE pipeline_id = ? AND ordinal = ?
       `).run(status, startedCol, finishedCol, pipelineId, Number(ordinal));
     });
-  } catch { /* best-effort */ }
+  });
 }
 
 /**
@@ -1180,7 +1213,7 @@ export function promptFileError(absPath, cause) {
 export async function readPromptFile(projectDir, promptFile) {
   const abs = resolveAgainst(projectDir, promptFile);
   try {
-    return await readFile(abs, 'utf8');
+    return await readRegularText(abs, { follow: true });
   } catch (cause) {
     throw promptFileError(abs, cause);
   }
@@ -1281,7 +1314,7 @@ export async function createPipeline(projectDir, opts = {}) {
   const promptDest = join(dir, 'prompt.md');
   if (promptFile) {
     try {
-      await copyFile(resolveAgainst(projectDir, promptFile), promptDest);
+      await writeFileAtomic(promptDest, await readRegularBytes(resolveAgainst(projectDir, promptFile), { follow: true }));
     } catch (cause) {
       // The read above already proved this path readable, so a failure here is a
       // TOCTOU (the file vanished) or a destination problem — either way the run
@@ -1289,7 +1322,7 @@ export async function createPipeline(projectDir, opts = {}) {
       throw promptFileError(resolveAgainst(projectDir, promptFile), cause);
     }
   } else {
-    await writeFile(promptDest, promptText, 'utf8');
+    await writeFileAtomic(promptDest, promptText);
   }
 
   // Copy optional extra files. Each successfully-copied extra is indexed in the
@@ -1300,7 +1333,7 @@ export async function createPipeline(projectDir, opts = {}) {
   if (Array.isArray(extras) && extras.length) {
     const extrasDir = join(dir, 'extras');
     await mkdir(extrasDir, { recursive: true });
-    // Under agent isolation the agent must read what is attached: copyFile keeps the source's group and mode (a staged
+    // Under agent isolation the agent must read what is attached: the copy keeps the source's group and mode (a staged
     // 0660 copy in worca's group), so the folder and each file are handed over explicitly, never left to setgid
     // inheritance. The folder first, so the agent cannot write into it while worca fills it; the files once, through
     // the folder fd (an agent can swap `extras/` for a link between a per-file path claim and its target).
@@ -1321,7 +1354,7 @@ export async function createPipeline(projectDir, opts = {}) {
     for (const src of sources) {
       const name = isPlanFile(src) ? basename(src) : otherNames[nextOther++];
       try {
-        await copyFile(src, join(extrasDir, name), fsConstants.COPYFILE_EXCL);
+        await copyRegularFile(src, join(extrasDir, name), { follow: true, keepMode: true, exclusive: true });
         copiedExtras.push(join('extras', name));
       } catch (err) {
         // Never fail pipeline creation on a bad path; the caller tells the user which file did not arrive.
@@ -1385,7 +1418,7 @@ export async function createPipeline(projectDir, opts = {}) {
     }));
     state.checkpointRefs = {};
     state.branches = {};
-    await writeFile(join(dir, 'workspace-description.md'), frozenDescription, 'utf8');
+    await writeFileAtomic(join(dir, 'workspace-description.md'), frozenDescription);
   }
 
   // Persist the run state by INSERTing the pipelines row (writeState, Task 3.3) —
@@ -1410,7 +1443,7 @@ function firstMeaningfulLine(text) {
   if (!text) return '';
   for (const line of String(text).split(/\r?\n/)) {
     const t = line.replace(/^#+\s*/, '').trim();
-    if (t) return t.slice(0, 80);
+    if (t) return proseHead(t, 80);
   }
   return '';
 }
@@ -1423,7 +1456,8 @@ function firstMeaningfulLine(text) {
  * (createPipeline names dirs "<DD-MM-YY>-<slug>-<id>", id = 8 lowercase hex). When
  * no id can be resolved the call is a safe no-op (audit is best-effort, exactly as
  * the old appendFile could fail silently). Signature + async-ness unchanged so the
- * ~20 orchestrator call sites need no edit (A4).
+ * ~20 orchestrator call sites need no edit (A4). Never rejects: a failed insert is
+ * warned about inside appendAuditById, so callers need no `.catch` of their own.
  * @param {string} pipelineDir
  * @param {string} markdownLine
  * @param {{actor?: string|null}} [opts] who acted
@@ -1444,7 +1478,7 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
   const ts = new Date().toISOString();
   const text = String(markdownLine ?? '').trim();
   const who = typeof actor === 'string' && actor ? actor.slice(0, 200) : null;
-  try {
+  softWrite('audit', id, () => {
     tx(() => {
       if (who) {
         getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)')
@@ -1454,7 +1488,7 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
           .run(id, ts, text);
       }
     });
-  } catch { /* audit is best-effort; never break a run on a logging failure */ }
+  });
 }
 
 /** Resolve the 8-hex pipeline id for a run dir: cache hit, else parse the basename. */
@@ -1656,7 +1690,7 @@ function tellPrRecorded(pipelineId, memberKey) {
  */
 export function persistPrState(pipelineId, pr) {
   if (!pipelineId || !pr || !pr.url) return;
-  try {
+  softWrite('pr state', pipelineId, () => {
     let changed = false;
     tx(() => {
       const was = getDb().prepare('SELECT pr_url, pr_state, pr_verdict FROM pipelines WHERE id = ?').get(pipelineId);
@@ -1673,7 +1707,7 @@ export function persistPrState(pipelineId, pr) {
         pr.verdict ? JSON.stringify(pr.verdict) : null, pipelineId);   // the verdict is written when the lookup read one, kept otherwise
     });
     if (changed) tellPrRecorded(pipelineId, null);
-  } catch { /* best-effort */ }
+  });
 }
 
 /**
@@ -1724,7 +1758,7 @@ export function persistPrBase(pipelineId, prUrl, base) {
 export function persistMemberPrState(pipelineId, memberKey, pr) {
   if (!pipelineId || !memberKey || !pr || !pr.url) return;
   const now = new Date().toISOString();
-  try {
+  softWrite('member pr state', pipelineId, () => {
     let changed = false;
     tx(() => {
       const was = getDb().prepare('SELECT pr_url, pr_state FROM pipeline_member_prs WHERE pipeline_id = ? AND member_key = ?').get(pipelineId, memberKey);
@@ -1743,7 +1777,7 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
       }
     });
     if (changed) tellPrRecorded(pipelineId, memberKey);
-  } catch { /* best-effort */ }
+  });
 }
 
 /** A workspace run's member PRs as { [memberKey]: { url, number, state } } ({} on none/any failure). */
@@ -1840,14 +1874,14 @@ function defaultPidAlive(pid) {
  */
 export function claimPipelineOwnership(pipelineId, { pid = process.pid, host = hostname(), now = Date.now() } = {}) {
   if (!pipelineId) return;
-  try {
+  softWrite('ownership claim', pipelineId, () => {
     tx(() => {
       getDb().prepare(`
         UPDATE pipelines SET owner_pid = ?, owner_host = ?, heartbeat_at = ?
         WHERE id = ? AND status IN ('running', 'pausing')
       `).run(pid, host, new Date(now).toISOString(), pipelineId);
     });
-  } catch { /* liveness is best-effort; never crash a run */ }
+  });
 }
 
 /**
@@ -1913,13 +1947,13 @@ export function touchHeartbeat(pipelineId, { now = Date.now() } = {}) {
  */
 export function clearPipelineOwnership(pipelineId) {
   if (!pipelineId) return;
-  try {
+  softWrite('ownership release', pipelineId, () => {
     tx(() => {
       getDb().prepare(
         'UPDATE pipelines SET owner_pid = NULL, owner_host = NULL, heartbeat_at = NULL WHERE id = ?',
       ).run(pipelineId);
     });
-  } catch { /* best-effort */ }
+  });
 }
 
 /**
@@ -2396,7 +2430,7 @@ const RESULTS_FILE = 'results.json';
 async function readResultsJson(dir) {
   if (!dir) return null;
   try {
-    const res = JSON.parse(await readFile(join(dir, RESULTS_FILE), 'utf8'));
+    const res = JSON.parse(await readRegularText(join(dir, RESULTS_FILE)));
     return res && typeof res === 'object' ? res : null;
   } catch {
     return null;
@@ -2819,6 +2853,33 @@ async function listPipelinesNow(projectDir, opts, workspaceKey) {
 export function listAllPipelines(opts = {}, cfg = {}) {
   return withRefSnapshot(() => listAllPipelinesNow(opts, cfg));
 }
+
+// GET /api/history and the PR enrichment build the same list, once per tab and once more per pipelines-changed burst.
+// They share one build: a caller joins a running build, or reuses a finished one for SHARED_LIST_MS, only while the
+// database handle and its stamp are the ones the build started on. The stamp sees this process's writes
+// (total_changes) and another process's commits (data_version). The git facts of a row change with no write, hence
+// the short window rather than a stamp alone.
+const SHARED_LIST_MS = 2000;
+let sharedList = null;   // { db, stamp, promise, endedAt } — endedAt null while the build runs
+function dbStamp(db) {
+  const v = db.prepare('PRAGMA data_version').get();
+  const c = db.prepare('SELECT total_changes() AS n').get();
+  return `${v.data_version}:${c.n}`;
+}
+/** listAllPipelines() with no options, shared by near-simultaneous callers. The rows are shared too: read only. */
+export function listAllPipelinesShared() {
+  const db = getDb();
+  const stamp = dbStamp(db);   // read BEFORE a build starts, so a write during the build reads as a newer stamp
+  const s = sharedList;
+  if (s && s.db === db && s.stamp === stamp && (s.endedAt == null || Date.now() - s.endedAt < SHARED_LIST_MS)) return s.promise;
+  const entry = { db, stamp, endedAt: null, promise: null };
+  entry.promise = listAllPipelines().then((rows) => { entry.endedAt = Date.now(); return rows; },
+    (err) => { if (sharedList === entry) sharedList = null; throw err; });
+  sharedList = entry;
+  return entry.promise;
+}
+onDbClose(() => { sharedList = null; });
+
 async function listAllPipelinesNow(opts, { batchSize = 16 } = {}) {
   const rows = getDb().prepare(`
     SELECT id, project_key, workspace_key, target, title, status, started_at, updated_at,
@@ -2998,7 +3059,7 @@ export function prTargetsOfRun(pipelineId) {
  */
 export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
   if (!(await anyPrHost())) { await onBatch([], true); return; } // no PR host: one empty final batch
-  const rows = await listAllPipelines();                     // skeleton (no withPr), parallelized
+  const rows = await listAllPipelinesShared();               // skeleton (no withPr), shared with GET /api/history
   // The member arm only for workspace rows WITH member facts; a legacy workspace row
   // (members: []) keeps today's primary-only arm, so its pr_url is never dropped.
   const isWs = (r) => r.target === 'workspace' && Array.isArray(r.members) && r.members.length > 0;
@@ -3598,9 +3659,9 @@ export async function readMemoryLedger(dir) {
   return { mount: ledger.mount || null, changes: ledger.changes, totals: memoryTotals(ledger.changes), loaded: ledger.loaded || null };
 }
 
-/** Local helper: read + JSON-parse a file, null on any failure. */
+/** Local helper: read + JSON-parse a file of the run folder, null on any failure and for a link (an agent can write there). */
 async function readJsonFile(p) {
-  try { return JSON.parse(await readFile(p, 'utf8')); } catch { return null; }
+  try { return JSON.parse(await readRegularText(p)); } catch { return null; }
 }
 
 /**
@@ -3614,6 +3675,17 @@ async function readJsonFile(p) {
  * @returns {Promise<string|null>}
  */
 export async function readRunLogText(key, id) {
+  const file = await runLogPath(key, id);
+  if (!file) return null;
+  try {
+    return await readRegularText(file);
+  } catch {
+    return null; // no log file (older run / never bound)
+  }
+}
+
+/** Where a run's saved log lives, by store key + id; null for an unknown run. */
+async function runLogPath(key, id) {
   const row = lookupPipelineRow(key, id);
   if (!row) return null;
   const isWs = typeof key === 'string' && key.startsWith('workspaces/');
@@ -3621,11 +3693,82 @@ export async function readRunLogText(key, id) {
   const pipelinesDir = join(storeRoot, 'pipelines');
   const dirById = await runDirIndex(pipelinesDir);
   const runDir = dirById.get(row.id) || join(pipelinesDir, row.id);
+  return join(runDir, RUN_LOG_FILE);
+}
+
+/** The most lines a saved-log request may ask for with `?tail=`. */
+export const LOG_TAIL_MAX = 100_000;
+export const LOG_TAIL_ERROR = `tail must be a whole number from 1 to ${LOG_TAIL_MAX}`;
+/** `?tail=` of a saved-log request: undefined when absent, the line count when it is a whole number from 1 to
+ *  LOG_TAIL_MAX, else null (the route answers 400). A repeated key arrives as an array, a bad one. */
+export function logTailParam(raw) {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !/^[1-9][0-9]{0,5}$/.test(raw)) return null;
+  const n = Number(raw);
+  return n <= LOG_TAIL_MAX ? n : null;
+}
+
+/**
+ * A run's saved log, by store key + id (resolved as readRunLogText does). The file is opened once, never through a
+ * link at its own name and never blocking on a FIFO (an agent can plant either in its pipeline folder under hosted
+ * isolation), and everything is read from that handle.
+ * - `tail` (a line count): `{ size, truncated, text }`, the last `tail` whole lines read from the file end. An
+ *   unfinished last line (a run still writing) is left out; `truncated` says earlier lines were.
+ * - no `tail`: `{ size, stream }`, the whole file as a stream that closes the handle when it ends or is destroyed.
+ * null when the run, its log, or a regular file at that name is missing.
+ */
+export async function readRunLog(key, id, { tail } = {}) {
+  const file = await runLogPath(key, id);
+  if (!file) return null;
+  let fh;
   try {
-    return await readFile(join(runDir, RUN_LOG_FILE), 'utf8');
+    if (fsConstants.O_NOFOLLOW === undefined && !lstatSync(file).isFile()) return null;   // win32 has no O_NOFOLLOW
+    fh = await openFile(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
   } catch {
-    return null; // no log file (older run / never bound)
+    return null;   // no log file (older run / never bound), or a link at its name
   }
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) return null;
+    if (tail == null) {
+      const stream = fh.createReadStream();
+      fh = null;   // the stream owns the handle now
+      return { size: st.size, stream };
+    }
+    return { size: st.size, ...(await readLogTail(fh, st.size, tail)) };
+  } finally {
+    if (fh) await fh.close();
+  }
+}
+
+const LOG_TAIL_CHUNK = 64 * 1024;
+/** The last `n` whole lines of the first `size` bytes of `fh`, read backwards in chunks. Lines are cut at newline
+ *  bytes and decoded only after the cut: a newline byte never sits inside a UTF-8 character, a chunk edge can. */
+async function readLogTail(fh, size, n) {
+  const chunks = [];
+  let pos = size;
+  let end = null;   // just past the last newline: an unfinished last line is left out
+  let start = 0;    // where the first returned line begins
+  let seen = 0;     // newlines found before `end`, counting back from it
+  scan: while (pos > 0) {
+    const len = Math.min(LOG_TAIL_CHUNK, pos);
+    pos -= len;
+    const buf = Buffer.alloc(len);
+    for (let got = 0; got < len;) {
+      const { bytesRead } = await fh.read(buf, got, len - got, pos + got);
+      if (!bytesRead) throw Object.assign(new Error('the log shrank while it was read'), { code: 'EIO' });
+      got += bytesRead;
+    }
+    chunks.unshift(buf);
+    for (let i = len - 1; i >= 0; i--) {
+      if (buf[i] !== 0x0a) continue;
+      if (end === null) { end = pos + i + 1; continue; }
+      if (++seen === n) { start = pos + i + 1; break scan; }
+    }
+  }
+  if (end === null) return { truncated: false, text: '' };
+  const all = Buffer.concat(chunks);
+  return { truncated: start > 0, text: all.toString('utf8', start - pos, end - pos) };
 }
 
 /**
@@ -3722,7 +3865,7 @@ export async function resolveIndexedArtifactFileForRow(row, rel) {
     // EISDIR — a 500 — instead of falling through to the store-root copy that
     // actually holds the artifact.
     try {
-      if (!artifactFileUnder(base, hit.relPath)) continue;
+      if (!regularFileUnder(base, hit.relPath)) continue;
       await access(file, fsConstants.R_OK);
       return { rel: hit.relPath, file, base };
     } catch { /* try the next base */ }
@@ -3731,24 +3874,9 @@ export async function resolveIndexedArtifactFileForRow(row, rel) {
 }
 
 /**
- * The one rule every artifact kind is served (and sized) by: `<base>/<rel>` must be a real FILE with no link anywhere
- * between base and itself — its real path is exactly the base's real path joined with rel. The run dir and the store
- * root are agent-writable (a no-project run's work/ was an agent's cwd and can still be one after the move, P3-D13), so
- * a file or folder swapped for a link after the index would otherwise make the artifact routes serve any file the worca
- * user can read (G11). Indexing never records a link (harvestWork skips them), so a legitimate artifact always passes.
- * The base itself may sit behind a link (a linked HOME); only what lies below it is checked. Stats | null.
- */
-function artifactFileUnder(base, rel) {
-  try {
-    const file = join(base, rel);
-    const st = lstatSync(file);
-    if (!st.isFile()) return null;
-    return realpathSync(file) === join(realpathSync(base), rel) ? st : null;
-  } catch { return null; }
-}
-
-/**
- * `<base>/<rel>` opened for reading, only when it passes artifactFileUnder AND the opened file is the one checked
+ * `<base>/<rel>` opened for reading, only when it passes regularFileUnder (the one rule every artifact kind is served
+ * and sized by: the run dir and the store root are agent-writable, so a file or folder swapped for a link after the
+ * index would make a route serve any file the worca user can read, G11) AND the opened file is the one checked
  * (same dev/ino): the check and a later read by path leave a window in which an agent swaps a folder or the file
  * for a link (V9). Opened first, O_NOFOLLOW (a link as the last part never opens) and O_NONBLOCK (a FIFO never
  * holds the request); checked after, so a swap back in between still fails the inode match. FileHandle | null;
@@ -3759,7 +3887,7 @@ export async function openArtifactUnder(base, rel) {
   try { fh = await openFile(join(base, rel), fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0)); }
   catch { return null; }
   try {
-    const checked = artifactFileUnder(base, rel);
+    const checked = regularFileUnder(base, rel);
     const st = await fh.stat();
     if (checked && st.isFile() && st.dev === checked.dev && st.ino === checked.ino) return fh;
   } catch { /* refused below */ }
@@ -3773,12 +3901,12 @@ export async function resolveIndexedArtifact(key, id, rel) {
   return row ? resolveIndexedArtifactForRow(row, rel) : null;
 }
 
-/** Read a pipeline-local artifact file as text, or null if absent. */
+/** Read a pipeline-local artifact file as text, or null if absent, or not a regular file: an agent can plant a link there. */
 export async function readRunArtifactText(key, id, relPath) {
   const row = lookupPipelineRow(key, id);
   if (!row) return null;
   const dir = await runDirForRow(row);
-  try { return await readFile(join(dir, relPath), 'utf8'); } catch { return null; }
+  try { return await readRegularText(join(dir, relPath), { root: realpathSync.native(dir) }); } catch { return null; }
 }
 
 /** Read + JSON-parse a pipeline-local artifact, or null. */

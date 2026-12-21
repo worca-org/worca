@@ -3,18 +3,22 @@
 // (diff patch + results + review issues) and runs a single-shot Claude agent that
 // returns a narrative + a fresh diff read. Idempotent — caches overview.json and
 // returns it without re-running unless force. Recorded in sub_agents for cost parity.
-import { readFile, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs';
+import { resolveModelEnv, modelForEngine } from './config.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
+import { helperCost } from './title.mjs';
+import { forgetBridgeTag } from './bridge/telemetry.mjs';
 import { safeParseJson } from './protocol.mjs';
 import { helperEngineFor, AUX_EFFORT } from './model-env.mjs';
 import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE, OVERVIEW_FILE } from './results.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 const PATCH_CAP = 60_000; // chars; above this, send hunk headers only
 
@@ -90,7 +94,7 @@ export async function generateOverview(key, id, { model, signal, force = false, 
   const engine = helperEngineFor(runEngineOfRow(row));   // a Cursor run's overview runs on Claude
   const onClaude = engine === 'claude';
   if (!force) {
-    try { return JSON.parse(await readFile(join(dir, OVERVIEW_FILE), 'utf8')); } catch { /* none cached */ }
+    try { return JSON.parse(await readRegularText(join(dir, OVERVIEW_FILE))); } catch { /* none cached */ }
   }
   // The overview job (model-jobs.mjs `overview`): the caller's model, the engine's overview slot, the Quick role (the
   // project's team roles; none for a workspace run), Worca's Quick default.
@@ -100,14 +104,17 @@ export async function generateOverview(key, id, { model, signal, force = false, 
   if (pick.refusal) throw new JobModelRefusal(pick.refusal);
   const runModel = pick.model || undefined;
 
-  const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');
-  const results = await readFile(join(dir, RESULTS_FILE), 'utf8').then(JSON.parse).catch(() => null);
+  const patch = await readRegularText(join(dir, DIFF_PATCH_FILE)).catch(() => '');
+  const results = await readRegularText(join(dir, RESULTS_FILE)).then(JSON.parse).catch(() => null);
   const reviews = readPipelineExtras(row.id).reviews || [];
 
   const prompt = buildOverviewPrompt({ patch, results, reviews });
   let costUsd = null;
   let usage = null;
   const startedAt = new Date().toISOString();
+  // Names this call to worca's model bridge, so a bridged model's upstream cost can be read back below. A tag per call:
+  // two calls at once for one run would read each other's figure.
+  const bridgeTag = `overview:${row.id}:${randomUUID().slice(0, 8)}`;
   const { text } = await runClaudeImpl({
     cwd: dir,
     systemPrompt: OVERVIEW_SYSTEM_PROMPT,
@@ -118,27 +125,26 @@ export async function generateOverview(key, id, { model, signal, force = false, 
     ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),
     model: runModel,
     effort: pick.effort ?? AUX_EFFORT,
-    modelEnv: onClaude ? resolveModelEnv(runModel) : undefined,
+    modelEnv: onClaude ? resolveModelEnv(runModel, { tag: bridgeTag }) : undefined,
     ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
+    spawnKind: 'aux',                 // credential broker: a short-lived token (broker-client.mjs)
     signal,
     onEvent: normalizingOnEvent((e) => {
       if (e.type !== 'result' || e.costUsd == null) return;
       costUsd = e.costUsd;
       usage = e.usage ?? null;
     }),
-  });
+  }).catch((err) => { forgetBridgeTag(bridgeTag); throw err; });   // books nothing, so a later overview never takes its figure
 
   const overview = normalizeOverview(safeParseJson(text));
-  await writeFile(join(dir, OVERVIEW_FILE), JSON.stringify(overview, null, 2));
+  await writeFileAtomic(join(dir, OVERVIEW_FILE), JSON.stringify(overview, null, 2));
 
   // Record as a sub-agent for cost telemetry parity with pipeline nodes — which
   // includes the per-model cost override, so an overview run on a free/priced
-  // endpoint doesn't display the CLI's by-name figure. Unpriceable ({perMtok}
-  // with no usage) → NaN → leave it null rather than show a made-up number.
-  if (costUsd != null) {
-    const resolved = resolveModelCost(runModel, Number(costUsd), usage);
-    costUsd = Number.isFinite(resolved) ? resolved : null;
-  }
+  // endpoint doesn't display the CLI's by-name figure, and a bridged model's
+  // upstream figure. Unpriceable ({perMtok} with no usage) → null rather than a
+  // made-up number.
+  costUsd = helperCost({ model: runModel, costUsd, usage, bridgeTag });
   upsertSubAgent(row.id, {
     id: `overview-${id}`,
     label: 'overview',

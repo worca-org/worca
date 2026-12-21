@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { createWorktree } from '../src/core/worktree.mjs';
+import { addProject } from '../src/core/projects.mjs';
+import { createProject } from '../src/core/project-create.mjs';
+import { worcaProjectsFolder } from '../src/core/settings.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -190,6 +193,26 @@ test('remove drops the entry, exits 0', async () => {
   assert.match(r.stdout, /Removed project "demo"/);
   const list = await run(['list'], { home });
   assert.match(list.stdout, /No projects registered/);
+});
+
+test('remove refuses a project with a paused run, and one whose folder Worca made: exit 1, the project and its files stay', async () => {
+  const [busy] = (await addProject({ name: 'busy', path: await freshProj() })).filter((p) => p.name === 'busy');
+  seedPipelineRow({ id: 'cc000001', projectKey: busy.key, status: 'paused', title: 'Half done', startedAt: new Date().toISOString() });
+  const held = await run(['remove', 'busy']);
+  assert.equal(held.code, 1, held.stderr);
+  assert.equal(held.stderr.trim(), 'worca: "busy" has a run that is paused (“Half done”). Stop it first, then remove the project.');
+  assert.equal(held.stdout, '');
+
+  const { project } = await createProject({ name: 'own' }, { projectsRoot: worcaProjectsFolder() });
+  const notes = join(project.path, 'notes.txt');
+  writeFileSync(notes, 'mine');
+  const own = await run(['remove', 'own']);
+  assert.equal(own.code, 1, own.stderr);
+  assert.match(own.stderr, /^worca: Worca made the folder of "own" \(.+\), and removing the project deletes it with every file in it\. Remove it in the app/);
+  assert.ok(existsSync(notes), 'the folder and its files stay');
+
+  const list = await run(['list']);
+  for (const name of ['busy', 'own']) assert.match(list.stdout, new RegExp(`^${name}\\t`, 'm'), `${name} is still registered`);
 });
 
 // ── Phase 1: `worca doctor` (reconcile + run-root sweep) ──────────────────────

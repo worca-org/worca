@@ -38,16 +38,18 @@
 // - assumed absent (capability false): a system-prompt flag, an effort flag, a per-spawn tool allowlist, sub-agents,
 //   a skills folder worca can fill, a turn or spend cap, and any switch that turns the shell or file tools off — so
 //   an Ask chat (CURSOR_ASK_LOCKDOWN) and a read-only spawn refuse.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { CURSOR_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
 import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
+import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { ENGINE_PROJECT_FILES, projectFileOwned, writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
@@ -314,16 +316,16 @@ export function createCursorNormalizer({ model } = {}) {
 
 // ── errors and auth ──────────────────────────────────────────────────────────
 
+/** Cursor's own failure words for the shared classifier. */
+const CURSOR_ERRORS = Object.freeze({
+  auth: /\b40[13]\b|unauthori[sz]ed|not (?:logged|signed) in|authentication (?:required|failed)|cursor-agent login|invalid api key|CURSOR_API_KEY/i,
+  usageLimit: /hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i,
+});
+
 /** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCursorError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && err.message) || err || '');
-  if (/\b40[13]\b|unauthori[sz]ed|not (?:logged|signed) in|authentication (?:required|failed)|cursor-agent login|invalid api key|CURSOR_API_KEY/i.test(msg)) return 'auth';
-  if (/hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/insufficient_quota|quota|billing|payment required/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), CURSOR_ERRORS);
 }
 
 /** `cursor-agent status` output -> true / false / null (unknown). */
@@ -400,7 +402,7 @@ export async function runCursorProcess({
   let servers = null;
   if (mcpConfigPath) {
     let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
     if (remote) doc = sandboxMcpConfig(doc).config;
     servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers && Object.keys(doc.mcpServers).length ? doc.mcpServers : null;
     if (servers) files['.cursor/mcp.json'] = `${JSON.stringify(cursorMcpDocument(servers), null, 2)}\n`;
@@ -514,7 +516,7 @@ export async function runCursorProcess({
     } catch (err) {
       // A resumed chat Cursor no longer knows (before any session started): one fresh attempt, said out loud.
       if (!chat || err?.sawSession || err?.name === 'AbortError' || !CURSOR_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: chat ${chat.slice(0, 12)}… is gone; starting a fresh one` });
+      safeEmit(onEvent, sessionGoneEvent('cursor', chat, { noun: 'chat' }));
       chat = null;
       out = await attempt(null);
     }

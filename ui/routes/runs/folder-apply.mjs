@@ -8,6 +8,7 @@ import { releaseFolderMember } from '../../../src/core/folder-members.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { displayPath, worcaHome } from '../../../src/core/projects.mjs';
 import { emitChanged, isFinishingRun, stopMemberServices } from '../../server.mjs';
+import { sendError } from '../http.mjs';
 
 export function register(app) {
 
@@ -18,7 +19,7 @@ export function register(app) {
 const FOLDER_FINISHED = ['done', 'stopped', 'error'];
 function sendFolderError(res, e) {
   if (e instanceof FolderApplyError) return res.status(e.status).json({ error: e.message, code: e.code, ...(e.state ? { state: e.state } : {}) });
-  return res.status(500).json({ error: e && e.message ? e.message : String(e) });
+  return sendError(res, e);
 }
 /** 1) the row (404 for an unknown or archived id), 2) its run dir, 3) the member target (S27), 4) for plan / apply /
  *  discard: a run still finishing or not finished → 409 RUN_NOT_FINISHED. Answers itself and returns null on a refusal. */

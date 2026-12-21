@@ -108,7 +108,6 @@
     "chat/workflow-card.css",
     "chat/run-progress.css",
     "design-system/native-control.css",
-    "runs/reduced-motion.css",
     "getting-started/getting-started.css",
     "getting-started/spotlight-guide.css",
     "scheduled-runs/scheduled-runs.css",

@@ -236,6 +236,9 @@ test('/status on a paused history row labels the reason: error -> **Error:**, re
       const out = text(await send('/status *4444'));
       assert.match(out, /Pause reason:.*a step failed/);
       assert.match(out, /\*\*Error:\*\* claude exited with code 1: disk full/);
+      state.rows.push({ id: 'pipe-abab7777', title: 'Push', status: 'paused', totalCostUsd: 0,
+        pauseReason: 'error', pauseDetail: 'git push failed: https://bot:Sup3rSecretPw@git.example.test/x' });
+      assert.match(text(await send('/status *7777')), /git push failed: https:\/\/\*\*\*@git\.example\.test\/x/);
     } },
     { name: '/status on a recoverable- or limit-paused row labels the reason and calls the detail a cause', run: async () => {
       const { send, state } = fixture();
@@ -372,7 +375,7 @@ test('handler exceptions become error replies, never throws', async () => {
   const chatContext = createChatContext(join(worcaHome(), 'cc-x.json'));
   const router = createCommandRouter({
     actions: {
-      listRuns: () => { throw new Error('db exploded'); },
+      listRuns: () => { throw new Error(`db exploded at ${'x'.repeat(170)} ghp_${'A1b2'.repeat(9)}`); },
     },
     chatContext,
     logger: () => {},
@@ -383,6 +386,7 @@ test('handler exceptions become error replies, never throws', async () => {
   });
   assert.equal(msg.severity, 'error');
   assert.match(text(msg), /Command failed: db exploded/);
+  assert.doesNotMatch(text(msg), /A1b2/, 'masked before it is cut');
 });
 
 test('/use scopes /runs by project on a Windows-style projectDir (backslash separators)', async () => {
@@ -562,6 +566,16 @@ test('/resume [*ref] [engine]: an engine continues the run on it; the refusal sa
   assert.match(refused, /Could not resume `\*3333` on OpenAI Codex: engine codex: guardrail set "normal"/);
   assert.match(refused, /or resume it in the Worca UI with Allow unguarded to run it without them/, 'the consent is the UI\'s, never a chat word');
   assert.doesNotMatch(refused, /--allow-unguarded-engine/, 'no CLI flag in chat');
+
+  answer = { ok: false, error: `git fetch https://bot:s3cretpw@git.example/x.git failed: ${'x'.repeat(170)} ghp_${'A1b2'.repeat(9)}` };
+  const failed = text(await send('/resume *3333'));
+  assert.match(failed, /Could not resume `\*3333`: git fetch https:\/\/\*\*\*@git\.example/);
+  assert.doesNotMatch(failed, /s3cretpw|A1b2/, 'a reason is masked like every other reply');
+
+  const stop = fixture({ stopPaused: async () => ({ ok: false, error: `git push https://bot:s3cretpw@git.example/x.git failed` }) });
+  const kept = text(await stop.send('/stop *3333'));
+  assert.match(kept, /Could not stop `\*3333`: git push https:\/\/\*\*\*@git\.example/);
+  assert.doesNotMatch(kept, /s3cretpw/, 'so is a failed stop\'s');
 });
 
 test('onAccepted fires only for an allowed sender\'s known command, before its handler; a throwing observer changes nothing', async () => {

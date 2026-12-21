@@ -119,7 +119,7 @@ const EXPECTED_BRIEF = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check, chat-marks.key
   prompt: '<prompt>',
   settingSources: [ 'project' ],
   spawnKind: 'aux',
@@ -137,7 +137,7 @@ const EXPECTED_INLINE_READ = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check, chat-marks.key
   prompt: '<prompt>',
   settingSources: [ 'project' ],
   spawnKind: 'aux',
@@ -156,7 +156,7 @@ const EXPECTED_GUARDED_READ = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check, chat-marks.key
   prompt: '<prompt>',
   readGuard: '<path>',
   settingSources: [ 'project' ],

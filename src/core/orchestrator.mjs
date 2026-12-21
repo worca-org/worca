@@ -15,7 +15,9 @@ import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { worktreeTree, treeChanges, idsAt, workLost, earlierContents } from './slice-worktree.mjs';
 import { runScratchDir } from './run-manifest.mjs';
-import { rm, readFile, readdir, access, stat, writeFile, realpath } from 'node:fs/promises';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { readRegularBytes, readRegularText } from './regular-file.mjs';
+import { rm, readdir, access, stat, realpath } from 'node:fs/promises';
 import { readDirections, pendingDirections } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
 
@@ -80,7 +82,7 @@ import {
   indexedNamesUnder, forgetOtherKinds,
 } from './artifacts.mjs';
 import { readAskFile } from './protocol.mjs';
-import { prepareFormAsk, formAnswerValidator, downgradeQuestion, redactSecrets } from './ask-forms.mjs';
+import { prepareFormAsk, formAnswerValidator, downgradeQuestion, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
@@ -510,7 +512,7 @@ export class GraphOrchestrator extends RunHarness {
         : { decision: 'accept', name: proposal.name, nodes: {} };
       if (answer.decision === 'cancel') {
         this._log('orchestrator', 'info', 'auto: cancelled by the user');
-        await appendAudit(this.pipeline.dir, 'Auto workflow **cancelled** by the user.').catch(() => {});
+        await appendAudit(this.pipeline.dir, 'Auto workflow **cancelled** by the user.');
         this.stop();
         throw abortError('cancelled');
       }
@@ -737,10 +739,10 @@ export class GraphOrchestrator extends RunHarness {
     this._emit('state', this.getState());
     await this._persist();
     if (fallback) {
-      await appendAudit(this.pipeline.dir, `Auto workflow: the classifier was unreachable (${fallback}); running the default workflow **${name}** (${via === 'reused' ? `saved workflow ${workflowId}` : `saved as ${workflowId}`}).`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Auto workflow: the classifier was unreachable (${fallback}); running the default workflow **${name}** (${via === 'reused' ? `saved workflow ${workflowId}` : `saved as ${workflowId}`}).`);
     } else {
       this._log('orchestrator', 'info', `auto: accepted → "${name}" (${workflowId}, ${via})`);
-      await appendAudit(this.pipeline.dir, `Auto workflow: **${name}**; ${via === 'reused' ? `reusing saved workflow ${workflowId}` : `saved as ${workflowId}`}.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Auto workflow: **${name}**; ${via === 'reused' ? `reusing saved workflow ${workflowId}` : `saved as ${workflowId}`}.`);
     }
     return { manifest, agentKeys: new Set(this.resolved.agentKeys), workflow: { id: workflowId, name: this.resolved.template.name || name } };
   }
@@ -809,7 +811,7 @@ export class GraphOrchestrator extends RunHarness {
       const ext = extname(f.name).toLowerCase();
       let text;
       if (['.md', '.txt', '.json', '.yaml', '.yml', '.csv', '.toml'].includes(ext)) {
-        text = await readFile(f.path, 'utf8').then((t) => t.slice(0, 2048)).catch(() => undefined);
+        text = await readRegularText(f.path).then((t) => t.slice(0, 2048)).catch(() => undefined);
       }
       out.push(text !== undefined ? { name: f.name, text } : { name: f.name });
     }
@@ -1097,7 +1099,7 @@ export class GraphOrchestrator extends RunHarness {
       onSliceSkip: ({ nodeId, taskId, title, executionId }) => {
         const line = `${nodeId}: task "${title || taskId}" already finished in the earlier attempt; not run again.`;
         this._log('orchestrator', 'info', line, { nodeId, executionId });
-        void appendAudit(this.pipeline.dir, line).catch(() => {});
+        void appendAudit(this.pipeline.dir, line);
       },
       sliceWorkKept: (row) => this._sliceWorkKept(row),
       // 4.1: a failure or stop waits for siblings to take their SIGTERM→SIGKILL before teardown.
@@ -1157,7 +1159,7 @@ export class GraphOrchestrator extends RunHarness {
     if (!this.state.endReached && this.pipeline) {
       // state.warnings + the run log already carry the scheduler's text (log +
       // _syncSchedulerState); this is the audit trail for it.
-      await appendAudit(this.pipeline.dir, `Run **${QUIESCENCE_WARNING}**.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Run **${QUIESCENCE_WARNING}**.`);
     }
     return 'done';
   }
@@ -1425,12 +1427,12 @@ export class GraphOrchestrator extends RunHarness {
         appendAudit(
           this.pipeline.dir,
           `Loop on wire ${payload.wireId} (${payload.nodeId}) spent after its last round: passed on with ${n} open issue(s).`,
-        ).catch(() => {});
+        );
       } else if (payload.status !== 'held' && this.pipeline) {
         appendAudit(
           this.pipeline.dir,
           `Loop gate on wire ${payload.wireId} (${payload.nodeId}): ${this._gateChooser(payload.askId)} chose **${payload.status}**.`,
-        ).catch(() => {});
+        );
       }
       return;
     }
@@ -1576,9 +1578,9 @@ export class GraphOrchestrator extends RunHarness {
     if (ctx.role) {
       ctx.roleSpec = roleReviewOf(node.config);
       const plan = this._rolePlanBinding(args, ctx.roleSpec);
-      ctx.rolePlanText = plan?.path ? await readFile(plan.path, 'utf8').catch(() => '') : '';
+      ctx.rolePlanText = plan?.path ? await readRegularText(plan.path).catch(() => '') : '';
       const req = args.bindings?.requirements;
-      ctx.roleRequirementsText = req?.path ? await readFile(req.path, 'utf8').catch(() => '') : '';
+      ctx.roleRequirementsText = req?.path ? await readRegularText(req.path).catch(() => '') : '';
       if (roleChecklistOf(ctx.roleSpec)?.wantsHouseBrief(ctx.role)) ctx.houseBrief = await this._fitHouseBrief();
     }
     await this._humanCursorInit(ctx);
@@ -2135,7 +2137,7 @@ export class GraphOrchestrator extends RunHarness {
       for (const k of this._toolCallText.keys()) if (k.startsWith(prefix)) this._toolCallText.delete(k);
     }
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** Intent-to-add every member worktree, then measure. A NEW file is invisible to
@@ -2287,7 +2289,7 @@ export class GraphOrchestrator extends RunHarness {
         this._log(nc.key || ctx.nodeId, 'warn',
           `session resume failed (${err?.message || err}); re-running the execution fresh`,
           { nodeId: ctx.nodeId, executionId: ctx.executionId, cycle: ctx.ordinal, ...(err?.stream ? { stream: err.stream } : {}) });
-        await appendAudit(this.pipeline.dir, `Resume fallback: ${ctx.executionId} re-ran fresh (session resume failed).`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Resume fallback: ${ctx.executionId} re-ran fresh (session resume failed).`);
         ctx.resumeSessionId = undefined;
         return await runExecution(ctx, { runners: this._runners });
       }
@@ -2603,7 +2605,7 @@ export class GraphOrchestrator extends RunHarness {
       const why = prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ');
       this._log(agentLabel, 'warn', `form "${payload.form}" was refused: ${why}`, attr);
       await appendAudit(this.pipeline.dir,
-        `${agentLabel}: form "${payload.form}" was refused; ${why}`).catch(() => {});
+        `${agentLabel}: form "${payload.form}" was refused; ${why}`);
       if (attempt === 2) break;
 
       // ONE repair round: the errors + the schema, and the SAME file to rewrite.
@@ -2633,7 +2635,7 @@ export class GraphOrchestrator extends RunHarness {
     const title = nc.meta?.ask?.forms?.[payload.form]?.title || '';
     this._log(agentLabel, 'warn', `form "${payload.form}" downgraded to a free-text question`, attr);
     await appendAudit(this.pipeline.dir,
-      `${agentLabel}: form "${payload.form}" downgraded to a free-text question after two refusals.`).catch(() => {});
+      `${agentLabel}: form "${payload.form}" downgraded to a free-text question after two refusals.`);
     return { ask: null, autoValues: null, questions: [downgradeQuestion({ form: payload.form, title })], result };
   }
 
@@ -2659,7 +2661,7 @@ export class GraphOrchestrator extends RunHarness {
       const read = await readAskFile(qPath);
       if (read.kind === 'none') {
         if (read.malformed) {
-          await appendAudit(this.pipeline.dir, `${agentLabel}: questions file was malformed; proceeding without asking (round ${round}).`).catch(() => {});
+          await appendAudit(this.pipeline.dir, `${agentLabel}: questions file was malformed; proceeding without asking (round ${round}).`);
         }
         break;
       }
@@ -2687,7 +2689,7 @@ export class GraphOrchestrator extends RunHarness {
           agentKey: nc.key, nodeId: ctx.nodeId, questions: formAsk,
         });
         this._artifact('questions', qPath, { nodeId: ctx.nodeId, executionId: ctx.executionId, port: null, cycle: ctx.ordinal });
-        await appendAudit(this.pipeline.dir, `${agentLabel} asked with form "${formAsk.form}" (round ${round}).`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `${agentLabel} asked with form "${formAsk.form}" (round ${round}).`);
         const answered = await this._enqueueAsk(() => this._ask({
           id: `questions-${stepKey}-r${round}`,
           kind: 'form',
@@ -2711,7 +2713,7 @@ export class GraphOrchestrator extends RunHarness {
         this._checkAbort();
         // A producer's resumed prompt carries `values` (ctx.formAnswers below), so a `secret` field must
         // be swapped for its marker BEFORE anything reads them; the real value is held in memory only.
-        const { values, held } = redactSecrets((answered && typeof answered === 'object' && answered.values) || {}, formSecrets);
+        const { values, held } = splitSecretAnswers((answered && typeof answered === 'object' && answered.values) || {}, formSecrets);
         Object.assign(this._secretEnv, held);
         const formBy = this.answeredBy(`questions-${stepKey}-r${round}`);
         const formNight = this.nightDecision(`questions-${stepKey}-r${round}`);
@@ -2719,7 +2721,7 @@ export class GraphOrchestrator extends RunHarness {
           agentKey: nc.key, nodeId: ctx.nodeId,
           answers: { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) },
         });
-        await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy }).catch(() => {});
+        await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy });
         await rm(qPath, { force: true }).catch(() => {});
         const step = this.state.steps.find((s) => s.key === stepKey);
         if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
@@ -2735,7 +2737,7 @@ export class GraphOrchestrator extends RunHarness {
         agentKey: nc.key, nodeId: ctx.nodeId, questions: { questions },
       });
       this._artifact('questions', qPath, { nodeId: ctx.nodeId, executionId: ctx.executionId, port: null, cycle: ctx.ordinal });
-      await appendAudit(this.pipeline.dir, `${agentLabel} asked ${questions.length} question(s) (round ${round}).`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${agentLabel} asked ${questions.length} question(s) (round ${round}).`);
       const payload = await this._enqueueAsk(() => this._ask({
         id: `questions-${stepKey}-r${round}`,
         kind: 'questions',
@@ -2753,7 +2755,7 @@ export class GraphOrchestrator extends RunHarness {
       await writeStepQuestions(this.pipeline.id, stepKey, round, {
         agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}) },
       });
-      await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy }).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy });
       // Consume the processed round file: the DB row is authoritative, and a
       // surviving file would re-gate the user on a crash/pause-resumed re-run.
       await rm(qPath, { force: true }).catch(() => {});
@@ -2798,7 +2800,7 @@ export class GraphOrchestrator extends RunHarness {
         + `${token?.path ? ` (${token.path})` : ''}; running one normal execution instead`, attr);
       await appendAudit(this.pipeline.dir,
         `${node.id}: the decomposition on \`${args.expandsPort}\` carried no runnable phases; `
-        + 'running one normal execution with that input unbound.').catch(() => {});
+        + 'running one normal execution with that input unbound.');
       return { phases: [] };
     }
     // Each task carries its file's content digest: a resume skips a slice that finished before the
@@ -2807,7 +2809,7 @@ export class GraphOrchestrator extends RunHarness {
       ordinal: ph.ordinal,
       tasks: await Promise.all(ph.tasks.map(async (t) => {
         const path = isAbsolute(t.file || '') ? t.file : join(this.pipeline.dir, t.file || '');
-        const text = t.file ? await readFile(path).catch(() => null) : null;
+        const text = t.file ? await readRegularBytes(path).catch(() => null) : null;
         return {
           ...t,
           nodeId: sliceExecutionId(args.executionId, t.id),
@@ -2822,7 +2824,7 @@ export class GraphOrchestrator extends RunHarness {
     this.state.progressFacts ||= { tasks: {}, reviews: {} };
     this.state.progressFacts.tasks[node.id] = count;
     await appendAudit(this.pipeline.dir,
-      `${node.id}: expanded into ${resolved.length} phase(s), ${count} task(s).`).catch(() => {});
+      `${node.id}: expanded into ${resolved.length} phase(s), ${count} task(s).`);
     return { phases: resolved };
   }
 
@@ -2865,7 +2867,7 @@ export class GraphOrchestrator extends RunHarness {
     const picked = this._runPickedRoles();
     const roles = runningRoles(spec, picked);
     if (spec.source === 'picked' && !roleChecklistOf(spec) && !spec.roles.some((r) => (picked || []).includes(r.key))) {
-      await appendAudit(this.pipeline.dir, `${node.id}: no picked role matches its roles; reviewing as ${roles[0]?.label}.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${node.id}: no picked role matches its roles; reviewing as ${roles[0]?.label}.`);
     }
     return roles;
   }
@@ -2882,7 +2884,7 @@ export class GraphOrchestrator extends RunHarness {
     this.state.progressFacts = { ...(this.state.progressFacts || {}), roleReview: { nodeId: node.id, round } };
     const skipped = roles.filter((r) => r.skip).map((r) => r.key);
     await appendAudit(this.pipeline.dir, `${node.id}: role reviews, pass ${pass} round ${round}: `
-      + `${tasks.map((t) => t.title).join(', ') || 'none'}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}.`).catch(() => {});
+      + `${tasks.map((t) => t.title).join(', ') || 'none'}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}.`);
     return { phases: tasks.length ? [{ ordinal: 1, tasks }] : [] };
   }
 
@@ -2896,9 +2898,9 @@ export class GraphOrchestrator extends RunHarness {
     const ports = this.resolved.ports(node) || {};
     const spec = roleReviewOf(node.config);
     const planPath = this._rolePlanBinding(args, spec)?.path || '';
-    const planText = planPath ? await readFile(planPath, 'utf8').catch(() => '') : '';
+    const planText = planPath ? await readRegularText(planPath).catch(() => '') : '';
     const reqPath = args.bindings?.requirements?.path;
-    const requirementsText = reqPath ? await readFile(reqPath, 'utf8').catch(() => '') : '';
+    const requirementsText = reqPath ? await readRegularText(reqPath).catch(() => '') : '';
     const { findingsPort, reviewedPort, requirementConcerns } = roleTargetOf(spec);
     // Shaper requirements s3 (D1): only a plan review raises requirement concerns; a diff or requirements review blocks.
     const requirementIds = requirementConcerns ? criterionIds(requirementsText) : [];
@@ -2910,8 +2912,8 @@ export class GraphOrchestrator extends RunHarness {
       if (r.skip) return { ...last.roles.find((x) => x.key === r.key), skipped: true };
       const v = allocateVerdict({ node, ports, ordinal, runCtx: this._runCtx(nc, roleTaskId(r.key)) });
       let raw = null;
-      try { raw = v?.path ? JSON.parse(await readFile(v.path, 'utf8')) : null; } catch (err) {
-        await appendAudit(this.pipeline.dir, `${node.id}: ${r.key} review unreadable (${err.message}); counted as empty.`).catch(() => {});
+      try { raw = v?.path ? JSON.parse(await readRegularText(v.path)) : null; } catch (err) {
+        await appendAudit(this.pipeline.dir, `${node.id}: ${r.key} review unreadable (${err.message}); counted as empty.`);
       }
       return { ...roleRecord(r, round, raw, provider ? provider.items(r.key, planText, requirementsText) : [], { requirementIds }),
         ...this._roleRecordPair(nc, r.key) };
@@ -2923,7 +2925,7 @@ export class GraphOrchestrator extends RunHarness {
     this.state.roleReviews ||= { rounds: [] };
     this.state.roleReviews.rounds.push(withCounts({ pass, round, node: node.id, target: spec.target, plan: planPath, roles, dispositions }));
     const verdict = routes ? roleRoutingVerdict(roles) : null;
-    await writeFile(findings.path, findingsMarkdown(round, planPath, roles, { dispositionsPath: dispositions, target: spec.target }));
+    await writeFileAtomic(findings.path, findingsMarkdown(round, planPath, roles, { dispositionsPath: dispositions, target: spec.target }));
     const reviewed = roles.filter((r) => !r.skipped).length;
     if (verdict && this.pipeline) await this._recordReview(nc, node, ordinal, verdict);
     return {
@@ -2969,14 +2971,13 @@ export class GraphOrchestrator extends RunHarness {
   /** The sink's answer in the round's dispositions file; {} when it is missing, too big or unparseable (audited). */
   async _readDispositions(round) {
     const at = `Role findings, round ${round.round}: the dispositions file ${round.dispositions}`;
-    const absent = async (why) => { await appendAudit(this.pipeline.dir, `${at} ${why}; its unanswered findings count as open.`).catch(() => {}); return {}; };
+    const absent = async (why) => { await appendAudit(this.pipeline.dir, `${at} ${why}; its unanswered findings count as open.`); return {}; };
     if (!round.dispositions) return {};
     try {
-      if ((await stat(round.dispositions)).size > DISPOSITIONS_MAX_BYTES) return absent(`is over ${DISPOSITIONS_MAX_BYTES} bytes`);
-      const raw = JSON.parse(await readFile(round.dispositions, 'utf8'));
+      const raw = JSON.parse(await readRegularText(round.dispositions, { maxBytes: DISPOSITIONS_MAX_BYTES }));
       return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : absent('is not an object');
     } catch (err) {
-      return absent(err.code === 'ENOENT' ? 'was not written' : `is unreadable (${err.message})`);
+      return absent(err.code === 'ENOENT' ? 'was not written' : err.code === 'EFBIG' ? `is over ${DISPOSITIONS_MAX_BYTES} bytes` : `is unreadable (${err.message})`);
     }
   }
 
@@ -2993,14 +2994,14 @@ export class GraphOrchestrator extends RunHarness {
     if (!round || dispositionsPathFor(bound) !== round.dispositions) return result;
     const answer = await this._readDispositions(round);
     let own = null;
-    try { own = ctx.verdict?.path ? JSON.parse(await readFile(ctx.verdict.path, 'utf8')) : null; } catch { own = null; }
+    try { own = ctx.verdict?.path ? JSON.parse(await readRegularText(ctx.verdict.path)) : null; } catch { own = null; }
     const raw = { addressed: own?.addressed, dispositions: answer.dispositions, conflicts: answer.conflicts };
     applyDispositions(round, raw, wire.sink === REFINER_SINK ? this._planVersion : null);
     const conflicts = normalizeConflicts(raw, round);
     if (conflicts.length) round.conflicts = conflicts; else delete round.conflicts;
     const c = round.counts;
     await appendAudit(this.pipeline.dir, `Role findings, round ${round.round}: ${c.raised} raised, ${c.fixed} fixed, `
-      + `${c.disputed} disputed, ${c.open} open; ${conflicts.length} conflict(s) for the person.`).catch(() => {});
+      + `${c.disputed} disputed, ${c.open} open; ${conflicts.length} conflict(s) for the person.`);
     if (wire.sink !== REFINER_SINK) return result;
     const { verdict, refinerIssues } = refinerVerdict(round, result.verdict);
     if (refinerIssues.length) round.refinerIssues = refinerIssues;
@@ -3012,9 +3013,9 @@ export class GraphOrchestrator extends RunHarness {
   _compositePhase(args) {
     updatePhaseStatus(this.pipeline.id, args.phase, args.phaseStatus, new Date().toISOString());
     if (args.phaseStatus === 'running') {
-      appendAudit(this.pipeline.dir, `Phase ${args.phase}: task(s) starting.`).catch(() => {});
+      appendAudit(this.pipeline.dir, `Phase ${args.phase}: task(s) starting.`);
     } else if (args.phaseStatus === 'error') {
-      appendAudit(this.pipeline.dir, `Phase ${args.phase}: a task failed; aborting the run.`).catch(() => {});
+      appendAudit(this.pipeline.dir, `Phase ${args.phase}: a task failed; aborting the run.`);
     }
     return {};
   }

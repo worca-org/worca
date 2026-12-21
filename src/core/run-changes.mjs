@@ -6,12 +6,13 @@
 import { readStoreMeta, projectDirOfRow } from './artifacts.mjs';
 import { roundsOf, roundOrigin } from './run-rounds.mjs';
 import { runLanding, changesCardVerb } from '../shared/run-landing.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 export { runLanding, changesCardVerb };
 
 export const CHANGES_TEXT_MAX = 4000;
 const clip = (t) => String(t || '').trim().slice(0, CHANGES_TEXT_MAX);
-const firstLine = (t) => clip(t).split('\n')[0].slice(0, 80);
+const firstLine = (t) => proseHead(clip(t).split('\n')[0], 80);
 const startError = (r) => ({ ok: false, status: r.status, error: (r.body && r.body.error) || 'could not start' });
 
 // ---- the facts runLanding reads, from the DB. `deps` = the server's readers: { findPipelineRowById, readPrState,

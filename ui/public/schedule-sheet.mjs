@@ -13,6 +13,7 @@
 //   + engine          only with the `engine` option, and only when the pick is not the first choice
 
 import { formatCountdown, zonedToUtc, zonedParts, isValidTimeZone } from '../../src/shared/schedule/recurrence.mjs';
+import { hx } from './dom.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 import { whenLabel } from './runs-list.mjs';
@@ -30,18 +31,7 @@ export function browserTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 }
 
-function h(tag, attrs = {}, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k === 'hidden') node.hidden = !!v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat()) if (kid != null) node.append(kid);
-  return node;
-}
+const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
 function selectEl(id, options, value, label) {
   const sel = h('select', { id, class: 'select', 'aria-label': label });

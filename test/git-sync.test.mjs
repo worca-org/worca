@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   fetchRemote, syncStatus, fastForward, fastForwardTo, ensureLocalBranch, syncBaseForRun, listBranches,
   resolveSourceRef, incomingCommits, commitsBetween, isSafeBranchName, isSafeRemoteName,
-  classifyFetchError, scrubGitText, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, _testing,
+  classifyFetchError, scrubGitText, scrubGitTail, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, _testing,
 } from '../src/core/git-sync.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
@@ -662,6 +662,17 @@ test('scrubGitText redacts Azure DevOps PAT shapes', () => {
   assert.equal(scrubGitText(`fatal: token ${pat84} refused`), 'fatal: token <redacted> refused');
   assert.equal(scrubGitText(`fatal: token ${pat52} refused`), 'fatal: token <redacted> refused');
   assert.equal(scrubGitText('fatal: repository not found'), 'fatal: repository not found');
+  // The reason of a refused push comes last, after whatever the server's hook printed.
+  const hook = `${'remote: checking the branch rules\n'.repeat(120)}remote: refused for https://bot:pw@host/x\nerror: failed to push some refs`;
+  const tail = scrubGitTail(hook);
+  assert.match(tail, /^remote: checking[\s\S]*\nremote: refused for https:\/\/\*\*\*@host\/x\nerror: failed to push some refs$/);
+  assert.ok(tail.length > 1500 && scrubGitText(`git push failed: ${tail}`).endsWith(tail), 'whole after a caller scrubs it again behind a prefix');
+  assert.equal(scrubGitTail(`${'a'.repeat(3000)} https://bot:pw@host/x`, 12), '//***@host/x', 'the cut never splits a login');
+  assert.equal(scrubGitTail('error: refused'), 'error: refused');
+  // A remote's answer is as long as the remote makes it: one unbroken run of letters is read once.
+  const t = performance.now();
+  assert.equal(scrubGitText(`${'a'.repeat(300_000)} ssh://bot:pw@host/x`, 400_000).endsWith(' ssh://***@host/x'), true);
+  assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
 });
 
 // test/git-sync.test.mjs  (append)

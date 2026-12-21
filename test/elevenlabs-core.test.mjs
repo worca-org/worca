@@ -119,3 +119,42 @@ test('elevenFetch: the detail is redacted before it is cut to 200 characters', a
     },
   );
 });
+
+test('fetchPublic: a download stops at maxBytes, and an empty, failed or non-http answer is null', async () => {
+  // 64 chunks of 64 KiB (4 MiB) against a 1 MiB cap: the stream counts what was pulled from it.
+  const CHUNK = 64 * 1024;
+  let pulls = 0;
+  let cancelled = false;
+  const big = () => new Response(new ReadableStream({
+    pull(c) { if (pulls >= 64) { c.close(); return; } pulls += 1; c.enqueue(new Uint8Array(CHUNK)); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 }), { status: 200 });
+  const seen = [];
+  assert.equal(await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async (url, init) => { seen.push(init); return big(); }, maxBytes: 1 << 20 }), null);
+  assert.ok(pulls <= 18, `the body is left after the chunk that passed the cap (${pulls} pulled)`);
+  assert.equal(cancelled, true, 'the connection is let go');
+  assert.ok(seen[0].signal instanceof AbortSignal, 'the download keeps its timeout');
+
+  const sample = Buffer.from('ID3-sample');
+  const ok = await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => new Response(sample, { status: 200 }), maxBytes: sample.length });
+  assert.ok(Buffer.isBuffer(ok) && ok.equals(sample), 'exactly maxBytes is kept');
+  assert.equal(await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => new Response(sample, { status: 200, headers: { 'content-length': '999' } }), maxBytes: 100 }), null, 'a declared length over the cap');
+  assert.equal(await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => new Response(null, { status: 200 }) }), null, 'an empty body');
+  assert.equal(await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => new Response('gone', { status: 404 }) }), null);
+  assert.equal(await core.fetchPublic('ftp://cdn.example/p.mp3', { fetchImpl: async () => { throw new Error('never called'); } }), null);
+
+  // A body that stops sending after its headers: the timeout ends the read too (an injected body is tied to no signal).
+  let stalledCancelled = false;
+  const stalled = () => new Response(new ReadableStream({
+    pull: () => new Promise(() => {}),
+    cancel() { stalledCancelled = true; },
+  }, { highWaterMark: 0 }), { status: 200 });
+  let guard;
+  const outcome = await Promise.race([
+    core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => stalled(), timeoutMs: 50 }),
+    new Promise((resolve) => { guard = setTimeout(() => resolve('hung'), 3000); }),
+  ]);
+  clearTimeout(guard);
+  assert.equal(outcome, null, 'a stalled body reads as no sample once the timeout passes');
+  assert.equal(stalledCancelled, true, 'and its connection is let go');
+});

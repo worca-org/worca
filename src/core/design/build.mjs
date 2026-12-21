@@ -27,6 +27,7 @@ import { runClaude } from '../claude-runner.mjs';
 import { bridgedModelInfo } from '../config.mjs';
 import { budgetStatus, recordDesignCostDelta } from '../cost-budget.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
+import { VANISHED_RE } from '../engines/session-errors.mjs';
 import { teamRunDiscover } from '../git-free/team-repo.mjs';
 import { generatePicture, imagesReady } from '../images.mjs';
 import { compose, soundReady, speak } from '../sound.mjs';
@@ -64,15 +65,10 @@ import {
   requireDesign, updateAgent, updateBuild,
 } from './store.mjs';
 import { createWorkWatcher } from './watch.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 /** The most errors one plan gate hands the lead, as `validatePlan` caps its own. */
 const MAX_PLAN_ERRORS = 20;
-/** A `--resume` whose session the CLI no longer has (the text of session-host.mjs `VANISHED_RE`, copied to keep this
- *  module off the session host). */
-const LOST_SESSION_RE = /No conversation found/i;
-/** The line an adapter logs when the session it was told to resume is gone and it starts a fresh one on the same
- *  prompt (Gemini, Qwen, OpenCode, Cursor): on a resumed spawn that outcome is a lost session (L8.30). */
-const FRESH_START_RE = /^\[worca\] [a-z]+: (session|chat) .* is gone(?:;| —) starting a fresh one$/;
 /** Error classes that hit every agent alike: the whole build pauses (L2.7). */
 const HALT_CLASSES = new Set(['usage_limit', 'auth', 'quota', 'model']);
 /** Transient error classes: that agent resumes once after `retryDelayMs` (L2.7). */
@@ -129,7 +125,6 @@ export class DesignRefusal extends Error {
 }
 
 const iso = (ms) => new Date(ms).toISOString();
-const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
 /** The CLI's running total of the session `r` (an agent row) resumes next (M3): the `sessionUsd` the engine keeps in the
  *  row's `tokens`, else the row's cost (no process has ended yet). A lost session's `--resume` ends on a $0 result, so
@@ -270,7 +265,7 @@ function changeStart(design, { sections, pins, needsLead }) {
     throw new DesignRefusal(422, 'sections must list sections of the plan');
   }
   let pinBlock;
-  try { pinBlock = pinsBlock(pins, { planIds: ids }); } catch (err) { throw new DesignRefusal(422, messageOf(err)); }
+  try { pinBlock = pinsBlock(pins, { planIds: ids }); } catch (err) { throw new DesignRefusal(422, errText(err)); }
   const lead = needsLead === undefined ? !named.length : Boolean(needsLead) || !named.length;
   return { plan: check.plan, named: [...new Set(named)], needsLead: lead, pinBlock };
 }
@@ -327,7 +322,7 @@ function clearUnbuiltAdds(designId, records) {
       removeSectionDir(designId, rec.id);
     } catch (err) {
       throw new DesignRefusal(409, `sections/${rec.id} still holds the files of a removed section and could not be cleared `
-        + `(${messageOf(err)}): close the program using that folder, then start the round again`);
+        + `(${errText(err)}): close the program using that folder, then start the round again`);
     }
   }
 }
@@ -440,7 +435,7 @@ export class DesignBuild extends EventEmitter {
       try {
         updateBuild(created.id, { status: 'error', reason: 'engine-error' });
       } catch (e) {
-        console.error(`[design] build ${created.id}: row not closed after a failed start: ${messageOf(e)}`);
+        console.error(`[design] build ${created.id}: row not closed after a failed start: ${errText(e)}`);
       }
       throw err;
     }
@@ -756,7 +751,7 @@ export class DesignBuild extends EventEmitter {
     try {
       await drive();
     } catch (err) {
-      console.error(`[design] build ${this.id} failed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id} failed: ${errText(err)}`);
       this._abortAll();
       await this._deskClosed;
       if (!this._settled) this._settleSafely('error', 'engine-error');
@@ -777,7 +772,7 @@ export class DesignBuild extends EventEmitter {
       this._settle(status, reason);
       return;
     } catch (err) {
-      console.error(`[design] build ${this.id}: end state not saved: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: end state not saved: ${errText(err)}`);
     }
     this._closeWatcher();
     this._status = 'error';
@@ -787,7 +782,7 @@ export class DesignBuild extends EventEmitter {
       const row = getBuild(this.id);
       if (row && OPEN_BUILD_STATUSES.includes(row.status)) closeBuildRow(row, { status: 'error', reason: 'engine-error', agentStatus: 'stopped' });
     } catch (err) {
-      console.error(`[design] build ${this.id}: row not closed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: row not closed: ${errText(err)}`);
     }
   }
 
@@ -905,7 +900,7 @@ export class DesignBuild extends EventEmitter {
     try {
       on = allowed();
     } catch (err) {
-      console.error(`[design] build ${this.id}: pictures off for this round: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: pictures off for this round: ${errText(err)}`);
     }
     if (!on) {
       unstagePictureKit({ designId });
@@ -938,7 +933,7 @@ export class DesignBuild extends EventEmitter {
       this._desk = desk;
       desk.start();
     } catch (err) {
-      console.error(`[design] build ${this.id}: pictures off for this round: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: pictures off for this round: ${errText(err)}`);
       if (desk) await this._shutDesk();
       unstagePictureKit({ designId });
     }
@@ -953,10 +948,10 @@ export class DesignBuild extends EventEmitter {
     this._desk = null;
     try {
       this._deskClosed = d.close().catch((err) => {
-        console.error(`[design] build ${this.id}: picture desk not closed: ${messageOf(err)}`);
+        console.error(`[design] build ${this.id}: picture desk not closed: ${errText(err)}`);
       });
     } catch (err) {
-      console.error(`[design] build ${this.id}: picture desk not closed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: picture desk not closed: ${errText(err)}`);
     }
   }
 
@@ -1008,7 +1003,7 @@ export class DesignBuild extends EventEmitter {
         try {
           removeSound(this.designId);
         } catch (err) {
-          console.error(`[design] build ${this.id}: work/assets/sound not removed: ${messageOf(err)}`);
+          console.error(`[design] build ${this.id}: work/assets/sound not removed: ${errText(err)}`);
         }
         return new Map();
       }
@@ -1039,7 +1034,7 @@ export class DesignBuild extends EventEmitter {
       return prompts;
     } catch (err) {
       if (err?.name === 'AbortError') return new Map();
-      console.error(`[design] build ${this.id}: the sound stage failed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: the sound stage failed: ${errText(err)}`);
       this._soundFrame({ state: 'failed', reasons: [SOUND_NOT_SAVED] });
       this._clips = this._loadClips();
       return new Map();
@@ -1268,7 +1263,7 @@ export class DesignBuild extends EventEmitter {
   /** An applied round's leftovers, each removed on its own and logged when it cannot be (`_applyRound`, M5). */
   _tidyRound(removed) {
     const tidy = (what, fn) => {
-      try { fn(); } catch (err) { console.error(`[design] build ${this.id}: ${what} not removed: ${messageOf(err)}`); }
+      try { fn(); } catch (err) { console.error(`[design] build ${this.id}: ${what} not removed: ${errText(err)}`); }
     };
     tidy('round.json', () => this._dropRound());
     for (const id of removed) {
@@ -1500,7 +1495,7 @@ export class DesignBuild extends EventEmitter {
     try {
       writeJsonAtomic(crewFile(this.designId), this._sections.map(({ id, status, summary }) => ({ id, status, summary })));
     } catch (err) {
-      console.error(`[design] .crew.json of ${this.designId} not written: ${messageOf(err)}`);
+      console.error(`[design] .crew.json of ${this.designId} not written: ${errText(err)}`);
     }
   }
 
@@ -1538,7 +1533,7 @@ export class DesignBuild extends EventEmitter {
     try {
       removeSectionDir(this.designId, section.id);
     } catch (err) {
-      console.error(`[design] build ${this.id}: added section ${section.id} not built: its folder holds a removed section's files and could not be cleared: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: added section ${section.id} not built: its folder holds a removed section's files and could not be cleared: ${errText(err)}`);
       this._setSection(section, 'failed');
       return false;
     }
@@ -1596,7 +1591,7 @@ export class DesignBuild extends EventEmitter {
     try {
       w?.close();
     } catch (err) {
-      console.error(`[design] build ${this.id}: watcher not closed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: watcher not closed: ${errText(err)}`);
     }
   }
 
@@ -1807,18 +1802,18 @@ export class DesignBuild extends EventEmitter {
     try {
       await this._stageLookIfWorca();
     } catch (err) {
-      console.error(`[design] build ${this.id}: worca's look not staged again: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: worca's look not staged again: ${errText(err)}`);
     }
     try {
       assembleDesign({ workDir: this._workDir, plan: this._plan, mode: 'dist' });
     } catch (err) {
-      console.error(`[design] build ${this.id}: assembly failed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: assembly failed: ${errText(err)}`);
       return this._settle('error', 'assemble-failed');
     }
     try {
       await this._deps.snapshotVersion({ designId: this.designId });
     } catch (err) {
-      console.error(`[design] build ${this.id}: version snapshot failed: ${messageOf(err)}`);
+      console.error(`[design] build ${this.id}: version snapshot failed: ${errText(err)}`);
     }
     return this._settle('done', this._sections.every((s) => s.status === 'done') ? null : 'partial');
   }
@@ -1910,7 +1905,7 @@ export class DesignBuild extends EventEmitter {
           agent.atTurnLimit = true;
           return 'failed';
         }
-        const message = messageOf(outcome.err);
+        const message = errText(outcome.err);
         const c = classifyError(outcome.err);
         if (HALT_CLASSES.has(c)) { this._halt('paused', c); return keepQuestion(); }
         if (RETRY_CLASSES.has(c) && !agent.retried) {
@@ -1931,9 +1926,9 @@ export class DesignBuild extends EventEmitter {
   }
 
   /** True when `err` is a resume of a session the engine no longer has: Claude's words, or the adapter's own
-   *  (`resumeNotFound`: Codex and Copilot fail with words `LOST_SESSION_RE` misses, L8.30). */
+   *  (`resumeNotFound`: Codex and Copilot fail with words `VANISHED_RE` misses). */
   _lostSession(err) {
-    return LOST_SESSION_RE.test(messageOf(err)) || chatDescriptor(this._engine)?.resumeNotFound?.(err) === true;
+    return VANISHED_RE.test(errText(err)) || chatDescriptor(this._engine)?.resumeNotFound?.(err) === true;
   }
 
   /** The question a process received the answers to (`taken` 'answered') or was told it has no more of ('last'): its
@@ -2062,7 +2057,7 @@ export class DesignBuild extends EventEmitter {
   }
 
   _releaseGlobal() {
-    try { this._deps.releaseGlobal(); } catch (err) { console.error(`[design] global slot release failed: ${messageOf(err)}`); }
+    try { this._deps.releaseGlobal(); } catch (err) { console.error(`[design] global slot release failed: ${errText(err)}`); }
   }
 
   /** Resolves true after `ms`, false at once or as soon as `signal` (default: the build's halt) aborts. */
@@ -2093,7 +2088,7 @@ export class DesignBuild extends EventEmitter {
    * @returns {Promise<{ aborted: boolean, subtype: string|null, err: unknown, session: boolean, restarted: boolean }>}
    *   `aborted`: the signal fired before any result; an abort after the result keeps the result's outcome (L2.31).
    *   `session`: this process reported a main-thread session, so a retry can resume it. `restarted`: this process
-   *   resumed a session and its adapter said that session is gone and started a fresh one (`FRESH_START_RE`, L8.30).
+   *   resumed a session and its adapter said that session is gone and started a fresh one (an event with `sessionGone`).
    */
   async _spawnOnce(agent, prompt, stage, onReceive = null) {
     const bookedBefore = agent.meter.snapshot().costUsd ?? 0;
@@ -2162,7 +2157,7 @@ export class DesignBuild extends EventEmitter {
           try {
             removeReadBundle({ designId: this.designId, sectionId: agent.sectionId });
           } catch (e) {
-            console.error(`[design] build ${this.id}: read bundle of ${agent.sectionId} not removed: ${messageOf(e)}`);
+            console.error(`[design] build ${this.id}: read bundle of ${agent.sectionId} not removed: ${errText(e)}`);
           }
         }
         agent.controller = null;
@@ -2189,8 +2184,8 @@ export class DesignBuild extends EventEmitter {
 
   /** The runClaude options of one process of `agent` (C-3), its `--max-budget-usd` read now (L2.2, M13), on the
    *  round's engine and row with the model's bridge info. `receive` hears every main-thread `session` and
-   *  `message_start` (`usage` phase `start`), before the stream does; `onFresh` the adapter's `FRESH_START_RE` line
-   *  (the stream has no `stderr` case). */
+   *  `message_start` (`usage` phase `start`), before the stream does; `onFresh` the adapter's gone-session event
+   *  (`sessionGone`: an adapter's words may change, the flag does not; the stream has no `stderr` case). */
   _processOptions(agent, prompt, stage, signal, stream, receive = null, onFresh = null) {
     const maxBudgetUsd = processBudgetUsd({
       remainingUsd: this._cap == null ? null : this._cap - this._spent(),
@@ -2220,7 +2215,7 @@ export class DesignBuild extends EventEmitter {
       signal,
       onEvent: (evt) => {
         if (receive && evt?.parentId == null && (evt?.type === 'session' || (evt?.type === 'usage' && evt.phase === 'start'))) receive();
-        if (onFresh && evt?.type === 'stderr' && typeof evt.text === 'string' && FRESH_START_RE.test(evt.text)) onFresh();
+        if (onFresh && evt?.type === 'stderr' && evt.sessionGone === true) onFresh();
         if (evt?.type === 'session' && evt.init === true && evt.parentId == null && typeof evt.model === 'string' && evt.model) {
           agent.sessionModel = evt.model;
         }
@@ -2468,7 +2463,7 @@ export class DesignBuild extends EventEmitter {
   /** A listener that throws never breaks the build. */
   _send(frame) {
     try { this.emit('frame', frame); } catch (err) {
-      console.error(`[design] ${frame.type} listener of ${this.id} failed: ${messageOf(err)}`);
+      console.error(`[design] ${frame.type} listener of ${this.id} failed: ${errText(err)}`);
     }
   }
 
@@ -2476,7 +2471,7 @@ export class DesignBuild extends EventEmitter {
     const n = this._running.size;
     if (n === this._lastLive) return;
     this._lastLive = n;
-    try { this._deps.onLiveChange(); } catch (err) { console.error(`[design] onLiveChange failed: ${messageOf(err)}`); }
+    try { this._deps.onLiveChange(); } catch (err) { console.error(`[design] onLiveChange failed: ${errText(err)}`); }
   }
 
   /** Records the first end state and aborts every queue wait, every running process and every parked waiter. No

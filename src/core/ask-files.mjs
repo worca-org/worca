@@ -32,12 +32,15 @@
 //     `stored` is `<index><ext>`, which is a legal basename on every platform.
 //   · Snapshot dirs are removed with the pipeline dir; nothing here unlinks.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { constants as fsc, createReadStream } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
 
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
 
 /** §7's trust table: sniffed mime -> { ext, trust }. `trust` is what the P3
  *  renderer switches on; the ext is the on-disk suffix of the snapshot. */
@@ -189,7 +192,8 @@ function afterXmlPrelude(head) {
       s = s.slice(end + 3);
       continue;
     }
-    const doctype = /^<!doctype\s+([^\s>\[]+)[^>\[]*(?:\[[\s\S]*?\]\s*)?>/i.exec(s);
+    // The lookahead ends the name at its own end, so a long tag that never closes is read once.
+    const doctype = /^<!doctype\s+([^\s>\[]+)(?![^\s>\[])[^>\[]*(?:\[[\s\S]*?\]\s*)?>/i.exec(s);
     if (doctype) {
       if (doctype[1].toLowerCase() !== 'svg') return null;
       s = s.slice(doctype[0].length);
@@ -250,10 +254,14 @@ function sniffText(buf) {
   return 'text/plain';
 }
 
+/** How a checked file is opened again: an agent can swap it for a link or a pipe after the check, so neither is followed
+ *  or waited on. */
+const READ_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
+
 /** Sniff a file on disk: the magic window first, and only a small body is read
  *  whole for the text probes; a larger body with no binary magic is TEXT_TOO_BIG. */
 async function sniffFile(abs, size) {
-  const fh = await open(abs, 'r');
+  const fh = await open(abs, READ_FILE);
   try {
     const head = Buffer.alloc(Math.min(SNIFF_HEAD, Math.max(size, 1)));
     const { bytesRead } = await fh.read(head, 0, head.length, 0);
@@ -263,7 +271,7 @@ async function sniffFile(abs, size) {
     await fh.close();
   }
   if (size > TEXT_SNIFF_MAX) return TEXT_TOO_BIG;
-  return sniffText(await readFile(abs));
+  return sniffText(await readRegularBytes(abs));
 }
 
 /** sniffMime minus the text fallback — used when the head alone is in hand. */
@@ -286,7 +294,7 @@ export function isInside(root, candidate, { fold = false } = {}) {
 function hashFile(abs) {
   return new Promise((res, rej) => {
     const h = createHash('sha256');
-    const s = createReadStream(abs);
+    const s = createReadStream(abs, { flags: READ_FILE });
     s.on('error', rej);
     s.on('data', (c) => h.update(c));
     s.on('end', () => res(h.digest('hex')));
@@ -302,6 +310,9 @@ function hashFile(abs) {
  *
  * ANY error means the whole ask is refused by gate 2, so the caller must check
  * `errors` before using `files`.
+ *
+ * `destDir` is `<pipelineDir>/ask-files/<askId>`. The agent can write in the pipeline dir, so both folders are reached
+ * from it without following a link: a link standing at either throws, and nothing is written behind it.
  *
  * @param {{refs: Array<{path:string, rel:string, accept?:string[]}>, roots: string[],
  *          destDir: string, platform?: string}} args
@@ -325,6 +336,7 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
   // macOS and Windows are case-insensitive by default; Linux is not. Injected so
   // both arms are testable from one host.
   const fold = platform === 'win32' || platform === 'darwin';
+  const inAskDir = (fn) => inRealFolder(dirname(dirname(destDir)), destDir, fn);
   let total = 0;
   for (let index = 0; index < list.length; index++) {
     const ref = list[index] || {};
@@ -339,11 +351,13 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
     const segments = rel.split(/[\\/]+/).filter(Boolean);
 
     let abs = null;
+    let top = null;
     for (const root of realRoots) {
       let candidate;
       try { candidate = await realpath(resolve(root, ...segments)); } catch { continue; }
       if (!isInside(root, candidate, { fold })) continue;     // a symlink out of the tree refuses itself
       abs = candidate;
+      top = root;
       break;
     }
     if (!abs) { fail('file-path', `"${rel}" is not inside the node working tree or the pipeline dir`); continue; }
@@ -374,17 +388,21 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
     }
 
     const stored = `${index}${ASK_FILE_MIMES[mime].ext}`;
-    await mkdir(destDir, { recursive: true });
-    const target = join(destDir, stored);
-    await copyFile(abs, target);
+    let sha256;
+    try { await inAskDir(async (dir) => { await copyRegularFile(abs, dir.at(stored), { root: top }); sha256 = await hashFile(dir.at(stored)); }); }
+    catch (err) {
+      if (err?.code !== 'EOUTSIDE') throw err;   // a folder on the way became a link after the check above
+      fail('file-path', `"${rel}" is not inside the node working tree or the pipeline dir`);
+      continue;
+    }
     files.push({
       index, rel, name: segments[segments.length - 1] || rel, mime,
-      bytes: st.size, sha256: await hashFile(target), stored,
+      bytes: st.size, sha256, stored,
     });
     total += st.size;
   }
   if (files.length && !errors.length) {
-    await writeFile(join(destDir, 'manifest.json'), `${JSON.stringify({ version: 1, files }, null, 2)}\n`, 'utf8');
+    await inAskDir((dir) => writeFileAtomic(dir.at('manifest.json'), `${JSON.stringify({ version: 1, files }, null, 2)}\n`));
   }
   return { files, errors };
 }
@@ -400,7 +418,7 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
 export async function readAskFileEntry(dir, index) {
   let manifest;
   try {
-    manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+    manifest = JSON.parse(await readRegularText(join(dir, 'manifest.json')));
   } catch {
     return null;
   }

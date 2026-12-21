@@ -7,9 +7,10 @@
 // ids are shape-checked before they reach any path (the store.mjs doctrine:
 // these paths feed recursive removes).
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
+import { readGitPointer } from '../git-pointer.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { listProjects } from '../projects.mjs';
 import { readStoreMeta, findPipelineRowById } from '../artifacts.mjs';
@@ -18,7 +19,7 @@ import { liveFeature } from '../workspace-prs.mjs';
 import { createDetachedWorktree, removeWorktree, worktreeHead, isValidSourceRef, runGitCapture } from '../worktree.mjs';
 import { resolveSourceRef, fetchRemote, INTERACTIVE_TTL_MS } from '../git-sync.mjs';
 import { effectiveSyncSettings } from '../project-sync.mjs';
-import { ASK_ID_RE, askRoot } from './store.mjs';
+import { ASK_ID_RE, askRoot, threadFolder } from './store.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { isNoProjectKey } from '../store.mjs';
 import { noProjectRunText } from './scope.mjs';
@@ -49,8 +50,8 @@ export function worktreesDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_THREAD_RE.test(threadId)) {
     throw new Error('worktreesDir: refusing a thread id the store never minted');
   }
-  const dir = join(askRoot(), threadId, 'wt');
-  try { return realpathSync(dir); } catch { return dir; }   // realpath'd once it exists
+  // The real path of ask/, then the chat's own folders as they are: a link the agent put there is never followed.
+  try { return join(realpathSync(askRoot()), threadId, 'wt'); } catch { return join(askRoot(), threadId, 'wt'); }
 }
 
 /** `<askRoot>/<threadId>/wt/<wtId>` — both ids shape-checked. */
@@ -168,7 +169,7 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
     }
   }
   const wtId = newWtId();
-  mkdirSync(worktreesDir(threadId), { recursive: true });
+  threadFolder(threadId, 'wt');
   // Re-read AFTER mkdir: worktreesDir() realpaths an existing dir, so the stored
   // worktree_dir matches BOTH what `git worktree list` reports AND every later
   // worktreesDir()/worktreeDirFor() lookup. Reading `base` before mkdir would get
@@ -258,9 +259,8 @@ export async function noteWorktreeNavigation(threadId, wtId, { ref } = {}) {
  *  (`gitdir: <repo>/.git/worktrees/<name>`), or null. */
 function repoDirOfOrphan(dir) {
   try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'));
-    if (!m) return null;
-    const gitdir = m[1].trim();
+    const gitdir = readGitPointer(join(dir, '.git'));
+    if (!gitdir) return null;
     const marker = `${sep}.git${sep}worktrees${sep}`;
     const i = gitdir.lastIndexOf(marker);
     return i > 0 ? gitdir.slice(0, i) : null;

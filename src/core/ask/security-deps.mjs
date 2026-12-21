@@ -23,6 +23,7 @@ import { execEnvOfRow } from '../artifacts.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { validateEnvSpecChange, validateEnvBuild, validateSandboxConfig } from './env-proposal.mjs';
 import { securityToolFamily } from './security-tools.mjs';
+import { redactAskText } from './redact.mjs';
 
 /** The docs the chat cites for these questions (by path, as it cites every doc). */
 export const SECURITY_DOCS = Object.freeze(['docs/choose-a-setup.md', 'docs/security-overview.md', 'docs/hardened-box.md',
@@ -39,7 +40,7 @@ const execEnvDefault = () => { try { return execEnvSetting() || 'local'; } catch
 const labelOf = (name) => describeExecEnvs().find((e) => e.name === name)?.label || name;
 // A backend's server label can carry a redacted key ("E2B Cloud (key e2b_…abcd)"): never in a chat answer.
 const cleanServer = (s) => (typeof s === 'string' ? s.replace(/\s*\(key [^)]*\)/gi, '').trim() || null : null);
-const one = (s) => (typeof s === 'string' ? s.replace(/[\r\n]+/g, ' ').trim().slice(0, 400) : null);
+const one = (s) => (typeof s === 'string' ? redactAskText(s).replace(/[\r\n]+/g, ' ').trim().slice(0, 400) : null);
 
 /** proxyHost.chatStatus()'s shape → the fields securityPosture reads (proxyHost.status()'s): never the login itself. */
 export function postureProxyOf(cs) {

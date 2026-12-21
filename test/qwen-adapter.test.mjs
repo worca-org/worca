@@ -209,6 +209,17 @@ test('a read-only spawn refuses (an Ask spawn is test/qwen-ask-adapter.test.mjs)
   await assert.rejects(runQwenProcess({ cwd: tmp(), bin: '/nonexistent', prompt: 'x', sandbox: 'read-only' }), /read-only/);
 });
 
+test('resume: a session Qwen no longer knows: its line is flagged as a gone session', POSIX, async () => {
+  const gone = fakeQwen(tmp(), 'fresh', { resumeError: fixture('resume-unknown.stderr.txt').trim(), resumeExit: 1 });
+  const events = [];
+  const r = await runQwenProcess({ cwd: tmp(), bin: gone.bin, prompt: 'x', resumeSessionId: 'qwen:0123456789abcdef', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] qwen: session 0123456789ab… is gone; starting a fresh one");
+});
+
 test('resume: a qwen: session resumes it; one Qwen no longer knows starts fresh and says so', POSIX, async () => {
   const ok = fakeQwen(tmp(), 'ok');
   await runQwenProcess({ cwd: tmp(), bin: ok.bin, prompt: 'x', resumeSessionId: 'qwen:s-9' });

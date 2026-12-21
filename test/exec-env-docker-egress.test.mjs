@@ -28,6 +28,24 @@ test('addresses: never this machine, loopback, link-local or multicast; private 
   assert.equal(unmapAddress('::ffff:c0a8:0101'), '192.168.1.1');
 });
 
+test('an IPv6 address that carries a local IPv4 one is refused in both modes: NAT64, IPv4-compatible and 6to4', () => {
+  const kinds = {
+    'loopback, link-local or multicast': ['64:ff9b::a9fe:a9fe', '::7f00:1', '::127.0.0.1', '2002:7f00:1::', '2002:a9fe:a9fe::', '64:ff9b::e000:1'],
+    // A private IPv4 behind a translator is not the address somebody listed: refused in allow mode too.
+    reserved: ['64:ff9b::a00:1', '::a00:1', '2002:c0a8:101::', '2002:808:808::', '2001:db8::1', '203.0.113.7', '::ffff:0:a00:1',
+      '192.88.99.1', '240.0.0.1', '64:ff9b:1::1', '100::1', '2001::1', 'fec0::1'],
+  };
+  for (const mode of ['open', 'allow']) {
+    for (const [word, list] of Object.entries(kinds)) for (const a of list) assert.match(String(addressRefusal(a, mode, own)), new RegExp(word), `${mode} ${a}`);
+    assert.equal(addressRefusal('64:ff9b::5db8:d822', mode, own), null, 'NAT64 of a public address');
+    assert.match(addressRefusal('docs.acme.example', mode, own), /not an IP address/);
+  }
+  for (const a of ['198.18.0.1', '192.0.0.8']) {
+    assert.match(addressRefusal(a, 'open', own), /private network/);
+    assert.equal(addressRefusal(a, 'allow', own), null);
+  }
+});
+
 test('routeFor: a name is resolved and every address checked; host names of this machine are refused before any lookup', async () => {
   const lookup = lookupOf({ 'pub.acme.example': ['93.184.216.34'], 'rebind.acme.example': ['93.184.216.34', '127.0.0.1'], 'lan.acme.example': ['10.0.0.5'] });
   assert.deepEqual(await routeFor('pub.acme.example', { env: {}, lookup, own }), { address: '93.184.216.34' });

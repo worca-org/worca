@@ -30,41 +30,63 @@ export function loadUndici() {
   try { return require('undici'); } catch { return null; }
 }
 
-/** no_proxy and NO_PROXY merged (Node and undici read no_proxy first), loopback appended. */
-function noProxyList(env) {
+/** The entries of no_proxy and NO_PROXY merged, in that order (Node and undici read no_proxy first), each once. */
+export function noProxyEntries(env) {
   const listed = [];
   for (const v of [env.no_proxy, env.NO_PROXY]) {
     for (const h of String(v || '').split(',').map((s) => s.trim()).filter(Boolean)) {
       if (!listed.includes(h)) listed.push(h);
     }
   }
+  return listed;
+}
+
+/** noProxyEntries with loopback appended. */
+function noProxyList(env) {
+  const listed = noProxyEntries(env);
   return [...listed, ...LOOPBACK.filter((h) => !listed.includes(h))];
 }
 
 /**
+ * Whether a NO_PROXY list sends host:port direct: the one meaning worca gives NO_PROXY. An entry
+ * is `*`, a host, or a domain (`example.com`, `.example.com` and `*.example.com` all cover it
+ * and its subdomains), each with an optional `:port` that limits it to that port. A CIDR range
+ * never matches. Without a `port` the entries' ports are not checked.
+ * @param {string} host
+ * @param {number|undefined} port
+ * @param {string[]} entries
+ */
+export function noProxyCovers(host, port, entries) {
+  // A trailing dot names the same host (docs.example.com. = docs.example.com, as the allowlist reads it).
+  const h = String(host).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  for (const raw of entries || []) {
+    const e = String(raw).trim().toLowerCase();
+    if (e === '*') return true;
+    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(e) || (e.split(':').length === 2 ? /^([^:]+):(\d+)$/.exec(e) : null);
+    const name = (m ? m[1] : e).replace(/^\*?\./, '').replace(/\.$/, '');
+    if (port != null && m?.[2] && Number(m[2]) !== Number(port)) continue;
+    if (name && (h === name || h.endsWith(`.${name}`))) return true;
+  }
+  return false;
+}
+
+/** Whether a request to host:port skips the env's proxy: no_proxy and NO_PROXY both count, and loopback always does. */
+export function bypassesProxy(host, port, env = process.env) {
+  return noProxyCovers(host, port, noProxyList(env));
+}
+
+/**
  * The proxy URL an https request to host:port goes through, or null for direct: no proxy is
- * set, or NO_PROXY (with loopback appended) lists the host. HTTPS_PROXY first, else
- * HTTP_PROXY, as undici's EnvHttpProxyAgent does. A NO_PROXY entry is `*`, a host, or a
- * domain (`example.com`, `.example.com` and `*.example.com` all cover its subdomains), each
- * with an optional `:port`. For the callers that cannot use fetch or a global agent
- * (Ask's web_fetch dials its own pinned sockets).
+ * set, or NO_PROXY (with loopback appended) covers the host (noProxyCovers). HTTPS_PROXY first,
+ * else HTTP_PROXY, as undici's EnvHttpProxyAgent does. For the callers that cannot use fetch or
+ * a global agent (Ask's web_fetch dials its own pinned sockets).
  * @param {string} host
  * @param {{env?: Record<string, string|undefined>, port?: number}} [opts]
  * @returns {string|null}
  */
 export function httpsProxyFor(host, { env = process.env, port = 443 } = {}) {
   const proxy = env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY;
-  if (!proxy) return null;
-  // A trailing dot names the same host (docs.example.com. = docs.example.com, as the allowlist reads it).
-  const h = String(host).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  for (const raw of noProxyList(env)) {
-    const e = raw.toLowerCase();
-    if (e === '*') return null;
-    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(e) || (e.split(':').length === 2 ? /^([^:]+):(\d+)$/.exec(e) : null);
-    const name = (m ? m[1] : e).replace(/^\*?\./, '').replace(/\.$/, '');
-    if (m?.[2] && Number(m[2]) !== port) continue;
-    if (name && (h === name || h.endsWith(`.${name}`))) return null;
-  }
+  if (!proxy || bypassesProxy(host, port, env)) return null;
   return proxy;
 }
 
@@ -79,7 +101,9 @@ export function useEnvProxy({ env = process.env, api, undici } = {}) {
   const none = () => {};
   const proxied = env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY;
   if (!proxied) return { status: 'off', restore: none };
-  const noProxy = noProxyList(env).join(',');
+  // Node and undici read `*.name` as the subdomains only, while worca (noProxyCovers) and curl count the name itself
+  // too; `.name` means that to both, so fetch and the rest of worca agree on which hosts go direct.
+  const noProxy = noProxyList(env).map((e) => e.replace(/^\*\./, '.')).join(',');
   const http = api === undefined ? require('node:http') : api;
   try {
     if (typeof http.setGlobalProxyFromEnv === 'function') {

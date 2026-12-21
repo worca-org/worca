@@ -23,12 +23,13 @@ const extOf = (name) => { const i = String(name).lastIndexOf('.'); return i > 0 
 const NAME_RE = /^(?:acceptance\s+criteri(?:a|on)|ac)$/i;
 function headingName(line) {
   const s = line.trim();
+  if (s.length > 200) return null;   // no criteria heading is that long
   const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(s) || /^\*\*(.+?)\*\*\s*:?$/.exec(s) || /^__(.+?)__\s*:?$/.exec(s) || /^([^:]+):$/.exec(s);
   if (!m) return null;
   const name = m[1].replace(/[:\s]+$/, '').trim();
   return NAME_RE.test(name) ? name : null;
 }
-const LIST_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+const LIST_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(?!\s)(.*)$/;
 const isHeading = (line) => /^\s*#{1,6}\s/.test(line);
 
 /** D7: the first criteria section of a Markdown description: its items (a list, or the lines up to the next heading or blank
@@ -74,7 +75,8 @@ export function clipDescription(text) {
   return { text: wf(cut > 0 ? s.slice(0, cut) : s.slice(0, LIMITS.description)).trimEnd(), clipped: true };
 }
 
-const MARK = /<redacted(?:-jwt)?>/g;
+// `<redacted>` from the messenger and Ask patterns, `***` from the shared credential shapes (`npm_***`, `https://***@db`).
+const MARK = /<redacted(?:-jwt)?>|\*\*\*/g;
 const marks = (s) => (String(s).match(MARK) || []).length;
 /** D15: redactAskText, and how many things it hid (the preview says so). */
 export function redactCounted(text) {
@@ -88,7 +90,8 @@ export const descriptionFileName = (key) => `${key} description.md`;
 
 export const AUTHOR_MAX = 80;
 // An address, with the brackets around it: "Ann <ann@acme.test>", "Ann (ann@acme.test)", "ann@acme.test".
-const EMAIL_RE = /[<([]?\s*([^\s@<>()[\]"',;]+)@[^\s@<>()[\]"',;]+\s*[>)\]]?/g;
+// The name is matched from its first character only (the lookbehind), so a long word with no @ is read once.
+const EMAIL_RE = /[<([]?\s*(?<![^\s@<>()[\]"',;])([^\s@<>()[\]"',;]+)@[^\s@<>()[\]"',;]+\s*[>)\]]?/g;
 // A Jira Cloud account id ("557058:<uuid>", a bare uuid) or an older 24-hex one.
 const ACCOUNT_ID_RE = /^(?:(?:[a-z0-9]+:){0,2}[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{24})$/i;
 /** D8 (code scanning on #1041): a comment's author as the preview, the comments file and so the prompts show it: the display name
@@ -97,7 +100,7 @@ const ACCOUNT_ID_RE = /^(?:(?:[a-z0-9]+:){0,2}[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-
 export function authorLabel(v) {
   const s = oneLine(v);
   const named = oneLine(s.replace(EMAIL_RE, ' '));
-  const label = named || oneLine(((/([^\s@<>()[\]"',;]+)@/.exec(s)) || [])[1]);
+  const label = named || oneLine(((/(?<![^\s@<>()[\]"',;])([^\s@<>()[\]"',;]+)@/.exec(s)) || [])[1]);
   return !label || ACCOUNT_ID_RE.test(label) ? 'Someone' : sclip(label, AUTHOR_MAX);
 }
 

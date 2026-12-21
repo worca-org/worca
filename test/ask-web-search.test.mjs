@@ -40,3 +40,8 @@ test('query caps and data rule; missing key; endpoint SSRF rules', async () => {
   await assert.rejects(createWebSearcher({ ...base, search: { ...base.search, url: 'https://10.0.0.1/?q={query}' } }).search('q'), /IP-address/);
   await assert.rejects(createWebSearcher({ ...base, transport: async () => ({ status: 302, headers: { location: 'https://x/' }, body: (async function* () {})(), destroy() {} }) }).search('q'), /redirected/);
 });
+
+test('a snippet is redacted before it is cut', () => {
+  const [r] = normalizeSearchResults({ results: [{ title: `${'x'.repeat(189)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`, url: 'https://a.com/', content: `${'x'.repeat(489)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2` }] }, 5);
+  assert.doesNotMatch(JSON.stringify(r), /ghp_A/);
+});

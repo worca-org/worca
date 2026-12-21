@@ -18,6 +18,8 @@ import { fakeCodex } from './helpers/fake-codex.mjs';
 import { fakeCopilot } from './helpers/fake-copilot.mjs';
 import { runGooseProcess } from '../src/core/engines/goose.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
+import { runOpencodeProcess } from '../src/core/engines/opencode.mjs';
+import { fakeOpencode } from './helpers/fake-opencode.mjs';
 
 const P = join(tmpdir(), 'pipe');
 const NOTE = 'This run has no project and no git repository: your cwd is the run\'s own working folder. Never run git here (no `git init`, `git diff`, `git status`, `git add` or `git commit`), even where your role instructions say so. Every file you make in this folder is kept as this run\'s result.\n\n';
@@ -62,7 +64,7 @@ test('an agent\'s own git never walks up from work/ into a repository that holds
   assert.equal(opts({ workMode: 'folder', projectDir: '/copy' }).spawnEnv, undefined);
 });
 
-test('the git ceiling reaches the agent on every engine: codex, copilot and goose children get GIT_CEILING_DIRECTORIES (P3-D20)', { skip: process.platform === 'win32' }, async () => {
+test('the git ceiling reaches the agent on every engine: codex, copilot, goose and opencode children get GIT_CEILING_DIRECTORIES', { skip: process.platform === 'win32' }, async () => {
   const host = gitDir('np-engine-ceiling');
   try {
     const work = join(host, 'runs', 'abcd1234', 'work');
@@ -79,6 +81,9 @@ test('the git ceiling reaches the agent on every engine: codex, copilot and goos
     const goose = fakeGoose(mkdtempSync(join(host, 'goose-')), 'ok');
     await runGooseProcess({ cwd: work, bin: goose.bin, prompt: 'P', scratchBase: join(host, 'scratch'), spawnEnv });
     assert.equal(goose.env().GIT_CEILING_DIRECTORIES, join(host, 'runs', 'abcd1234'), 'goose: its shell\'s git stops at runs/<id>');
+    const opencode = fakeOpencode(mkdtempSync(join(host, 'opencode-')), 'ok');
+    await runOpencodeProcess({ cwd: work, bin: opencode.bin, prompt: 'P', model: 'anthropic/x', scratchBase: join(host, 'scratch'), spawnEnv });
+    assert.equal(opencode.env().GIT_CEILING_DIRECTORIES, join(host, 'runs', 'abcd1234'), 'opencode: its shell\'s git stops at runs/<id>');
     // A spawn env without a ceiling (every git or folder run) adds none.
     const plain = fakeCodex(mkdtempSync(join(host, 'codex-plain-')), 'ok');
     await runCodexProcess({ cwd: work, bin: plain.bin, prompt: 'P', usageDir: host, spawnEnv: { MCPSECRET_X: 'v' } });

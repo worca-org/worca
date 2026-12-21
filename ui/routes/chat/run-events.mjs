@@ -21,6 +21,8 @@ import {
   RUN_EVENT_LIMITS, RUN_EVENT_SLOT_WAIT_MS, runEventNotice, runEventText, wakeKey,
 } from '../../../src/core/ask/run-events.mjs';
 import { awayAnswersQuestion } from '../../../src/core/ask/away-deps.mjs';
+import { deepStrings } from '../../../src/core/ask/mask-guard.mjs';
+import { redactProse } from '../../../src/core/ask/redact.mjs';
 import { chatScopeOf, withChatScope } from '../../../src/core/ask/scope.mjs';
 import { ASK_LIMITS } from '../../../src/core/ask/limits.mjs';
 import { conversationForThread } from '../../../src/core/chat/conversations.mjs';
@@ -456,7 +458,7 @@ export function runQuestionResolved(entry, pq, { reason, by = null, payload = nu
         const out = questionOutcome(reason, { mine });
         flipCard(threadId, block.id, { state: out.state, card: out.state === 'answered' ? { by: out.by } : { reason: out.reason } });
         if (out.by === 'you') {
-          const text = youAnsweredText(pq, payload, block.card.step || '');
+          const text = youAnsweredText(deepStrings(pq, redactProse), deepStrings(payload, redactProse), block.card.step || '');
           const message = askAppendMessage(threadId, { role: 'system', text: `You answered: ${text}`,
             blocks: [{ kind: 'notice', lead: 'You answered', text }] });
           broadcast({ type: 'ask-message', threadId, message });

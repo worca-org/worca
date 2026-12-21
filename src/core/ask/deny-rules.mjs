@@ -19,6 +19,7 @@ export const ASK_DENY_RULES = Object.freeze([
   'Read(//**/worca.db*)',              // the pre-rename DB file, still present on older homes
   'Read(//**/secrets.json)',           // plugins/*/data/secrets.json and any other
   ...SECRET_FILE_RULE_PATHS.filter((p) => p.includes(VAULT_NAME_PREFIX)).map((p) => `Read(${p})`),   // the vault, its key and locks, wherever the home is (the proxy login: below)
+  'Read(//**/chat-marks.key)',         // the secret behind the tags of hidden values (mark-tags.mjs)
   'Read(//**/.env*)',
   'Read(//**/.worca-cc/settings.json)',
   'Read(//**/.worca-cc/store/**)',     // run store: transcripts, logs, artifacts

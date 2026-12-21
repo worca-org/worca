@@ -293,6 +293,54 @@ test('S31: a folder\'s own skill stays the folder\'s — never re-mounted over t
   assert.equal(readFileSync(join(dir, '.claude', 'skills', 'own', 'SKILL.md'), 'utf8'), '---\nname: own\n---\nmine\n', 'only Apply writes the folder');
 });
 
+test('an agent that links or moves the skills folders of the copy changes nothing of the folder\'s own skills, and its edits stay in the changes', { skip: process.platform === 'win32' }, async () => {
+  const skill = (body) => `---\nname: own\n---\n${body}\n`;
+  const OWN = '.claude/skills/own/SKILL.md';
+  const linkTo = (target, ...ats) => (at) => { for (const p of ats) symlinkSync(target, join(at, p)); };
+  const toOther = (at) => { rmSync(join(at, '.agents', 'skills'), { recursive: true }); linkTo('../.claude/skills', '.agents/skills')(at); };
+  const LINKED = [['.agents/skills', 'added'], [OWN, 'modified']];
+  for (const [what, end, act, want, { at: edited = OWN, ships = () => {} } = {}] of [
+    ['links worca\'s to the folder\'s own', 'done', toOther, LINKED],
+    ['the same', 'resumed', toOther, LINKED],
+    ['the same', 'stopped', toOther, LINKED],
+    ['moves worca\'s and links it: the mount went along', 'done', (at) => { renameSync(join(at, '.agents', 'skills'), join(at, 'skills')); linkTo('../skills', '.agents/skills')(at); }, LINKED],
+    ['moves the folder\'s own and links both there', 'resumed', (at) => { rmSync(join(at, '.agents', 'skills'), { recursive: true }); renameSync(join(at, '.claude', 'skills'), join(at, 'skills')); linkTo('../skills', '.agents/skills', '.claude/skills')(at); },
+      [['.agents/skills', 'added'], ['.claude/skills', 'added'], [OWN, 'deleted'], ['skills/own/SKILL.md', 'added']], { at: 'skills/own/SKILL.md' }],
+    ['links nothing, but the folder does', 'resumed', () => {}, [[OWN, 'modified']],
+      { ships: (dir) => { mkdirSync(join(dir, 'shared', 'other'), { recursive: true }); writeFileSync(join(dir, 'shared', 'other', 'SKILL.md'), skill('theirs')); mkdirSync(join(dir, '.agents')); linkTo('../shared', '.agents/skills')(dir); } }],
+  ]) {
+    const row = `${what}, ${end}`;
+    const dir = plainFolder(); mkdirSync(dirname(join(dir, OWN)), { recursive: true }); writeFileSync(join(dir, OWN), skill('mine')); ships(dir);
+    let orch; let acted = false; let mounted = false; let hang = end !== 'done';
+    const producer = async (ctx) => {
+      const at = orch.runCwd;
+      if (!acted) {
+        acted = true;
+        mounted = existsSync(join(at, '.agents', 'skills', 'own', 'SKILL.md'));
+        act(at);
+        writeFileSync(join(at, edited), skill('edited'));
+      }
+      if (!hang) return { status: 'ok' };
+      hang = false;
+      queueMicrotask(() => orch.pause());
+      return new Promise((_r, rej) => { ctx.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }); });
+    };
+    const make = (over) => createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, guardrailsId: 'permissive', claude: { mock: true, engine: 'codex' }, workMode: 'folder',
+      runners: { producer, verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }) }, ...over });
+    orch = make({});
+    if (end === 'done') assert.equal((await orch.run()).status, 'done', row);
+    else {
+      assert.equal((await orch.run()).status, 'paused', row);
+      orch = make({ resume: readPipelineForResume(orch.state.id) });
+      if (end === 'resumed') assert.equal((await orch.resume()).status, 'done', row); else await orch.stopPaused();
+    }
+    assert.ok(mounted, `${row}: worca mounted the skill for codex`);
+    const changes = JSON.parse(readFileSync(join(orch.pipeline.dir, 'changes.json'), 'utf8'));
+    assert.deepEqual(changes.files.map((x) => [x.path, x.change]), want, row);
+    assert.equal(readFileSync(join(branchOf(orch.state.id).copyDir, edited), 'utf8'), skill('edited'), `${row}: what Apply will read is still in the copy`);
+  }
+});
+
 test('S30: a folder run\'s node ctx carries workMode — its prompts get the no-git note, its spawns noGit', async () => {
   const dir = plainFolder(); const seen = [];
   const { taskHeader, runOpts } = await import('../src/core/phases.mjs');

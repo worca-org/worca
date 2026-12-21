@@ -5,7 +5,6 @@
 // source folder first, and the upload names join the brief or instruction (L5.5). An accepted round answers a running
 // `design-round` card; every refusal is a notice for the chat and no card.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ATTACH_NOTE_MAX, attachmentNote, designRoundSummary, fromDesignNote, givenId, validateDesignRequest } from '../ask/design-payload.mjs';
 import { getThread } from '../ask/store.mjs';
@@ -13,6 +12,7 @@ import { copyThreadAttachments } from './attachments.mjs';
 import { designBuildModels, openBuildInThread, selectThreadDesign } from './chat-thread.mjs';
 import { copyFromDesign } from './from-design.mjs';
 import { designWorkDir, ensureDesignFolders } from './paths.mjs';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { validatePlan } from './plan.mjs';
 import { getDesign, updateDesign } from './store.mjs';
 
@@ -25,7 +25,7 @@ const messageOf = (err) => (err instanceof Error ? err.message : String(err));
 /** The section ids of the design's plan.json, or null when it is missing or not valid (P2 then refuses with its 422). */
 function planSectionIds(design, workDir) {
   let text;
-  try { text = readFileSync(join(workDir, 'plan.json'), 'utf8'); } catch { return null; }
+  try { text = readRegularTextSync(join(workDir, 'plan.json')); } catch { return null; }
   const check = validatePlan(text, { kind: design.kind });
   return check.ok ? check.plan.sections.map((s) => s.id) : null;
 }

@@ -311,5 +311,5 @@ test('importCandidates writes nothing into the folders it reads, and every row i
   assert.deepEqual([snapshot(a), snapshot(m)], before);
   const offered = r.candidates.filter((c) => c.status !== 'problem').map((c) => c.path);
   assert.equal(offered.length, 2);
-  assert.deepEqual(scanMemberProblems(offered), [], 'what the import offers, the scan accepts');
+  assert.deepEqual(await scanMemberProblems(offered), [], 'what the import offers, the scan accepts');
 });

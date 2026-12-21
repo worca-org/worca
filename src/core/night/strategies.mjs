@@ -1,6 +1,7 @@
 // src/core/night/strategies.mjs
 // Pure decision rules. The only side effect is the injected `analyze` call.
 import { BLOCKING, SEVERITIES, normalizeSeverity } from '../../shared/graph/verdict.mjs';
+import { proseHead } from '../ask/redact.mjs';
 
 const realOpts = (q) => (Array.isArray(q?.options) ? q.options.filter((o) => typeof o === 'string' && o.trim()) : []);
 
@@ -49,7 +50,7 @@ export function mostReversible(options, scores, totals) {
 export async function decideQuestion(q, cfg, { analyze } = {}) {
   const opts = realOpts(q);
   // The question's own words ride along: the run page lists each answer under the question it answers.
-  const asked = typeof q.question === 'string' && q.question.trim() ? { question: q.question.trim().slice(0, 500) } : {};
+  const asked = typeof q.question === 'string' && q.question.trim() ? { question: proseHead(q.question.trim(), 500) } : {};
   const base = { id: q.id, ...asked, scores: null, reversible: null };
   if (!opts.length) return { ...base, choice: '', strategy: 'none', confidence: null, rationale: 'free-text question; worca cannot answer it', flagged: true };
   const w = weightsVerdict(q, cfg);
@@ -74,7 +75,7 @@ export async function decideQuestion(q, cfg, { analyze } = {}) {
   const pick = valid ? a.choice : opts.reduce((b, o) => (totals[o] > totals[b] ? o : b), opts[0]);
   if (conf >= cfg.minConfidence) {
     const rationale = valid ? String(a.rationale || '')
-      : `the review picked "${String(a.choice).slice(0, 80)}", which is not an option; took the best-scored option. ${String(a.rationale || '')}`.trim();
+      : `the review picked "${proseHead(a.choice, 80)}", which is not an option; took the best-scored option. ${String(a.rationale || '')}`.trim();
     return { ...base, choice: pick, strategy: 'analysis', confidence: conf, scores, rationale, reversible: a.reversible === true, flagged: !valid };
   }
   // Both sources agree (the analysis picked the option the clarifier recommended): take it, flagged, even under the

@@ -7,9 +7,9 @@
 // appends (run-log.mjs precedent). Two writers exist — the HTTP/chat ingress and
 // the agent's own consumption records — so every write is ONE appendFile of ONE
 // line; never read-modify-write. Readers tolerate a torn final line.
-import { appendFile, readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { appendRegularFile, readRegularText } from './regular-file.mjs';
 
 export const DIRECTIONS_FILE = 'directions.ndjson';
 /** Artifact kind indexed in the `artifacts` table (mirrors RUN_LOG_KIND). */
@@ -33,7 +33,7 @@ export function newDirectionId() {
 }
 
 async function appendLine(pipelineDir, record) {
-  await appendFile(join(pipelineDir, DIRECTIONS_FILE), JSON.stringify(record) + '\n', 'utf8');
+  await appendRegularFile(join(pipelineDir, DIRECTIONS_FILE), JSON.stringify(record) + '\n');
   return record;
 }
 
@@ -54,7 +54,7 @@ export async function appendConsumption(pipelineDir, { id, consumedBy }) {
 /** Tolerant reader: { directions: [...in file order], consumed: Map<id, string[]>, malformed: n }. */
 export async function readDirections(pipelineDir) {
   let text = '';
-  try { text = await readFile(join(pipelineDir, DIRECTIONS_FILE), 'utf8'); } catch { /* no inbox yet */ }
+  try { text = await readRegularText(join(pipelineDir, DIRECTIONS_FILE)); } catch { /* no inbox yet */ }
   const directions = [];
   const consumed = new Map();
   let malformed = 0;

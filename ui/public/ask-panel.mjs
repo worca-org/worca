@@ -51,6 +51,7 @@ import { openKeysSheet } from './keys-sheet.mjs';
 import { gitOn } from './git-gate.mjs';
 import { chatMark, platformName } from './chat-origin.mjs';
 import { RUN_QUESTION_TYPE } from '../../src/shared/run-question.mjs';
+import { CARD_TYPES } from '../../src/shared/chat-card-types.mjs';
 import { isSilentRunReply } from '../../src/shared/run-replies.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds, buildRunProposalCard } from './chat/run-proposal-card.mjs';
@@ -6036,7 +6037,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (card.type === PROGRESS_CARD_TYPE) return true;
     if (card.type && chatCardBuilder(card.type)) return false;      // an extension type is never a run card, whatever its state
     if (ASK_COMPOSER_CARD_TYPES.includes(card.type)) return false;   // Ask's draft / graph cards are never run cards
-    if (card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'metrics' || card.type === 'policy' || card.type === 'schedule' || card.type === 'model' || card.type === 'clone' || card.type === 'web' || card.type === 'workspace' || card.type === 'actions' || card.type === 'mcp' || card.type === 'away' || card.type === 'project' || card.type === 'proxy' || card.type === 'run-sequence' || card.type === SCRIPT_APPROVAL_TYPE) return false;
+    if (CARD_TYPES.has(card.type) || card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'run-sequence') return false;
     return block.state === 'started' || (block.state === 'failed' && !!block.runId);
   }
   // #958: one build per card per reconcile. renderTranscript asks for a card twice (is it away? then the tail paint);
@@ -6581,10 +6582,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     });
   }
   function renderAnswerPiece(div, text, isLive) {
-    // Seed the >32 KB throttle clock here, not only in renderAnswerFor: a
+    // Seed the size ladder's clock here, not only in renderAnswerFor: a
     // structural flush repaints answers through renderTranscript (reconciled), which never
-    // passes through renderAnswerFor — left at 0, the 250 ms window would be
-    // permanently expired and the size ladder dead.
+    // passes through renderAnswerFor — left at 0, the ladder's wait would be
+    // permanently over and the ladder dead.
     st.lastAnswerRender = now();
     if (!renderer.isReady() && !renderer.isFailed() && !st.mdKicked) {
       st.mdKicked = true;
@@ -7083,10 +7084,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // Streaming answers re-parse the whole accumulated text (spec §10.5); the
-  // ladder bounds the cost: ≤32 KB every flush, above that at most one render
-  // per 250 ms (measured ≈50 ms/64 KB under jsdom), >200 KB the renderer
-  // itself falls back to plain. A live selection inside the answer defers the
-  // render to the next flush (§10.8).
+  // ladder bounds the cost: up to 8,000 characters every flush, above that at
+  // most one render per 100 ms, above 32,000 one per 250 ms (measured ≈50 ms/64 KB
+  // under jsdom), >200 KB the renderer itself falls back to plain. A live
+  // selection inside the answer defers the render to the next flush (§10.8).
+  const renderWait = (length) => (length > 32_000 ? 250 : length > 8_000 ? 100 : 0);
   function renderAnswerFor(id) {
     const entry = st.rowEls && st.rowEls.get(id);
     const row = rowOf(id);
@@ -7095,7 +7097,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const live = st.model.live();
     const isLive = !!(live && live.messageId === id);
     if (isLive) {
-      if (live.text.length > 32_000 && now() - st.lastAnswerRender < 250) { st.answerPending = id; scheduleFlush(); return; }
+      const wait = renderWait(live.text.length);
+      if (wait && now() - st.lastAnswerRender < wait) { st.answerPending = id; scheduleFlush(); return; }
       if (hasSelectionInside(entry)) { st.answerPending = id; scheduleFlush(); return; }
     }
     st.lastAnswerRender = now();

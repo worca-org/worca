@@ -12,6 +12,15 @@ const BITBUCKET_REF_RE = /^\s*(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:[a-z0-
 /** The "needs git" message for a slug, URL or remote: Bitbucket's own, else GIT_MISSING's. Code stays GIT_MISSING. */
 export function gitMissingMessage(ref) { return BITBUCKET_REF_RE.test(String(ref ?? '')) ? BITBUCKET_NEEDS_GIT : GIT_MISSING.message; }
 export const GIT_PROBE_TIMEOUT_MS = 5_000;
+/** For every git call the server waits for (execFileSync): git reads .git and the checkout, where an agent can put a pipe
+ *  that would hold git, and with it the whole server, for good. */
+export const SYNC_GIT_LIMIT = Object.freeze({ timeout: 10_000, killSignal: 'SIGKILL' });
+/** Whether a git call that threw is git's own "no" (it ran and ended by itself). Anything else, a git that was too slow and
+ *  was ended or one that could not start, is no answer: never read it as "no", and never keep it for good. */
+export const gitAnswered = (err) => typeof err?.status === 'number' || (typeof err?.code === 'number' && !err.killed && !err.signal);
+/** How long an answer worked out without git stands before git is asked again: a git that is held up holds the server for
+ *  SYNC_GIT_LIMIT each time. */
+export const NO_ANSWER_MS = 60_000;
 const MAC_SHIM = '/usr/bin/git';
 // worca's macOS stub (nogit-stub.mjs) leads PATH in every terminal, agent and script started while git was missing.
 // A worca process started from one (`worca ui restart` in a worca terminal) must neither probe nor spawn it by name,

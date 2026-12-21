@@ -1,7 +1,7 @@
 
 /* Wizard step panes. */
 .wiz-step.hidden{display:none;}
-.wiz-proj-list{display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line-2);border-radius:var(--r-ctrl);padding:6px;background:var(--field);}
+.wiz-proj-list{display:flex;flex-direction:column;gap:8px;border:1.5px solid var(--line-2);border-radius:var(--r-ctrl);padding:6px;background:var(--field);}
 .wiz-proj{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:var(--r-sm);cursor:pointer;font-size:13px;color:var(--ink);}
 .wiz-proj:hover{background:var(--hover-on-field);}
 .wiz-proj input{margin:0;cursor:pointer;}

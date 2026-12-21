@@ -4,7 +4,7 @@
 // its names are re-exported here so existing imports keep working.
 import { engineCredential, redactKey, remotePreflight } from './policy.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
-import { goesDirect, parseNoProxy } from '../upstream-proxy.mjs';
+import { bypassesProxy } from '../env-proxy.mjs';
 export { SANDBOX_TIMEOUT_MS, HEARTBEAT_MS, AGENT_COMMAND_TIMEOUT_MS, SHELL_COMMAND_TIMEOUT_MS, redactKey,
   modelCredential, MODEL_CREDENTIAL_KEYS, sandboxEnv, isLoopbackHost, sandboxMcpConfig, instanceTag,
   engineCredential, engineSandbox, ENGINE_SANDBOX, FINE_GRAINED_PAT_RE, isLoopbackUrl } from './policy.mjs';
@@ -22,17 +22,20 @@ export const DEFAULT_E2B_MAX_WAIT_MIN = 240;
  *  fetch's global dispatcher (env-proxy.mjs), so without it E2B is reached direct, past the corporate proxy and
  *  the egress policy. The env proxy, as worca's own fetch() picks it (https falls back to http, as undici's
  *  EnvHttpProxyAgent does). One proxy covers the API and every sandbox: none when NO_PROXY (or loopback) sends
- *  either host direct, so a self-hosted E2B on the LAN or in a local VM stays direct. */
+ *  either host direct, read as worca's own fetch reads it, so a self-hosted E2B on the LAN or in a local VM stays
+ *  direct. */
 export function e2bProxy(env = process.env) {
   const domain = env.E2B_DOMAIN || 'e2b.app';
-  const hostOf = (url) => { try { return new URL(url).hostname; } catch { return null; } };
+  // An entry's :port in NO_PROXY counts only for that port, so each host goes with the port its URL dials.
+  const target = (url) => {
+    try { const u = new URL(url); return { host: u.hostname, port: Number(u.port) || (u.protocol === 'http:' ? 80 : 443) }; } catch { return null; }
+  };
   const api = env.E2B_API_URL || `https://api.${domain}`;
   const proxy = /^http:/i.test(api) ? env.http_proxy || env.HTTP_PROXY
     : env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY;
   if (!proxy) return null;
-  const noProxy = parseNoProxy(env.no_proxy || env.NO_PROXY || '');
-  const hosts = [hostOf(api), env.E2B_SANDBOX_URL ? hostOf(env.E2B_SANDBOX_URL) : `sandbox.${domain}`];
-  return hosts.some((h) => !h || goesDirect(h, noProxy)) ? null : proxy;
+  const targets = [target(api), target(env.E2B_SANDBOX_URL || `https://sandbox.${domain}`)];
+  return targets.some((t) => !t?.host || bypassesProxy(t.host, t.port, env)) ? null : proxy;
 }
 
 /** SDK connection options from the server's env (never logged whole: `proxy` can carry a login). No global

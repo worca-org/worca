@@ -30,7 +30,8 @@ test('a ghp_ token is replaced by the redaction marker before the call', async (
   const sm = createCommandSummariser({ pickModel: HAIKU, run: s.run });
   await sm.summarise(`git push https://x:${TOKEN}@github.com/o/r.git`);
   assert.ok(!s.calls[0].prompt.includes(TOKEN), 'the raw token never reaches the model');
-  assert.ok(s.calls[0].prompt.includes(redactCommand(TOKEN)));
+  // The login of the URL holds the token, so the whole login is marked where it was.
+  assert.ok(s.calls[0].prompt.includes('git push https://***@github.com/o/r.git'), s.calls[0].prompt);
   assert.match(redactCommand(TOKEN), /^ghp_<redacted>$/);
 });
 

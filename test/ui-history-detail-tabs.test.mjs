@@ -474,7 +474,7 @@ const LOGS_DETAIL = { ...DETAIL, artifacts: [{ kind: 'live-log', relPath: 'live-
 // Twin of patchArm: `arms` runs BEFORE the shared base (bootDetail:186), whose own
 // /log arm answers 404.
 const logArm = (body) => (url) => (
-  url.endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => body }) : null
+  url.split('?')[0].endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => body }) : null
 );
 
 test('Logs tab: shared filter bar, lines, cycle separator, and filtering through the shared selects', async () => {
@@ -489,9 +489,9 @@ test('Logs tab: shared filter bar, lines, cycle separator, and filtering through
       assert.equal(seps.length, 1, 'one separator at the cycle 1 -> 2 boundary');
       assert.equal(seps[0].textContent, 'Cycle 2');
       // The URL is the same historyLogUrl the list card uses, fetched exactly once.
-      const logCalls = ctx.calls.filter((c) => c.url.endsWith('/log'));
+      const logCalls = ctx.calls.filter((c) => c.url.split('?')[0].endsWith('/log'));
       assert.equal(logCalls.length, 1);
-      assert.equal(logCalls[0].url, `/api/history/${KEY}/${ROW.id}/log`);
+      assert.equal(logCalls[0].url.split('?')[0], `/api/history/${KEY}/${ROW.id}/log`);
     } },
     { name: 'Logs tab filters via the shared selects', run: async () => {
       const ctx = await bootDetail({ detail: LOGS_DETAIL, arms: logArm(LOG_NDJSON) });
@@ -515,7 +515,7 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
   const ctx = await bootDetail({
     detail: LOGS_DETAIL,
     arms: (url) => {
-      if (!url.endsWith('/log')) return null;
+      if (!url.split('?')[0].endsWith('/log')) return null;
       logCalls += 1;
       return logCalls === 1
         ? fail(500, { error: 'boom' })

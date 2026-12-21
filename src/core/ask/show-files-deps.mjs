@@ -1,10 +1,9 @@
 // src/core/ask/show-files-deps.mjs — the REAL bundle behind show_files: the one Ask tool that writes into the thread's
 // attachment store (tool-deps.mjs stays read-only by contract). No thread, no tool.
-import { mkdirSync } from 'node:fs';
 import { listProjects } from '../projects.mjs';
 import { runDirForRow, resolveIndexedArtifactFileForRow } from '../artifacts.mjs';
 import { terminalTargets } from '../terminal/context.mjs';
-import { addAttachment, getAttachment, attachmentPath, listAttachments, askOutDir, getThread, attachmentSourcePath, attachmentSourceOrigin } from './store.mjs';
+import { addAttachment, getAttachment, attachmentPath, listAttachments, threadFolder, getThread, attachmentSourcePath, attachmentSourceOrigin } from './store.mjs';
 import { worktreesDir } from './worktrees.mjs';
 import { redactAskText } from './redact.mjs';
 import { ASK_LIMITS } from './limits.mjs';
@@ -18,7 +17,7 @@ export function defaultShowFilesDeps({ threadId, platform = process.platform } =
     platform,
     limits: ASK_LIMITS.showFiles,
     redact: redactAskText,
-    outDir: () => { const d = askOutDir(threadId); mkdirSync(d, { recursive: true }); return d; },
+    outDir: () => threadFolder(threadId, 'out'),
     worktreesDir: () => { try { return worktreesDir(threadId); } catch { return null; } },
     pinnedProjectDir: async () => {
       let c = null;

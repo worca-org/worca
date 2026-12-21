@@ -57,3 +57,11 @@ test('yields to the event loop during a large conversion, with the same output',
   assert.equal(r.truncated, false);
   assert.equal(r.text, Array(20000).fill('para link (https://docs.example.com/x)').join('\n\n'));
 });
+
+test('a secret that the length cap runs through is redacted whole', async () => {
+  const at = (n) => `${'x'.repeat(n - 11)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`;
+  const r = await htmlToText(`<title>${at(300)}</title><p>${at(100)} and more</p>`, null, { maxChars: 100 });
+  assert.equal(r.text, `${'x'.repeat(89)} ghp_<redac`);
+  assert.equal(r.truncated, true);
+  assert.doesNotMatch(r.title, /ghp_A/);
+});

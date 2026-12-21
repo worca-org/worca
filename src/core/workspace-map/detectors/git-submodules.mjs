@@ -9,17 +9,18 @@ import { dirname } from 'node:path';
 import { splitLines, fact, onePerKey, cleanUnresolved } from './lib/text.mjs';
 import { resolveRelativeRemote } from './lib/git-remote.mjs';
 import { remoteSlug } from '../../../shared/workspace-map/keys.mjs';
-import { gitAvailable } from '../../git-available.mjs';
+import { SYNC_GIT_LIMIT, gitAvailable } from '../../git-available.mjs';
+import { blockedGitFile } from '../../git-pointer.mjs';
 
 /** This checkout's origin URL, or null. git never looks above the member (GIT_CEILING_DIRECTORIES:
  *  a non-repo member inside another repo must not borrow that repo's origin), and an inherited
  *  GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_COMMON_DIR never points it at another repo. */
 function originOf(dir) {
-  if (!gitAvailable()) return null;
+  if (!gitAvailable() || blockedGitFile(dir)) return null;
   try {
     const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(dir) };
     for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete env[k];
-    const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: dir, env, encoding: 'utf8', timeout: 10000, windowsHide: true });
+    const r = spawnSync('git', ['remote', 'get-url', 'origin'], { ...SYNC_GIT_LIMIT, cwd: dir, env, encoding: 'utf8', windowsHide: true });
     return r.status === 0 ? r.stdout.trim() : null;
   } catch { return null; }
 }

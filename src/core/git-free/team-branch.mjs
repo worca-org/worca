@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { gitMissingMessage } from '../git-available.mjs';
 import { createGithubClient, resolveBranch } from './github.mjs';
 import { extractTarGz, isSafeRelPath, ARCHIVE_LIMITS } from './archive.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 export const TEAM_AUTHOR = Object.freeze({ name: 'Worca', email: 'worca@local' });
 export const TEAM_FLUSH_BATCH = 200;
@@ -23,7 +24,6 @@ export function repoOfSlug(slug) {
 }
 
 const clientOf = (slug, timeoutMs) => { const r = repoOfSlug(slug); return r ? createGithubClient({ ...r, role: 'write', timeoutMs }) : null; };
-const messageOf = (err) => (err && err.message) || String(err);
 
 /** `git ls-remote --heads <origin> <branch>`'s result shape; `timeoutMs` bounds each request (git's ls-remote timeout). */
 export async function lsRemoteHttps(slug, branch, { timeoutMs } = {}) {
@@ -35,7 +35,7 @@ export async function lsRemoteHttps(slug, branch, { timeoutMs } = {}) {
     await c.json('GET', '');
     return { ok: true, stdout: '', stderr: '' };
   } catch (err) {
-    return { ok: false, stdout: '', stderr: messageOf(err) };
+    return { ok: false, stdout: '', stderr: errText(err) };
   }
 }
 
@@ -49,7 +49,7 @@ export async function readBranchFile(slug, sha, path, { timeoutMs } = {}) {
     if (!f) return { ok: true, text: null };
     return { ok: true, text: f.type === 'symlink' ? f.target : f.bytes.toString('utf8') };
   } catch (err) {
-    return { ok: false, stderr: messageOf(err) };
+    return { ok: false, stderr: errText(err) };
   }
 }
 
@@ -69,7 +69,7 @@ export async function createOrphanBranch(slug, branch, { files, message }) {
     }
     return { ok: true, sha };
   } catch (err) {
-    return { ok: false, stderr: messageOf(err) };
+    return { ok: false, stderr: errText(err) };
   }
 }
 
@@ -89,7 +89,7 @@ export async function commitFiles(slug, branch, { parent, files, message }) {
     }
     return { ok: true, sha, unchanged: false };
   } catch (err) {
-    return { ok: false, stderr: messageOf(err) };
+    return { ok: false, stderr: errText(err) };
   }
 }
 
@@ -154,7 +154,7 @@ export async function syncSnapshot(slug, branch, dir, { keep = () => true } = {}
     writeFileSync(shaFile(dir), `${head}\n`);
     return { ok: true, sha: head, changed: true, stderr: '' };
   } catch (err) {
-    return { ok: false, sha: null, changed: false, stderr: messageOf(err) };
+    return { ok: false, sha: null, changed: false, stderr: errText(err) };
   }
 }
 

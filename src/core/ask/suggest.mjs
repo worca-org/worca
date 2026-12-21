@@ -6,6 +6,7 @@ import { auxTextCall, modelReady } from '../title.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { CHAT_MODEL } from '../engines/chat-descriptor.mjs';
+import { redactHead, redactTail } from './redact.mjs';
 
 export const SUGGESTION_TIMEOUT_MS = 30_000;
 /** Codex's suggestion model: the cheapest priced gpt-5.6 model (list-prices.mjs; its chat descriptor's). */
@@ -51,8 +52,8 @@ export function sanitizeSuggestion(raw) {
   let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, ''));   // drop fence markers
   t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';          // first non-empty line
   t = t.replace(/^(?:suggestion|next(?: prompt)?|prompt|user)\s*[:\-]\s*/i, '');   // strip a "Suggestion:" label
-  t = t.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();                        // strip wrapping quotes/backticks
-  t = t.replace(/\s+/g, ' ').replace(/\.+$/, '').trim();                   // collapse ws, drop trailing dots
+  t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();   // strip wrapping quotes/backticks
+  t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();   // collapse ws, drop trailing dots
   if (!t || REFUSAL_RE.test(t) || t.split(' ').length > MAX_WORDS) return '';
   if (t.length > MAX_LEN) {
     // Cut at a word boundary, like sanitizeTitle.
@@ -65,9 +66,9 @@ export function sanitizeSuggestion(raw) {
 
 /** The call's prompt: the last exchange, both sides clipped (the reply's tail is what the next step follows). */
 export function suggestionPrompt(userText, replyText) {
-  const user = String(userText || '').trim().slice(0, 2000);
+  const user = redactHead(String(userText || '').trim(), 2000);
   const reply = String(replyText || '').trim();
-  const tail = reply.length > 4000 ? reply.slice(-4000) : reply;
+  const tail = reply.length > 4000 ? redactTail(reply, 4000) : reply;
   return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.`;
 }
 

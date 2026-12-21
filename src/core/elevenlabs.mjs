@@ -7,8 +7,10 @@
 // settings. The key travels only in the `xi-api-key` header, and every message that could echo
 // it goes through redactKey().
 //
-// Pure Node with no imports (fetch, AbortSignal, URLSearchParams, Buffer and setTimeout are
-// globals), so a promo script child, which runs with WORCA_HOME stripped, loads it too.
+// Pure Node (fetch, AbortSignal, URLSearchParams, Buffer and setTimeout are globals) whose one
+// import, http-body.mjs, imports nothing and reads no environment either, so a promo script
+// child, which runs with WORCA_HOME stripped, loads it too.
+import { readBodyCapped } from './http-body.mjs';
 
 export const ELEVEN_BASE = 'https://api.elevenlabs.io';
 /** Higher formats (mp3_44100_192, pcm_*) are refused on the lower tiers. */
@@ -114,16 +116,16 @@ export async function withRetry(fn, { delays = [2000, 5000], sleep = realSleep }
   }
 }
 
-/** Download a public URL (a voice preview) WITHOUT any credential. Buffer, or null on any failure. */
+/** Download a public URL (a voice preview) WITHOUT any credential. Buffer, or null on any failure, on an empty body
+ *  and past `maxBytes` (the download stops there instead of reading the rest). */
 export async function fetchPublic(url, { fetchImpl = globalThis.fetch, maxBytes = 8 * 1024 * 1024, timeoutMs = 60000 } = {}) {
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return null;
   try {
-    const init = {};
-    if (typeof AbortSignal?.timeout === 'function') init.signal = AbortSignal.timeout(timeoutMs);
-    const res = await fetchImpl(url, init);
+    const signal = AbortSignal.timeout(timeoutMs);
+    const res = await fetchImpl(url, { signal });
     if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length && buf.length <= maxBytes ? buf : null;
+    const { buf, tooBig } = await readBodyCapped(res.body, maxBytes, { declaredLength: Number(res.headers?.get?.('content-length')), signal });
+    return !tooBig && buf.length ? buf : null;
   } catch { return null; }
 }
 

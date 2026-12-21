@@ -14,7 +14,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir, cp, readdir, rename } from 'node:fs/promises';
+import { writeFile, mkdir, cp, readdir, rename } from 'node:fs/promises';
 import { join, resolve, dirname, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readWorkflow, resolveGraph } from './workflows.mjs';
@@ -27,6 +27,7 @@ import { loadAgentRegistry } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { normalizeCases, CASES_VERSION } from '../shared/graph/script-cases.mjs';
 import { slugify } from './artifacts.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { isValidSkillName, collectRequiredSkills, resolveSkill, pluginSkillDirs } from './skills.mjs';
 import { normalizeProjectPath } from './projects.mjs';
 import { defaultRoot } from './settings.mjs';
@@ -255,7 +256,7 @@ function classify(existing, incoming, { namespaceable }) {
 
 async function inspect(path, kind) {                  // kind: 'md' | 'json'
   if (!existsSync(path)) return { exists: false, stamp: null, currentHash: null };
-  const text = await readFile(path, 'utf8');
+  const text = await readRegularText(path, { follow: true });
   const r = kind === 'json' ? readJsonStamp(text) : readMarkdownStamp(text);
   return { exists: true, ...r };
 }
@@ -625,7 +626,7 @@ async function readAgentSource(meta, cache) {
   // (a plain-stem discovery pass + the final pass). The raw source is identical across both,
   // so cache it to avoid reading every agent file from disk a second time.
   if (cache && cache.has(path)) return cache.get(path);
-  const src = await readFile(path, 'utf8');
+  const src = await readRegularText(path, { follow: true });
   if (cache) cache.set(path, src);
   return src;
 }
@@ -1012,7 +1013,7 @@ async function findOrphans(set, nameFor) {
   const orphans = [];
   for (const name of await readdir(dir)) {
     if (!name.endsWith('.md')) continue;
-    const { stamp } = readMarkdownStamp(await readFile(join(dir, name), 'utf8'));
+    const { stamp } = readMarkdownStamp(await readRegularText(join(dir, name), { follow: true }));
     if (!stamp || stamp.workflow !== set.ident.workflow) continue;   // not ours (or unstamped)
     const current = currentFileByStem.get(stamp.key);
     if (!current || current !== name) {
@@ -1040,7 +1041,7 @@ function bumpPatch(version) {
 }
 
 async function readTextOrNull(path) {
-  try { return await readFile(path, 'utf8'); } catch { return null; }
+  try { return await readRegularText(path, { follow: true }); } catch { return null; }
 }
 
 /**
@@ -1153,8 +1154,8 @@ export async function exportWorkflowPlugin({ workflowId, targetDir, pluginName, 
     const sidecarPath = join(dirname(mdPath), `${key}.meta.json`);
     if (!existsSync(sidecarPath)) throw err(`agent sidecar not found for "${key}" (${sidecarPath})`, 'NOT_FOUND');
     // Byte-identical copies: the plugin ships exactly what the exporter runs.
-    targets.push({ path: join(dir, 'agents', `${key}.md`), text: await readFile(mdPath, 'utf8') });
-    targets.push({ path: join(dir, 'agents', `${key}.meta.json`), text: await readFile(sidecarPath, 'utf8') });
+    targets.push({ path: join(dir, 'agents', `${key}.md`), text: await readRegularText(mdPath, { follow: true }) });
+    targets.push({ path: join(dir, 'agents', `${key}.meta.json`), text: await readRegularText(sidecarPath, { follow: true }) });
   }
   // Scripts ride like agents: byte-identical sidecar + program. EVERY platform
   // entry of `file` travels, host platform irrelevant — the recipient may be on
@@ -1164,12 +1165,12 @@ export async function exportWorkflowPlugin({ workflowId, targetDir, pluginName, 
     const srcDir = meta.scriptsDir || (meta.scriptPath ? dirname(meta.scriptPath) : null);
     const sidecar = srcDir ? join(srcDir, `${key}.meta.json`) : null;
     if (!sidecar || !existsSync(sidecar)) throw err(`script sidecar not found for "${key}" (${sidecar || key})`, 'NOT_FOUND');
-    targets.push({ path: join(dir, 'scripts', `${key}.meta.json`), text: await readFile(sidecar, 'utf8') });
+    targets.push({ path: join(dir, 'scripts', `${key}.meta.json`), text: await readRegularText(sidecar, { follow: true }) });
     const rels = [...new Set((typeof meta.file === 'string' ? [meta.file] : Object.values(meta.file || {})).filter(Boolean))];
     for (const rel of rels) {
       const from = join(srcDir, rel);
       if (!existsSync(from)) throw err(`script source not found for "${key}" (${from})`, 'NOT_FOUND');
-      targets.push({ path: join(dir, 'scripts', rel), text: await readFile(from, 'utf8') });
+      targets.push({ path: join(dir, 'scripts', rel), text: await readRegularText(from, { follow: true }) });
     }
     // Cases travel too, minus any that name a project folder: a scratch case is
     // the only kind the recipient can run (W9, §8.3).
@@ -1178,7 +1179,7 @@ export async function exportWorkflowPlugin({ workflowId, targetDir, pluginName, 
     let scratchCases = [];
     if (existsSync(casesPath)) {
       let raw = null;
-      try { raw = JSON.parse(await readFile(casesPath, 'utf8')); }
+      try { raw = JSON.parse(await readRegularText(casesPath, { follow: true })); }
       catch (e) { warnings.push(`script "${key}" cases: ${e.message}`); }
       const { cases, errors } = normalizeCases(raw, meta);
       for (const e of errors) warnings.push(`script "${key}" cases: ${e}`);

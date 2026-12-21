@@ -4,12 +4,13 @@
 // Claude chat hands the CLI (deny-rules.mjs). The walkers never follow a symlink.
 // Kept apart from file-deps.mjs so that each grep worker (grep-worker.mjs) loads only this and its small imports,
 // not the Worca home's database and settings modules, which roughly doubled a worker's start.
-import { realpathSync, statSync, fstatSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
+import { realpathSync, statSync, fstatSync, readdirSync, readSync, closeSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { join, isAbsolute, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { ASK_DENY_RULES, askPathDenied, globMatcher, toPosix } from './deny-rules.mjs';
-import { redactAskText } from './redact.mjs';
+import { PEM_KEY_RE, redactAskText } from './redact.mjs';
+import { openRegularFileSync } from '../regular-file.mjs';
 
 export class AskFileError extends Error { constructor(message) { super(message); this.name = 'AskFileError'; } }
 
@@ -18,8 +19,10 @@ export const ASK_FILE_LIMITS = Object.freeze({
   grepMaxMatches: 200, grepMaxFiles: 5000, grepFileMaxBytes: 1024 * 1024, grepTimeoutMs: 10_000, globMaxResults: 1000, walkMaxEntries: 20_000, patternMaxChars: 500,
 });
 
-function readHead(path, max) {
-  const fd = openSync(path, 'r');
+/** The first `max` bytes of the file at the real path `path`: throws unless what was opened is a regular file in `root`,
+ *  so a folder on the way swapped for a link after `path` was checked leads nowhere, and a pipe is never waited on. */
+function readHead(path, max, root) {
+  const fd = openRegularFileSync(path, { root });
   try {
     const want = Math.min(max, fstatSync(fd).size);   // a small file never costs the whole cap
     const buf = Buffer.alloc(want);
@@ -37,11 +40,14 @@ const isBinary = (buf) => buf.subarray(0, 8192).includes(0);
 // not opened yet) counts once it exists.
 export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_DENY_RULES, limits = ASK_FILE_LIMITS, redact = redactAskText, signal = null,
   outsideText = "outside this chat's worktrees, attachments and memory", pinned = null } = {}) {
-  const real = (p) => { try { return realpathSync(p); } catch { return null; } };
+  // Native: a name as it stands on disk, which is what an open file is compared with (regular-file.mjs).
+  const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
   const pins = Array.isArray(pinned) && pinned.length === roots.length ? pinned : roots.map(real);
   const rootReal = (i) => { const now = real(roots[i]); return now !== null && (pins[i] == null || now === pins[i]) ? now : null; };
   const rootReals = () => roots.map((_, i) => rootReal(i)).filter(Boolean);
   const inside = (p, r) => p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
+  /** The root a checked path is in, for the open (readHead). */
+  const rootOf = (p) => rootReals().find((r) => inside(p, r)) ?? '';
   const denied = (p) => askPathDenied(p, { rules, home });
   function check(raw, tool) {
     const want = typeof raw === 'string' ? raw.trim() : '';
@@ -84,10 +90,19 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
       yield* files;
     }
   }
-  function readText(p, max) {
+  function readText(p, max, root) {
     let buf;
-    try { buf = readHead(p, max); } catch { return null; }
+    try { buf = readHead(p, max, root); } catch { return null; }
     return isBinary(buf) ? null : buf.toString('utf8');
+  }
+  /** The file's lines as the chat may see them, one for one with the file's own, so line numbers stay true. Redacted over
+   *  the whole text and cut afterwards: a page border or the line limit can run through a secret. A private key is the one
+   *  secret whose mark takes fewer lines than it hides, so it is marked line by line. */
+  function shownLines(text) {
+    const own = text.replace(PEM_KEY_RE, (all, end) => (end ? all.replace(/[^\n]+/g, '<redacted>') : all));
+    const shown = redact(own).split('\n');
+    const lines = own.split('\n');
+    return shown.length === lines.length ? shown : lines.map((l) => redact(l));
   }
   function readFile({ path, offset, limit } = {}) {
     const p = check(path, 'read_file');
@@ -95,16 +110,16 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     if (st.isDirectory()) throw new AskFileError(`read_file: ${path} is a folder — use glob to list it`);
     // A FIFO or device inside a root would block the open (or never end): only a regular file is read.
     if (!st.isFile()) throw new AskFileError(`read_file: ${path} is not a regular file`);
-    const text = readText(p, limits.readMaxBytes);
+    const text = readText(p, limits.readMaxBytes, rootOf(p));
     if (text === null) throw new AskFileError(`read_file: ${path} is a binary file`);
-    const lines = text.replace(/\n$/, '').split('\n');
+    const lines = shownLines(text.replace(/\n$/, ''));
     const start = Math.max(1, Number.isInteger(offset) ? offset : 1);
     const count = Math.min(limits.readMaxLines, Math.max(1, Number.isInteger(limit) ? limit : limits.readDefaultLines));
     const slice = lines.slice(start - 1, start - 1 + count);
     const end = start - 1 + slice.length;
     const body = slice.map((l, i) => `${String(start + i).padStart(6)}\t${l.length > limits.lineMaxChars ? `${l.slice(0, limits.lineMaxChars)}…` : l}`).join('\n');
     const cut = st.size > limits.readMaxBytes;
-    return { path: p, offset: start, lines: slice.length, totalLines: lines.length, nextOffset: end < lines.length ? end + 1 : null, text: redact(body),
+    return { path: p, offset: start, lines: slice.length, totalLines: lines.length, nextOffset: end < lines.length ? end + 1 : null, text: body,
       ...(cut ? { truncated: true, note: `the file is ${st.size} bytes; only its first ${limits.readMaxBytes} bytes were read (its last line may be cut)` } : {}) };
   }
   // An image or PDF inside the roots, for a chat that views it (tools.mjs read_file): its size, and a reader for the body.
@@ -112,7 +127,8 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     const p = check(path, 'read_file');
     const st = statSync(p);
     if (!st.isFile()) throw new AskFileError(`read_file: ${path} is not a regular file`);
-    return { path: p, bytes: st.size, read: () => (st.size <= maxBytes ? readHead(p, st.size) : null) };
+    const root = rootOf(p);
+    return { path: p, bytes: st.size, read: () => (st.size <= maxBytes ? readHead(p, st.size, root) : null) };
   }
   function regexOf(pattern, tool) {
     const pat = typeof pattern === 'string' ? pattern : '';
@@ -125,12 +141,14 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     const re = globMatcher(`${toPosix(base).replace(/\/+$/, '')}/${toPosix(pattern)}`);
     return (p) => re.test(toPosix(p));
   }
-  // The search itself, unredacted: grep-worker.mjs runs it off the caller's thread (see grep below).
+  // The search itself: grep-worker.mjs runs it off the caller's thread (see grep below). The pattern is tested on the
+  // file's own lines; the lines it returns are redacted.
   function grepRaw({ pattern, path, glob } = {}) {
     let re;
     try { re = new RegExp(regexOf(pattern, 'grep')); } catch (err) { if (err instanceof AskFileError) throw err; throw new AskFileError(`grep: invalid regular expression: ${err.message}`); }
     const base = path ? check(path, 'grep') : defaultBase('grep');
     const keep = glob ? globFilter(statSync(base).isFile() ? join(base, '..') : base, String(glob)) : null;
+    const root = rootOf(base);
     const matches = [];
     let files = 0;
     let truncated = false;
@@ -138,12 +156,14 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     for (const f of walk(base, seen)) {
       if (keep && !keep(f)) continue;
       if (++files > limits.grepMaxFiles) { truncated = true; break; }
-      const text = readText(f, limits.grepFileMaxBytes);
+      const text = readText(f, limits.grepFileMaxBytes, root);
       if (text === null) continue;
       const lines = text.split('\n');
+      let shown = null;
       for (let i = 0; i < lines.length; i += 1) {
         if (!re.test(lines[i])) continue;
-        matches.push({ path: f, line: i + 1, text: lines[i].slice(0, limits.lineMaxChars) });
+        shown ??= shownLines(text);
+        matches.push({ path: f, line: i + 1, text: shown[i].slice(0, limits.lineMaxChars) });
         if (matches.length >= limits.grepMaxMatches) { truncated = true; break; }
       }
       if (truncated) break;

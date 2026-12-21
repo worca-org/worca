@@ -55,6 +55,33 @@ test('close() is idempotent, a push after close is a no-op, and close() without 
   ]);
 });
 
+test('a writer whose file cannot be appended to warns once, naming the file, and never rejects', async () => {
+  const dir = tmpDir('worca-cc-rlw-');
+  const warns = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.join(' ')); };
+  try {
+    const w = createRunLogWriter({ flushMs: 60000, maxBuffer: 1, fileName: 'gone.ndjson' });
+    w.bind(join(dir, 'missing'));   // a folder that does not exist: every append fails
+    w.push({ source: 'a', level: 'info', text: 'one', ts: 't' });
+    w.push({ source: 'a', level: 'info', text: 'two', ts: 't' });
+    await assert.doesNotReject(w.close());
+    assert.equal(warns.length, 1, warns.join('\n'));
+    assert.match(warns[0], /gone\.ndjson/);
+    assert.match(warns[0], /ENOENT/);
+    // A second writer is a new file: it may warn again, once.
+    const w2 = createRunLogWriter({ flushMs: 60000, maxBuffer: 1 });
+    w2.bind(join(dir, 'missing'));
+    w2.push({ source: 'a', level: 'info', text: 'x', ts: 't' });
+    await w2.close();
+    assert.equal(warns.length, 2, warns.join('\n'));
+    assert.match(warns[1], new RegExp(RUN_LOG_FILE.replace('.', '\\.')));
+  } finally {
+    console.warn = realWarn;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('appendRunLog appends one line after the writer closed; a missing dir never rejects', async () => {
   const dir = tmpDir('worca-cc-rlw-');
   try {

@@ -52,7 +52,7 @@ test("the child's scope steps", async () => {
   const replaced = [];
   let pin = { projectKey: 'acme' };
   const tools = createAskTools({
-    limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily],
+    limits: ASK_LIMITS, redact: (s) => s, toolFamilies: [sequenceToolFamily],
     sequences: { validate: async (inp, opts) => { seen.push({ inp, opts }); return { ok: true, card: { type: 'run-sequence' } }; } },
     pinnedScope: () => pin,
     viewer: 'ann@example.com',
@@ -166,7 +166,7 @@ test('a refused sequence is a notice, and no card', async () => {
 test('chat flow C3: the answer carries start, from the verdict the child can take, with the turn\'s origin read at the call', async () => {
   const asked = [];
   let verdict = { start: 'now' };
-  const deps = { limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily], turnOrigin: 'person',
+  const deps = { limits: ASK_LIMITS, redact: (s) => s, toolFamilies: [sequenceToolFamily], turnOrigin: 'person',
     sequences: { validate: async (inp) => (inp.title === 'bad' ? { ok: false, errors: ['nope'] } : { ok: true, card: { type: 'run-sequence' } }) },
     pinnedScope: () => ({ projectKey: 'acme' }),
     startVerdict: (a) => { asked.push(a); return verdict; } };

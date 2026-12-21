@@ -88,6 +88,40 @@ test('hide set: JS-built surfaces and requests', async () => {
       for (let i = 0; i < 6; i++) await tick();
       assert.ok(!calls.some((u) => u.startsWith('/api/branches')));
     } },
+    { name: 'Start without git sends none of the branch choices still in the form; with git the same form sends them', run: async () => {
+      // A workspace of Git projects: the one target whose form keeps its branch fields while git is missing.
+      const started = async (git) => {
+        const { window, doc } = await bootApp({ git });
+        const bodies = []; const base = window.fetch;
+        const fake = (url, opts = {}) => {
+          const u = String(url); const j = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+          if (u === '/api/run') { bodies.push(JSON.parse(opts.body)); return j({ runId: 'run-1' }); }
+          if (u.startsWith('/api/workspaces')) return j({ workspaces: [{ id: 'wks-shop-00000001', name: 'Shop', vcs: ['git', 'git'],
+            projectPaths: ['/data/alpha', '/data/beta'], projectKeys: ['alpha-00000001', 'beta-00000002'], exists: [true, true] }] });
+          return base(url, opts);
+        };
+        window.fetch = fake; globalThis.fetch = fake;
+        window.location.hash = 'new'; for (let i = 0; i < 6; i++) await tick();
+        doc.querySelector('#target-seg button[data-target="workspace"]').dispatchEvent(new window.Event('click', { bubbles: true }));
+        for (let i = 0; i < 6; i++) await tick();
+        const ws = doc.querySelector('#workspaceSelect');
+        ws.value = 'wks-shop-00000001'; ws.dispatchEvent(new window.Event('change', { bubbles: true }));
+        for (let i = 0; i < 6; i++) await tick();
+        const member = doc.querySelector('#ws-source-branches select.ws-src-select');
+        member.append(new window.Option('main', 'main')); member.value = 'main';
+        doc.querySelector('#featureBranch').value = 'feat/receipts';
+        doc.querySelector('#prompt').value = 'Do the thing';
+        doc.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+        for (let i = 0; i < 10; i++) await tick();
+        assert.equal(bodies.length, 1, `git ${git ? 'on' : 'off'}: one start`);
+        return bodies[0];
+      };
+      const on = await started(true);
+      assert.deepEqual([on.workspaceId, on.sourceBranchByKey, on.featureBranch], ['wks-shop-00000001', { 'alpha-00000001': 'main' }, 'feat/receipts']);
+      const off = await started(false);
+      assert.deepEqual([off.workspaceId, off.prompt], ['wks-shop-00000001', 'Do the thing']);
+      assert.deepEqual(Object.keys(off).filter((k) => /branch|sameAsSource|sourceFromPrevious|syncBeforeStart|syncOnDiverged/i.test(k)), []);
+    } },
     { name: 'git arrives: the sync read happens without a reload (and not before)', run: async () => {
       const { window, calls, ws } = await bootApp({ git: false });
       window.location.hash = 'projects'; await pastCoalesce();
@@ -160,7 +194,6 @@ test('hide set: JS-built surfaces and requests', async () => {
         /if \(!box \|\| !list\) return;\n  if \(!gitOn\(\)\) \{ box\.hidden = true; return; \}/,
         /const pre = gitOn\(\) \? null : await pluginApi\('POST', '\/api\/plugins\/install', req\);\n\s+if \(pre && !pre\.ok && pre\.data && pre\.data\.code === 'GIT_MISSING'\) \{ err\.textContent = pre\.data\.error \|\| GIT_MISSING_TEXT; err\.hidden = false; if \(btn\) btn\.disabled = false; return; \}\n\s+closePluginModal\(\);/,
         /import \{[^}]*\bGIT_MISSING_TEXT\b[^}]*\} from '\.\/git-gate\.mjs';/,
-        /if \(!gitOn\(\)\) for \(const k of \['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged'\]\) delete body\[k\];/,
         /gitOn: \(\) => gitOn\(\),/,
         /const parts = git \? hdWorktreeRow\(/]) assert.match(appSrc, re);
       // Run page restyle run 08 (C9): the worktree is the saved page's Details strip cell, git-gated in the template.

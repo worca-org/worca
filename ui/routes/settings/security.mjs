@@ -39,7 +39,6 @@ export async function postureNow({ env = process.env, remoteMode = REMOTE_MODE, 
 
 export function register(app) {
 app.get('/api/security/posture', async (_req, res) => {
-  try { res.set('Cache-Control', 'no-store').json(await postureNow()); }
-  catch (err) { res.status(500).json({ error: err && err.message ? err.message : String(err) }); }
+  res.set('Cache-Control', 'no-store').json(await postureNow());
 });
 }

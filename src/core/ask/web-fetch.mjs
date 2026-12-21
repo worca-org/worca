@@ -3,13 +3,16 @@
 // Every rule here holds regardless of what the model asks — the model only supplies a URL/query.
 import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
-import { BlockList, isIP, connect as netConnect } from 'node:net';
+import { isIP, connect as netConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { pipeline } from 'node:stream';
 import { createGunzip, createInflate, createBrotliDecompress } from 'node:zlib';
 import { hostAllowed } from '../web-allowlist.mjs';
 import { httpsProxyFor } from '../env-proxy.mjs';
+import { classifyAddress } from '../net-address.mjs';
+import { readBodyCapped } from '../http-body.mjs';
 import { htmlToText } from './html-text.mjs';
+import { redactAskText } from './redact.mjs';
 
 export const WEB_LIMITS = Object.freeze({
   timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, maxTextChars: 100_000, maxRedirects: 3,
@@ -62,31 +65,8 @@ export function checkWebUrl(raw, allowedDomains, { redirect = false, limits = WE
 }
 
 // ── SSRF guard ──
-const BLOCKED = new BlockList();
-for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
-  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
-  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]]) BLOCKED.addSubnet(n, p, 'ipv4');
-// IPv6 rules. NEVER add '::ffff:0:0/96' here: node's BlockList checks an IPv4 address against IPv6
-// rules in its v4-mapped form, so that rule matches ALL of IPv4 (every fetch would be refused).
-// v4-mapped and NAT64 addresses are instead decoded and checked against the IPv4 rules above.
-// '::/96' covers '::', '::1' and the deprecated IPv4-compatible '::a.b.c.d'.
-for (const [n, p] of [['::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32],
-  ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) BLOCKED.addSubnet(n, p, 'ipv6');
-
-const canon6 = (a) => { try { return new URL(`http://[${a}]/`).hostname.slice(1, -1); } catch { return a.toLowerCase(); } };
-const hexV4 = (hi, lo) => { const h = parseInt(hi, 16); const l = parseInt(lo, 16); return `${h >> 8}.${h & 255}.${l >> 8}.${l & 255}`; };
-
-export function isBlockedAddress(addr) {
-  const a = String(addr ?? '');
-  const fam = isIP(a);
-  if (fam === 4) return BLOCKED.check(a, 'ipv4');
-  if (fam !== 6) return true;
-  const c = canon6(a);                                      // WHATWG canonical: '64:ff9b:0:0:0:0:7f00:1' → '64:ff9b::7f00:1'
-  const m = /^(::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(c);   // v4-mapped + NAT64 well-known prefix
-  if (m) return BLOCKED.check(hexV4(m[2], m[3]), 'ipv4');
-  if (/^(::ffff:|64:ff9b::)/.test(c)) return true;
-  return BLOCKED.check(c, 'ipv6');
-}
+/** Anything but a public address, and anything that is no address at all. */
+export const isBlockedAddress = (addr) => classifyAddress(addr) !== 'public';
 
 /** A net/https `lookup` that refuses when ANY answer is non-public — checked on the address actually dialled. */
 export function makeGuardedLookup(resolve = dnsLookup) {
@@ -195,16 +175,6 @@ export async function httpsTransport({ url, signal, lookup = guardedLookup, head
   return get(url, { method, headers, signal, ca, createConnection: () => tlsConnect({ socket, host, servername: host, ca, ALPNProtocols: ['http/1.1'] }) });
 }
 
-async function readCapped(body, max) {
-  const chunks = []; let n = 0; let truncated = false;
-  for await (const c of body) {
-    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
-    if (n + b.length > max) { chunks.push(b.subarray(0, max - n)); n = max; truncated = true; break; }
-    chunks.push(b); n += b.length;
-  }
-  return { buf: Buffer.concat(chunks, n), truncated };
-}
-
 const TEXTUAL = (mime) => /^text\/(html|plain|markdown|csv|xml)$/.test(mime) || mime === 'application/xhtml+xml'
   || mime === 'application/json' || mime === 'application/xml' || /^application\/[\w.+-]+\+(json|xml)$/.test(mime);
 
@@ -263,18 +233,21 @@ export function createWebFetcher({ allowedDomains, transport = httpsTransport, l
       if (res.status < 200 || res.status >= 300) { res.destroy(); throw new WebAccessError(`HTTP ${res.status} from ${url.hostname}`, { code: 'http', status: res.status }); }
       const type = parseContentType(res.headers['content-type']);
       if (!TEXTUAL(type.mime)) { res.destroy(); throw new WebAccessError(`unsupported content type "${type.mime || 'unknown'}" — web_fetch reads HTML and text only`); }
-      const { buf, truncated: rawCut } = await readCapped(res.body, limits.maxBytes);
+      // The body is cut, not refused: a long page still answers with its first part.
+      const { buf, truncated: rawCut } = await readBodyCapped(res.body, limits.maxBytes, { truncate: true });
       res.destroy();
       entry.bytes = buf.length;
       const decodedText = decodeText(buf, type.charset, type.mime);
       const isHtml = type.mime === 'text/html' || type.mime === 'application/xhtml+xml';
+      // Redacted before the cut, as htmlToText does: half a secret is no longer recognised.
+      const plain = isHtml ? '' : redactAskText(decodedText);
       const conv = isHtml ? await htmlToText(decodedText, url.href, { maxChars: limits.maxTextChars })
-        : { title: null, text: decodedText.slice(0, limits.maxTextChars), truncated: decodedText.length > limits.maxTextChars };
+        : { title: null, text: plain.slice(0, limits.maxTextChars), truncated: plain.length > limits.maxTextChars };
       entry.ok = true;
       return { url: String(raw).trim(), finalUrl: url.href, status: res.status, contentType: type.mime, title: conv.title, text: conv.text, truncated: rawCut || conv.truncated, bytes: buf.length };
     } catch (err) {
       const e = wrapNetError(err, deadline, limits, net);
-      entry.error = e.message.slice(0, 300);
+      entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
       try { log(entry); } catch { /* logging never breaks a fetch */ }
@@ -285,7 +258,7 @@ export function createWebFetcher({ allowedDomains, transport = httpsTransport, l
 
 // ── web_search: any GET JSON search API. The endpoint is user-configured, so it is not
 // allowlist-checked — but it is https-only and SSRF-guarded like every other request. ──
-const clip = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+const clip = (v, n) => (typeof v === 'string' ? redactAskText(v).replace(/\s+/g, ' ').trim().slice(0, n) : '');
 export function normalizeSearchResults(json, count) {
   const arrays = [json?.web?.results, json?.results, json?.items, json?.data, json?.organic, json?.webPages?.value];
   const arr = arrays.find((a) => Array.isArray(a)) || [];
@@ -326,7 +299,7 @@ export function createWebSearcher({ search, key = '', allowedDomains = [], trans
       entry.status = res.status;
       if (REDIRECTS.has(res.status)) { res.destroy(); throw new WebAccessError('the search endpoint redirected — configure its final URL in Settings'); }
       if (res.status < 200 || res.status >= 300) { res.destroy(); throw new WebAccessError(`the search endpoint answered HTTP ${res.status}`, { code: 'http', status: res.status }); }
-      const { buf } = await readCapped(res.body, limits.searchMaxBytes);
+      const { buf } = await readBodyCapped(res.body, limits.searchMaxBytes, { truncate: true });
       res.destroy();
       entry.bytes = buf.length;
       let json; try { json = JSON.parse(buf.toString('utf8')); } catch { throw new WebAccessError('the search endpoint did not return JSON'); }
@@ -335,7 +308,7 @@ export function createWebSearcher({ search, key = '', allowedDomains = [], trans
       return { query: q, results };
     } catch (err) {
       const e = wrapNetError(err, deadline, limits, { host, reached });
-      entry.error = e.message.slice(0, 300);
+      entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
       try { log(entry); } catch { /* never breaks a search */ }

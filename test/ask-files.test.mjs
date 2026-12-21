@@ -7,7 +7,10 @@
 // the module touches no store and no DB.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { rm, writeFile, mkdir, symlink, readFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
 import {
   ASK_FILE_MIMES, sniffMime, refusePathShape, mimeMatchesAccept, isInside,
@@ -270,6 +273,32 @@ test('snapshotAskFiles: the caps — per file, per ask, and the file COUNT', asy
     refs: [{ path: 'data.f', rel: 'big.png', accept: [] }], roots: [work], destDir: join(pipe, 'ask-files', 'b'),
   });
   assert.equal(huge.errors[0].code, 'too-big');
+});
+
+test('snapshotAskFiles: a file an agent swaps for a pipe between the check and a read is never waited on', { skip: process.platform === 'win32' }, async (t) => {
+  const real = { open: fs.promises.open, rename: fs.promises.rename };
+  const pipeAt = (p) => { fs.rmSync(p); execFileSync('mkfifo', [p]); };
+  for (const [name, call] of [['the first look at its type', 'open'], ['the hash of the stored copy', 'rename']]) {
+    await t.test(name, async () => {
+      const root = await tmp(); const dest = join(await tmp(), 'ask-files', 'ask1');
+      await writeFile(join(root, 'a.png'), PNG);
+      let pipe = null; let waited = false;
+      const put = (p) => { if (!pipe) { pipe = p; pipeAt(p); } };
+      fs.promises[call] = async (...a) => {
+        if (call === 'open' && String(a[0]).endsWith('a.png')) put(a[0]);
+        const out = await real[call](...a);
+        if (call === 'rename' && String(a[1]).endsWith('0.png')) put(a[1]);
+        return out;
+      };
+      syncBuiltinESMExports();
+      // A read that waits is let go, so the row fails instead of hanging.
+      const free = setTimeout(() => { waited = true; fs.closeSync(fs.openSync(pipe, fs.constants.O_RDWR | fs.constants.O_NONBLOCK)); }, 3000);
+      try { await snapshotAskFiles({ refs: [{ path: 'data.p', rel: 'a.png' }], roots: [root], destDir: dest }).catch(() => {}); }
+      finally { clearTimeout(free); fs.promises[call] = real[call]; syncBuiltinESMExports(); }
+      assert.ok(pipe, 'the swap happened');
+      assert.equal(waited, false, 'no wait');
+    });
+  }
 });
 
 test('readAskFileEntry: the route reader — index only, no path input, unknown => null', async () => {

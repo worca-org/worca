@@ -13,6 +13,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { CHAT_REASONING_SIGNATURE, chatReasoningText } from './common.mjs';
+import { sayEmptyAccount } from '../errors.mjs';
 
 /** finish_reason -> stop_reason (§5.5). */
 export function mapStopReason(finish, { emitted = false } = {}) {
@@ -136,7 +137,7 @@ export class ChatStreamTranslator {
     if (!chunk || typeof chunk !== 'object') return out;
     if (chunk.error) {
       const msg = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message || JSON.stringify(chunk.error));
-      out.push({ event: 'error', data: { type: 'error', error: { type: 'api_error', message: `upstream stream error: ${msg}` } } });
+      out.push({ event: 'error', data: { type: 'error', error: { type: 'api_error', message: `upstream stream error: ${sayEmptyAccount(msg, chunk.error)}` } } });
       return out;
     }
     if (chunk.usage && typeof chunk.usage === 'object') {

@@ -1,7 +1,9 @@
 // src/core/git-free/team-repo.mjs — which GitHub repository a project's team branches live on, without git (P6 Task 7).
 // Read from .git/config (stat + read, never a child process) or typed once in the setup dialog (project_config.extra.teamRepo).
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { gitPointerIn } from '../git-pointer.mjs';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { gitAvailable, gitMissingError } from '../git-available.mjs';
 import { getProjectByPath } from '../projects.mjs';
 import { readTeamRepo, writeTeamRepo } from '../config.mjs';
@@ -17,10 +19,7 @@ function typedRepoOf(projectDir) {
 
 /** A regular file of at most 1 MiB, else null (absent): a FIFO or a device (`/dev/zero`) would block the event loop. */
 function readSmallFile(p) {
-  try {
-    const st = statSync(p);
-    return st.isFile() && st.size <= 1 << 20 ? readFileSync(p, 'utf8') : null;
-  } catch { return null; }
+  try { return readRegularTextSync(p, { follow: true, maxBytes: 1 << 20 }); } catch { return null; }
 }
 
 function configDirOf(projectDir) {
@@ -30,9 +29,9 @@ function configDirOf(projectDir) {
   if (st.isDirectory()) return dotGit;
   const text = readSmallFile(dotGit);
   if (text == null) return null;
-  const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
-  if (!m) return null;
-  const gitdir = resolve(dirname(dotGit), m[1]);
+  const pointer = gitPointerIn(text);
+  if (!pointer) return null;
+  const gitdir = resolve(dirname(dotGit), pointer);
   const common = readSmallFile(join(gitdir, 'commondir'))?.trim();   // none: the gitdir holds the config
   return common ? resolve(gitdir, common) : gitdir;
 }

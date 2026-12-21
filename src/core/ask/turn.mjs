@@ -26,6 +26,7 @@ import { generateTitle } from '../title.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../../shared/mcp-tool-name.mjs';
 import { createRedactor } from '../redact.mjs';
+import { removeFolderTree } from '../real-folder.mjs';
 import { redactAskText } from './redact.mjs';
 import { createTurnReducer, sessionCostDelta, sessionCostSeen } from './events.mjs';
 import { buildAskSpawnOptions, buildMcpConfig, ASK_MCP_SERVER_PATH } from './spawn.mjs';
@@ -68,8 +69,10 @@ import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { composerCardFrom } from './composer-payload.mjs';
+import { scriptNodesForThread } from './composer-deps.mjs';
 import { askLimits, ASK_LIMITS } from './limits.mjs';
 import { chatDescriptor, chatEngineGate } from '../engines/chat.mjs';
+import { VANISHED_RE } from '../engines/session-errors.mjs';
 import { chatModelRates } from './chat-price.mjs';
 import { codexMemoryLine } from './prompt.mjs';
 import { RUN_EVENT_NOT_APPLIED, RUN_EVENT_PARENT_REFUSED, capTurnLimits } from './run-events.mjs';
@@ -269,7 +272,7 @@ class AskTurn extends EventEmitter {
       memoryMount: deps.memoryMount ?? refreshAskMemoryMount,
       // Skills registry §4.4: the per-turn set-skill mount (P3) and its removal.
       materializeSkillMount: deps.materializeSkillMount ?? materializeSkillMount,
-      removeSkillMount: deps.removeSkillMount ?? ((base) => rm(base, { recursive: true, force: true })),
+      removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
         finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
         findCard, updateCardBlock,
@@ -357,6 +360,8 @@ class AskTurn extends EventEmitter {
       tabsBridge: deps.tabsBridge ?? null,
       serverPath: deps.serverPath ?? ASK_MCP_SERVER_PATH,
       newAskId: deps.newAskId ?? newAskId,
+      // (threadId, nodes) => the commands a proposed workflow's scripts run, unredacted (composer-deps.mjs).
+      scriptNodesForThread: deps.scriptNodesForThread ?? scriptNodesForThread,
       setPendingCardComments: deps.setPendingCardComments ?? setPendingCardComments,
       // C3: a superseded card's parked comment ids go (diff-comments.mjs).
       clearPendingCardComments: deps.clearPendingCardComments ?? clearPendingCardComments,
@@ -886,11 +891,12 @@ class AskTurn extends EventEmitter {
   /** G6: save_script / a draft test_script answered pending in the child (nothing written, nothing run): the card that
    *  shows the user the program, minted from the tool INPUT. The card route runs or saves it behind their click. */
   async _onScriptApproval(name, input) {
-    // A run by key: the card shows the saved script as the parent reads it, never what the child said.
+    // A run by key: the card shows the saved script as the parent reads it, never what the child said. A save: the card
+    // keeps which version it replaces.
     const key = input && typeof input === 'object' && typeof input.key === 'string' ? input.key.trim() : '';
-    let saved = null;
-    if (name === 'test_script' && !(input && input.draft) && key) {
-      try { saved = await this.deps.readScript(key); } catch { saved = null; }
+    let saved;
+    if (key && (name === 'save_script' || (name === 'test_script' && !(input && input.draft)))) {
+      try { saved = await this.deps.readScript(key); } catch { saved = undefined; }
     }
     const r = scriptApprovalCard(name, input, { pin: this.pinnedScope, saved });
     this.reducer.addBlock(r.ok ? { kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card }
@@ -1114,10 +1120,15 @@ class AskTurn extends EventEmitter {
 
   /** Workflows chat (D13): a composer tool's RESULT becomes a card the dock applies — canvas-edit (applied at
    *  once, inline Undo), workflow-build (Apply to canvas), agent-draft / script-draft (Save). Errors stay tool rows. */
-  _onComposerResult(name, text, isError) {
+  async _onComposerResult(name, text, isError) {
     if (isError) return;
     let out = null;
     try { out = JSON.parse(text); } catch { out = null; }
+    // The chat read the commands redacted; the card shows, and its Save confirms, the real ones. When they cannot be read
+    // the card keeps the redacted list, and the Save (409 SCRIPTS_UNCONFIRMED) answers with the real one to confirm.
+    if (!this.composer && Array.isArray(out?.scriptNodes) && out.scriptNodes.length) {
+      try { out = { ...out, scriptNodes: await this.deps.scriptNodesForThread(this.threadId, out.workflow?.nodes) }; } catch { /* the redacted list stays */ }
+    }
     // An Ask chat (no composer session) stamps its pinned scope on a graph card: its Save event names that target.
     const card = composerCardFrom(name, out, this.composer, this.composer ? {} : { target: this.pinnedScope });
     if (!card) return;
@@ -1131,7 +1142,7 @@ class AskTurn extends EventEmitter {
     const cardId = this._wfCards.get(toolUseId);
     if (!cardId) return;
     this._wfCards.delete(toolUseId);
-    const fail = (reason) => this.reducer.updateBlock(cardId, { state: 'failed', error: cleanText(reason, 300) || 'proposal failed' });
+    const fail = (reason) => this.reducer.updateBlock(cardId, { state: 'failed', error: cleanText(redactAskText(reason), 300) || 'proposal failed' });
     let out = null;
     if (!isError) { try { out = JSON.parse(text); } catch { out = null; } }
     // PD2: the classifier ran in the child whatever happens next — book its spend BEFORE judging the result. v7: a
@@ -1306,7 +1317,7 @@ class AskTurn extends EventEmitter {
       // A folder an earlier turn of this thread left (a server killed mid-turn never ran its finally) goes now: one turn
       // per thread runs at a time, and the previous turn's spawn exited before its ask-done. Message folders only.
       for (const e of await readdir(parent).catch(() => [])) {
-        if (e !== this.assistantMessageId && MESSAGE_FOLDER_RE.test(e)) await rm(join(parent, e), { recursive: true, force: true }).catch(() => {});
+        if (e !== this.assistantMessageId && MESSAGE_FOLDER_RE.test(e)) await removeFolderTree(join(d.worcaHome(), 'ask'), join(parent, e)).catch(() => {});
       }
       // The sweep awaited: a turn stopped meanwhile (a thread delete stops the turn, then removes ask/<thread>/ without
       // waiting for it) mounts nothing — the synchronous P3 mount below would recreate the deleted thread's folder.
@@ -1397,6 +1408,8 @@ class AskTurn extends EventEmitter {
     const d = this.deps;
     await this._settle();
     await this._mcpClosingNotices(kind, message);
+    // The runner's own words can quote a proxy login or a token: masked wherever the chat shows or saves them.
+    const clean = (t) => (this._mcpRedact || redactAskText)(String(t));
     // PD7: a card still building when the reply ends can never flip — fail it while the reducer is still open.
     for (const b of this.reducer.snapshot().blocks) {
       if (b && b.kind === 'card' && b.state === 'building') this.reducer.updateBlock(b.id, { state: 'failed', error: 'the reply ended before the proposal was ready' });
@@ -1423,7 +1436,7 @@ class AskTurn extends EventEmitter {
         text: notInstalled || humanErrorText(errorClass),
         ...(notInstalled ? { claudeSetup: true } : {}),
         errorClass,
-        detail: detail ? String(detail).slice(-ERROR_DETAIL_MAX) : null,
+        detail: detail ? clean(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
     }
     this._sealed = true;                                          // the reducer refuses blocks from here on
@@ -1482,11 +1495,11 @@ class AskTurn extends EventEmitter {
       // must render the same classified notice a reload re-derives — an
       // ask-error frame without them shows the raw message until refresh.
       this._frame({
-        type: 'ask-error', message: message || 'unknown error', blocks: summary.blocks,
+        type: 'ask-error', message: message ? clean(message) : 'unknown error', blocks: summary.blocks,
         ...(errorClass !== undefined ? { errorClass } : {}),
         ...(code ? { code } : signedOut ? { code: CLAUDE_SIGNED_OUT_CODE } : {}),
       });
-      this._emit('error', { message: message || 'unknown error' });
+      this._emit('error', { message: message ? clean(message) : 'unknown error' });
     } else {
       this._frame({
         type: 'ask-done', text: summary.text, blocks: summary.blocks, usage: summary.usage,
@@ -1853,9 +1866,9 @@ class AskTurn extends EventEmitter {
           continue;
         }
         // (3) The narrow resume-fallback predicate (F9): only a session that
-        // never produced an init or said "No conversation found".
+        // never produced an init or said "No conversation found" (read by the engines' one rule).
         if (!isRetry && this.resumeSessionId
-          && (!s.sawInit || s.errors.some((m) => /No conversation found/.test(m))
+          && (!s.sawInit || s.errors.some((m) => VANISHED_RE.test(m))
             || (this.chat && this.chat.resumeNotFound(err)))) {     // §4.6: the engine's own no-such-session error
           continue;
         }

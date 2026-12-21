@@ -34,6 +34,7 @@ import { runChangesCard, runLandingFacts } from '../../../src/core/run-changes.m
 import { isGenericBinary } from '../../../src/shared/artifact-kinds.mjs';
 import { chatAttachRefusal, chatSwitchChanges, engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { askChatEngine, askChatEngineGate, askContextTokens, askCredentialGate, askDeleting, askEngineSwitchText, askIdParam, askInFlight, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTurnEngine, askViewer, badRequest, broadcast, broadcastDesignAttached, brokerStartRefusal, factDeps, flipCard, liveRunEntry, postDirection, startAskTurn, switchThreadScope } from '../../server.mjs';
+import { errorResponse, sendError } from '../http.mjs';
 
 /** A message typed in a design chat closes the chat's open clarifying cards (L5.9): every `design-questions` card still
  *  `asking` reads `closed` (Not answered), so a late answer gets 409 instead of starting an event turn on stale context.
@@ -65,7 +66,7 @@ export async function resolveChatRequirements(body, scope) {
       { scope: target, withMarkdown: true }));
   } catch (err) {
     if (!(err instanceof RequirementsError)) throw err;
-    return { refusal: { status: REQUIREMENTS_STATUS[err.code] || 500, body: { ...(err.data || {}), error: err.message } } };
+    return { refusal: { status: REQUIREMENTS_STATUS[err.code] || 500, body: { ...(err.data || {}), error: errorResponse(err).body.error } } };
   }
   const unavailable = unavailableRefusal(items);
   if (unavailable) return unavailable;
@@ -173,46 +174,42 @@ function commitAskEngineSwitch(id, { from, to, model, effort, droppedTurns }) {
 app.post('/api/ask/threads/:id/engine', async (req, res) => {
   const id = askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  try {
-    const thread = askGetThread(id);
-    if (!thread) return res.status(404).json({ error: 'thread not found' });
-    if (req.worcaExtension) return res.status(403).json({ error: 'switch a chat\'s engine in the Worca app', code: 'extension-route' });
-    if (isSurfaceMode(thread.mode)) return badRequest(res, 'a Workflows chat keeps its engine');
-    const body = req.body || {};
-    if (typeof body.engine !== 'string' || !ASK_ENGINES.includes(body.engine)) return badRequest(res, 'engine must be a chat engine');
-    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return badRequest(res, 'dryRun must be true or false');
-    if (body.dropTurns !== undefined && !(Number.isInteger(body.dropTurns) && body.dropTurns >= 0)) return badRequest(res, 'dropTurns must be a whole number');
-    if (askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
-    if (askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
-    const from = askChatEngine(id, thread);
-    if (!from) return res.status(409).json({ error: 'this chat has no reply yet: its first message runs on the model you pick', code: 'no-engine-yet' });
-    const to = body.engine;
-    if (to === from) return badRequest(res, `this chat already runs on ${engineLabel(to)}`);
-    const mv = await validateModelEffort(body.model, body.effort, { engine: to });
-    // validateModelEffort words a model of another engine for a message ("this chat runs on …"): a switch names its target.
-    if (!mv.ok) return badRequest(res, /^this chat runs on /.test(mv.error) ? `${body.model} does not run on ${engineLabel(to)}: pick a model from its section` : mv.error);
-    const plan = await askEngineSwitchPlan(id, thread, { from, to, model: mv.model, effort: mv.effort });
-    const pre = await askEnginePreflight({ thread, engine: to, model: mv.model, req });
-    if (!pre.ok) {
-      return res.status(pre.status).json({ error: pre.error, code: pre.code, ...(pre.docsUrl ? { docsUrl: pre.docsUrl, setupLabel: pre.setupLabel } : {}) });
-    }
-    if (body.dryRun === true) return res.json(plan);
-    // From here no await: re-check what the awaits above may have changed, then one transaction.
-    if (askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
-    if (askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
-    const cur = askGetThread(id);
-    if (!cur) return res.status(404).json({ error: 'thread not found' });
-    if (askChatEngine(id, cur) !== from) return res.status(409).json({ error: 'this chat changed engine meanwhile: open the model picker again', code: 'engine-changed' });
-    // Recounted now, not taken from the plan: a turn that ran during the preflight's awaits can have added rows.
-    const dropped = askSwitchTranscript(id, { from, to, budget: askHandoffBudgetChars(plan.context.to) }).droppedTurns;
-    if (dropped > 0 && body.dropTurns !== dropped) {
-      return res.status(409).json({ error: `${engineLabel(to)} will not see the ${dropped} oldest turns of this chat: confirm that first`, code: 'confirm-dropped-turns', droppedTurns: dropped });
-    }
-    const done = commitAskEngineSwitch(id, { from, to, model: mv.model, effort: mv.effort, droppedTurns: dropped });
-    res.json({ ok: true, thread: browserThread(done.thread), message: done.message, engineSwitch: { engine: to, model: mv.model, effort: mv.effort } });
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  const thread = askGetThread(id);
+  if (!thread) return res.status(404).json({ error: 'thread not found' });
+  if (req.worcaExtension) return res.status(403).json({ error: 'switch a chat\'s engine in the Worca app', code: 'extension-route' });
+  if (isSurfaceMode(thread.mode)) return badRequest(res, 'a Workflows chat keeps its engine');
+  const body = req.body || {};
+  if (typeof body.engine !== 'string' || !ASK_ENGINES.includes(body.engine)) return badRequest(res, 'engine must be a chat engine');
+  if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return badRequest(res, 'dryRun must be true or false');
+  if (body.dropTurns !== undefined && !(Number.isInteger(body.dropTurns) && body.dropTurns >= 0)) return badRequest(res, 'dropTurns must be a whole number');
+  if (askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
+  if (askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
+  const from = askChatEngine(id, thread);
+  if (!from) return res.status(409).json({ error: 'this chat has no reply yet: its first message runs on the model you pick', code: 'no-engine-yet' });
+  const to = body.engine;
+  if (to === from) return badRequest(res, `this chat already runs on ${engineLabel(to)}`);
+  const mv = await validateModelEffort(body.model, body.effort, { engine: to });
+  // validateModelEffort words a model of another engine for a message ("this chat runs on …"): a switch names its target.
+  if (!mv.ok) return badRequest(res, /^this chat runs on /.test(mv.error) ? `${body.model} does not run on ${engineLabel(to)}: pick a model from its section` : mv.error);
+  const plan = await askEngineSwitchPlan(id, thread, { from, to, model: mv.model, effort: mv.effort });
+  const pre = await askEnginePreflight({ thread, engine: to, model: mv.model, req });
+  if (!pre.ok) {
+    return res.status(pre.status).json({ error: pre.error, code: pre.code, ...(pre.docsUrl ? { docsUrl: pre.docsUrl, setupLabel: pre.setupLabel } : {}) });
   }
+  if (body.dryRun === true) return res.json(plan);
+  // From here no await: re-check what the awaits above may have changed, then one transaction.
+  if (askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
+  if (askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
+  const cur = askGetThread(id);
+  if (!cur) return res.status(404).json({ error: 'thread not found' });
+  if (askChatEngine(id, cur) !== from) return res.status(409).json({ error: 'this chat changed engine meanwhile: open the model picker again', code: 'engine-changed' });
+  // Recounted now, not taken from the plan: a turn that ran during the preflight's awaits can have added rows.
+  const dropped = askSwitchTranscript(id, { from, to, budget: askHandoffBudgetChars(plan.context.to) }).droppedTurns;
+  if (dropped > 0 && body.dropTurns !== dropped) {
+    return res.status(409).json({ error: `${engineLabel(to)} will not see the ${dropped} oldest turns of this chat: confirm that first`, code: 'confirm-dropped-turns', droppedTurns: dropped });
+  }
+  const done = commitAskEngineSwitch(id, { from, to, model: mv.model, effort: mv.effort, droppedTurns: dropped });
+  res.json({ ok: true, thread: browserThread(done.thread), message: done.message, engineSwitch: { engine: to, model: mv.model, effort: mv.effort } });
 });
 
 /** The turn-start refusals as `{status, body}`, or null: the message route asks before it reads the body, and again
@@ -236,175 +233,169 @@ function askTurnRefusal(id) {
 app.post('/api/ask/threads/:id/messages', async (req, res) => {
   const id = askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  try {
-    const thread = askGetThread(id);
-    if (!thread) return res.status(404).json({ error: 'thread not found' });
-    if (req.worcaExtension && isSurfaceMode(thread.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
-    // Design P5: a chat with a design (designs.thread_id) is a plain chat that also works on its design while Design is on.
-    // The chat's ACTIVE design. A chat can hold several, and the payload may name another of them (the design the
-    // sending tab shows, switched meanwhile elsewhere): the turn then acts on that one (turnDesignId).
-    const designId = flagEnabled('design') ? designIdForThread(id) : null;
-    const designIds = designId ? designIdsForThread(id) : [];
-    const payloadDesignId = typeof req.body?.design?.designId === 'string' && designIds.includes(req.body.design.designId) ? req.body.design.designId : null;
-    const turnDesignId = payloadDesignId || designId;
-    const early = askTurnRefusal(id);
-    if (early) return res.status(early.status).json(early.body);
-    const body = req.body || {};
-    const text = typeof body.text === 'string' ? body.text : '';
-    if (!text.trim()) return badRequest(res, 'text is required');
-    // The credential broker keeps Claude keys only: a Codex chat would spend codex's own sign-in, shared by everyone and
-    // readable by the agent. Refused before the model check, which no longer lists Codex rows.
-    const engineGate = askChatEngineGate(id, thread);
-    if (engineGate) return res.status(engineGate.status).json({ error: engineGate.error, code: engineGate.code });
-    const mv = await validateModelEffort(body.model, body.effort, { engine: askChatEngine(id, thread) });
-    if (!mv.ok) return badRequest(res, mv.error);
-    const credGate = await askCredentialGate(req, body.model);
-    if (credGate) return res.status(credGate.status).json({ error: credGate.error, code: credGate.code });
-    // Design P5 (L5.12): the chat model is checked above; a build this chat starts spawns the design's lead and builder
-    // models too, so a person missing their key is told before the chat spends anything.
-    if (designId && !mockEnabled({})) {
-      const refusal = await brokerStartRefusal(req, designBuildModels(getDesign(turnDesignId)));
-      if (refusal) return res.status(409).json({ error: refusal, code: 'credential-missing' });
-    }
-    const cv = validateClientContext(body.context);
-    if (!cv.ok) return badRequest(res, cv.error);
-    // MCP registry §9.4: the composer sends the picker's choices with every message; they decide this turn and are stored.
-    const mo = body.mcpOff === undefined ? { ok: true, value: undefined } : validateMcpOff(body.mcpOff);
-    if (!mo.ok) return badRequest(res, mo.error);
-    if (body.agentMode !== undefined && typeof body.agentMode !== 'boolean') return badRequest(res, 'agentMode must be true or false');
-    // Hands-free voice (per turn, never stored): the panel sends it only while hands-free is really speaking.
-    if (body.handsFree !== undefined && typeof body.handsFree !== 'boolean') return badRequest(res, 'handsFree must be true or false');
-    // A voice merge (docs/speech.md): the message replaces the one just sent; startAskTurn checks it may be hidden.
-    if (body.supersedes !== undefined && (typeof body.supersedes !== 'string' || !/^askm_[0-9a-f]{8}$/.test(body.supersedes))) return badRequest(res, 'supersedes must be a message id');
-    // The sender's own id for this send (never stored): it rides the user row's echo, so the sending tab empties its
-    // composer as the bubble appears — the 202 follows only once the prompt is assembled, seconds later on a slow disk.
-    if (body.sendId !== undefined && (typeof body.sendId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(body.sendId))) return badRequest(res, 'sendId must be 1-64 letters, digits, _ or -');
-    // Only the Ask panel's voice merge sends supersedes; a Workflows chat refuses it before the route writes the canvas
-    // or the open clarifying cards (the store's own refusal comes later, inside startAskTurn). A chat with a design is a
-    // plain chat: its supersede meets the read-only pre-check below, before the pins are written.
-    if (body.supersedes !== undefined && isSurfaceMode(thread.mode)) return badRequest(res, 'supersedes is not available in this chat');
-    // Workflows view (D11): a composer chat sends the open canvas with EVERY message. It is validated here and
-    // stored on the thread before the turn, so the MCP child and the prompt read what the user sees now.
-    let composerState = null;
-    if (thread.mode === 'composer') {
-      // Attachments ride a composer message exactly as an Ask one: validated below (before any write), then stored,
-      // inlined and listed by startAskTurn, whose prompt path is the same for both modes.
-      const pc = validateComposerPayload(body.composer);
-      if (!pc.ok) return badRequest(res, pc.error);
-      composerState = pc.value;
-    }
-    // Design P5: a chat with a design sends its design id and the stage's pins with its messages, stored on the thread's
-    // composer before the turn, so the [design chat] block and the hand-off read the pins the person sees now. A message
-    // without them (the Chat page before the design's studio is up, an API caller) keeps the stored ones.
-    let designState = null;
-    if (designId && body.design !== undefined) {
-      const pd = validateDesignPayload(body.design, { designIds });
-      if (!pd.ok) return badRequest(res, pd.error);
-      designState = pd.value;
-    }
-    // P4 (CONTRACT §4): the chat scope this message runs in. A context carrying `pinned` is authoritative — the scope
-    // pill sent it (false = No project: no page target rides along). A context without it (a pre-#397 tab, an API
-    // caller) keeps the thread's stored scope, else the projectKey / workspaceId it names; a projectDir never does.
-    let scope = cv.context.pinned === undefined ? (chatScopeOf(thread.context) || chatScopeOf(cv.context)) : chatScopeOf(cv.context);
-
-    // §7.3 — validate EVERY attachment before ANY write (all-or-nothing), through the validation the Requirements page
-    // shares (src/core/attachment-upload.mjs): Ask's caps, its engine refusals and its messages. The engine is read per
-    // file, as before; the objects handed on are Ask's own shapes (no hash is made, no raw bytes for a text kind).
-    const files = [];
-    if (body.attachments !== undefined) {
-      const v = validateAttachmentUploads(body.attachments, {
-        maxFiles: ASK_LIMITS.attachment.maxFiles, maxBytesPerFile: ASK_LIMITS.attachment.maxBytesPerFile,
-        maxBytesPerBinaryFile: ASK_LIMITS.attachment.maxBytesPerBinaryFile, maxBytesTotal: ASK_LIMITS.attachment.maxBytesPerMessage,
-        hash: false,
-        allowEmpty: true,
-        refuse: (cls, name) => {
-          // Runs for a LISTED extension only (an unlisted one needs no viewing capability).
-          // D16: what the chat's engine cannot take (a Codex chat no PDF; Copilot, Gemini CLI and Qwen Code no image or
-          // PDF) is refused at attach time, before any write. (classifyExtension gives kind text|image|binary; a PDF is
-          // kind 'binary', mime 'application/pdf'.)
-          const attachRefused = chatAttachRefusal({ engine: askTurnEngine(id, thread, mv.model), kind: cls.kind, pdf: cls.mime === 'application/pdf' });
-          return attachRefused ? `${attachRefused}: ${name}` : null;
-        },
-      });
-      if (!v.ok) return res.status(v.status).json({ error: v.error });
-      for (const f of v.files) {
-        files.push(f.kind === 'text'
-          ? { name: f.name, kind: 'text', mime: f.mime, text: f.text, bytes: f.bytes }
-          : { name: f.name, kind: f.kind, mime: f.mime, data: f.data, bytes: f.bytes });
-      }
-    }
-
-    // FEAT-21: attached requirements are resolved before any write, against the scope this message runs in.
-    const attached = await resolveChatRequirements(body, scope);
-    if (attached.refusal) return res.status(attached.refusal.status).json(attached.refusal.body);
-
-    // A No-project chat and a message with issue / pull request links: one matching project switches the chat (below,
-    // through the same switch as any scope change), 2–3 give this turn's context block a hint. After every refusal
-    // check above, so a refused send changes nothing.
-    let scopeNote = null;
-    let autoScope = null;
-    const linked = await askLinkScope(id, thread, scope, text);
-    if (linked.action === 'switch') scope = { projectKey: linked.projectKey };
-    else if (linked.action === 'ask') scopeNote = { kind: 'hint', candidates: linked.candidates };
-    const ctx = withChatScope(cv.context, scope);
-
-    // A voice merge never switches the scope: the switch's divider would refuse it anyway (after the write). Refused here;
-    // the panel resends plain on this code, and the plain send switches.
-    if (body.supersedes !== undefined && !sameScope(chatScopeOf(thread.context), scope)) {
-      return res.status(409).json({ error: 'the earlier message cannot be replaced: the chat scope changed', code: 'supersede-refused' });
-    }
-    // P4: a send that changes the chat scope (a pick the PATCH refused mid-turn, a second tab, an API caller's first
-    // message) switches first, so every tab's pill follows; a chat with messages gets the divider before the user row.
-    if (!sameScope(chatScopeOf(thread.context), scope)) {
-      let switched;
-      try { switched = await switchThreadScope(id, scopeBody(scope), { divider: askListMessages(id).length > 0 }); }
-      catch (err) { if (err.code === 'TURN_IN_FLIGHT') return res.status(409).json({ error: 'turn in flight' }); throw err; }
-      if (linked.action === 'switch') {
-        // The scope card's notice, marked: a chat switched back from this project is never auto-switched to it again.
-        const noticeText = scopeNoticeText({ state: 'switched', name: switched.label });
-        const notice = askAppendMessage(id, { role: 'system', text: noticeText, blocks: [{ kind: 'notice', text: noticeText, autoScope: { projectKey: linked.projectKey } }] });
-        broadcast({ type: 'ask-message', threadId: id, message: notice });
-        scopeNote = { kind: 'switched' };
-        autoScope = { pinned: true, projectKey: linked.projectKey, label: switched.label };
-      }
-    }
-    // From here no await until startAskTurn has reserved the slot: re-check what the awaits above may have changed, so a
-    // refused message never closes a clarifying card or overwrites the pins another tab's turn reads.
-    const late = askTurnRefusal(id);
-    if (late) return res.status(late.status).json(late.body);
-    // The read-only supersede check before the unarchive (startAskTurn checks again, and the write once more in its tx).
-    const superRefused = body.supersedes !== undefined ? askSupersedePrecheck(id, body.supersedes, { now: Date.now() }) : null;
-    if (superRefused) return res.status(409).json({ error: superRefused.error, code: superRefused.code });
-    if (composerState) askUpdateThread(id, { composer: composerState });
-    if (designId) closeOpenDesignQuestions(id);
-    if (designState) askUpdateThread(id, { composer: designState });
-    // After the last refusal, with no await before startAskTurn: the turn reads the design the person was looking at.
-    // Read again: another tab may have switched (or deleted) a design during the awaits above. A message naming no
-    // design runs on the one active now.
-    if (payloadDesignId && payloadDesignId !== designIdForThread(id) && designIdsForThread(id).includes(payloadDesignId)) {
-      askSetActiveDesign(id, payloadDesignId);
-      broadcastDesignAttached(id);
-    }
-    if (thread.archivedAt) askSetArchived(id, false);   // #948 s2: a message brings an archived chat back
-    const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text, files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
-    if (!r.ok) return res.status(r.status).json({ error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.budget ? { budget: r.budget } : {}) });
-    // `attachments` carries the store-minted ids so the sender's own echo can key
-    // image thumbnails and the thread budget off them (the ask-message broadcast
-    // may have raced ahead of this response, or been missed on a brand-new thread).
-    res.status(202).json({
-      userMessageId: r.userMessageId, assistantMessageId: r.assistantMessageId, attachments: r.attachments,
-      superseded: r.superseded ?? [],   // the rows a voice merge hid (the panel hides them at once)
-      // the thread's context chips after this turn's merge, so the header repaints without a re-fetch
-      contexts: askGetThread(id)?.contexts ?? [],
-      // Only after a link switched the chat: the sender's pill follows even when its ask-scope frame was missed, so its
-      // next send (which carries the pill's scope) cannot switch the chat back.
-      ...(autoScope ? { scope: autoScope } : {}),
-    });
-  } catch (err) {
-    // startAskTurn never throws (it returns {ok:false,…}); only the route's own
-    // pre-checks can land here, so there is no slot to release.
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+  const thread = askGetThread(id);
+  if (!thread) return res.status(404).json({ error: 'thread not found' });
+  if (req.worcaExtension && isSurfaceMode(thread.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
+  // Design P5: a chat with a design (designs.thread_id) is a plain chat that also works on its design while Design is on.
+  // The chat's ACTIVE design. A chat can hold several, and the payload may name another of them (the design the
+  // sending tab shows, switched meanwhile elsewhere): the turn then acts on that one (turnDesignId).
+  const designId = flagEnabled('design') ? designIdForThread(id) : null;
+  const designIds = designId ? designIdsForThread(id) : [];
+  const payloadDesignId = typeof req.body?.design?.designId === 'string' && designIds.includes(req.body.design.designId) ? req.body.design.designId : null;
+  const turnDesignId = payloadDesignId || designId;
+  const early = askTurnRefusal(id);
+  if (early) return res.status(early.status).json(early.body);
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (!text.trim()) return badRequest(res, 'text is required');
+  // The credential broker keeps Claude keys only: a Codex chat would spend codex's own sign-in, shared by everyone and
+  // readable by the agent. Refused before the model check, which no longer lists Codex rows.
+  const engineGate = askChatEngineGate(id, thread);
+  if (engineGate) return res.status(engineGate.status).json({ error: engineGate.error, code: engineGate.code });
+  const mv = await validateModelEffort(body.model, body.effort, { engine: askChatEngine(id, thread) });
+  if (!mv.ok) return badRequest(res, mv.error);
+  const credGate = await askCredentialGate(req, body.model);
+  if (credGate) return res.status(credGate.status).json({ error: credGate.error, code: credGate.code });
+  // Design P5 (L5.12): the chat model is checked above; a build this chat starts spawns the design's lead and builder
+  // models too, so a person missing their key is told before the chat spends anything.
+  if (designId && !mockEnabled({})) {
+    const refusal = await brokerStartRefusal(req, designBuildModels(getDesign(turnDesignId)));
+    if (refusal) return res.status(409).json({ error: refusal, code: 'credential-missing' });
   }
+  const cv = validateClientContext(body.context);
+  if (!cv.ok) return badRequest(res, cv.error);
+  // MCP registry §9.4: the composer sends the picker's choices with every message; they decide this turn and are stored.
+  const mo = body.mcpOff === undefined ? { ok: true, value: undefined } : validateMcpOff(body.mcpOff);
+  if (!mo.ok) return badRequest(res, mo.error);
+  if (body.agentMode !== undefined && typeof body.agentMode !== 'boolean') return badRequest(res, 'agentMode must be true or false');
+  // Hands-free voice (per turn, never stored): the panel sends it only while hands-free is really speaking.
+  if (body.handsFree !== undefined && typeof body.handsFree !== 'boolean') return badRequest(res, 'handsFree must be true or false');
+  // A voice merge (docs/speech.md): the message replaces the one just sent; startAskTurn checks it may be hidden.
+  if (body.supersedes !== undefined && (typeof body.supersedes !== 'string' || !/^askm_[0-9a-f]{8}$/.test(body.supersedes))) return badRequest(res, 'supersedes must be a message id');
+  // The sender's own id for this send (never stored): it rides the user row's echo, so the sending tab empties its
+  // composer as the bubble appears — the 202 follows only once the prompt is assembled, seconds later on a slow disk.
+  if (body.sendId !== undefined && (typeof body.sendId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(body.sendId))) return badRequest(res, 'sendId must be 1-64 letters, digits, _ or -');
+  // Only the Ask panel's voice merge sends supersedes; a Workflows chat refuses it before the route writes the canvas
+  // or the open clarifying cards (the store's own refusal comes later, inside startAskTurn). A chat with a design is a
+  // plain chat: its supersede meets the read-only pre-check below, before the pins are written.
+  if (body.supersedes !== undefined && isSurfaceMode(thread.mode)) return badRequest(res, 'supersedes is not available in this chat');
+  // Workflows view (D11): a composer chat sends the open canvas with EVERY message. It is validated here and
+  // stored on the thread before the turn, so the MCP child and the prompt read what the user sees now.
+  let composerState = null;
+  if (thread.mode === 'composer') {
+    // Attachments ride a composer message exactly as an Ask one: validated below (before any write), then stored,
+    // inlined and listed by startAskTurn, whose prompt path is the same for both modes.
+    const pc = validateComposerPayload(body.composer);
+    if (!pc.ok) return badRequest(res, pc.error);
+    composerState = pc.value;
+  }
+  // Design P5: a chat with a design sends its design id and the stage's pins with its messages, stored on the thread's
+  // composer before the turn, so the [design chat] block and the hand-off read the pins the person sees now. A message
+  // without them (the Chat page before the design's studio is up, an API caller) keeps the stored ones.
+  let designState = null;
+  if (designId && body.design !== undefined) {
+    const pd = validateDesignPayload(body.design, { designIds });
+    if (!pd.ok) return badRequest(res, pd.error);
+    designState = pd.value;
+  }
+  // P4 (CONTRACT §4): the chat scope this message runs in. A context carrying `pinned` is authoritative — the scope
+  // pill sent it (false = No project: no page target rides along). A context without it (a pre-#397 tab, an API
+  // caller) keeps the thread's stored scope, else the projectKey / workspaceId it names; a projectDir never does.
+  let scope = cv.context.pinned === undefined ? (chatScopeOf(thread.context) || chatScopeOf(cv.context)) : chatScopeOf(cv.context);
+
+  // §7.3 — validate EVERY attachment before ANY write (all-or-nothing), through the validation the Requirements page
+  // shares (src/core/attachment-upload.mjs): Ask's caps, its engine refusals and its messages. The engine is read per
+  // file, as before; the objects handed on are Ask's own shapes (no hash is made, no raw bytes for a text kind).
+  const files = [];
+  if (body.attachments !== undefined) {
+    const v = validateAttachmentUploads(body.attachments, {
+      maxFiles: ASK_LIMITS.attachment.maxFiles, maxBytesPerFile: ASK_LIMITS.attachment.maxBytesPerFile,
+      maxBytesPerBinaryFile: ASK_LIMITS.attachment.maxBytesPerBinaryFile, maxBytesTotal: ASK_LIMITS.attachment.maxBytesPerMessage,
+      hash: false,
+      allowEmpty: true,
+      refuse: (cls, name) => {
+        // Runs for a LISTED extension only (an unlisted one needs no viewing capability).
+        // D16: what the chat's engine cannot take (a Codex chat no PDF; Copilot, Gemini CLI and Qwen Code no image or
+        // PDF) is refused at attach time, before any write. (classifyExtension gives kind text|image|binary; a PDF is
+        // kind 'binary', mime 'application/pdf'.)
+        const attachRefused = chatAttachRefusal({ engine: askTurnEngine(id, thread, mv.model), kind: cls.kind, pdf: cls.mime === 'application/pdf' });
+        return attachRefused ? `${attachRefused}: ${name}` : null;
+      },
+    });
+    if (!v.ok) return res.status(v.status).json({ error: v.error });
+    for (const f of v.files) {
+      files.push(f.kind === 'text'
+        ? { name: f.name, kind: 'text', mime: f.mime, text: f.text, bytes: f.bytes }
+        : { name: f.name, kind: f.kind, mime: f.mime, data: f.data, bytes: f.bytes });
+    }
+  }
+
+  // FEAT-21: attached requirements are resolved before any write, against the scope this message runs in.
+  const attached = await resolveChatRequirements(body, scope);
+  if (attached.refusal) return res.status(attached.refusal.status).json(attached.refusal.body);
+
+  // A No-project chat and a message with issue / pull request links: one matching project switches the chat (below,
+  // through the same switch as any scope change), 2–3 give this turn's context block a hint. After every refusal
+  // check above, so a refused send changes nothing.
+  let scopeNote = null;
+  let autoScope = null;
+  const linked = await askLinkScope(id, thread, scope, text);
+  if (linked.action === 'switch') scope = { projectKey: linked.projectKey };
+  else if (linked.action === 'ask') scopeNote = { kind: 'hint', candidates: linked.candidates };
+  const ctx = withChatScope(cv.context, scope);
+
+  // A voice merge never switches the scope: the switch's divider would refuse it anyway (after the write). Refused here;
+  // the panel resends plain on this code, and the plain send switches.
+  if (body.supersedes !== undefined && !sameScope(chatScopeOf(thread.context), scope)) {
+    return res.status(409).json({ error: 'the earlier message cannot be replaced: the chat scope changed', code: 'supersede-refused' });
+  }
+  // P4: a send that changes the chat scope (a pick the PATCH refused mid-turn, a second tab, an API caller's first
+  // message) switches first, so every tab's pill follows; a chat with messages gets the divider before the user row.
+  if (!sameScope(chatScopeOf(thread.context), scope)) {
+    let switched;
+    try { switched = await switchThreadScope(id, scopeBody(scope), { divider: askListMessages(id).length > 0 }); }
+    catch (err) { if (err.code === 'TURN_IN_FLIGHT') return res.status(409).json({ error: 'turn in flight' }); throw err; }
+    if (linked.action === 'switch') {
+      // The scope card's notice, marked: a chat switched back from this project is never auto-switched to it again.
+      const noticeText = scopeNoticeText({ state: 'switched', name: switched.label });
+      const notice = askAppendMessage(id, { role: 'system', text: noticeText, blocks: [{ kind: 'notice', text: noticeText, autoScope: { projectKey: linked.projectKey } }] });
+      broadcast({ type: 'ask-message', threadId: id, message: notice });
+      scopeNote = { kind: 'switched' };
+      autoScope = { pinned: true, projectKey: linked.projectKey, label: switched.label };
+    }
+  }
+  // From here no await until startAskTurn has reserved the slot: re-check what the awaits above may have changed, so a
+  // refused message never closes a clarifying card or overwrites the pins another tab's turn reads.
+  const late = askTurnRefusal(id);
+  if (late) return res.status(late.status).json(late.body);
+  // The read-only supersede check before the unarchive (startAskTurn checks again, and the write once more in its tx).
+  const superRefused = body.supersedes !== undefined ? askSupersedePrecheck(id, body.supersedes, { now: Date.now() }) : null;
+  if (superRefused) return res.status(409).json({ error: superRefused.error, code: superRefused.code });
+  if (composerState) askUpdateThread(id, { composer: composerState });
+  if (designId) closeOpenDesignQuestions(id);
+  if (designState) askUpdateThread(id, { composer: designState });
+  // After the last refusal, with no await before startAskTurn: the turn reads the design the person was looking at.
+  // Read again: another tab may have switched (or deleted) a design during the awaits above. A message naming no
+  // design runs on the one active now.
+  if (payloadDesignId && payloadDesignId !== designIdForThread(id) && designIdsForThread(id).includes(payloadDesignId)) {
+    askSetActiveDesign(id, payloadDesignId);
+    broadcastDesignAttached(id);
+  }
+  if (thread.archivedAt) askSetArchived(id, false);   // #948 s2: a message brings an archived chat back
+  const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text, files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
+  if (!r.ok) return res.status(r.status).json({ error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.budget ? { budget: r.budget } : {}) });
+  // `attachments` carries the store-minted ids so the sender's own echo can key
+  // image thumbnails and the thread budget off them (the ask-message broadcast
+  // may have raced ahead of this response, or been missed on a brand-new thread).
+  res.status(202).json({
+    userMessageId: r.userMessageId, assistantMessageId: r.assistantMessageId, attachments: r.attachments,
+    superseded: r.superseded ?? [],   // the rows a voice merge hid (the panel hides them at once)
+    // the thread's context chips after this turn's merge, so the header repaints without a re-fetch
+    contexts: askGetThread(id)?.contexts ?? [],
+    // Only after a link switched the chat: the sender's pill follows even when its ask-scope frame was missed, so its
+    // next send (which carries the pill's scope) cannot switch the chat back.
+    ...(autoScope ? { scope: autoScope } : {}),
+  });
 });
 
 // Idempotent stop (the /api/agents/generate/stop family): always {ok:true}
@@ -433,24 +424,20 @@ function postThreadExchange(threadId, text, card) {
 
 // Ask for changes from a finished card (plan 08, D18). body { pipelineId, text } → 201 { message }
 app.post('/api/ask/threads/:id/changes', async (req, res) => {
-  try {
-    const id = askIdParam(res, req.params.id, 'thread');
-    if (!id) return;
-    const { pipelineId, text } = req.body || {};
-    if (typeof text !== 'string' || !text.trim()) return badRequest(res, 'text is required');
-    if (text.length > 4000) return badRequest(res, 'text must be at most 4000 characters');
-    if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
-    if (threadTurnBusy(id)) return res.status(409).json({ error: 'a reply is still being written' });
-    // Plan 08, D18: every run lands as a plain run (old features are closed); a body with no pipelineId finds none.
-    const facts = runLandingFacts(String(pipelineId || ''), factDeps);
-    if (facts && facts.run && facts.run.finished === false) return res.status(409).json({ error: 'the run is still going' });
-    const card = facts && runChangesCard({ text, run: facts.run });
-    if (!card) return res.status(409).json({ error: 'this run has no single branch to change' });
-    const message = postThreadExchange(id, text.trim(), card);
-    res.status(201).json({ message });
-  } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  const id = askIdParam(res, req.params.id, 'thread');
+  if (!id) return;
+  const { pipelineId, text } = req.body || {};
+  if (typeof text !== 'string' || !text.trim()) return badRequest(res, 'text is required');
+  if (text.length > 4000) return badRequest(res, 'text must be at most 4000 characters');
+  if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
+  if (threadTurnBusy(id)) return res.status(409).json({ error: 'a reply is still being written' });
+  // Plan 08, D18: every run lands as a plain run (old features are closed); a body with no pipelineId finds none.
+  const facts = runLandingFacts(String(pipelineId || ''), factDeps);
+  if (facts && facts.run && facts.run.finished === false) return res.status(409).json({ error: 'the run is still going' });
+  const card = facts && runChangesCard({ text, run: facts.run });
+  if (!card) return res.status(409).json({ error: 'this run has no single branch to change' });
+  const message = postThreadExchange(id, text.trim(), card);
+  res.status(201).json({ message });
 });
 
 // Chat P3 (R10): a direction from the chat composer's "→ run" chip. The run must be one this thread follows
@@ -503,7 +490,7 @@ app.post('/api/ask/threads/:id/directions', async (req, res) => {
     res.status(201).json({ id: rec.id, message, notice });
   } catch (err) {
     if (err && err.code === 'RUN_FINISHED') return res.status(409).json({ error: err.message, code: 'RUN_FINISHED' });
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
+    sendError(res, err);
   }
 });
 }

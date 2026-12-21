@@ -36,6 +36,7 @@ import { readRunTags } from './run-tags-store.mjs';
 import {
   normalizeRule, nextOccurrence, countOccurrences, isSubDaily, describeRule, OVERLAP_POLICIES, MISSED_POLICIES,
 } from '../shared/schedule/recurrence.mjs';
+import { proseHead } from './ask/redact.mjs';
 
 export const TICKET_STATUSES = ['scheduled', 'firing', 'fired', 'canceled', 'skipped', 'missed', 'failed'];
 /** An after-ticket's run_at until its gate opens: an older build's dueTickets never sees it (spec D11). */
@@ -92,7 +93,7 @@ export function summarizeRequest(req) {
     target: r.workspaceId ? 'workspace' : 'project',
     workflowId: r.workflowId || 'wf_default',
     guardrailsId: r.guardrailsId || null,
-    prompt: text.length > 280 ? `${text.slice(0, 280)}…` : text,
+    prompt: text.length > 280 ? `${proseHead(text, 280)}…` : text,
     source: src ? { type: src.type || null, plugin: src.plugin || null, sourceId: src.sourceId || null, taskId: src.taskId || null, title: src.title || null, url: src.url || null } : null,
     sourceBranch: r.sourceBranch || null,
     featureBranch: r.featureBranch || null,

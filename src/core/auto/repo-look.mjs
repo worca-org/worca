@@ -4,8 +4,9 @@
 // (propose_workflow) has no worktree, so it borrows one here for the duration of ONE
 // classifier call and removes it in close(). fs + the DB-free git primitives of
 // ../worktree.mjs only — no shell, no hard-coded separators; no agent key is named here (D23).
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { readGitPointer } from '../git-pointer.mjs';
 import { randomBytes } from 'node:crypto';
 import { createDetachedWorktree, removeWorktree, isValidSourceRef } from '../worktree.mjs';
 
@@ -144,9 +145,8 @@ const realpathOr = (p) => { try { return realpathSync(p); } catch { return p; } 
 /** `<repo>` from a worktree's `.git` FILE (`gitdir: <repo>/.git/worktrees/<name>`), or null. */
 function sourceRepoOf(worktreeDir) {
   try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(worktreeDir, '.git'), 'utf8'));
-    if (!m) return null;
-    const adminDir = m[1].trim();                        // <repo>/.git/worktrees/<name>
+    const adminDir = readGitPointer(join(worktreeDir, '.git'));   // <repo>/.git/worktrees/<name>
+    if (!adminDir) return null;
     const repo = dirname(dirname(dirname(adminDir)));    // worktrees/<name> → .git → <repo>
     return isAbsolute(adminDir) && existsSync(join(repo, '.git')) ? repo : null;
   } catch { return null; }

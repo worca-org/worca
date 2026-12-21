@@ -8,6 +8,7 @@ import { selectExecEnv, ExecEnvLostError, ExecEnvSyncError, isExecEnvFatal, isSa
 import { shq, shellJoin, mkdirsScript } from '../src/core/exec-env/shell.mjs';
 import { e2bPreflight, modelCredential, sandboxEnv, sandboxMcpConfig, redactKey, e2bConnection } from '../src/core/exec-env/e2b-config.mjs';
 import { RemoteExecEnv } from '../src/core/exec-env/remote-env.mjs';
+import { remoteModelRoute } from '../src/core/exec-env/relay-route.mjs';
 import { remotePreflight, remoteRefusesDefault, instanceTag, INSTANCE_ID_FILE } from '../src/core/exec-env/policy.mjs';
 import { REMOTE_ENGINES } from '../src/shared/exec-env.mjs';
 import { ENGINES, ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
@@ -165,6 +166,17 @@ test('sandboxEnv: a secret-named var in lower or mixed case is dropped too; keep
   const env = { ANTHROPIC_gateway_key: 'a', CLAUDE_my_api_key: 'b', MCP_Server_Token: 'c', my_api_key: 'd', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1' };
   assert.deepEqual(sandboxEnv(env), { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1' });
   assert.deepEqual(sandboxEnv(env, { keep: ['my_api_key'] }), { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1', my_api_key: 'd' });
+});
+
+test('a variable named like a password or a credential is a secret too: not in a sandbox, and refused in a relayed model\'s settings', () => {
+  const secret = { MCP_DB_PASSWORD: 'a', MCP_DB_PASS: 'b', MCP_DB_PASSWD: 'c', CLAUDE_X_CREDENTIALS: 'd', mcp_x_credential: 'e' };
+  // The rule reads the END of the name: TOKENS is a count, and ASKPASS names a program.
+  const plain = { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '9', MCP_GIT_ASKPASS: '/bin/ask' };
+  assert.deepEqual(sandboxEnv({ ...secret, ...plain }), plain);
+  assert.deepEqual(sandboxEnv({ MCP_DB_PASSWORD: 'a' }, { keep: ['MCP_DB_PASSWORD'] }), { MCP_DB_PASSWORD: 'a' }, 'a key the run declared still passes');
+  const route = (modelEnv) => remoteModelRoute({ modelEnv, serverEnv: { CLAUDE_CODE_OAUTH_TOKEN: 'o' }, label: 'E2B sandbox' });
+  for (const k of Object.keys(secret)) assert.throws(() => route({ [k]: 's' }), (e) => e.errorClass === 'config' && e.message.includes(`${k} holds a secret`), k);
+  assert.ok(route(plain).signed);
 });
 
 test('sandboxEnv: the model credential, base URL and custom headers never enter a sandbox, not even through keep', () => {

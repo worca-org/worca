@@ -5,12 +5,14 @@
 // refreshes the index, which runs core.fsmonitor, and the check runs right after a run that could write .git/config.
 import { execFile } from 'node:child_process';
 import { statSync, existsSync } from 'node:fs';
-import { open, readdir, lstat } from 'node:fs/promises';
+import { readdir, lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { INTERACTIVE_TIMEOUT_MS } from '../git-sync.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
+import { agentIdentity } from '../agent-user.mjs';
+import { openRegularFile, readAtMost } from '../regular-file.mjs';
 
 const FILE_CAP = 200_000;
 
@@ -196,30 +198,31 @@ export function presentFiles(facts) {
  */
 async function readFiles(dir, f, tracked = null) {
   const keep = (p) => !tracked || tracked.has(p);
+  // Agents that run as another user can write in the project: a link of theirs must not show one of Worca's own files.
+  const root = agentIdentity() ? await realpath(dir).catch(() => '') : null;
   for (const c of INSTRUCTION_CANDIDATES) {
     try { const p = join(dir, c); if (existsSync(p)) f.sizes[c] = statSync(p).size; } catch { /* ignore */ }
   }
   for (const m of MANIFESTS) {
     if (!keep(m)) continue;
-    const text = await readCapped(join(dir, m), MANIFEST_READ_CAP);
+    const text = await readCapped(join(dir, m), MANIFEST_READ_CAP, root);
     if (text !== null) f.manifests[m] = text;
   }
   for (const t of TEXT_CANDIDATES) {
     if (!keep(t)) continue;   // only tracked text matters
-    const text = await readCapped(join(dir, t), TEXT_READ_CAP);
+    const text = await readCapped(join(dir, t), TEXT_READ_CAP, root);
     if (text !== null) f.texts[t] = text;
   }
 }
 
-/** The first `cap` bytes of a file as UTF-8; null on any error (absent, a directory, unreadable). */
-async function readCapped(path, cap) {
+/** The first `cap` bytes of a file as UTF-8; null on any error (absent, a directory, unreadable) and for a pipe, which
+ *  is never waited on. A link is followed: `CLAUDE.md` is often one to `AGENTS.md`. With `root` (a real path) only a
+ *  file in it is read. */
+async function readCapped(path, cap, root) {
   let fh;
   try {
-    fh = await open(path, 'r');
-    const { size } = await fh.stat();
-    const buf = Buffer.alloc(Math.min(size, cap));
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    return buf.subarray(0, bytesRead).toString('utf8');
+    fh = await openRegularFile(path, { follow: true, root });
+    return (await readAtMost(fh, Math.min((await fh.stat()).size, cap))).toString('utf8');
   } catch {
     return null;
   } finally {

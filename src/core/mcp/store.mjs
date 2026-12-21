@@ -22,9 +22,10 @@ import { parseSkillId, SKILL_ID_RE } from '../skills-registry/ids.mjs';
 import { assignBaseNames, newSetId, slugFor, teamRecord, teamRecordsFor } from './identity.mjs';
 import { isVaultRef, ownerField } from '../secrets/refs.mjs';
 
+// expose: the message is written for the person, so a route that lets it through answers this status (ui/routes/http.mjs).
 export class McpStoreError extends Error {
   constructor(status, message, code) {
-    super(message); this.name = 'McpStoreError'; this.status = status;
+    super(message); this.name = 'McpStoreError'; this.status = status; this.expose = true;
     if (code !== undefined) this.code = code;
   }
 }

@@ -199,7 +199,7 @@ export function applyEnvDefaults(ask, autoValues, env = process.env) {
  * therefore never carries a secret, yet still tells History which source was used.
  * @returns {{ values: object, held: Record<string, string> }}
  */
-export function redactSecrets(values, secrets) {
+export function splitSecretAnswers(values, secrets) {
   const out = { ...(values || {}) };
   const held = {};
   for (const [field, { env, value }] of Object.entries(secrets || {})) {

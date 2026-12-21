@@ -2,9 +2,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chmodSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import {
   listAgents, readAgent, createAgent, updateAgent, deleteAgent,
   keyFromName, userAgentsDir, AGENT_KEY_RE,
@@ -389,9 +391,7 @@ test('a base input that turns into a void/worktree port still propagates', async
 // The base's OWN sidecar is already written when propagation runs, so a variant
 // that cannot be written must degrade to a warning: throwing reported a failed
 // save that had in fact succeeded, and abandoned the tree half-propagated.
-test('a variant whose sidecar cannot be written is warned about, not thrown', {
-  skip: process.getuid?.() === 0 ? 'root writes through a read-only sidecar' : false,
-}, async () => {
+test('a variant whose sidecar cannot be written is warned about, not thrown', async () => {
   await createAgent({ meta: { ...VBASE, key: 'lockBase' }, markdown: '# b\n\ntext\n' });
   for (const key of ['lockAws', 'lockZws']) {
     await createAgent({
@@ -402,8 +402,11 @@ test('a variant whose sidecar cannot be written is warned about, not thrown', {
       markdown: '# b\n\ntext\n',
     });
   }
-  const locked = join(userAgentsDir(), 'lockZws.meta.json');
-  chmodSync(locked, 0o444);
+  // Only this one sidecar's commit fails. A read-only file would not do: the rename replaces it.
+  const restore = patchFs('rename', (orig) => async (from, to) => {
+    if (String(to).endsWith('lockZws.meta.json')) throw Object.assign(new Error(`EACCES: permission denied, rename '${from}'`), { code: 'EACCES' });
+    return orig(from, to);
+  });
   let out;
   try {
     out = await updateAgent('lockBase', {
@@ -412,15 +415,49 @@ test('a variant whose sidecar cannot be written is warned about, not thrown', {
         inputs: [{ id: 'plan', type: 'md' }, { id: 'extra', type: 'json', required: false }],
       },
     });
-  } finally { chmodSync(locked, 0o644); }
+  } finally { restore(); }
   assert.deepEqual(out.updatedVariants, ['lockAws'], 'only a variant actually written is listed');
   // The fs CODE only — never the message, which carries the absolute home path.
-  // POSIX reports EACCES for a 0444 file; Windows reports EPERM for the same.
   assert.equal(out.warnings.length, 1, JSON.stringify(out.warnings));
   assert.match(out.warnings[0],
-    /^workspace variant "lockZws" could not adopt the new ports \(write failed: (EACCES|EPERM)\); re-point it by hand$/);
+    /^workspace variant "lockZws" could not adopt the new ports \(write failed: EACCES\); re-point it by hand$/);
   assert.equal(JSON.parse(await readFile(join(userAgentsDir(), 'lockBase.meta.json'), 'utf8')).inputs.length, 2,
     'the base save STANDS: a variant write failure never rolls it back');
+  assert.deepEqual(readdirSync(userAgentsDir()).filter((f) => f.endsWith('.tmp')), [], 'no temp file is left');
+});
+
+test('a link sitting at an agent file is replaced by every save, never written through', {
+  skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false,
+}, async () => {
+  const victims = tmpDir('worca-agent-victims-');
+  /** Puts a link at `name` whose target holds the same text, so the registry still reads the agent. */
+  const plant = (name, text = readFileSync(join(userAgentsDir(), name), 'utf8')) => {
+    const victim = join(victims, name);
+    writeFileSync(victim, text);
+    rmSync(join(userAgentsDir(), name), { force: true });
+    symlinkSync(victim, join(userAgentsDir(), name));
+    return () => {
+      assert.equal(readFileSync(victim, 'utf8'), text, `${name}: the linked file is untouched`);
+      assert.ok(lstatSync(join(userAgentsDir(), name)).isFile(), `${name} is a regular file`);
+      return readFileSync(join(userAgentsDir(), name), 'utf8');
+    };
+  };
+
+  const made = [plant('linkBase.md', 'mine'), plant('linkBase.meta.json', 'mine')];
+  await createAgent({ meta: { ...VBASE, key: 'linkBase' }, markdown: '# b\n\nfirst\n' });
+  assert.equal(made[0](), '# b\n\nfirst\n');
+  assert.equal(JSON.parse(made[1]()).key, 'linkBase');
+  await createAgent({
+    meta: { ...VBASE, key: 'linkBaseWs', displayName: 'Link Base WS', scope: 'workspace-only', workspaceVariantOf: 'linkBase' },
+    markdown: '# b\n\ntext\n',
+  });
+
+  const saved = [plant('linkBase.md'), plant('linkBase.meta.json'), plant('linkBaseWs.meta.json')];
+  const inputs = [{ id: 'plan', type: 'md' }, { id: 'extra', type: 'json', required: false }];
+  const out = await updateAgent('linkBase', { meta: { ...VBASE, key: 'linkBase', inputs }, markdown: '# b\n\nsecond\n' });
+  assert.deepEqual(out.updatedVariants, ['linkBaseWs']);
+  assert.equal(saved[0](), '# b\n\nsecond\n');
+  for (const check of saved.slice(1)) assert.equal(JSON.parse(check()).inputs.length, 2);
 });
 
 // ── icon write validation (D11): only what CHANGED is judged ────────────────────

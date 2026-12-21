@@ -1765,3 +1765,7 @@ test('a series occurrence that finishes resolves the series\' run_error notices'
   assert.equal(listNotifications({ scheduleId: schedule.id }).find((n) => n.id === err.id).resolvedAt, new Date(at + HOUR).toISOString());
   assert.equal(listNotifications().find((n) => n.ticketId === once.id).resolvedAt, null);
 });
+
+test('summarizeRequest: a login the cut runs through is masked first', () => {
+  for (const at of [250, 262, 275]) assert.doesNotMatch(summarizeRequest({ prompt: `${'x '.repeat(at / 2)}https://bot:Sup3rSecretPw@git.example.test and more ${'y'.repeat(300)}` }).prompt, /bot|Sup/);
+});

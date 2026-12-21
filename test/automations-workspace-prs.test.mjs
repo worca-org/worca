@@ -62,7 +62,7 @@ function stub(seen, { failPushIn = null, ahead = { api: 2, web: 1, docs: 0 }, re
     if (cmd === 'git' && args[0] === 'for-each-ref') return ok('refs/remotes/origin/main\nrefs/remotes/origin/dev\n');
     if (cmd === 'git' && args[0] === 'rev-parse' && args.includes('--verify')) return ok('abc123\n');
     if (cmd === 'git' && args[0] === 'rev-list' && args[1] === '--count') return ok(`${ahead[repo]}\n`);
-    if (cmd === 'git' && args[0] === 'push') return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: 'denied', code: 1 }) : ok();
+    if (cmd === 'git' && args[0] === 'push') return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: `${'remote: Checking what was pushed.\n'.repeat(80)}denied`, code: 1 }) : ok();
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') {
       if (args.includes('--draft') && refuseDraftIn.includes(repo)) return Promise.resolve({ ok: false, stdout: '', stderr: 'draft pull requests are not supported in this repository', code: 1 });
       const url = `https://github.com/o/${repo}/pull/${repo === 'web' ? 12 : 11}`;
@@ -122,7 +122,7 @@ test('a member whose push fails is reported, the others still open; nothing chan
   const out = await server.automationDraftPr(runId);
   assert.equal(out.ok, true);
   assert.deepEqual(out.prs.map((p) => [p.name, p.url]), [['api', null], ['web', 'https://github.com/o/web/pull/12']]);
-  assert.match(out.prs[0].error, /git push failed: denied/);
+  assert.match(out.prs[0].error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
   // A run that changed no member opens nothing.
   stub([], { ahead: { api: 0, web: 0, docs: 0 } });
   const empty = await server.automationDraftPr(runId);

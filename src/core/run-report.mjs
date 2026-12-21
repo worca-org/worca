@@ -34,7 +34,6 @@
 // exactly what must never enter this payload.
 
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -50,6 +49,7 @@ import { GRAPH_DEFAULT_WORKFLOW, AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME }
 import { SEED_TEMPLATES } from './graph/seed-templates.mjs';
 import { modelForEngine } from './config.mjs';
 import { describePauseReason } from './failure-policy.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { REPORT_REASON_IDS, reasonById, normalizeInclude } from '../shared/report-reasons.mjs';
 import { isMemberDispatch } from '../shared/graph/sessions.mjs';
 
@@ -444,7 +444,7 @@ async function readRunArtifacts(row) {
   let dir;
   try { dir = await runDirForRow(row); } catch { return { results: null, overview: null }; }
   const readJson = async (name) => {
-    try { return JSON.parse(await readFile(join(dir, name), 'utf8')); } catch { return null; }
+    try { return JSON.parse(await readRegularText(join(dir, name))); } catch { return null; }
   };
   // results.json and overview.json ONLY. The diff patch is never opened.
   return { results: await readJson(RESULTS_FILE), overview: await readJson(OVERVIEW_FILE) };

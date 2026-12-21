@@ -129,7 +129,9 @@ checks the connection and opens it.
   means a name and its subdomains.
 
 In both modes Worca never connects to your own machine: not loopback, not its own addresses, not link-local
-addresses (such as cloud metadata). In Open mode it does not connect to private addresses either (`10.x`,
+addresses (such as cloud metadata), not multicast or reserved addresses (the documentation ranges, `0.0.0.0/8`,
+`240.0.0.0/4`, Teredo, 6to4, site-local, IPv4-compatible IPv6, and a NAT64 address that carries a non-public IPv4
+address). In Open mode it does not connect to private addresses either (`10.x`,
 `172.16.x`, `192.168.x`), so the container cannot reach your local network or Docker Desktop's way to your machine.
 In Allow mode a listed host may be private: someone chose to list it. Worca resolves a name and checks every
 address before it connects.

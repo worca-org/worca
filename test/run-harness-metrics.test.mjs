@@ -94,7 +94,7 @@ test('pause then resume() done → recorded once on resume; interventions carry 
   const dir = repo();
   const calls = spy();
   const orch1 = createOrchestrator({ projectDir: dir, prompt: 'x', workflowId: WF, auto: true, claude: { mock: true }, runners: runners() });
-  orch1._buildWorktreeGraph = async () => { throw new Error('graphify exploded'); };
+  orch1._buildWorktreeGraph = async () => { throw new Error('graphify exploded on https://user:s3cretpw@git.example.test/o/r'); };
   const r1 = await orch1.run();
   const callsAfterPause = calls.length;
   const pausedPoint = orch1.state.resumePoint;
@@ -118,6 +118,7 @@ test('pause then resume() done → recorded once on resume; interventions carry 
     { name: 'a pause stamps lastPauseReason into the resume point; resume counts one resume and no extra pause', run: () => {
       assert.equal(pausedPoint.interventions.pauses, 1);
       assert.equal(pausedPoint.interventions.lastPauseReason, 'error');
+      assert.equal(pausedPoint.interventions.lastPauseDetail, 'graphify exploded on https://***@git.example.test/o/r', 'no login is kept');
       // Counters survive; the last pause is forgotten once resume rehydrated (decision 2), so a
       // later unrelated failure/stop is never mislabelled with the old pause reason.
       assert.deepEqual([calls[0].iv.pauses, calls[0].iv.resumes, calls[0].iv.lastPauseReason], [1, 1, null]);

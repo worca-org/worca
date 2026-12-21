@@ -83,7 +83,7 @@ test('consent never lifts the broker, a bridged model that is not ready, or a mi
   assert.deepEqual([...verdict(noModel), noModel.error], [false, false, 'engine-refused', 'OpenCode needs a model set in Settings before Design can run on it.']);
   assert.equal(gate({ engine: 'opencode', allowed: true, modelFor: (r) => (r === 'builder' ? 'm' : null) }).ok, false, 'the lead needs one too');
   assert.equal(gate({ engine: 'opencode', allowed: true, modelFor: lead, env: { WORCA_OPENCODE_ALLOW_DEFAULT_MODEL: '1' } }).ok, true);
-  for (const off of ['0', 'false', 'FALSE', '']) {
+  for (const off of ['0', 'false', 'FALSE', '', 'off', 'No']) {
     assert.equal(gate({ engine: 'opencode', allowed: true, modelFor: lead, env: { WORCA_OPENCODE_ALLOW_DEFAULT_MODEL: off } }).ok, false, `opt-in ${JSON.stringify(off)} is off`);
   }
   let asked = null;

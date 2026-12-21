@@ -25,6 +25,7 @@ import os from 'node:os';
 import dns from 'node:dns';
 import { createAccessVerifier, normalizeTeamDomain } from './cf-access.mjs';
 import { createIssuerVerifier, normalizeIssuer } from './issuer-jwt.mjs';
+import { envOptIn } from './model-env.mjs';
 
 export const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -56,7 +57,6 @@ export function parseAllowedHosts(value) {
 /** The header a gate with its own issuer hands worca the identity token in. */
 export const ISSUER_TOKEN_HEADER = 'x-worca-identity';
 
-const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 
 /** The remote-access settings from the environment. Pure: reads only `env`. */
 export function readRemoteAccessConfig(env = process.env) {
@@ -82,7 +82,7 @@ export function readRemoteAccessConfig(env = process.env) {
     // message can name both.
     identity: access || issuerCfg,
     conflictingIdentity: !!(access && issuerCfg),
-    insecureNoIdentity: truthy(env.WORCA_INSECURE_NO_IDENTITY_CHECK),
+    insecureNoIdentity: envOptIn('WORCA_INSECURE_NO_IDENTITY_CHECK', env),
   };
 }
 

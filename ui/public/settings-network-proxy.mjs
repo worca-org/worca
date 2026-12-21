@@ -2,6 +2,7 @@
 // Save applies live (the server swaps the upstream); a new upstream must pass a Test first (UNTESTED).
 import { withButton, fieldError, clearFieldErrors } from './feedback.mjs';
 import { makeSwitch } from './switch.mjs';
+import { h as make } from './dom.mjs';
 
 // The status sentences live in src/shared so setup apply's proxy-swap row says the same thing.
 export { PORT_EMPTY_NOTE, PORT_SWITCH_NOTE, FIXED_PORT_NOTE, SAVED_TEXT, PORT_PENDING_TEXT, NOT_SAVED_TEXT, SAVED_OFF_TEXT } from '../../src/shared/network-proxy-text.mjs';
@@ -27,13 +28,6 @@ export async function fetchJson(url, { method = 'GET', body } = {}) {
   let data = {};
   try { data = await r.json(); } catch { /* an empty body */ }
   return { ok: r.ok, status: r.status, data };
-}
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined) n.textContent = text;
-  return n;
 }
 
 function field(doc, id, label, input, control = input) {

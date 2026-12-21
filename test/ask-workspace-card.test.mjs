@@ -227,7 +227,7 @@ test('tool: propose_workspace_change validates in the child, fills a pinned work
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const t = createAskTools({
-    limits: ASK_LIMITS, pinnedScope: () => ({ workspaceId: WS.id }),
+    limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ workspaceId: WS.id }),
     workspaceChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'workspace' } }; } },
   });
   const def = t.list().find((d) => d.name === 'propose_workspace_change');

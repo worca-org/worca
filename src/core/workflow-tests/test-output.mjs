@@ -202,7 +202,7 @@ export function createTestOutputParser() {
       }
     },
     vitest(l) {
-      const t = l.replace(/\s+$/, '');
+      const t = l.trimEnd();
       const c = /^\s*Tests\s+(.*)$/.exec(t);
       if (c && /\d+ (?:passed|failed)/.test(c[1])) { counts = countsOf(c[1]); return; }
       let m = /^\s*FAIL\s+(\S+) > (.+)$/.exec(t);

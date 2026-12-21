@@ -9,10 +9,12 @@
 // A run collects in memory and in its per-execution hook files (<pipelineDir>/memory-loads/<execution>.jsonl), and
 // writes here once per sync-back (U4, U6). Nothing here is shared: the trigger paths are local only.
 import { readFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from './projects.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { inRealFolder } from './real-folder.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { withLock } from './metrics/lock.mjs';
 import { parseMemoryFile } from './memory-store.mjs';
 
@@ -107,17 +109,25 @@ export function createUsageTally() {
 }
 
 /** Read (and remove) hook files: one execution's, or every one left in the dir (`executionId` null: the run-end and
- *  resume drains). Malformed lines are skipped. Each line → a `hit` in `tally`. */
+ *  resume drains). Malformed lines are skipped. Each line → a `hit` in `tally`. The folder is the agent's to write in: a
+ *  link in its place is left alone with everything behind it, and a link or a pipe under a hook file's name is removed
+ *  unread. */
 export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally) {
   if (!pipelineDir) return;
-  const dir = join(pipelineDir, MEMORY_LOADS_DIR);
-  const files = executionId == null
-    ? (await readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl')).map((n) => join(dir, n))
-    : [memoryLoadLogPath(pipelineDir, executionId)];
-  for (const f of files) {
-    const text = await readFile(f, 'utf8').catch(() => null);
-    if (text == null) continue;
-    await rm(f, { force: true });
+  const texts = [];
+  const drain = async (dir) => {
+    const names = executionId == null
+      ? (await readdir(dir.at()).catch(() => [])).filter((n) => n.endsWith('.jsonl'))
+      : [basename(memoryLoadLogPath(pipelineDir, executionId))];
+    for (const name of names) {
+      const text = await readRegularText(dir.at(name)).catch((err) => (err?.code === 'ENOENT' ? null : ''));
+      if (text == null) continue;
+      await rm(dir.at(name), { force: true }).catch((err) => { if (err?.code !== 'ERR_FS_EISDIR') throw err; });
+      texts.push(text);
+    }
+  };
+  await inRealFolder(pipelineDir, join(pipelineDir, MEMORY_LOADS_DIR), drain, { create: false }).catch((err) => { if (err?.code !== 'ENOTDIR') throw err; });
+  for (const text of texts) {
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let e;

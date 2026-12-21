@@ -67,7 +67,8 @@ export const perspectiveByKey = (key) => BY_KEY.get(key) || null;
 export const roleLabelOf = (key) => (key === CHALLENGER_KEY ? CHALLENGER_LABEL : perspectiveByKey(key)?.label || key);
 
 const SECTION_BY_TITLE = new Map(SECTIONS.map((s) => [s.title.toLowerCase(), s.key]));
-const H2_LINE_RE = /^##[ \t]+(?:\d+\.[ \t]*)?(.+?)[ \t]*$/;
+// The title ends at its last character that is no space, or is one character: a long run of spaces is read once.
+const H2_LINE_RE = /^##[ \t]+(?:\d+\.[ \t]*)?(?:(?![ \t])|(?=[ \t]$))(.*[^ \t\r\n\u2028\u2029]|.)[ \t]*$/;
 
 /** The Markdown with every line inside a ``` / ~~~ fence blanked (line count kept), so headings, tables
  *  and paths quoted in code never count as the plan's own. */

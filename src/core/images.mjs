@@ -12,6 +12,7 @@ import { modelEnvRef, isUpstreamBaseUrl, isLocalBaseUrl, envFlag } from './model
 import { brokerEnabled } from './broker-client.mjs';
 import { sniffMime } from './ask-files.mjs';
 import { imageSize } from './ask/show-files.mjs';
+import { readBodyCapped } from './http-body.mjs';
 import { IMAGE_SERVICES, IMAGE_SHAPES, IMAGE_SIZE, IMAGE_ASPECT, IMAGES_MAX_PROMPT, originOf } from '../shared/image-services.mjs';
 
 export { IMAGES_MAX_PROMPT };
@@ -163,31 +164,9 @@ function drop(r) {
  * signal, and a stop cancels the reader: an injected body is not tied to any signal.
  */
 async function readCapped(r, cap, signal) {
-  if (!r.body) return Buffer.alloc(0);
-  const reader = r.body.getReader();
-  let onAbort;
-  const stopped = new Promise((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
-  });
-  stopped.catch(() => {});
-  const parts = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await Promise.race([reader.read(), stopped]);
-      if (done) break;
-      size += value.byteLength;
-      if (size > cap) throw new ImagesError(NOT_A_PICTURE);
-      parts.push(value);
-    }
-  } catch (err) {
-    reader.cancel().catch(() => {});
-    throw err;
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-  }
-  return Buffer.concat(parts);
+  const { buf, tooBig } = await readBodyCapped(r.body, cap, { signal });
+  if (tooBig) throw new ImagesError(NOT_A_PICTURE);
+  return buf;
 }
 
 /** An http(s) address, query and all. */

@@ -5,12 +5,13 @@
 // without a shell and without the caller's GIT_DIR.
 
 import { execFile } from 'node:child_process';
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { LIMITS } from '../../shared/workspace-map/limits.mjs';
 import { gitAvailable } from '../git-available.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
+import { readRegularBytes } from '../regular-file.mjs';
 
 export const SKIP_DIRS = Object.freeze(['.git', 'node_modules', 'vendor', 'dist', 'build', 'target', 'out',
   '.next', '.nuxt', 'coverage', 'graphify-out', '.venv', 'venv', '__pycache__', '.gradle', '.idea', '.vscode',
@@ -158,13 +159,8 @@ export async function readText(dir, rel, { maxBytes = LIMITS.MAX_FILE_BYTES, rea
  *  `root` (or its precomputed `realRoot`), the file's REAL path must lie inside root's real path. */
 export async function readAbsText(abs, { maxBytes = LIMITS.MAX_FILE_BYTES, root = null, realRoot = null } = {}) {
   try {
-    const st = await lstat(abs);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    if (root !== null || realRoot !== null) {
-      const top = realRoot ?? await realpath(root);
-      if (!inside(top, await realpath(abs))) return null;
-    }
-    const buf = await readFile(abs);
+    const top = realRoot ?? (root === null ? null : await realpath(root));
+    const buf = await readRegularBytes(abs, { maxBytes, root: top });
     if (buf.subarray(0, SNIFF_BYTES).includes(0)) return null;
     const text = buf.toString('utf8');
     return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;

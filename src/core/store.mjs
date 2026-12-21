@@ -6,18 +6,20 @@
 // a non-repo / missing git degrades to the realpath of the dir, never throwing.
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
+import { blockedGitFile, gitPlace, readGitPointer } from './git-pointer.mjs';
+import { readRegularTextSync } from './regular-file.mjs';
 import { worcaHome } from './projects.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { NO_ANSWER_MS, SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
 import { NO_PROJECT_KEY, isNoProjectKey, WORK_DIR_NAME } from '../shared/no-project.mjs';
 
 export { NO_PROJECT_KEY, isNoProjectKey } from '../shared/no-project.mjs';
 
 const _keyCache = new Map();
 
-const _rootCache = new Map(); // resolve(projectDir) -> { root, marker, common }
+const _rootCache = new Map(); // resolve(projectDir) -> { root, marker, common[, until: git gave no answer, ask again then] }
 
 /** Test seam: forget every cached canonicalProjectRoot() answer. */
 export function _resetCanonicalRootCache() { _rootCache.clear(); }
@@ -61,12 +63,12 @@ export function gitMarkerTargetOk(marker) {
   if (!Array.isArray(m) || typeof m[2] !== 'number') return true;
   try {
     const dotGit = join(m[0], '.git');
-    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
-    if (!ptr) return false;
-    const gitDir = resolve(m[0], ptr[1]);
+    const pointer = readGitPointer(dotGit);
+    if (!pointer) return false;
+    const gitDir = resolve(m[0], pointer);
     if (!existsSync(join(gitDir, 'HEAD'))) return false;
     const cd = join(gitDir, 'commondir');
-    return !existsSync(cd) || existsSync(resolve(gitDir, readFileSync(cd, 'utf8').trim()));
+    return !existsSync(cd) || existsSync(resolve(gitDir, readRegularTextSync(cd, { follow: true }).trim()));
   } catch { return false; }
 }
 
@@ -89,37 +91,56 @@ function commonOnDisk(dir, common, commonAbs) {
   try { return resolve(realpathSync.native(dir), common); } catch { return commonAbs; }
 }
 
+/** `git rev-parse --git-common-dir` in `dir`: its answer, '' when git finds no repository there, null when git gave no
+ *  answer (it could not start, was too slow and was ended, or would wait on a pipe). A folder that is not there has none. */
+function askCommonDir(dir) {
+  if (blockedGitFile(dir)) return null;
+  try {
+    return execFileSync('git', ['rev-parse', '--git-common-dir'], { ...SYNC_GIT_LIMIT, cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch (err) { return gitAnswered(err) || !existsSync(dir) ? '' : null; }
+}
+
+/** The repository a marker (gitMarker) names, read from its files alone: `{ root, common }` as git's own answer gives
+ *  them, null when they name none. For a git that gave no answer. */
+export function repoFromFiles(marker) {
+  try {
+    const [top, , kind] = JSON.parse(marker);
+    const common = kind === 'dir' ? join(top, '.git') : kind === 'gitdir' ? top : gitPlace(top)?.common;
+    return common ? { root: realpathSync(dirname(common)), common } : null;
+  } catch { return null; }
+}
+
+const live = (hit) => !(hit.until <= Date.now());
+
 /** Absolute path to the canonical main-repo root for `projectDir`. Memoized while the nearest
  *  .git marker is unchanged (workspaces.mjs assertUniqueSet resolves every member of every
  *  workspace on each write); the non-git fallback is never cached — a dir can become a repo —
  *  but with no marker at all it is answered without a git spawn. */
-export function canonicalProjectRoot(projectDir) {
+export function canonicalProjectRoot(projectDir) { return rootOf(projectDir).root; }
+
+/** canonicalProjectRoot's answer, and whether it stands (`sure`): a root worked out from the files because git gave no
+ *  answer is asked again after NO_ANSWER_MS, and no key is kept for it. */
+function rootOf(projectDir) {
   const dir = resolve(projectDir);
   const marker = gitMarker(dir);
   const hit = _rootCache.get(dir);
-  if (hit && marker && hit.marker === marker && existsSync(hit.common)) return hit.root;
+  if (hit && marker && hit.marker === marker && existsSync(hit.common) && live(hit)) return { root: hit.root, sure: hit.until === undefined };
+  const itself = () => { try { return realpathSync(dir); } catch { return dir; } };
   // No repository above dir: git rev-parse could only fail, so answer its fallback without starting it
   // (on Windows a git call costs ~100 ms and blocks the event loop while the process is created).
-  if (!gitAvailable() || noRepoFrom(dir, marker)) { _rootCache.delete(dir); try { return realpathSync(dir); } catch { return dir; } }
-  try {
-    const common = execFileSync('git', ['rev-parse', '--git-common-dir'], {
-      cwd: dir,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).toString().trim();
-    if (common) {
-      const commonAbs = isAbsolute(common) ? common : resolve(dir, common);
-      const root = dirname(commonAbs); // parent of the .git dir
-      let out;
-      try { out = realpathSync(root); } catch { out = resolve(root); }
-      if (marker) _rootCache.set(dir, { root: out, marker, common: commonOnDisk(dir, common, commonAbs) });
-      else _rootCache.delete(dir);
-      return out;
-    }
-  } catch {
-    /* not a git repo, or git unavailable — fall through */
-  }
-  _rootCache.delete(dir);
-  try { return realpathSync(dir); } catch { return dir; }
+  if (!gitAvailable() || noRepoFrom(dir, marker)) { _rootCache.delete(dir); return { root: itself(), sure: true }; }
+  const common = askCommonDir(dir);
+  const sure = common !== null;
+  let found = null;
+  if (common) {
+    const commonAbs = isAbsolute(common) ? common : resolve(dir, common);
+    const root = dirname(commonAbs); // parent of the .git dir
+    found = { root: resolve(root), common: commonOnDisk(dir, common, commonAbs) };
+    try { found.root = realpathSync(root); } catch { /* as git spelled it */ }
+  } else if (!sure) found = repoFromFiles(marker);
+  if (found && marker) _rootCache.set(dir, { ...found, marker, ...(sure ? {} : { until: Date.now() + NO_ANSWER_MS }) });
+  else _rootCache.delete(dir);
+  return { root: found ? found.root : itself(), sure };
 }
 
 /**
@@ -143,11 +164,11 @@ export function primeGitFacts(projectDir) {
 const _primeInflight = new Map();   // resolve(dir) -> the primeGitFactsNow promise running for it
 async function primeGitFactsNow(dir) {
   const marker = gitMarker(dir);
-  if (noRepoFrom(dir, marker) || !gitAvailable()) return null;
+  if (noRepoFrom(dir, marker) || !gitAvailable() || blockedGitFile(dir)) return null;
   const out = await new Promise((done) => {
     try {
       execFile('git', ['rev-parse', '--is-inside-work-tree', '--git-common-dir'], { cwd: dir, windowsHide: true, timeout: 10_000 },
-        (err, stdout) => done(!err ? String(stdout) : typeof err.code === 'number' && !err.killed && !err.signal ? false : undefined));
+        (err, stdout) => done(!err ? String(stdout) : gitAnswered(err) ? false : undefined));
     } catch { done(undefined); }
   });
   // Git ran and said no: that is the answer. A timeout or a spawn failure (EAGAIN, EMFILE) is no answer at all:
@@ -170,7 +191,7 @@ export function canonicalRootKnown(projectDir) {
   const marker = gitMarker(dir);
   if (!gitAvailable() || noRepoFrom(dir, marker)) return true;
   const hit = _rootCache.get(dir);
-  return !!(hit && marker && hit.marker === marker && existsSync(hit.common));
+  return !!(hit && marker && hit.marker === marker && existsSync(hit.common) && live(hit));
 }
 
 /** The SHAPE projectKey() produces — `<slug>-<sha1[:8]>`, lowercase. One source of truth for the
@@ -250,18 +271,19 @@ export function projectKey(projectDir) {
   const cacheKey = resolve(projectDir);
   const hit = _keyCache.get(cacheKey);
   if (hit) return hit;
-  const root = canonicalProjectRoot(projectDir);
+  const { root, sure } = rootOf(projectDir);
+  const keep = sure && gitAvailable();
   // Workflow tests 3a (D52): Worca's own copy of a project, and every worktree of it, is that project.
   const copyKey = testCopyKeyOf(root);
   if (copyKey) {
-    if (gitAvailable()) _keyCache.set(cacheKey, copyKey);
+    if (keep) _keyCache.set(cacheKey, copyKey);
     return copyKey;
   }
   const slug =
     basename(root).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
   const hash = createHash('sha1').update(root).digest('hex').slice(0, 8);
   const key = `${slug}-${hash}`;
-  if (gitAvailable()) _keyCache.set(cacheKey, key);
+  if (keep) _keyCache.set(cacheKey, key);
   return key;
 }
 

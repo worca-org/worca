@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -16,6 +16,8 @@ import { uncommittedPatch } from '../git-info.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
 import { isSafeBranchName } from '../git-sync.mjs';
 import { rmGuarded } from '../run-manifest.mjs';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { readRegularBytes, readRegularText } from '../regular-file.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError, PIN_MAX_CHANGES } from './store.mjs';
 import { lfsText, submodulesText, START_GONE_TEXT, CHANGES_TOO_BIG_TEXT } from '../../shared/workflow-tests/project-text.mjs';
@@ -191,11 +193,11 @@ async function dissociate(dir) {
   // Round 6: a repack that failed is tried again at most once a day (a marker with the time of the failure).
   const marker = join(dir, '.git', 'worca-repack-failed');
   let last = NaN;
-  try { last = Date.parse(String(await readFile(marker, 'utf8')).trim()); } catch { /* none */ }
+  try { last = Date.parse((await readRegularText(marker)).trim()); } catch { /* none */ }
   if (Number.isFinite(last) && Date.now() - last < REPACK_RETRY_MS) return false;
   const rp = await copyGit(dir, ['repack', '-a', '-d', '-q']);
   if (!rp.ok) {
-    await writeFile(marker, new Date().toISOString()).catch(() => {});
+    await writeFileAtomic(marker, new Date().toISOString()).catch(() => {});
     console.warn(`workflow tests: could not repack ${dir} (${firstLine(rp.stderr)}); it keeps borrowing objects (tried again in a day)`);
     return false;
   }
@@ -235,7 +237,7 @@ async function resetInfo(info, probeInfo) {
   if (!st) await mkdir(info, { recursive: true });
   const want = (await isRealDir(probeInfo)) ? (await readdir(probeInfo, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name) : [];
   for (const e of await readdir(info)) if (!want.includes(e)) await rmFileOrLink(join(info, e));
-  for (const n of want) { await rmFileOrLink(join(info, n)); await writeFile(join(info, n), await readFile(join(probeInfo, n))); }
+  for (const n of want) { await rmFileOrLink(join(info, n)); await writeFile(join(info, n), await readRegularBytes(join(probeInfo, n))); }
 }
 
 /**
@@ -292,7 +294,7 @@ async function clearCheckouts(dir) {
     await rmFileOrLink(join(admin, 'locked'));
     let wt = null;
     try {
-      const raw = String(await readFile(join(admin, 'gitdir'), 'utf8')).trim();
+      const raw = (await readRegularText(join(admin, 'gitdir'))).trim();
       wt = raw ? dirname(isAbsolute(raw) ? raw : resolve(admin, raw)) : null;
     } catch { wt = null; }
     const real = wt ? realOrNull(wt) : null;
@@ -466,7 +468,7 @@ async function readChanges(projectDir, base) {
     if (!r.ok) throw testError(`Worca could not read your changes that are not committed: ${r.message}`, 'BAD_REQUEST');
     if (!r.file) return null;
     if (r.bytes > PIN_MAX_CHANGES) throw testError(CHANGES_TOO_BIG_TEXT, 'BAD_REQUEST');
-    return await readFile(r.file);
+    return await readRegularBytes(r.file);
   } finally { await rm(tmp, RM).catch(() => {}); }
 }
 
@@ -851,7 +853,7 @@ export async function commitDate(projectDir, sha) {
 
 /** 3b (D75): the copy's stamp, or 'none'. Never throws. */
 export async function copyStamp(key) {
-  try { return String(await readFile(join(testCopyDirFor(key), '.git', COPY_STAMP_FILE), 'utf8')).trim() || 'none'; } catch { return 'none'; }
+  try { return (await readRegularText(join(testCopyDirFor(key), '.git', COPY_STAMP_FILE))).trim() || 'none'; } catch { return 'none'; }
 }
 
 /** git in a before run's clone, or in beforeRoot to make one: its walk up stops at beforeRoot; the try's safe args and env. */

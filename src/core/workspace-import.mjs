@@ -17,10 +17,11 @@
 // registry: the caller passes the registered projects in.
 
 import { execFile } from 'node:child_process';
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeProjectPath } from './projects.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { projectKey } from './store.mjs';
 
 /** Paths one request may name (picked plus pasted lines); the route answers 400 past it. */
@@ -151,7 +152,7 @@ export function parsePathList(text, max = Infinity) {
 const statOrNull = (p) => stat(p).catch(() => null);
 // True when the folder cannot be listed: git cannot even enter it.
 const closed = (p) => readdir(p).then(() => false, denied);
-// realpath(3), as scanMemberProblems compares (realpathSync.native).
+// The promise realpath, which is realpath(3), as scanMemberProblems compares.
 const realOrSelf = (p) => realpath(p).catch(() => resolve(p));
 
 // Read-only git: GIT_OPTIONAL_LOCKS=0 keeps even an index refresh from writing into the repository.
@@ -164,8 +165,9 @@ function git(cwd, args) {
   });
 }
 
-// One request's git probes, memoized by folder: inputs that name one folder probe it once.
-async function probeContext(projects, outsideProblem = null) {
+// One request's git probes, memoized by folder: inputs that name one folder probe it once. The workspace scan's
+// launch check (workspaces.mjs scanMemberProblems) asks through it too, so its git is bounded and never blocks.
+export async function probeContext(projects, outsideProblem = null) {
   const memo = (fn) => { const m = new Map(); return (p) => { const k = resolve(p); if (!m.has(k)) m.set(k, fn(k)); return m.get(k); }; };
   const registered = (Array.isArray(projects) ? projects : []).filter((p) => p && typeof p.key === 'string');
   // The folder each registered project's path opens (realpath(3) resolves a symlink, the letter
@@ -203,7 +205,7 @@ async function mapLimit(items, limit, fn) {
 async function expandCodeWorkspace(it) {
   if (it.size > CODE_WORKSPACE_MAX_BYTES) return { rows: [{ path: it.path, problem: 'Too large for a .code-workspace file' }] };
   let text;
-  try { text = await readFile(it.path, 'utf8'); } catch (e) { return { rows: [{ path: it.path, problem: unreadable(e) }] }; }
+  try { text = await readRegularText(it.path, { follow: true }); } catch (e) { return { rows: [{ path: it.path, problem: unreadable(e) }] }; }
   const ws = codeWorkspaceFolders(text, it.path);
   return ws.problem ? { rows: [{ path: it.path, problem: ws.problem }] } : ws;
 }

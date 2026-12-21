@@ -84,7 +84,8 @@ test('applyMcpChange edit keeps a stored literal the chat saw masked', async () 
   const V = 'Kq7Zr2Lm9Xw4Tb8Nc3Vd=Hs6Jp1Gf5Ry0Ue2Wa7Mo';
   await addManualServer('hid', { type: 'stdio', command: 'srv', args: ['--seed', V], env: { CFG: V, MODE: 'a' }, fields: [], description: '' });
   const listed = (await listMcpServers()).servers.find((s) => s.id === 'manual:hid');
-  assert.deepEqual(listed.args, ['--seed', '••••']);
+  assert.equal(listed.args[0], '--seed');
+  assert.match(listed.args[1], /^••••#[0-9a-f]{8}$/, 'hidden whole, with the tag that finds it again');
   const r = await validateMcpChange({ kind: 'edit', name: 'hid', type: listed.type, command: listed.command, args: listed.args, env: { ...listed.env, MODE: 'b' } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(JSON.stringify(r.card).includes(V), false);

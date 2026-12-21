@@ -17,9 +17,10 @@
 // Every tree is written through a throwaway copy of the work tree's index, so the run's own
 // index (and its intent-to-add entries) is never touched and two parallel tasks never race
 // for the index lock.
-import { copyFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { copyRegularFile } from './regular-file.mjs';
 
 /** What an absent path reads as (git prints all zeros, 40 or 64 of them, in diff-tree output). */
 export const ABSENT = 'absent';
@@ -41,7 +42,8 @@ export async function worktreeTree(git, dir, excludes = []) {
   const tmp = `${realPath}.worca-slice-${randomBytes(6).toString('hex')}`;
   try {
     // A copy keeps git's stat cache, so only files that changed are hashed again. No index yet: git starts empty.
-    await copyFile(realPath, tmp).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
+    // An agent can write in this folder: the copy never goes through a link (it would lie here for the agent to read).
+    await copyRegularFile(realPath, tmp).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
     const env = { GIT_INDEX_FILE: tmp };
     const add = await git(excludes.length ? ['add', '-A', '--', '.', ...excludes] : ['add', '-A'], { env });
     if (!add.ok) return null;

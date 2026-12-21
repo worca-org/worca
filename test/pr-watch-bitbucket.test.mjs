@@ -236,7 +236,7 @@ test('git-info dispatch: snapshot, redacted log, reply, comment and the checks l
     ...routes({ headStatuses: [{ key: 'k', name: 'Pipeline #41', state: 'FAILED', url: 'https://bitbucket.org/acme/api/pipelines/results/41' }] }),
     { match: /\/pipelines\/41$/, reply: res(200, { build_number: 41, uuid: '{p}' }) },
     { match: /\/steps\/\?pagelen/, reply: res(200, { values: [{ uuid: '{s}', name: 'Test', state: { result: { name: 'FAILED' } } }] }) },
-    // A broker token (wbt_, the only shape redactSecrets knows) at the END: the 12 KB tail keeps it, so only redaction can remove it.
+    // A broker token at the END: the 12 KB tail keeps it, so only redaction can remove it.
     { match: /\/log$/, reply: res(200, null, { text: `${'y'.repeat(20000)}\ntoken=wbt_${'a'.repeat(30)}` }) },
     { match: /\/comments$/, method: 'POST', reply: res(201, { id: 9 }) },
   ]);

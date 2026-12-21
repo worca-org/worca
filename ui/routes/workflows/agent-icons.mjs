@@ -2,6 +2,7 @@
 import { addIcon, listIcons, removeIcon, usageOf } from '../../../src/core/agent-icon-store.mjs';
 import { listAgents } from '../../../src/core/agent-store.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
+import { sendMapped } from '../http.mjs';
 
 // The refusals of the icon store: a person's input is wrong (400), the icon is not removable (409),
 // or it is already gone (404). agentErrorStatus is not reused: it answers 500 for a code it does not know.
@@ -13,7 +14,7 @@ function iconErrorStatus(code) {
 }
 
 function sendIconError(res, err) {
-  res.status(iconErrorStatus(err && err.code)).json({ error: err && err.message ? err.message : String(err), code: err && err.code });
+  sendMapped(res, err, iconErrorStatus(err && err.code), { code: err && err.code });
 }
 
 export function register(app) {

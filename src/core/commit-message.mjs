@@ -62,10 +62,10 @@ export function planGoal(markdown) {
     const f = /^(`{3,}|~{3,})/.exec(t);
     if (f) { flush(); fence = f[1]; continue; }
     if (!t) { flush(); continue; }
-    const h = /^#{1,6}\s+(.*)$/.exec(t);
+    const h = /^#{1,6}\s+(?!\s)(.*)$/.exec(t);
     if (h) { flush(); heading = h[1]; continue; }
     if (/^(\||>|<)/.test(t) || /^([-*_])(\s*\1){2,}$/.test(t)) { flush(); continue; }
-    const item = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(t);
+    const item = /^(?:[-*+]|\d+[.)])\s+(?!\s)(.*)$/.exec(t);
     if (item) {
       if (cur?.kind !== 'list') { flush(); cur = { heading, kind: 'list', lines: [] }; }
       cur.lines.push(item[1]);
@@ -87,6 +87,38 @@ export function planGoal(markdown) {
   return para ? text(para) : '';
 }
 
+/** Markdown links and images as their text. An index walk: a "[" that closes nowhere is not read to the end each time. */
+function plainLinks(s) {
+  let out = ''; let pos = 0;
+  for (let open = s.indexOf('['); open >= 0; open = s.indexOf('[', open)) {
+    const close = s.indexOf(']', open + 1);
+    if (close < 0) break;
+    if (s[close + 1] !== '(') { open = close + 1; continue; }
+    const end = s.indexOf(')', close + 2);
+    if (end < 0) break;
+    out += s.slice(pos, open > pos && s[open - 1] === '!' ? open - 1 : open) + s.slice(open + 1, close);
+    pos = open = end + 1;
+  }
+  return out + s.slice(pos);
+}
+
+/** **Bold** as its text, on one line. The next closing `**` and the next line end are looked for once each, not from every
+ *  opening one. */
+function plainBold(s) {
+  const close = /(?<=\S)\*\*/g; const eol = /[\n\r\u2028\u2029]/g;
+  const next = (re, from) => { re.lastIndex = from; return re.exec(s)?.index ?? Infinity; };
+  let out = ''; let pos = 0; let c = -1; let e = -1;
+  for (const { index: at } of s.matchAll(/(?<![\w*])\*\*(?=\S)/g)) {
+    if (at < pos) continue;
+    if (c < at + 3) c = next(close, at + 3);
+    if (e < at + 2) e = next(eol, at + 2);
+    if (c === Infinity) break;
+    if (e < c) continue;
+    out += s.slice(pos, at) + s.slice(at + 2, c); pos = c + 2;
+  }
+  return out + s.slice(pos);
+}
+
 /** `text` made safe and short for a commit body: links and bold markers dropped (`**` only: `__init__` and
  *  `2**3` are not bold), a reference after a closing keyword made inert so merging closes no issue, one line, at
  *  most SUMMARY_MAX characters (cut at a sentence end when one is past a third, else at a word, with "..."). Fails closed: ''
@@ -94,8 +126,7 @@ export function planGoal(markdown) {
  *  a home path), since the commit rides the branch into a pull request. A redactor is not used: the
  *  workspace-map one rewrites prose such as "Second pass: the fix" as "Second pass: *** fix". */
 export function cleanSummary(text) {
-  const s = String(text ?? '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
+  const s = plainBold(plainLinks(String(text ?? '')))
     .replace(CONTROL, ' ')
     .replace(/\s+/g, ' ')
     .trim();

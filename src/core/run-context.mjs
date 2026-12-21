@@ -33,20 +33,25 @@
 // `chmod` remove a member's entire MCP or memory contribution with the run still
 // reporting success. Every reader takes an optional `onError` sink (see fsWarner).
 
-import { readFile, writeFile, readdir, stat, lstat, mkdir, rm, cp, symlink } from 'node:fs/promises';
-import { realpathSync, existsSync } from 'node:fs';
+import { readdir, stat, lstat, mkdir, realpath, rm, cp, symlink } from 'node:fs/promises';
+import { realpathSync, existsSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve, dirname, basename, isAbsolute, sep } from 'node:path';
 
 import { contextMaxBytesPerFile, contextMaxBytesTotal, skillMount, defaultRoot } from './settings.mjs';
-import { readRunManifest, updateRunManifest, insideCheckout, RUN_MCP_FILE } from './run-manifest.mjs';
+import { readRunManifest, updateRunManifest, removeInjectedPaths, RUN_MCP_FILE } from './run-manifest.mjs';
+import { copyRegularFile, openFolderIn, readRegularBytes, readRegularText } from './regular-file.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { openFolder, removeTreeEntry } from './real-folder.mjs';
+import { gitPathOf, injectedRecordsOf, mountFolder } from './mount-folder.mjs';
 import { isValidSkillName } from './skills.mjs';
 import { mergePermissionRules } from './guardrails.mjs';
 import { screenMcpSecrets, mcpSecretsMode } from './mcp-secrets.mjs';
 import { brokerEnabled } from './broker-client.mjs';
 import { PROBLEM_REASONS, skipMessage } from './mcp/registry.mjs';
 import { managedSettingsFiles } from './skills-registry/host.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
+import { gitPlace } from './git-pointer.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
 
@@ -131,14 +136,23 @@ async function exists(p, onError) {
   try { await stat(p); return true; }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return false; }
 }
+// A project's own link at the file's name is followed; a pipe there never holds the run (an agent can make one).
 async function readTextMaybe(p, onError) {
-  try { return await readFile(p, 'utf8'); }
+  try { return await readRegularText(p, { follow: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
 async function readBytesMaybe(p, onError) {
-  try { return await readFile(p); }
+  try { return await readRegularBytes(p, { follow: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
+/** Whether `p`, every link followed, stands at or below `dir`. A project file that links out of its project is not read
+ *  for agents that run as another OS user: what it leads to may be a file only the server can read. */
+async function standsIn(dir, p) {
+  try { return isUnder(await realpath(p), await realpath(dir)); } catch { return false; }
+}
+/** readInside's `top` for a folder: its real path, '' (nothing is in it) when it has none; null (no bound) for null. */
+const topOf = async (dir) => (dir === null ? null : realpath(dir).catch(() => ''));
+const OUTSIDE = 'it is outside the project, and agents run as another user here';
 /** readdir with the same contract. Absent => []; a real error warns and yields []. */
 async function readdirMaybe(p, onError) {
   try { return await readdir(p, { withFileTypes: true }); }
@@ -180,16 +194,25 @@ const byProjectKey = (a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey 
  *  projectKey (worktree.mjs boundCheckoutName, #411); the projectKey only before the checkout exists. */
 const repoRel = (m) => `repos/${m.worktreeDir ? basename(m.worktreeDir) : m.projectKey}`;
 
-/** `git -C dir <args>` stdout, or null. Sync + fail-safe (mirrors store.mjs). */
+/** `git -C dir <args>` stdout; null when git is missing or says no. Throws when git gave no answer (too slow and ended, held
+ *  by a pipe, its config refused): that says nothing about the checkout. */
 function gitOut(dir, args, env = null) {
   if (!gitAvailable()) return null;
+  // Security G2 (dev): the guarded env over the caller's (a try's tryGitEnv, workflow tests 3a) or process.env.
+  const guarded = guardedGitEnvSync(dir, env ? { env } : {});
   try {
-    // Security G2 (dev): the guarded env over the caller's (a try's tryGitEnv, workflow tests 3a) or process.env.
-    return execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], env: guardedGitEnvSync(dir, env ? { env } : {}) })
+    return execFileSync('git', ['-C', dir, ...args], { ...SYNC_GIT_LIMIT, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], env: guarded })
       .toString().trim() || null;
-  } catch {
-    return null;
+  } catch (err) {
+    if (gitAnswered(err)) return null;
+    throw err;
   }
+}
+
+/** The root of the repository around `dir`, null when there is none; its files answer where git does not. */
+function repoTop(dir) {
+  try { return gitOut(dir, ['rev-parse', '--show-toplevel']); } catch { /* no answer */ }
+  try { return gitPlace(dir)?.top ?? null; } catch { return null; }
 }
 
 /** True when `child` is `parent` or below it (both resolved, no realpath games). */
@@ -307,6 +330,17 @@ function pickPermissions(p) {
 // the outer loop forever.
 const importRe = () => /(^|\s)@([^\s`]+)/g;
 
+/** A project file's bytes (`body`: null when it cannot be read), its links followed, never waiting on a pipe. With `top`
+ *  (topOf) nothing outside that folder is read: the file is opened first, and where the open handle's file is decides. */
+async function readInside(target, top, onError) {
+  try { return { body: await readRegularBytes(target, { follow: true, root: top }) }; }
+  catch (err) {
+    if (err?.code === 'EOUTSIDE') return { body: null, outside: true };
+    if (!isAbsent(err)) onError?.(target, err);
+    return { body: null };
+  }
+}
+
 /**
  * Resolve `@path` imports RECURSIVELY and inline their content (§5.4). Relative to
  * the containing file, `~` expanded against `homeDir`, capped at MAX_IMPORT_DEPTH
@@ -322,8 +356,9 @@ const importRe = () => /(^|\s)@([^\s`]+)/g;
  * @param {{homeDir?:string}} [opts]
  * @returns {Promise<{text:string, unresolved:string[]}>}
  */
-export async function resolveImports(text, containingFile, depth = 0, { homeDir = '' } = {}) {
+export async function resolveImports(text, containingFile, depth = 0, { homeDir = '', within = null } = {}) {
   const unresolved = [];
+  const top = await topOf(within);
 
   const inline = async (spec, file, d) => {
     if (d >= MAX_IMPORT_DEPTH) {
@@ -337,12 +372,16 @@ export async function resolveImports(text, containingFile, depth = 0, { homeDir 
     // both left literal, but they are DIFFERENT operator problems, so the reported
     // reason says which (the sink appends the errno for the second case).
     let reason = '';
-    const body = await readTextMaybe(target, (_p, err) => { reason = ` (${err?.code || err?.message})`; });
+    const { body, outside } = await readInside(target, top, (_p, err) => { reason = ` (${err?.code || err?.message})`; });
+    if (outside) {
+      unresolved.push(`@${spec} not inlined: ${OUTSIDE}`);
+      return `@${spec}`;
+    }
     if (body === null) {
       unresolved.push(`@${spec} could not be resolved (looked at ${target})${reason}`);
       return `@${spec}`;
     }
-    return walk(body, target, d + 1);
+    return walk(body.toString('utf8'), target, d + 1);
   };
 
   const resolveSegment = async (seg, file, d) => {
@@ -397,22 +436,34 @@ function rewriteSkillName(text, name) {
 /** The skills folder an engine reads from its cwd: Claude Code's `.claude/skills`, codex's `.agents/skills`. */
 export const skillsRelFor = (engine) => (engine && engine !== 'claude' ? join('.agents', 'skills') : join('.claude', 'skills'));
 
-/** Top-level entry names tracked under the skills folder `rel` in a checkout (§5.6 guard). */
-function trackedSkillNames(worktreeDir, rel = join('.claude', 'skills'), env = null) {
-  if (!worktreeDir) return new Set();
-  const out = gitOut(worktreeDir, ['ls-files', '--', rel], env);
-  if (!out) return new Set();
-  const prefix = `${rel}/`;
-  return new Set(
-    out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix))
-      .map((l) => l.slice(prefix.length).split('/')[0]).filter(Boolean),
-  );
+/** The files git tracks at or below `at` (`/`-separated, `.` the whole checkout). Throws when git gave no answer. */
+const trackedAt = (worktreeDir, at, env) => (gitOut(worktreeDir, ['ls-files', '-z', '--', `:(literal)${at}`], env) ?? '').split('\0').filter(Boolean);
+
+/** Whether git tracks anything at `at` in the checkout; true too when it gave no answer: what may be the project's is left alone. */
+export function tracksPath(worktreeDir, at, env = null) {
+  try { return trackedAt(worktreeDir, at, env).length > 0; } catch { return true; }
 }
 
-/** P1 (S31): the top-level entry names under the skills folder `rel` that a FOLDER ships, from its copy-time manifest
- *  paths (`/`-separated) — a copy has no index to ask (trackedSkillNames' answer for a non-git member). Exported for testing. */
+/** Top-level entry names of the skills folder `rel` that are the checkout's own (§5.6 guard): what git tracks there, or what
+ *  the folder a copy was made of ships (`m.shippedFiles`; a copy has no index to ask). A link on the way that stays inside is
+ *  followed. In a copy, all that stands behind a link the folder did not ship counts: an agent put its skills there. Throws
+ *  when git gave no answer: a mount made without knowing would replace what the repository ships. */
+function ownSkillNames(m, rel, env = null) {
+  const at = gitPathOf(m.worktreeDir, `${rel}/_`);
+  if (!at) return new Set();
+  const folder = dirname(at).split(sep).join('/');
+  if (!m.workMode || m.workMode === 'git') return shippedSkillNames(trackedAt(m.worktreeDir, folder, env), folder);
+  const files = m.shippedFiles ?? [];
+  const names = shippedSkillNames(files, folder);
+  const own = rel.split(sep).map((_, i, all) => all.slice(0, i + 1).join('/'));
+  if (at !== `${rel}/_` && !own.some((p) => files.includes(p))) for (const n of readdirSync(join(m.worktreeDir, folder))) names.add(n);
+  return names;
+}
+
+/** The top-level entry names under the folder `rel` (`.`: the top) of the paths `files` (`/`-separated). Exported for testing. */
 export function shippedSkillNames(files = [], rel) {
-  const prefix = `${String(rel).split(sep).join('/').split('\\').join('/')}/`;
+  const at = String(rel).split(sep).join('/').split('\\').join('/');
+  const prefix = at === '.' ? '' : `${at}/`;
   return new Set((files || []).filter((p) => typeof p === 'string' && p.startsWith(prefix))
     .map((p) => p.slice(prefix.length).split('/')[0]).filter(Boolean));
 }
@@ -483,15 +534,26 @@ export async function realDirsBelow(base, rel) {
  * under symlink mode, because the frontmatter rewrite would otherwise mutate the
  * user's real source file.
  *
+ * `base` is the checkout (or run root) the mount stands in, `links` the links the project had on the way to it before any
+ * agent ran (mount-folder.mjs): the mount is reached through its real folders only, so a `.claude` an agent swapped for a
+ * link gets no skill and loses none. Without `base` the caller vouches for `target`. `previous`: the run's mount records of
+ * an earlier segment, which tell worca's own mount from the project's skill in a `.claude` they share. `agentIsolated`: what a project's
+ * skill links to outside the project is not copied (standsIn).
+ *
  * @returns {Promise<{names:string[], records:Array<object>, renames:Record<string,string>,
  *                    roster:Array<object>, warnings:string[], setNames:Record<string,string>}>}
  *          `setNames`: each mounted set skill's `key` → the name it got
  */
-export async function assembleSkills({
+export async function assembleSkills(o) {
+  const held = { folder: null };                          // the mount, opened when its first skill lands
+  try { return await mountSkills(o, held); } finally { await held.folder?.close(); }
+}
+
+async function mountSkills({
   target, members = [], projectsRoot, resolutions, homeDir,
   mount = 'copy', trackedNames = new Set(), skipRoot = false, rel = join('.claude', 'skills'), linkUserSkills = false,
-  setSkills = [],
-}) {
+  setSkills = [], base = null, links = null, previous = [], agentIsolated = false,
+}, held) {
   const warnings = [];
   const onError = fsWarner(warnings);        // ENOENT stays silent; a real error is named
   const names = [];
@@ -511,6 +573,7 @@ export async function assembleSkills({
         origin: `${m.projectName || m.projectKey} (${repoRel(m)})`,
         // P1: a non-git member's source is the user's REAL folder — never linked, or an agent edit would land there before Apply.
         noLink: !!m.workMode && m.workMode !== 'git',
+        within: m.projectDir,
       });
     }
   }
@@ -520,7 +583,7 @@ export async function assembleSkills({
     (!!projectsRoot && !!homeDir && resolve(projectsRoot) === resolve(homeDir));
   if (!rootIsHome && projectsRoot) {
     for (const c of await skillCandidates(projectsRoot, onError)) {
-      candidates.push({ ...c, cls: 'root', prefix: 'root-', origin: `root layer \`${projectsRoot}\`` });
+      candidates.push({ ...c, cls: 'root', prefix: 'root-', origin: `root layer \`${projectsRoot}\``, within: projectsRoot });
     }
   }
   // An engine that reads another folder (codex: `.agents/skills`) does not see the user's `~/.claude/skills`
@@ -557,6 +620,11 @@ export async function assembleSkills({
   // Tracked names occupy the namespace: a rename may never land on one either.
   const taken = new Set(trackedNames);
 
+  const openMount = async () => {
+    await mkdir(base || target, { recursive: true });
+    if (base) return mountFolder(base, join(rel, '_'), { links, create: true });
+    return openFolder(target, []);
+  };
   for (const cand of candidates) {
     if (trackedNames.has(cand.name)) {
       warnings.push(
@@ -567,7 +635,6 @@ export async function assembleSkills({
     }
     const effective = freeSkillName(taken, cand.name, cand.prefix);
     const renamed = effective !== cand.name;
-    const dest = join(target, effective);
     // Symlink mode cannot carry a rename: the frontmatter rewrite would land in the
     // user's real source file. Renamed entries therefore stay copies.
     // `linkUserSkills`: the user's own skills (codex only) are linked whatever the mount setting (see assembleRunContext).
@@ -575,21 +642,34 @@ export async function assembleSkills({
     try {
       const st = await stat(cand.source);                 // follows symlinks: a dangling one throws
       if (!st.isDirectory()) continue;                    // not a skill entry; silently ignored
-      await mkdir(target, { recursive: true });
-      await rm(dest, { recursive: true, force: true });    // idempotent re-assembly (§5.2)
-      if (asLink) await symlink(cand.source, dest);
-      else await cp(cand.source, dest, { recursive: true, force: true, dereference: true });
+      const within = agentIsolated && cand.within ? cand.within : null;
+      if (within && !(await standsIn(within, cand.source))) throw new Error(OUTSIDE);
+      let why = null;
+      try { held.folder ??= await openMount(); } catch (err) { if (err?.code !== 'ENOTDIR') why = err; }   // ENOTDIR: a link stands on the way
+      const { folder } = held;
+      if (!folder) {
+        warnings.push(why ? `no skill mount: \`${rel}\` in the checkout could not be opened (${why.code || why.message}).`
+          : `no skill mount: \`${rel}\` in the checkout is not a real folder, or a link on the way leads to a place worca does not write in (it uses such a link only when the project's own folder has it too and it leads out of that folder).`);
+        break;
+      }
+      // A project that links its `.claude` out of the checkout: the skill is there already, and must never be removed.
+      const there = await lstat(folder.at(effective)).catch(() => null);
+      const from = there && basename(cand.source) === effective ? await stat(dirname(cand.source)).catch(() => null) : null;
+      if ((there?.isDirectory() && there.dev === st.dev && there.ino === st.ino) || (from && `${from.dev}:${from.ino}` === folder.id)) {
+        if (previous.some((r) => r?.path === join(rel, cand.name))) continue;   // worca's mount from before a pause: its source follows
+        taken.add(effective);
+        names.push(effective);
+        roster.push({ name: effective, origin: cand.origin, renamedFrom: null });
+        continue;
+      }
+      await removeTreeEntry(folder, effective);           // idempotent re-assembly (§5.2)
+      if (asLink) await symlink(cand.source, folder.at(effective));
+      else await copySkill(cand.source, folder, effective, { within, name: renamed ? effective : null });
     } catch (err) {
       warnings.push(`skill \`${cand.name}\` could not be mounted from \`${cand.source}\`: ${err?.message || err}`);
       continue;
     }
-    if (renamed) {
-      const file = join(dest, 'SKILL.md');
-      const body = await readTextMaybe(file, onError);
-      const next = body === null ? null : rewriteSkillName(body, effective);
-      if (next !== null) await writeFile(file, next, 'utf8');
-      renames[effective] = cand.name;
-    }
+    if (renamed) renames[effective] = cand.name;
     taken.add(effective);
     names.push(effective);
     records.push({
@@ -610,6 +690,51 @@ export async function assembleSkills({
     );
   }
   return { names, records, renames, roster, warnings, setNames };
+}
+
+/** What one skill of a project may hold when it is copied for agents that run as another OS user: a folder that links to
+ *  itself, or a nest an agent made, must end somewhere. */
+const SKILL_MAX_DEPTH = 64;
+const SKILL_MAX_ENTRIES = 20_000;
+
+/** What the open folder `from` (openFolderIn, closed here) holds, links as what they lead to, copied into the folder
+ *  `dest`: every folder and file is opened first and left out unless what was opened is in `top` (a folder's real path).
+ *  A pipe and a file no one may read stay out too. */
+async function copyInside(from, dest, top, { depth = 0, budget = { left: SKILL_MAX_ENTRIES } } = {}) {
+  try {
+    for (const name of await readdir(from.at)) {
+      if (--budget.left < 0 || depth > SKILL_MAX_DEPTH) throw new Error('it holds too many files, or a folder that links to itself');
+      const at = join(from.at, name);
+      const st = await stat(at).catch(() => null);
+      if (st?.isFile()) await copyRegularFile(at, dest.at(name), { keepMode: true, follow: true, root: top }).catch(leaveOut);
+      if (!st?.isDirectory()) continue;
+      const sub = await openFolderIn(top, at).catch(leaveOut);
+      if (!sub) continue;
+      const into = await dest.child(name, { create: true });
+      if (!into) { await sub.close(); throw new Error(`${name} in the mount is not a real folder`); }
+      try { await copyInside(sub, into, top, { depth: depth + 1, budget }); } finally { await into.close(); }
+    }
+  } finally { await from.close(); }
+}
+const leaveOut = (err) => { if (!['EOUTSIDE', 'EINVAL', 'ENOENT', 'EACCES', 'ENOTDIR', 'ELOOP'].includes(err?.code)) throw err; return null; };
+
+/** Copies the skill folder `source` to a new folder `to` of the mount `folder`, links in it as what they lead to; `name`:
+ *  the name its SKILL.md gets there. With `within`, what a link leads to outside that folder is left out. */
+async function copySkill(source, folder, to, { within, name }) {
+  const dest = await folder.child(to, { create: true });
+  if (!dest) throw new Error('its place in the mount is not a real folder');
+  try {
+    const top = within ? await topOf(within) : null;
+    if (top !== null) await copyInside(await openFolderIn(top, source), dest, top);
+    else await cp(source, dest.at(), { recursive: true, force: true, dereference: true });
+    if (!name) return;
+    const body = await readRegularText(dest.at('SKILL.md')).catch(() => null);
+    const next = body === null ? null : rewriteSkillName(body, name);
+    if (next !== null) await writeFileAtomic(dest.at('SKILL.md'), next);
+  } catch (err) {
+    await removeTreeEntry(folder, to).catch(() => {});   // half a skill is on no list a teardown reads
+    throw err;
+  } finally { await dest.close(); }
 }
 
 /** Accept the resolutions map as a Map (fresh run) or a plain object (from run.json). */
@@ -636,10 +761,11 @@ export function normalizeServerName(raw) {
  * for both instead of treating "unreadable" as "absent" (§5.5, §8.16).
  * @returns {Promise<{servers:object|null, parseError:string|null, readError:string|null}>}
  */
-export async function readMcpFile(file) {
+export async function readMcpFile(file, { within = null } = {}) {
   let readError = null;
-  const text = await readTextMaybe(file, (_p, err) => { readError = err?.code || err?.message || 'read failed'; });
-  if (text === null) return { servers: null, parseError: null, readError };
+  const { body, outside } = await readInside(file, await topOf(within), (_p, err) => { readError = err?.code || err?.message || 'read failed'; });
+  if (body === null) return { servers: null, parseError: null, readError: outside ? OUTSIDE : readError };
+  const text = body.toString('utf8');
   let data;
   // Parsed the way the CLI parses `.mcp.json` (a leading BOM stripped): otherwise a committed file
   // the CLI loads natively could read as unparseable here and slip past the §5.5.6 hold.
@@ -779,7 +905,7 @@ export async function mergeMcpConfigs({
     for (const m of nativeMembers ?? sorted) {   // a worktree whose real dir is gone is still a cwd (§8.20)
       if (!m.worktreeDir) continue;
       const committedFile = join(m.worktreeDir, '.mcp.json');
-      const { servers: cs, parseError, readError } = await readMcpFile(committedFile);
+      const { servers: cs, parseError, readError } = await readMcpFile(committedFile, { within: agentIsolated ? m.worktreeDir : null });
       // Without the committed side we cannot run the V3(d) comparison at all, so an
       // unreadable/unparseable one is named rather than silently treated as absent.
       if (readError) onError(committedFile, { code: readError });
@@ -822,7 +948,7 @@ export async function mergeMcpConfigs({
     let raw = null;
     if (src.scope === 'project') {
       const file = join(src.dir, '.mcp.json');
-      const { servers: s, parseError, readError } = await readMcpFile(file);
+      const { servers: s, parseError, readError } = await readMcpFile(file, { within: agentIsolated ? src.dir : null });
       if (readError) { onError(file, { code: readError }); continue; }
       if (parseError) {
         warnings.push(`\`${file}\` could not be parsed (${parseError}); its MCP servers are not delivered.`);
@@ -847,7 +973,7 @@ export async function mergeMcpConfigs({
         warnings.push(localScopeWarning(m, homeDir, 'no `projects` object'));
         continue;
       }
-      const key = m.workMode && m.workMode !== 'git' ? resolve(m.projectDir) : (gitOut(m.projectDir, ['rev-parse', '--show-toplevel']) || resolve(m.projectDir));
+      const key = m.workMode && m.workMode !== 'git' ? resolve(m.projectDir) : (repoTop(m.projectDir) || resolve(m.projectDir));
       const entry = projects[key] ?? projects[resolve(m.projectDir)];
       if (!entry || typeof entry !== 'object') continue;              // no local config: normal
       if (entry.mcpServers === undefined) continue;                   // normal
@@ -964,7 +1090,7 @@ async function readSettingsObject(file, onError) {
 function trackedInGit(file) {
   if (!gitAvailable()) return false;
   try {
-    execFileSync('git', ['ls-files', '--error-unmatch', '--', basename(file)], { cwd: dirname(file), stdio: 'ignore', env: guardedGitEnvSync(dirname(file)) });
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', basename(file)], { ...SYNC_GIT_LIMIT, cwd: dirname(file), stdio: 'ignore', env: guardedGitEnvSync(dirname(file)) });
     return true;
   } catch (err) {
     return !(err?.status === 1 || err?.status === 128);
@@ -1224,14 +1350,14 @@ export function generateClaudeMd({
   const mem = [];
   if (rootSections.length) {
     mem.push(`## Root instructions (${projectsRoot})`, '');
-    for (const s of rootSections) mem.push(`### ${s.rel}`, '', s.text.replace(/\s+$/, ''), '');
+    for (const s of rootSections) mem.push(`### ${s.rel}`, '', s.text.trimEnd(), '');
   }
   // P3: a run without a project has no project memory to name (its work/ folder is the cwd; Claude loads it there).
   for (const m of none ? [] : [...members].sort(byProjectKey)) {
     mem.push(`## Project: ${m.projectName || m.projectKey} — ${repoRel(m)}`, '');
     const sections = memberSections.get(m.projectKey) || [];
     if (!sections.length) mem.push(NO_MEMORY_PLACEHOLDER, '');
-    for (const s of sections) mem.push(`### ${s.rel}`, '', s.text.replace(/\s+$/, ''), '');
+    for (const s of sections) mem.push(`### ${s.rel}`, '', s.text.trimEnd(), '');
   }
   let memText = mem.length ? `${mem.join('\n')}\n` : '';
 
@@ -1375,7 +1501,7 @@ export async function assembleRunContext({
   // inputs shrank does not leave an orphaned mount behind: an entry we no longer
   // record is no longer pathspec-excluded, so in single mode `git add -A` would
   // commit it into the user's deliverable branch.
-  const previousRecords = (await readRunManifest(runRoot))?.injectedPaths || {};
+  const previousRecords = injectedRecordsOf(await readRunManifest(runRoot));
 
   // ── 1) skills (§5.6) ─────────────────────────────────────────────────────
   // Mounted where each harness the run's steps use reads skills from its cwd (skillsRelFor): the default harness's
@@ -1401,7 +1527,7 @@ export async function assembleRunContext({
     const out = { names: [], records: [], renames: {}, roster: [], warnings: [], setNames: {} };
     for (const rel of skillRels) {
       const one = await assembleSkills({
-        target: join(base, rel), members: liveMembers, projectsRoot: rootUsable ? projectsRoot : null,
+        target: join(base, rel), base, links: isWorkspace ? false : primary?.mountLinks, previous: previousRecords[isWorkspace ? 'runRoot' : primary?.projectKey] ?? [], agentIsolated, members: liveMembers, projectsRoot: rootUsable ? projectsRoot : null,
         resolutions: requiredSkillResolutions, homeDir, mount, skipRoot: rootIsHome, rel, linkUserSkills,
         setSkills: skillRels.length === 1 || rel === agentsRel ? setSkills : [], ...perRel(rel),
       });
@@ -1423,11 +1549,17 @@ export async function assembleRunContext({
   } else if (primary?.worktreeDir) {
     // E4/P3b: the skills ancestor walk stops at a git repository root, so a run-root
     // mount would be invisible to a process whose cwd is the worktree.
-    skillMountDir = join(primary.worktreeDir, skillsRel);
     // The tracked names are per mount: each rel's own folder in the checkout.
-    skillsOut = await assembleAll(primary.worktreeDir, (rel) => ({
-      trackedNames: primary.workMode && primary.workMode !== 'git' ? shippedSkillNames(primary.shippedFiles, rel) : trackedSkillNames(primary.worktreeDir, rel, gitEnv),
-    }));
+    let tracked = null;
+    try {
+      tracked = new Map(skillRels.map((rel) => [rel, ownSkillNames(primary, rel, gitEnv)]));
+    } catch (err) {
+      warnings.push(`no skill mount: git gave no answer in the checkout, so worca cannot tell which skills the repository ships (${err?.code || err?.message || err}).`);
+      // What an earlier assembly mounted stays, on record: a mount off the record would be committed with the work.
+      skillsOut.records = (previousRecords[primary.projectKey] ?? []).filter((r) => r?.kind === 'skill');
+    }
+    if (tracked) skillsOut = await assembleAll(primary.worktreeDir, (rel) => ({ trackedNames: tracked.get(rel) }));
+    if (tracked || skillsOut.records.length) skillMountDir = join(primary.worktreeDir, skillsRel);
     if (skillsOut.records.length) injectedPaths[primary.projectKey] = skillsOut.records;
   } else if (primary) {
     warnings.push(
@@ -1443,11 +1575,15 @@ export async function assembleRunContext({
   const baseDir = isWorkspace ? runRoot : primary?.worktreeDir;
   if (scope && baseDir && Array.isArray(previousRecords[scope])) {
     const keep = new Set(skillsOut.records.map((r) => r.path));
+    /** Whether a link inside the checkout leads the old mount to a skill of the project: an agent pointed one folder at the other. */
+    const theirs = (old) => {
+      if (isWorkspace || gitPathOf(baseDir, old.path) === old.path) return false;
+      try { return ownSkillNames(primary, dirname(old.path), gitEnv).has(basename(old.path)); } catch { return true; }
+    };
     for (const old of previousRecords[scope]) {
-      if (old?.kind !== 'skill' || !old.path || keep.has(old.path)) continue;
+      if (old?.kind !== 'skill' || !old.path || keep.has(old.path) || theirs(old)) continue;
       // P3-D19: the previous records come from run.json, which an agent can rewrite — never remove past the checkout.
-      if (!(await insideCheckout(baseDir, join(baseDir, old.path), { strict: !isWorkspace && primary?.workMode === 'none' }))) continue;
-      try { await rm(join(baseDir, old.path), { recursive: true, force: true }); } catch { /* best-effort */ }
+      if ((await removeInjectedPaths(baseDir, [old], { links: isWorkspace ? false : primary?.mountLinks })).length) continue;
       warnings.push(`stale skill mount \`${old.path}\` removed: its source \`${old.source}\` is gone.`);
     }
   }
@@ -1524,7 +1660,7 @@ export async function assembleRunContext({
     try { JSON.parse(body); } catch (err) {
       throw new Error(`generated ${MCP_FILE} is not valid JSON: ${err?.message || err}`);
     }
-    await writeFile(mcpConfigPath, body, 'utf8');
+    await writeFileAtomic(mcpConfigPath, body);
   } else {
     await rm(join(runRoot, MCP_FILE), { force: true });        // idempotent re-assembly
   }
@@ -1533,8 +1669,9 @@ export async function assembleRunContext({
 
   // ── 3) CLAUDE.md (§5.4) ──────────────────────────────────────────────────
   const bySource = {};
-  const load = async (src, memberKey, worktreeDir) => {
-    const rawBytes = await readBytesMaybe(src.path, onError);
+  const load = async (dir, src, memberKey, worktreeDir) => {
+    const { body: rawBytes, outside } = await readInside(src.path, await topOf(agentIsolated ? dir : null), onError);
+    if (outside) warnings.push(`\`${src.path}\` was left out: ${OUTSIDE}`);
     if (rawBytes === null) return null;      // absent => silent; unreadable => named above
     // De-duplication (single mode only): the committed copy at cwd loads natively
     // (E1/P1), so inlining a byte-identical real copy would double-load it.
@@ -1543,7 +1680,7 @@ export async function assembleRunContext({
       if (twin && twin.equals(rawBytes)) return null;
     }
     const { text: resolved, unresolved } = await resolveImports(
-      rawBytes.toString('utf8'), src.path, 0, { homeDir },
+      rawBytes.toString('utf8'), src.path, 0, { homeDir, within: agentIsolated ? dir : null },
     );
     for (const u of unresolved) warnings.push(`\`${src.path}\`: ${u}`);
     let body = resolved;
@@ -1576,7 +1713,7 @@ export async function assembleRunContext({
       if (plain && runRootUnderRoot) continue;
       if (!plain && rootIsHome) continue;
       if (plain && rootIsHome) continue;
-      const section = await load(src, null, null);
+      const section = await load(projectsRoot, src, null, null);
       if (section) rootSections.push(section);
     }
   }
@@ -1585,7 +1722,7 @@ export async function assembleRunContext({
     const list = [];
     if (memberOk.get(m.projectKey)) {
       for (const src of await discoverMemorySources(m.projectDir, onError)) {
-        const section = await load(src, m.projectKey, m.worktreeDir);
+        const section = await load(m.projectDir, src, m.projectKey, m.worktreeDir);
         if (section) list.push(section);
       }
     }
@@ -1675,7 +1812,7 @@ export async function assembleRunContext({
   });
   for (const w of doc.warnings) warnings.push(w);
   const claudeMdPath = join(runRoot, CLAUDE_MD_FILE);
-  await writeFile(claudeMdPath, doc.text, 'utf8');
+  await writeFileAtomic(claudeMdPath, doc.text);
   const total = enc(doc.text);
   if (total > CONTEXT_SOFT_WARN_BYTES) {
     warnings.push(

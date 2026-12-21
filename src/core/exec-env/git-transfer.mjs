@@ -4,11 +4,12 @@
 // patches of tree diffs and are applied to the local worktree (commits stay local).
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { shq } from './shell.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
+import { copyRegularFile, readRegularText } from '../regular-file.mjs';
 import { DEFAULT_SECRET_PATHS, HISTORY_ADDED_ARGS, HISTORY_REMEDY, isSecretPath } from '../secret-paths.mjs';
 
 const execFileP = promisify(execFile);
@@ -193,13 +194,13 @@ async function patchedText({ worktreeDir, patchFile, rel }) {
   try {
     const dst = join(dir, rel);
     await mkdir(dirname(dst), { recursive: true });
-    try { if ((await lstat(join(worktreeDir, rel))).isFile()) await copyFile(join(worktreeDir, rel), dst); } catch { /* added by the patch */ }
+    try { await copyRegularFile(join(worktreeDir, rel), dst, { keepMode: true }); } catch { /* added by the patch */ }
     await execFileP('git', ['apply', '--binary', '--whitespace=nowarn', `--include=${rel.replace(/[\\*?[\]]/g, '\\$&')}`, patchFile],
       { cwd: dir, maxBuffer: MAX_BUFFER, env: await guardedGitEnv(dir, { env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(dir) } }) });
-    try { return await readFile(dst, 'utf8'); } catch { return null; }
+    try { return await readRegularText(dst); } catch { return null; }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
-const hostText = async (worktreeDir, rel) => { try { return await readFile(join(worktreeDir, rel), 'utf8'); } catch { return null; } };
+const hostText = async (worktreeDir, rel) => { try { return await readRegularText(join(worktreeDir, rel), { follow: true }); } catch { return null; } };
 
 /**
  * What of a sandbox patch would run on this machine later. `paths`: patchPaths. `mcpVerdict()` resolves to the host's

@@ -243,9 +243,10 @@ test('away hours: notifyAway sends one info message; notify.away=false keeps it 
 test('Watch PR: notifyPrWatch renders started/published as info and needs-person as a warning; notify.prWatch=false mutes it', async () => {
   const { sent, settle, notifier, state } = await fixture();
   notifier.notifyPrWatch({ kind: 'started', title: 'https://github.com/o/r/pull/1', message: 'Fix run 1 of 3 started.' });
-  notifier.notifyPrWatch({ kind: 'needs-person', title: 'https://github.com/o/r/pull/1', message: 'cap' });
+  notifier.notifyPrWatch({ kind: 'needs-person', title: 'https://github.com/o/r/pull/1', message: `cap ${'x'.repeat(285)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2` });
   await settle();
   assert.equal(sent.length, 4);
+  assert.doesNotMatch(sent[2].message.body[0].value, /ghp_A/, 'redacted before the cut at 300');
   assert.match(sent[0].message.body[0].value, /PR watch \(https:\/\/github\.com\/o\/r\/pull\/1\):\*\* Fix run 1 of 3 started\./);
   assert.equal(sent[0].message.severity, 'info');
   assert.equal(sent[2].message.severity, 'warning');

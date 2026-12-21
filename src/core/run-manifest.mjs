@@ -3,7 +3,8 @@
 // helpers every run-root consumer needs: the §8.13 removal guard, the §8.11 stray
 // scan, the §8.20 modified-mount rescue, and the §5.2 durability copy.
 //
-// LEAF MODULE by design: node builtins only. worktree.mjs (sweepRunRoots),
+// LEAF MODULE by design: node builtins, fs-atomic.mjs, regular-file.mjs, real-folder.mjs, mount-folder.mjs and
+// shared/error-text.mjs (leaves themselves) only. worktree.mjs (sweepRunRoots),
 // orchestrator.mjs (_teardownRunRoot), and pipeline-delete.mjs all import it, so
 // it must never reach back into the DB layer or the orchestrator.
 //
@@ -14,13 +15,20 @@
 // `retain` record — every read here is deliberately shape-tolerant so a manifest
 // from either phase parses.
 
-import { mkdir, readFile, writeFile, rm, rename, readdir, stat, cp, lstat, realpath, readlink, symlink } from 'node:fs/promises';
+import { mkdir, rm, rmdir, readdir, lstat, readlink, stat, symlink } from 'node:fs/promises';
 import { join, resolve, sep, basename, dirname, relative, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
+import { copyTreeEntry, inRealFolder, removeFolderTree, removeTreeEntry } from './real-folder.mjs';
+import { mountFolder } from './mount-folder.mjs';
+import { firstLine } from '../shared/error-text.mjs';
 
 export const RUN_MANIFEST_FILE = 'run.json';
+/** A real run.json is a few hundred KB at most; an agent can write the file, so a read has a bound. */
+const RUN_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Stable machine-readable reasons why a terminal run root must be retained. */
 export const RETAIN_REASONS = Object.freeze({ COMMIT_FAILED: 'commit_failed', CHECKOUT: 'checkout', FOLDER_APPLY: 'folder-apply', WORK_COPY_FAILED: 'work_copy_failed',
@@ -46,10 +54,11 @@ export function playwrightSocketsDir(env = process.env) {
   return typeof env.PWTEST_SOCKETS_DIR === 'string' && env.PWTEST_SOCKETS_DIR ? env.PWTEST_SOCKETS_DIR : join(tmpdir(), `worca-pw-${uid}`);
 }
 
-/** Removes a run's scratch folder, whatever else keeps the run root. Never throws. */
+/** Removes a run's scratch folder, whatever else keeps the run root. Never through a link: a process that outlived its run
+ *  can still write there. Never throws. */
 export async function removeRunScratch(runRoot) {
   const dir = runScratchDir(runRoot);
-  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+  if (dir) await removeFolderTree(dirname(runRoot), dir).catch(() => {});
 }
 
 /** The merged MCP config a run passes via --mcp-config (run-context.mjs §5.5). */
@@ -73,8 +82,9 @@ export function runManifestPath(runRoot) {
 
 /**
  * Write (or overwrite) `<runRoot>/run.json`. Creates the run root when missing.
- * Best-effort atomic: temp file + rename, so a concurrent reader never sees a
- * half-written manifest. Never throws — a manifest is an optimization for the
+ * Atomic (fs-atomic.mjs), so a concurrent reader never sees a half-written
+ * manifest, and a link an agent plants in its run root is never written through.
+ * Never throws — a manifest is an optimization for the
  * sweeps, never a correctness dependency (they fall back to the DB columns).
  * @param {string} runRoot
  * @param {object} data
@@ -84,15 +94,28 @@ export async function writeRunManifest(runRoot, data) {
   if (!runRoot) return false;
   try {
     await mkdir(runRoot, { recursive: true });
-    const file = runManifestPath(runRoot);
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, JSON.stringify(data ?? {}, null, 2) + '\n', 'utf8');
-    await rename(tmp, file);
+    await writeFileAtomic(runManifestPath(runRoot), JSON.stringify(data ?? {}, null, 2) + '\n');
     return true;
-  } catch {
+  } catch (err) {
+    warnDropped('run.json write', runRoot, err);
     return false;
   }
 }
+
+// What already warned in this process. No caller checks the boolean these writers answer, yet run.json decides what a
+// resume and the boot sweep remove and what Archive keeps: a lost write leaves one console line per kind until a
+// restart, so a broken run root cannot flood the log.
+const _manifestWarned = new Set();
+function warnDropped(what, where, err) {
+  try {
+    if (_manifestWarned.has(what)) return;
+    _manifestWarned.add(what);
+    console.warn(`[run-manifest] ${what} dropped (${where}): ${firstLine(err, 200)}`);
+  } catch { /* the warning itself failed: the write is still dropped, never thrown */ }
+}
+
+/** Forget which kinds already warned, so a test sees the first warning again. */
+export function _resetManifestWarnsForTests() { _manifestWarned.clear(); }
 
 /** P1 (P1b S17, P5 S8): the retain members whose checkout (`worktreeDir`) or copy (`copyDir`) still exists. A retain
  *  record is live only while one does; P3's work_copy_failed members (a `copyDir`) are honoured the same way. */
@@ -104,14 +127,15 @@ export function liveRetainMembers(retain) {
 /**
  * Read `<runRoot>/run.json`. Missing / unreadable / unparseable / non-object => null.
  * Shape-tolerant on purpose: Phase 1 writes a subset of the Phase 3 schema, and a
- * hand-written fixture is a legitimate input.
+ * hand-written fixture is a legitimate input. An agent can write in its run root, so a link or a pipe planted there
+ * reads as no manifest: updateRunManifest would else copy what the link points at into a file the agent can read.
  * @param {string} runRoot
  * @returns {Promise<object|null>}
  */
 export async function readRunManifest(runRoot) {
   if (!runRoot) return null;
   try {
-    const data = JSON.parse(await readFile(runManifestPath(runRoot), 'utf8'));
+    const data = JSON.parse(await readRegularText(runManifestPath(runRoot), { maxBytes: RUN_MANIFEST_MAX_BYTES }));
     return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   } catch {
     return null;
@@ -154,7 +178,7 @@ export async function rmGuarded(runRoot, { worcaHome, pipelineId } = {}) {
     // cannot be removed while git's index/packed-refs handle (or a virus scanner)
     // is still open, so a single rm EBUSY/EPERMs under load. Node backs off across
     // attempts (~cumulative seconds); POSIX takes the first try.
-    await rm(target, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    await removeFolderTree(dirname(target), target);
     return { ok: true, removed: true };
   } catch (err) {
     return { ok: false, removed: false, reason: err?.message || String(err) };
@@ -181,7 +205,7 @@ async function filesUnder(p, skip = RESCUE_SKIP_DIRS) {
 }
 
 async function readMaybe(p) {
-  try { return await readFile(p); } catch { return null; }
+  try { return await readRegularBytes(p); } catch { return null; }
 }
 
 /** Workflow tests 3b (final review E2): whether the mount's file `rel` still holds what Worca itself wrote there (a Pretend
@@ -207,23 +231,17 @@ const RESCUE_MAX_FILE_BYTES = 5 * 1024 * 1024;
  * (nothing to rescue); a missing source yields every file (we cannot prove it unchanged).
  */
 async function changedFiles(mounted, source) {
-  const mountedFiles = await filesUnder(mounted);
-  if (!mountedFiles.length) return [];
-  const known = new Set(await filesUnder(source));
   const out = [];
-  for (const rel of mountedFiles) {
-    if (!known.has(rel)) { out.push(rel); continue; }   // added file
+  for (const rel of await filesUnder(mounted)) {
     const a = rel ? join(mounted, rel) : mounted;
     const b = rel ? join(source, rel) : source;
-    const [sa, sb] = await Promise.all([lstat(a).catch(() => null), lstat(b).catch(() => null)]);
-    if (!sa || !sb || sa.isSymbolicLink() !== sb.isSymbolicLink()) { out.push(rel); continue; }
-    if (sa.isSymbolicLink()) {                            // a link is its target text, never what it points at
-      const [la, lb] = await Promise.all([readlink(a).catch(() => null), readlink(b).catch(() => null)]);
-      if (la === null || la !== lb) out.push(rel);
-      continue;
-    }
-    if (sa.size !== sb.size) { out.push(rel); continue; }
-    const [x, y] = await Promise.all([readMaybe(a), readMaybe(b)]);
+    // The source is asked for this one file, never listed: its record comes from run.json, which may name any folder. A
+    // mount holds what a link in the source leads to (copySkill).
+    const [la, lb] = await Promise.all([a, b].map((p) => readlink(p).catch(() => null)));
+    if (la !== null) { if (la !== lb) out.push(rel); continue; }
+    const [sa, sb] = await Promise.all([lstat(a).catch(() => null), source ? stat(b).catch(() => null) : null]);
+    if (!sa?.isFile() || !sb?.isFile() || sa.size !== sb.size) { out.push(rel); continue; }
+    const [x, y] = await Promise.all([readMaybe(a), readRegularBytes(b, { follow: true }).catch(() => null)]);
     if (!x || !y || !x.equals(y)) out.push(rel);
   }
   return out;
@@ -262,22 +280,13 @@ function pathInside(root, target) {
   return !!rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-/**
- * run.json is agent-writable (P3-D13), so an `injectedPaths` entry may name anything. A path is the checkout's own
- * only when it lies inside `root` lexically, so a `..` or an absolute path never reaches past the checkout. `strict`
- * (a run without a project: worca made every folder of its work/) also follows links: the parent (with `leaf`, the
- * path itself) must stay inside root's real path, so a parent swapped for a link is never followed — false when root
- * or that parent is missing. A git or folder checkout is never strict: a `.claude` the project itself links elsewhere
- * holds worca's mounts too, and they must still leave at teardown.
- */
-export async function insideCheckout(root, target, { leaf = false, strict = false } = {}) {
-  if (!pathInside(root, target)) return false;
-  if (!strict) return true;
-  try {
-    const [r, t] = await Promise.all([realpath(root), realpath(leaf ? target : dirname(target))]);
-    return t === r || pathInside(r, t);
-  } catch { return false; }
-}
+/** The text of a regular file at `p`, a link the project keeps there followed; null when there is none. */
+const textAt = (p) => readRegularText(p, { follow: true }).catch(() => null);
+const named = (list) => `${list.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
+/** What a warning says of a kept copy: where it is, or why there is none (a link an agent planted above it). */
+const keptAt = (dest, refused) => (refused ? `not kept: ${refused}` : `rescued to \`${dest || '(no pipeline dir)'}\``);
+/** Why nothing was kept: the folder that is no real folder is named, whatever else failed is only its first line. */
+const whyNot = (err, dir) => (err?.code === 'ENOTDIR' ? `\`${dir}\` is not a real folder` : firstLine(err));
 
 /**
  * §8.20 modified-mount rescue. Every injected entry of kind `skill` / `claudeMd` /
@@ -295,10 +304,12 @@ export async function insideCheckout(root, target, { leaf = false, strict = fals
  *   entries     injectedPaths[<scope>] — [{ path, source, kind, mount? }]
  *   pipelineDir the durable artifact dir; null skips the copy (warning still emitted)
  *   scope       projectKey, or 'runRoot'
- *   strict      a run without a project: never read through a link (insideCheckout)
+ *   links       the links the project itself had on the way to its mounts (readMountLinks), from the run's branch record
+ * run.json is agent-writable (P3-D13), so an entry may name anything: a mount is reached through mountFolder only, never
+ * past the checkout, and never through a link that is not the project's own.
  * @returns {Promise<string[]>} warnings (one per rescued entry)
  */
-export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scope, pipelineId, strict = false } = {}) {
+export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scope, pipelineId, links = null } = {}) {
   const warnings = [];
   if (!baseDir || !Array.isArray(entries) || !entries.length) return warnings;
   // The scope is a run.json key too: a rescue copy never lands outside <pipelineDir>/stray.
@@ -307,22 +318,25 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
     const kind = e?.kind;
     if (!e?.path || kind === 'link' || e?.mount === 'symlink') continue;
     if (kind !== 'skill' && kind !== 'claudeMd' && kind !== 'claudeMdSection') continue;
-    const mounted = join(baseDir, e.path);
-    if (!(await insideCheckout(baseDir, mounted, { leaf: true, strict }))) continue;   // never read past the checkout
+    let folder = null;
     try {
+      folder = await mountFolder(baseDir, e.path, { links });
+      if (!folder) continue;
+      const mounted = folder.at(basename(e.path));
       if (kind === 'claudeMdSection') {
-        const live = extractClaudeMdFence(await readFile(mounted, 'utf8').catch(() => ''), pipelineId);
+        const live = extractClaudeMdFence(await textAt(mounted), pipelineId);
         if (live === null) continue;                                  // fence gone: nothing to compare
-        const recorded = e.source ? await readFile(e.source, 'utf8').catch(() => null) : null;
+        const recorded = e.source ? await textAt(e.source) : null;
         if (recorded !== null && live.trim() === String(recorded).trim()) continue;
         const dest = pipelineDir ? join(pipelineDir, 'stray', scope || 'runRoot', e.path) : null;
+        let refused = null;
         if (dest) {
-          await mkdir(dirname(dest), { recursive: true });
-          await writeFile(dest, live + '\n', 'utf8');
+          try { await inRealFolder(pipelineDir, dirname(dest), (d) => writeFileAtomic(d.at(basename(dest)), live + '\n')); }
+          catch (err) { refused = whyNot(err, dirname(dest)); }
         }
         warnings.push(
-          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable; ` +
-          `rescued to \`${dest || '(no pipeline dir)'}\`; apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
+          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable; ${keptAt(dest, refused)}; ` +
+          `apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
         );
         continue;
       }
@@ -331,28 +345,39 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
       if (!changed.length) continue;
       const dest = pipelineDir ? join(pipelineDir, 'stray', scope || 'runRoot', e.path) : null;
       const skipped = [];
+      let refused = null;
       if (dest) {
         for (const rel of changed) {
-          const from = rel ? join(mounted, rel) : mounted;
-          const to = rel ? join(dest, rel) : dest;
+          const path = join(basename(e.path), rel);               // below the folder the mount stands in
+          const to = join(dest, rel);
           try {
-            const st = await lstat(from);
-            if (st.size > RESCUE_MAX_FILE_BYTES) { skipped.push(rel || basename(e.path)); continue; }
-            await mkdir(dirname(to), { recursive: true });
-            if (st.isSymbolicLink()) await symlink(await readlink(from), to);   // the link itself, never its target
-            else await cp(from, to, { force: true });
-          } catch { skipped.push(rel || basename(e.path)); }   // one unreadable file never costs the rest
+            await inRealFolder(folder.at(), join(folder.at(), dirname(path)), async (f) => {
+              const from = f.at(basename(path));
+              const st = await lstat(from);
+              if (st.size > RESCUE_MAX_FILE_BYTES) { skipped.push(rel || basename(e.path)); return; }
+              await inRealFolder(pipelineDir, dirname(to), async (d) => {
+                if (st.isSymbolicLink()) {                             // the link itself, never its target
+                  const target = await readlink(from);
+                  await rm(d.at(basename(to)), { force: true });       // the one an earlier rescue kept
+                  await symlink(target, d.at(basename(to)));
+                } else await copyRegularFile(from, d.at(basename(to)), { keepMode: true });
+              });
+            }, { create: false });
+          } catch (err) {   // one unreadable file never costs the rest
+            refused ??= whyNot(err, dirname(to));
+            skipped.push(rel || basename(e.path));
+          }
         }
       }
       const label = kind === 'skill' ? `mounted skill \`${basename(e.path)}\`` : `mounted \`${e.path}\``;
-      const left = skipped.length
-        ? ` (not copied: over ${RESCUE_MAX_FILE_BYTES / 1024 / 1024} MB or unreadable: ${skipped.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''})`
-        : '';
+      const left = skipped.length ? ` (not copied: over ${RESCUE_MAX_FILE_BYTES / 1024 / 1024} MB or unreadable: ${named(skipped)})` : '';
+      const none = refused && skipped.length === changed.length;
       warnings.push(
-        `agent modified ${label}; the mount is disposable; rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}; ` +
+        `agent modified ${label}; the mount is disposable; ` +
+        `${none ? `the ${changed.length} changed file(s) were ${keptAt(dest, refused)}` : `rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}`}; ` +
         `apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
       );
-    } catch { /* rescue is best-effort per entry */ }
+    } catch { /* rescue is best-effort per entry */ } finally { await folder?.close(); }
   }
   return warnings;
 }
@@ -360,7 +385,8 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
 /**
  * §8.11 stray scan. Anything at the run root outside RUN_ROOT_KNOWN_SET is copied
  * to `<pipelineDir>/stray/` with a loud warning, so the guarded removal below can
- * never silently lose an agent's misplaced write. Never throws.
+ * never silently lose an agent's misplaced write. A link is kept as the link it is, never as what it points at: an
+ * agent could point one at a file only Worca may read. The warning says what was not kept. Never throws.
  * @returns {Promise<string[]>} warnings
  */
 export async function scanStrayEntries({ runRoot, pipelineDir } = {}) {
@@ -372,17 +398,20 @@ export async function scanStrayEntries({ runRoot, pipelineDir } = {}) {
   const noProject = entries.some((e) => e.name === 'work') && (await readRunManifest(runRoot))?.workMode === 'none';
   for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (RUN_ROOT_KNOWN_SET.has(e.name) && (e.name !== 'work' || noProject)) continue;
-    const src = join(runRoot, e.name);
-    const dest = pipelineDir ? join(pipelineDir, 'stray', e.name) : null;
-    try {
-      if (dest) {
-        await mkdir(dirname(dest), { recursive: true });
-        await cp(src, dest, { recursive: true, force: true, dereference: true });
-      }
-    } catch { /* best-effort */ }
+    const stray = pipelineDir ? join(pipelineDir, 'stray') : null;
+    const left = [];
+    let refused = null;
+    if (stray) {
+      try {
+        await inRealFolder(runRoot, runRoot, (from) => inRealFolder(pipelineDir, stray, (to) => copyTreeEntry(from, to, e.name, left)));
+      } catch (err) { refused = whyNot(err, stray); }
+    }
+    const target = e.isSymbolicLink() ? await readlink(join(runRoot, e.name)).catch(() => null) : null;
+    const kept = left.includes(e.name) ? `not kept: \`${e.name}\` could not be read`
+      : `${keptAt(stray && join(stray, e.name), refused)}${left.length ? `; not kept: ${named(left)}` : ''}`;
     warnings.push(
       `unexpected entry \`${e.name}\` at the run root (agents must write inside repos/); ` +
-      `rescued to \`${dest || '(no pipeline dir)'}\`.`,
+      `${kept}${target && !refused ? `; kept as the link it is (to \`${target}\`), not what it points at` : ''}.`,
     );
   }
   return warnings;
@@ -395,12 +424,13 @@ export async function scanStrayEntries({ runRoot, pipelineDir } = {}) {
  */
 export async function copyRunManifestTo(runRoot, pipelineDir) {
   if (!runRoot || !pipelineDir) return false;
+  if (!existsSync(runManifestPath(runRoot))) return false;   // this run root never had a manifest: nothing to keep
   try {
-    await stat(runManifestPath(runRoot));
     await mkdir(pipelineDir, { recursive: true });
-    await cp(runManifestPath(runRoot), join(pipelineDir, RUN_MANIFEST_FILE), { force: true });
+    await copyRegularFile(runManifestPath(runRoot), join(pipelineDir, RUN_MANIFEST_FILE));
     return true;
-  } catch {
+  } catch (err) {
+    warnDropped('run.json copy', pipelineDir, err);
     return false;
   }
 }
@@ -410,25 +440,35 @@ export async function copyRunManifestTo(runRoot, pipelineDir) {
  * nothing worca-cc created can be committed dangling or outlive the run. Prunes an
  * emptied `.claude` tree too. `claudeMdSection` entries are skipped — their file is
  * the user's tracked CLAUDE.md (the fence strip of step 2 is what cleans those).
- * An entry that reaches past the checkout (insideCheckout; `strict` for a run without a project) is never removed.
- * Never throws.
+ * Each is removed in the real folder it stands in (mountFolder; `links` as in rescueModifiedMounts), so a `.claude` an
+ * agent swapped for a link keeps what is behind it. Never throws: what could not go for another reason (a file held open,
+ * no permission) is put in `failed` as `{ path, reason }`.
+ * @returns {Promise<string[]>} the paths left alone because a link that is not the project's own stands on the way
  */
-export async function removeInjectedPaths(baseDir, entries, { strict = false } = {}) {
-  if (!baseDir || !Array.isArray(entries)) return;
+export async function removeInjectedPaths(baseDir, entries, { links = null, failed = [] } = {}) {
+  const refused = [];
+  if (!baseDir || !Array.isArray(entries)) return refused;
   const parents = new Set();
   for (const e of entries) {
     if (!e?.path || e.kind === 'claudeMdSection') continue;
-    if (!(await insideCheckout(baseDir, join(baseDir, e.path), { strict }))) continue;
-    try { await rm(join(baseDir, e.path), { recursive: true, force: true }); } catch { /* best-effort */ }
+    let folder = null;
+    try {
+      folder = await mountFolder(baseDir, e.path, { links });
+      if (folder) await removeTreeEntry(folder, basename(e.path));
+    } catch (err) {
+      if (!folder && err?.code === 'ENOTDIR') { refused.push(e.path); continue; }
+      failed.push({ path: e.path, reason: err?.code || String(err?.message || err) });
+    } finally { await folder?.close(); }
     let rel = dirname(e.path);
     while (rel && rel !== '.' && rel !== sep) { parents.add(rel); rel = dirname(rel); }
   }
   // Deepest-first so an emptied `.claude/skills` is pruned before `.claude`.
   for (const rel of [...parents].sort((a, b) => b.length - a.length)) {
     try {
-      const abs = join(baseDir, rel);
-      const left = await readdir(abs);
-      if (!left.length) await rm(abs, { recursive: true, force: true });
-    } catch { /* best-effort */ }
+      const folder = await mountFolder(baseDir, rel, { links });
+      // rmdir takes an empty folder only, and never a link: the project's own stays.
+      try { if (folder) { await folder.assertSame(); await rmdir(folder.at(basename(rel))); } } finally { await folder?.close(); }
+    } catch { /* best-effort: it holds something, or is gone */ }
   }
+  return refused;
 }

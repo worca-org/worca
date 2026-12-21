@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, basename, dirname, resolve, sep, relative } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile, writeFile, copyFile, readdir, mkdir, realpath, rename, stat, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdir, realpath, stat, lstat, rm } from 'node:fs/promises';
 
 import { generateTitle, capTitleWords } from './title.mjs';
 import { recordClaudeLimit } from './usage-limits.mjs';
@@ -32,6 +32,10 @@ import {
 } from './artifacts.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { clearStaleGitLocks, staleGitLockNote } from './git-lock.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { inRealFolder, openFolder, removeFolderTree } from './real-folder.mjs';
+import { entryId, gitPathOf, injectedRecordsOf, mountFolder, openCheckout, readMountLinks } from './mount-folder.mjs';
+import { copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
 import { claimPipelineCommand, discardPendingPipelineCommands, controlCheckIntervalMs } from './pipeline-commands.mjs';
 import {
   assembleResults, persistResults, persistDiffPatch, buildPerProject, rollupSummary,
@@ -49,7 +53,7 @@ import { normalizeWorkMode, workModeOfRow, folderFiles, CHANGES_FILE, CHANGES_PA
 import { folderMemberFiles } from './folder-members.mjs';
 import {
   copyFolder, writeFolderManifest, readFolderManifest, manifestHas, scanChanges, buildChangesPatch,
-  writeChangesFiles, readChangesFile, sizeLabel, folderCopyRoot, readRegularText,
+  writeChangesFiles, writeChangesJson, readChangesFile, sizeLabel, folderCopyRoot,
 } from './folder-copy.mjs';
 import {
   runRootMode, getProjectsRoot, projectsRootSource,
@@ -74,7 +78,7 @@ import {
 import { removeRunScratch } from './run-manifest.mjs';
 import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
-import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow } from './run-context.mjs';
+import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow, tracksPath } from './run-context.mjs';
 import { unapprovedAgyMcpStatus, agyMcpRefusalText, agyUserMcpStatus } from './mcpjson-approval.mjs';
 import { createRunLogWriter, RUN_LOG_FILE, RUN_LOG_KIND } from './run-log.mjs';
 import { createTelemetryRecorder, TELEMETRY_FILE } from './telemetry/recorder.mjs';
@@ -113,7 +117,7 @@ import { isPremiumModel } from './model-tiers.mjs';
 import { preStepVerdict } from './model-guard.mjs';
 import { CODEX_DEFAULT_MODEL, CODEX_COMMAND_RULE_REACH, codexEffortFor } from './engines/codex.mjs';
 import { ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, worcaOwnsProjectFile, excludeLine } from './engines/project-files.mjs';
-import { helperEngineFor, OPENCODE_ZEN_RE } from './model-env.mjs';
+import { helperEngineFor, isMockEnv, OPENCODE_ZEN_RE } from './model-env.mjs';
 import { hasCodexEndpoint } from './engines/codex-endpoint.mjs';
 import { hostGuardEnabled } from './host-guard.mjs';
 import { isNormalized } from './engines/events.mjs';
@@ -181,6 +185,7 @@ import { finalizeWorkspaceScan, WORKSPACE_GRAPH_FILE } from './workspace-scan-ru
 import { readWorkspaceMap, resynthBlocker } from './workspaces.mjs';
 import { STORED_MAP_FILE } from './workspace-map/join.mjs';
 import { redactSecrets } from '../shared/workspace-map/redact.mjs';
+import { proseHead, redactAskText, redactHead, redactTail } from './ask/redact.mjs';
 // Night mode (src/core/night/*): a decider answers the open question while the user is away.
 import { effectiveNightConfig } from './night/effective.mjs';
 import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/activation.mjs';
@@ -321,7 +326,7 @@ const validMergeIn = (m) => {
 const ROUND_KINDS = new Set(['checks', 'comments', 'changes', 'conflict', 'behind']);
 const validRoundOf = (r) => {
   if (!(r && typeof r === 'object' && typeof r.pipelineId === 'string' && r.pipelineId && Number.isInteger(r.round) && r.round >= 2)) return null;
-  const out = { pipelineId: r.pipelineId, round: r.round, request: typeof r.request === 'string' ? r.request.slice(0, 200) : '' };
+  const out = { pipelineId: r.pipelineId, round: r.round, request: typeof r.request === 'string' ? proseHead(r.request, 200) : '' };
   if (r.by === 'resolve') out.by = 'resolve';
   if (r.by === 'watch') { out.by = 'watch'; out.kinds = (Array.isArray(r.kinds) ? r.kinds : []).filter((k) => ROUND_KINDS.has(k)); }
   const o = cleanOutcome(r.outcome);
@@ -459,11 +464,11 @@ export function rel(base, p) {
   return full.startsWith(b + sep) ? full.slice(b.length + 1) : full;
 }
 
-/** Collapse whitespace and truncate to n chars with an ellipsis. */
+/** Collapse whitespace and truncate to n chars with an ellipsis. What is cut is masked first: later no reader could. */
 export function clip(text, n) {
   if (!text) return '';
   const s = String(text).replace(/\s+/g, ' ').trim();
-  return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  return s.length > n ? redactHead(s, n - 1) + '…' : s;
 }
 
 // ── shared pure helpers (agent-event/telemetry block) ─────────────────────────
@@ -686,7 +691,26 @@ function extractSkillLabels(calls) {
 // by whitespace or end-of-string, so `graphify-out` (next char `-`) never matches.
 // Known gaps (rare; documented, not counted): `npx graphify`, `python -m graphify`,
 // `sh -c "graphify …"` — graphify there is an argument, not the command word.
-const GRAPHIFY_CMD_RE = /(?:^|[;&|\n(]|&&|\|\|)\s*(?:\w+=\S+\s+)*(?:[^\s;&|()]*\/)?graphify(?=\s|$)/g;
+function graphifyCalls(cmd) {
+  // Word by word, not one pattern: its nested repeats read a long command again from every separator.
+  const words = [...cmd.trim().matchAll(/(\s*)(\S+)/g)].map((m) => ({ text: m[2], line: m[1].includes('\n') }));
+  // ends[i]: the `graphify` a command starting at word i runs, past its VAR=val words; -1 when it runs another program.
+  const ends = new Array(words.length + 1).fill(-1);
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    if (/^\w+=\S/.test(words[i].text)) ends[i] = ends[i + 1];
+    if (ends[i] < 0 && /^(?:[^;&|()]*\/)?graphify$/.test(words[i].text)) ends[i] = i;
+  }
+  let n = 0; let command = true;
+  for (let i = 0; i < words.length; i += 1) {
+    const { text, line } = words[i];
+    let end = command || line ? ends[i] : -1;
+    if (end < 0 && /[;&|(]\w+=\S/.test(text)) end = ends[i + 1];
+    if (end < 0 && /[;&|(](?:[^;&|()]*\/)?graphify$/.test(text)) end = i;
+    if (end >= 0) { n += 1; i = end; }
+    command = end < 0 && /[;&|(]$/.test(text);
+  }
+  return n;
+}
 
 /** How many graphify CLI invocations the Bash calls of ONE `tool` event
  *  contain (0 when none). Pure + module-scoped. */
@@ -696,8 +720,7 @@ function countGraphifyBashCalls(calls) {
     if (c.name !== 'Bash') continue;
     const cmd = c.input?.command;
     if (typeof cmd !== 'string') continue;
-    const m = cmd.match(GRAPHIFY_CMD_RE);
-    if (m) n += m.length;
+    n += graphifyCalls(cmd);
   }
   return n;
 }
@@ -763,7 +786,7 @@ export function clipMiddle(text, n) {
   const s = String(text).replace(/\s+/g, ' ').trim();
   if (s.length <= n) return s;
   const head = Math.floor((n - 1) / 3);
-  return s.slice(0, head) + '…' + s.slice(-(n - 1 - head));
+  return redactHead(s, head) + '…' + redactTail(s, n - 1 - head);
 }
 
 /** Longest pause detail we persist/broadcast (the run log keeps the full text). */
@@ -880,6 +903,12 @@ const PAUSED_STATE_SKIP = new Set([
   'id', 'status', 'updatedAt', 'resumePoint', 'pauseReason', 'pauseDetail', 'lastAction', 'modelConfirm', 'limitModel', 'limitScope',
   'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
 ]);
+
+/** `{ mountLinks }` of a fresh checkout for its branch record; `{}` when the project links none of the mount folders. */
+async function mountLinksOf(dir, projectDir) {
+  const links = await readMountLinks(dir, { home: worcaHome(), projectDir });
+  return Object.keys(links).length ? { mountLinks: links } : {};
+}
 
 /** P1a's A/M/D mapping of a folder scan's files into git name-status rows (assembleResults input). */
 function folderNameStatus(files) {
@@ -1035,7 +1064,7 @@ export class RunHarness extends EventEmitter {
     // the run dies at its first artifact read with no hint why. Fail at construction
     // instead (review of PR #376). WORCA_MOCK counts: the runner honours the env too.
     if (this.claude.permissionMode === 'dontAsk'
-      && (this.claude.mock || /^(1|true|yes|on)$/i.test(String(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK ?? '')))) {
+      && (this.claude.mock || isMockEnv())) {
       throw new Error('permissionMode "dontAsk" is reserved for the Chat runner in mock mode; a mock pipeline role spawned with it would take the ask mock and write no artifact');
     }
     this.agentsDir = this.opts.agentsDir || DEFAULT_AGENTS_DIR;
@@ -1202,7 +1231,6 @@ export class RunHarness extends EventEmitter {
     // Memory usage (memory-usage.mjs): Map<executionId, tally> of the note reads seen in tool events — a Set.add per
     // event, no I/O; merged into <worcaHome>/memory-usage at that execution's sync-back.
     this._memoryUsage = new Map();
-    this._ledgerSeq = 0;         // monotonic: two ledger writes must never share a temp name
     this._pendingAudits = [];    // audit lines an engine hook queued before the pipeline dir existed (_resolveTopology runs first); run() appends them right after "Pipeline created"
     this.toolInstruction = '';
     // Cap for the in-worktree graphify build (macOS has no timeout(1)). It runs in the background
@@ -1422,7 +1450,7 @@ export class RunHarness extends EventEmitter {
     this._drainResumeAs = la && la.kind === 'resume' && typeof la.by === 'string' && la.by ? la.by : null;
     this._setPauseReason(REASON.DRAIN, 'Paused while worca was stopping');
     this._log('orchestrator', 'info', 'worca is stopping, pausing the run; resume continues from here');
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, 'Pipeline **paused**: worca was stopping.').catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, 'Pipeline **paused**: worca was stopping.');
     return this.pause();
   }
 
@@ -1437,7 +1465,7 @@ export class RunHarness extends EventEmitter {
     if (this.state.status !== 'running') return false;
     this._setPauseReason(REASON.TERMINATED, `the process received ${signal}`);
     this._log('orchestrator', 'info', `${signal} received, pausing the run; worca resume continues from here`);
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, `Pipeline **paused**: worca received ${signal}.`).catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, `Pipeline **paused**: worca received ${signal}.`);
     return this.pause();
   }
 
@@ -1472,7 +1500,7 @@ export class RunHarness extends EventEmitter {
     else if (pq.kind === 'recovery') line = `Recovery decision **${d || 'answered'}**`;
     else if (pq.kind === PLAN_ASK_KIND && pq.plan?.attached) line = `Attached requirements **${d === 'approve' ? 'agreed' : d || 'answered'}**`;
     if (!line) return;
-    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by }).catch(() => {});
+    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by });
   }
 
   _checkPause() {
@@ -1586,7 +1614,7 @@ export class RunHarness extends EventEmitter {
       this._log(where, 'warn', `${text}; pausing for manual resume`, meta);
       audit = `Pipeline **paused**: ${text.replace(/^Paused:\s*/, '').replace(/\.$/, '')}.`;
     }
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, audit).catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, audit);
     this.pause();
     return true;
   }
@@ -1841,8 +1869,8 @@ export class RunHarness extends EventEmitter {
       if (this.isWorkspace) {
         // Freeze from the on-disk snapshot createPipeline wrote (the capped,
         // point-in-time copy) — never re-read from workspaces.json mid-run.
-        this.workspaceDescription = await readFile(
-          join(this.pipeline.dir, 'workspace-description.md'), 'utf8',
+        this.workspaceDescription = await readRegularText(
+          join(this.pipeline.dir, 'workspace-description.md'),
         ).catch(() => this.workspace.description || '');
         this.workspaceOverrides = await this._scanOverrides();
         this.state.target = 'workspace';
@@ -1949,42 +1977,8 @@ export class RunHarness extends EventEmitter {
       //     semantics), then assemble the run context for EVERY detached run —
       //     including the zero-declared-skills case, which is every shipped
       //     workflow today (`grep requiresSkills agents/` → zero hits).
-      const requiredSkills = collectRequiredSkills(this.registry, topology.agentKeys);
-      let resolvedSkills = new Map();          // ← HOISTED; empty Map on the default workflow
-      if (requiredSkills.length) {
-        const skillCtx = { repoRoot: REPO_ROOT, projectDir: this.projectDir, pluginDirs: pluginSkillDirs() };
-        resolvedSkills = validateSkills(requiredSkills, skillCtx); // throws => caught => the run PAUSES (D6); the setup replay re-gates on resume
-        if (this.runRootMode !== 'detached') {
-          // LEGACY delivery, byte-identical to today: inject ONLY into real isolated
-          // worktrees, never the main projectDir, so a copy can never pollute the
-          // user's working tree.
-          const candidates = this.isWorkspace ? [...this.workDirs.values()] : [this.workDir];
-          const worktrees = candidates.filter((d) => d && d !== this.projectDir);
-          const injected = await injectSkills(resolvedSkills, { targets: worktrees, rel: skillsRelFor(this.claude.engine) });
-          if (injected.length) {
-            await appendAudit(
-              this.pipeline.dir,
-              `Skills: injected ${injected.join(', ')} into ${worktrees.length} worktree(s).`,
-            );
-          }
-        }
-      }
-      this._checkAbort();
-
-      // 3d') Stage declared agent assets into the RUN FOLDER. Unlike a skill —
-      //      which must land on a `claude -p` scan path inside a worktree — an
-      //      asset is plain files the agent reads or copies, and the run folder
-      //      is the one directory every agent reaches under both run-root modes.
-      //      Staging removes path guessing entirely: before this, the deck kit
-      //      shipped inside worca while the builder prompt said "cp from the
-      //      project checkout", and a run whose project was an unrelated repo
-      //      only found the kit by globbing the filesystem.
-      const requiredAssets = collectRequiredAssets(this.registry, topology.agentKeys);
-      if (requiredAssets.length) {
-        const staged = await stageAssets(requiredAssets, { root: REPO_ROOT, target: this.pipeline.dir, pluginDirs: pluginAssetDirs() });
-        await appendAudit(this.pipeline.dir, `Assets: staged ${staged.join(', ')} into the run folder.`);
-      }
-      this._checkAbort();
+      //     The declared assets are staged into the run folder in the same call.
+      const resolvedSkills = await this._gateSkillsAndAssets(topology.agentKeys);   // an empty Map on the default workflow
 
       // 3e) Context assembly — UNCONDITIONAL on detached runs. Gated ONLY on the
       // recorded mode, NEVER on requiredSkills.length (nesting it back under that
@@ -1992,7 +1986,7 @@ export class RunHarness extends EventEmitter {
       // leaving npm test and both mock smokes green), and NOT gated on mock either:
       // it is pure fs work whose outputs the smokes assert. Under detached,
       // bundle/plugin delivery happens inside assembleRunContext's mount (§5.6
-      // entry class 3), so the legacy injectSkills branch above is correctly skipped.
+      // entry class 3), so _gateSkillsAndAssets' legacy injectSkills branch is correctly skipped.
       // The assembly also emits §8.21's per-member "project sub-agents are not
       // discoverable at a run-root cwd" warning (run log + run.json.warnings) and the
       // matching roster note in the generated CLAUDE.md — derived there, from each
@@ -2091,8 +2085,8 @@ export class RunHarness extends EventEmitter {
       const message = err?.message || String(err);
       this._emit('error', { message, ...(err?.clash ? { clash: err.clash } : {}) });   // a setup clash carries its clash (A3)
       if (this.pipeline) {
-        await this._persist().catch(() => {});
-        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`).catch(() => {});
+        await this._persist();
+        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
         // The diff artifact must survive a non-done terminal path too: the work done
         // up to this point IS committed onto the kept feature branch by the teardown
         // in the finally below, so History has to be able to show it. Safe HERE and
@@ -2120,7 +2114,7 @@ export class RunHarness extends EventEmitter {
       // work) and the run root are the things we resume into (§8.13).
       if (this.state.status !== 'paused' && this.state.status !== 'pausing') {
         await this._finishExecEnv();   // remote: the last sync, then the sandbox goes (before the teardown commit)
-        await this._teardownRunRoot().catch(() => {});
+        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
         await this._keepCheckoutByPolicy().catch((e) => this._log('worktree', 'warn', `keep policy: ${e?.message || e}`));
         await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));
       }
@@ -2460,8 +2454,8 @@ export class RunHarness extends EventEmitter {
       const message = err?.message || String(err);
       this._emit('error', { message });
       if (this.pipeline) {
-        await this._persist().catch(() => {});
-        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`).catch(() => {});
+        await this._persist();
+        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
         // The diff artifact must survive a non-done terminal path too: the work done
         // up to this point IS committed onto the kept feature branch by the teardown
         // in the finally below, so History has to be able to show it. Safe HERE and
@@ -2486,7 +2480,7 @@ export class RunHarness extends EventEmitter {
       // next boot, no stray scan, no injected-path cleanup.
       if (this.state.status !== 'paused' && this.state.status !== 'pausing') {
         await this._finishExecEnv();
-        await this._teardownRunRoot().catch(() => {});
+        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
         await this._keepCheckoutByPolicy().catch((e) => this._log('worktree', 'warn', `keep policy: ${e?.message || e}`));
         await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));
       }
@@ -2532,9 +2526,7 @@ export class RunHarness extends EventEmitter {
       // excludes/rescues/cleans even if re-assembly is skipped or degrades; the
       // re-assembly result then overwrites it.
       resumeManifest = await readRunManifest(this.runRoot);
-      if (resumeManifest?.injectedPaths && typeof resumeManifest.injectedPaths === 'object') {
-        this.injectedPaths = resumeManifest.injectedPaths;
-      }
+      if (resumeManifest?.injectedPaths) this.injectedPaths = injectedRecordsOf(resumeManifest);
     }
 
     if (this.workMode === 'folder' && !this.isWorkspace) {   // P5: an all-Folder workspace takes the rehydration loop
@@ -2558,7 +2550,7 @@ export class RunHarness extends EventEmitter {
         this.runRootMode = 'detached'; this.state.runRootMode = 'detached';
         this.runRoot = join(worcaHome(), 'runs', row.id);
         resumeManifest = await readRunManifest(this.runRoot);
-        if (resumeManifest?.injectedPaths && typeof resumeManifest.injectedPaths === 'object') this.injectedPaths = resumeManifest.injectedPaths;
+        if (resumeManifest?.injectedPaths) this.injectedPaths = injectedRecordsOf(resumeManifest);
       }
       let work = join(this.runRoot, WORK_DIR_NAME);
       if (!existsSync(work)) {
@@ -2699,7 +2691,7 @@ export class RunHarness extends EventEmitter {
         this.checkpointRefs[key] = want;
         changed = true;
         if (this.pipeline?.dir) {
-          await appendAudit(this.pipeline.dir, `Diff base for \`${key}\` corrected to the worktree's start: \`${short(had)}\` → \`${short(want)}\`.`).catch(() => {});
+          await appendAudit(this.pipeline.dir, `Diff base for \`${key}\` corrected to the worktree's start: \`${short(had)}\` → \`${short(want)}\`.`);
         }
       }
       if (!changed) return;                               // nothing corrected: state stays exactly as re-attached
@@ -2777,7 +2769,7 @@ export class RunHarness extends EventEmitter {
       await this._dropSavedSandbox();
       // resume()'s teardown on a stop: commit the work onto the kept branch, remove the checkout.
       if (reattached) {
-        await this._teardownRunRoot().catch(() => {});
+        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
         await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));   // #620
       }
       await this._closeTelemetry();
@@ -3084,24 +3076,25 @@ export class RunHarness extends EventEmitter {
                                                 ...(this.branchOpts.resolves ? { resolves: this.branchOpts.resolves } : {}),
                                                 ...(this.branchOpts.roundOf ? { roundOf: this.branchOpts.roundOf } : {}),
                                                 ...(mergeIn ? { mergeIn } : {}),
-                                                ...(sameAsSource ? { sameAsSource: true } : {}) };
+                                                ...(sameAsSource ? { sameAsSource: true } : {}),
+                                                ...await mountLinksOf(info.worktreeDir, resolve(m.projectDir)) };
           const short = (s) => String(s).slice(0, 10);
           if ((freshStart || recreated) && diffBase && (baseMoved || (checkoutHead && diffBase !== checkoutHead))) {
             const startAt = this.state.branches[m.projectKey]?.diffBase || diffBase;   // after the combine and base merge
-            await appendAudit(this.pipeline.dir, `Diff base for \`${m.projectKey}\` moved to the run's start \`${short(startAt)}\`.`).catch(() => {});
+            await appendAudit(this.pipeline.dir, `Diff base for \`${m.projectKey}\` moved to the run's start \`${short(startAt)}\`.`);
           } else if (!freshStart && !recreated && diffBase) {
             await appendAudit(this.pipeline.dir, reuseBase
               ? `Diff base for \`${m.projectKey}\` is \`${short(diffBase)}\`, where \`${info.branch}\` forks from \`${reuseBase.against}\` (reused branch).`
-              : `Diff base for \`${m.projectKey}\` is the reused branch's tip \`${short(diffBase)}\` (no common commit with \`${source}\`).`).catch(() => {});
+              : `Diff base for \`${m.projectKey}\` is the reused branch's tip \`${short(diffBase)}\` (no common commit with \`${source}\`).`);
           }
           const reuseNote = info.reusedExisting ? ' (resumed existing branch)' : '';
           await appendAudit(this.pipeline.dir,
             `Worktree \`${m.projectKey}\`: \`${info.branch}\` (off \`${keptStart ? `${source} @ ${keptStart.slice(0, 10)}` : source}\`)${reuseNote} at \`${info.worktreeDir}\`.`,
-          ).catch(() => {});                                // per-member audit
+          );                                // per-member audit
           // Dependencies (dep-seed.mjs): clone the project's node_modules so agents need not install. Mock runs skip it.
           if (!this.claude.mock) {
             const seed = await seedNodeModules({ projectDir: resolve(m.projectDir), worktreeDir: info.worktreeDir });
-            if (seed.seeded) await appendAudit(this.pipeline.dir, `Dependencies \`${m.projectKey}\`: cloned the project's node_modules into the checkout (${(seed.ms / 1000).toFixed(1)} s).`).catch(() => {});
+            if (seed.seeded) await appendAudit(this.pipeline.dir, `Dependencies \`${m.projectKey}\`: cloned the project's node_modules into the checkout (${(seed.ms / 1000).toFixed(1)} s).`);
             else this._log('worktree', 'debug', `node_modules not cloned for ${m.projectKey}: ${seed.reason}`);
           }
         } catch (err) {
@@ -3201,7 +3194,7 @@ export class RunHarness extends EventEmitter {
       await writeTryExcludes(this.pipeline.dir, { setup: this._trySetupPaths, plugins: this._tryPluginPaths ?? null });
     }
     await writeTrySetup(this.pipeline.dir, { cmd, ok: r.ok, exitCode: r.exitCode, timedOut: r.timedOut, ms: r.ms, tail: r.tail });
-    await appendAudit(this.pipeline.dir, `Setup \`${cmd}\` ${r.ok ? 'finished' : 'failed'} in ${Math.round(r.ms / 1000)} s.`).catch(() => {});
+    await appendAudit(this.pipeline.dir, `Setup \`${cmd}\` ${r.ok ? 'finished' : 'failed'} in ${Math.round(r.ms / 1000)} s.`);
     if (r.ok) return;
     throw markTerminal(Object.assign(new Error(setupFailedText(cmd)), { code: 'TRY_SETUP_FAILED' }));
   }
@@ -3265,7 +3258,7 @@ export class RunHarness extends EventEmitter {
     this._tryPluginPaths = touched.filter((p) => tracked.has(p));
     await writeTryExcludes(this.pipeline?.dir, { setup: this._trySetupPaths ?? null, plugins: this._tryPluginPaths });
     for (const p of r.links) await this._recordRunWarning(`The project's ${p} is a link, so Worca left it out of this try.`);
-    await appendAudit(this.pipeline.dir, `Switched off the project's Claude Code hooks and plugins for this try (${touched.join(', ')}).`).catch(() => {});
+    await appendAudit(this.pipeline.dir, `Switched off the project's Claude Code hooks and plugins for this try (${touched.join(', ')}).`);
   }
 
   // ── Folder runs (P1, CONTRACT §2), keyed by member (S23). Single project: the member record is state.branch. ──
@@ -3279,6 +3272,72 @@ export class RunHarness extends EventEmitter {
   _folderRealDir(key) {
     const m = this.members.find((x) => x.projectKey === key);
     return this._folderRecord(key)?.realDir || (m?.projectDir ? resolve(m.projectDir) : null);
+  }
+  /** The links the project itself had on the way to its mounts before any agent ran (mount-folder.mjs), from the run's
+   *  branch record in the database; null: it had none, or the run started before Worca recorded them. */
+  _mountLinks(key) { return this._folderRecord(key)?.mountLinks ?? null; }
+  /** Notes where worca's mounts of the member `key` stand in its checkout, and which folder each one is (`only`: that path
+   *  alone), for _leadsElsewhere. What git tracks behind a link is the project's, not a mount, and gets no note. `later`:
+   *  agents have worked there since the mounts were made (a paused run that is stopped), so in a copy, which has no index
+   *  to ask, nothing behind a link does. */
+  _noteMounts(key, { only = null, later = false } = {}) {
+    const dir = this.workDirs?.get(key);
+    const notes = (this._mountedAt ??= new Map());
+    for (const e of dir ? this.injectedPaths?.[key] ?? [] : []) {
+      if (!e?.path || (only && e.path !== only)) continue;
+      const at = gitPathOf(dir, e.path);
+      const theirs = at !== e.path && (this._memberWorkMode(key) === 'git' ? !!at && tracksPath(dir, at, this._tryGitEnv()) : later);
+      if (!at || theirs) notes.delete(`${key}\0${e.path}`);
+      else notes.set(`${key}\0${e.path}`, { at, id: entryId(join(dir, at)) });
+    }
+  }
+  /** Whether a link inside the checkout leads worca's mount `e` to something else than what worca put there: an agent linked
+   *  one skills folder to the other, or moved the project's skills and linked both. Those are the project's files: they are
+   *  committed like any other and never removed. A mount that moved along is still worca's. */
+  _leadsElsewhere(key, e, dir = this.workDirs?.get(key)) {
+    const at = dir ? gitPathOf(dir, e.path) : e.path;
+    if (!at || at === e.path) return false;
+    if (!this._mountedAt) for (const k of Object.keys(this.injectedPaths ?? {})) this._noteMounts(k, { later: true });
+    const was = this._mountedAt.get(`${key}\0${e.path}`);
+    return !was || (was.at !== at && (!was.id || was.id !== entryId(join(dir, at))));
+  }
+  /** The run's own checkout at `dir` (or its work/, or the run root), opened level by level from the folder above every
+   *  run, which no agent can rename an entry of: what a caller does through it stays there, whatever an agent puts at its
+   *  path meanwhile. null: `dir` is no such folder, or a link stands on the way. Close it when done. */
+  async _openCheckout(dir) {
+    if (this.runRootMode !== 'detached') return openCheckout(dir);
+    const id = this.pipeline?.id;
+    const parts = resolve(dir).split(sep);
+    const below = parts.slice(parts.lastIndexOf(id) + 1);
+    if (!id || !parts.includes(id) || !(below.length === 0 || (below.length === 1 && below[0] === WORK_DIR_NAME) || (below.length === 2 && below[0] === 'repos'))) return null;
+    return openFolder(join(worcaHome(), 'runs'), [id, ...below]);
+  }
+  /** Teardown: rescue what an agent changed in worca's mounts of the checkout `dir`. */
+  async _rescueMounts(key, dir) {
+    const checkout = await this._openCheckout(dir);
+    if (!checkout) return;
+    try {
+      const rescued = await rescueModifiedMounts({
+        baseDir: checkout, entries: (this.injectedPaths?.[key] ?? []).filter((e) => !e?.path || !this._leadsElsewhere(key, e, dir)), pipelineDir: this.pipeline?.dir || null, scope: key,
+        pipelineId: this.pipeline?.id, links: this._mountLinks(key),
+      });
+      for (const w of rescued) await this._recordRunWarning(w);
+    } finally { await checkout.close(); }
+  }
+  /** Teardown: remove worca's mounts from the checkout `dir`. What a link an agent planted hides stays, with a warning. */
+  async _removeMounts(key, dir) {
+    if (!existsSync(dir)) return;
+    const checkout = await this._openCheckout(dir);
+    if (!checkout) {
+      await this._recordRunWarning(`the checkout at ${dir} is not the run's own folder; nothing was removed from it`);
+      return;
+    }
+    const failed = [];
+    const refused = await removeInjectedPaths(checkout, this._injectedFor(key, dir), { links: this._mountLinks(key), failed }).finally(() => checkout.close());
+    // The rules copy is on record before it is made: one a link kept Worca from making is not there to be left.
+    const left = refused.filter((p) => p !== MEMORY_RULES_REL || this.opts.resume || this._rulesIn === key);
+    if (failed.length) await this._recordRunWarning(`${failed.map((f) => `\`${f.path}\` (${f.reason})`).join(', ')} could not be removed from the checkout at the end of the run.`);
+    if (left.length) await this._recordRunWarning(`${left.map((p) => `\`${p}\``).join(', ')} left alone at the end of the run: the way there leaves the checkout through a link worca does not use (only one the project's own folder has too, to a place outside that folder).`);
   }
   /** A Folder run's cwd is still the run's own copy (folderCopyRoot): never a link the agent swapped in at its path. */
   async _folderCopyIntact() {
@@ -3329,7 +3388,7 @@ export class RunHarness extends EventEmitter {
     this.branchInfo = null;
     this.state.branch = { workMode: 'none', runRootMode: 'detached' };
     await writeRunManifest(this.runRoot, { pipelineId: this.pipeline.id, runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [] });
-    await appendAudit(this.pipeline.dir, `Working folder: \`${work}\` (no project).`).catch(() => {});
+    await appendAudit(this.pipeline.dir, `Working folder: \`${work}\` (no project).`);
     await this._persist();
     this._emit('state', this.getState());
   }
@@ -3375,13 +3434,13 @@ export class RunHarness extends EventEmitter {
     if (replay && existsSync(copyDir) && existsSync(files.manifest)) {
       this._log('orchestrator', 'info', `setup replay: ${m.projectKey} keeps its copy ${copyDir}`);
       const prev = this._folderRecord(m.projectKey) || {};
-      return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, ...(prev.copied ? { copied: prev.copied } : {}) };
+      return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, ...(prev.copied ? { copied: prev.copied } : {}), ...(prev.mountLinks ? { mountLinks: prev.mountLinks } : {}) };
     }
-    await rm(copyDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    await removeFolderTree(join(worcaHome(), 'runs'), copyDir);
     const { manifest, files: n, bytes } = await copyFolder(realDir, copyDir, { signal: this.abort.signal, onWarn });
-    await writeFolderManifest(files.manifest, manifest);
-    await appendAudit(this.pipeline.dir, `Folder copied: \`${realDir}\` → \`${copyDir}\` (${n} files, ${sizeLabel(bytes)}).`).catch(() => {});
-    return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, copied: { files: n, bytes } };
+    await writeFolderManifest(files, manifest);
+    await appendAudit(this.pipeline.dir, `Folder copied: \`${realDir}\` → \`${copyDir}\` (${n} files, ${sizeLabel(bytes)}).`);
+    return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, copied: { files: n, bytes }, ...await mountLinksOf(copyDir, realDir) };
   }
 
   /** Scan the copy, write changes.json + changes.patch, index them. Serialized; never throws. */
@@ -3403,7 +3462,7 @@ export class RunHarness extends EventEmitter {
         // it: an agent's delete of the folder's own .cursor file stays a change.
         const exclude = this._injectedFor(key, copyDir)
           .filter((e) => e?.kind !== 'engineConfig' || existsSync(join(copyDir, e.path)) || !manifestHas(manifest, String(e.path).split(sep).join('/')))
-          .map((e) => String(e.path).split(sep).join('/'));
+          .map((e) => String(gitPathOf(copyDir, e.path) ?? e.path).split(sep).join('/'));
         const scan = await scanChanges(copyDir, manifest, { realRoot: realDir, exclude, copyRoot });
         const { patch, numstat, truncated } = await buildChangesPatch({ realRoot: realDir, copyDir, manifest, files: scan.files, copyRoot });
         await writeChangesFiles(files, { version: 1, root: realDir, state: 'pending', files: scan.files, counts: scan.counts, patchTruncated: truncated, exclude }, patch);
@@ -3442,17 +3501,7 @@ export class RunHarness extends EventEmitter {
     const rec = this._folderRecord(key) || {};
     this._setFolderRecord(key, { changes: { ...(rec.changes || {}), state } });
     const cur = await readChangesFile(files.changes);
-    if (cur) {
-      // a random name created exclusively: a link planted at a fixed `.tmp` in the agent-writable pipeline dir is never followed
-      const tmp = `${files.changes}.${randomUUID().slice(0, 8)}.tmp`;
-      try {
-        await writeFile(tmp, JSON.stringify({ ...cur, state }, null, 2) + '\n', { flag: 'wx' });
-        await rename(tmp, files.changes);
-      } catch (err) {
-        await rm(tmp, { force: true });
-        throw err;
-      }
-    }
+    if (cur) await writeChangesJson(files, { ...cur, state });
   }
 
   /** The folder arm of _buildResults (single project): results.json from the copy's changes. */
@@ -3509,11 +3558,8 @@ export class RunHarness extends EventEmitter {
     const exists = !!copyDir && !!(await folderCopyRoot(copyDir, { pipelineId: this.pipeline?.id, key }));
     if (!exists && copyDir && existsSync(copyDir)) await this._recordRunWarning(`the copy at ${copyDir} is not the run's own folder; its changes were not kept`);
     if (exists) {
-      const rescued = await rescueModifiedMounts({
-        baseDir: copyDir, entries: this.injectedPaths?.[key] ?? [], pipelineDir, scope: key, pipelineId: this.pipeline?.id,
-      });
-      for (const w of rescued) await this._recordRunWarning(w);
-      await removeInjectedPaths(copyDir, this._injectedFor(key, copyDir));
+      await this._rescueMounts(key, copyDir);
+      await this._removeMounts(key, copyDir);
       if (!this._folderRecord(key)?.changes) await this._finalizeFolderMember(key, files, { stage: true });
     }
     const now = this._folderRecord(key) || {};
@@ -3526,7 +3572,7 @@ export class RunHarness extends EventEmitter {
     if (pending && now.changes && pipelineDir) {
       const c = now.changes.counts || {};
       const n = (c.added | 0) + (c.modified | 0) + (c.deleted | 0);
-      await appendAudit(pipelineDir, `${n} changed file(s) kept on the copy until Apply to folder or Discard.`).catch(() => {});
+      await appendAudit(pipelineDir, `${n} changed file(s) kept on the copy until Apply to folder or Discard.`);
     }
     this.workDirs.delete(key);
     return { pending, copyDir };
@@ -4157,7 +4203,7 @@ export class RunHarness extends EventEmitter {
     const others = plan.engines.filter((e) => e !== 'claude');
     if (!others.length || !rc) return [];
     let written = {};
-    try { if (rc.mcpConfigPath) written = JSON.parse(readFileSync(rc.mcpConfigPath, 'utf8'))?.mcpServers || {}; } catch { /* unreadable: nothing to say */ }
+    try { if (rc.mcpConfigPath) written = JSON.parse(readRegularTextSync(rc.mcpConfigPath))?.mcpServers || {}; } catch { /* unreadable: nothing to say */ }
     const out = [];
     for (const name of others) {
       const P = enginePrefix(name, plan.steps[name]);
@@ -4594,6 +4640,7 @@ export class RunHarness extends EventEmitter {
         branch: this.branchInfos.get(m.projectKey)?.branch || null,
         checkpointRef: this.checkpointRefs?.[m.projectKey] || null,
         workMode: this._memberWorkMode(m.projectKey),
+        mountLinks: this._mountLinks(m.projectKey),
         ...(shippedFiles.has(m.projectKey) ? { shippedFiles: shippedFiles.get(m.projectKey) } : {}),
       })),
       projectsRoot: getProjectsRoot(), projectsRootIsDefault: projectsRootSource() === 'default',
@@ -4695,6 +4742,7 @@ export class RunHarness extends EventEmitter {
       },
     });
     this.injectedPaths = rc.injectedPaths;                // feeds _excludePathspecs / teardown / rescue (§8.8)
+    for (const key of Object.keys(this.injectedPaths ?? {})) this._noteMounts(key);
     this.mcpConfigPath = rc.mcpConfigPath;
     this.mcpConfigServers = rc.mcpConfigServers || [];
     // V1-gated (§4.1 outcome table). Branch (a) PASSED on this CLI (server wildcard),
@@ -4723,7 +4771,7 @@ export class RunHarness extends EventEmitter {
       await stripMountedSkillHooks(rc, { warn: (t) => this._recordRunWarning(t), runRoot: this.runRoot });
       await stripSetSkillHooks(this.skillLayer, { warn: (t) => this._recordRunWarning(t) });
     }
-    await appendAudit(this.pipeline.dir, renderContextAudit(rc, this.skillLayer)).catch(() => {});
+    await appendAudit(this.pipeline.dir, renderContextAudit(rc, this.skillLayer));
     return rc;
   }
 
@@ -4872,7 +4920,7 @@ export class RunHarness extends EventEmitter {
         mount = await materializeSkillMount({ result, base });
         // P3 leaves out a skill it could not copy (`failed`); nothing copied at all is a mount fault.
         if (!mount.pluginDirs.length) throw new Error(mount.failed?.[0]?.error || 'no skill could be copied');
-      } else await rm(base, { recursive: true, force: true });
+      } else await removeFolderTree(join(worcaHome(), 'store'), base);
     } catch (err) {
       return { none: true, warning: `skills from sets not loaded: could not prepare ${base}: ${firstLine(err)}` };
     }
@@ -4913,7 +4961,7 @@ export class RunHarness extends EventEmitter {
     // run.json (History reads its durable copy). A fault's line is warned once and kept with the run's warnings.
     if (plan.none) {
       const warning = plan.warning;
-      await rm(base, { recursive: true, force: true }).catch(() => {});
+      await removeFolderTree(join(worcaHome(), 'store'), base).catch(() => {});
       delete this.state.skillMount;
       if (warning && !reported.has(warning)) this._log('skills', 'warn', warning);
       if (this.runRoot) {
@@ -5007,7 +5055,7 @@ export class RunHarness extends EventEmitter {
 
   /** Whether the SKILL.md in a copied set skill's folder declares `hooks:` (skills registry §2a U1); unreadable: no. */
   _skillDeclaresHooks(dir) {
-    try { return !!skillMdFields(readFileSync(join(dir, 'SKILL.md'), 'utf8'))?.hooks; } catch { return false; }
+    try { return !!skillMdFields(readRegularTextSync(join(dir, 'SKILL.md')))?.hooks; } catch { return false; }
   }
 
   /**
@@ -5025,7 +5073,7 @@ export class RunHarness extends EventEmitter {
     const line = "skills from sets not loaded: this machine's Claude Code refuses --plugin-dir";
     this._log('skills', 'warn', line);
     // The durable timeline too: the assembly's audit line said what the run would load.
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, "Set skills dropped: this machine's Claude Code refuses --plugin-dir; later agents run without them.").catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, "Set skills dropped: this machine's Claude Code refuses --plugin-dir; later agents run without them.");
     this._emit('state', this.getState());   // the run page's card turns blocked now, not at the next state frame
     // run.json writes during dispatch share the §10 chain (an unlocked read-modify-write).
     this._mcpChain(async () => {
@@ -5045,13 +5093,13 @@ export class RunHarness extends EventEmitter {
   async _resolveSkillsLegacy({ resume = false } = {}) {
     const reported = new Set();
     if (resume) {
-      const log = await readFile(join(this.pipeline.dir, RUN_LOG_FILE), 'utf8').catch(() => '');
+      const log = await readRegularText(join(this.pipeline.dir, RUN_LOG_FILE)).catch(() => '');
       for (const l of log.split('\n')) {
         try { const e = JSON.parse(l); if (e?.source === 'skills' && e.level === 'warn') reported.add(e.text); } catch { /* a blank or torn line */ }
       }
     }
     const layer = await this._resolveSkills({ reported });
-    if (layer) await appendAudit(this.pipeline.dir, `Skills: ${renderSkillAudit(layer)}.`).catch(() => {});
+    if (layer) await appendAudit(this.pipeline.dir, `Skills: ${renderSkillAudit(layer)}.`);
   }
 
   /** §5.6: every model this run may dispatch — the manifest's, the step models' and the run's own. */
@@ -5110,7 +5158,7 @@ export class RunHarness extends EventEmitter {
     // (#943 `noMemory`) is not a try: it takes the memoryOff arm below, which writes the audit line once.
     if (this.opts.workflowTest === true || isTestPipeline(this.pipeline.id)) return;
     if (this.memoryOff) {
-      if (!resume) await appendAudit(this.pipeline.dir, 'Memory: off for this run (started without memory).').catch(() => {});
+      if (!resume) await appendAudit(this.pipeline.dir, 'Memory: off for this run (started without memory).');
       this._log('memory', 'info', 'Memory: off for this run; its agents load no memory notes and write none');
       return;
     }
@@ -5123,11 +5171,11 @@ export class RunHarness extends EventEmitter {
       // as paused/error with setupIncomplete — a retryable mount failure resumes, a persistent one
       // stays visible. An ordinary run degrades to "no memory" as in P1.
       if (this.memoryScope) {
-        await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}); a defragment run cannot continue.`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}); a defragment run cannot continue.`);
         throw new Error(`memory not mounted: ${why}`);
       }
       this._log('memory', 'warn', `memory not mounted: ${why}; this run's agents see no memory and their memory writes are not captured`);
-      await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}).`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}).`);
     }
   }
 
@@ -5218,7 +5266,7 @@ export class RunHarness extends EventEmitter {
     // EBUSY past the retries) leaves files under the cwd, and only the §8.8 entry keeps them out
     // of the commit and gets them removed at teardown. Idempotent, harmless on failure.
     await this._registerMemoryMount(scope);
-    if (!this.memoryScope) { await this._mountFrozenMemory({ root, mount, rules, dirs, onError, keep }); return; }
+    if (!this.memoryScope) { await this._mountFrozenMemory({ root, mount, rules, dirs, onError, keep, scope }); return; }
     // ── a Memory defragment run: mounted from the store, synced straight back (its writes ARE the new content) ──
     // Team memory (phase 1a): bring each opted-in project's team layer up to date FIRST — following the team rewrites
     // this machine's unedited tracked copies, and the two copies below must already carry that. Bounded; never throws.
@@ -5236,7 +5284,7 @@ export class RunHarness extends EventEmitter {
     // irrelevant (nothing syncs back from it). `<rules>/.gitignore` = `*` keeps it out of an agent's
     // own `git add -A`, a staging pre-commit hook, snapshotWorktreePatch's bare `git add -A` and the
     // reviewer's `git status`; the §8.8 `:(exclude)` pathspec stays as defence in depth.
-    await mountMemory({ root, mount: rules, dirs: loadDirs, onError, gitIgnore: true, ownSource });
+    await this._inRulesFolder(cwd, scope, (within) => mountMemory({ root, mount: rules, dirs: loadDirs, onError, gitIgnore: true, ownSource, within }));
     // …then the team folder(s) of the READ-ONLY copy only (decision D2): an agent changes a team note by writing a
     // same-named local note, which shadows it here and is shared on sync. A defragment run works on local notes only.
     const team = this.memoryScope ? [] : (await this._mountTeamDirs(rules, dirs, plans)) ?? [];
@@ -5252,6 +5300,15 @@ export class RunHarness extends EventEmitter {
     this._log('memory', 'info', `Memory mounted: ${m.files} file(s) across ${dirs.length} scope(s); loaded from ${rules}, written to ${mount}`);
   }
 
+  /** Runs `fn(folder)` with the folder that holds the rules copy in the run's cwd, made where missing. Throws when a link an
+   *  agent put on the way to it stands there: the copy is removed first, and never through one. */
+  async _inRulesFolder(cwd, scope, fn) {
+    const folder = await mountFolder(cwd, MEMORY_RULES_REL, { links: scope === 'runRoot' ? false : this._mountLinks(scope), create: true });
+    if (!folder) throw new Error(`the run's cwd ${cwd} is missing`);
+    this._rulesIn = scope;                                    // the copy was made, or half of it: see _removeMounts
+    try { return await fn(folder); } finally { await folder.close(); this._noteMounts(scope, { only: MEMORY_RULES_REL }); }
+  }
+
   /**
    * An ordinary run's memory, frozen at its start (#943): the first mount copies the store's notes and the team notes once
    * into `<pipeline.dir>/memory-loaded` and builds the writable copy, the rules copy and the role notes from that set;
@@ -5260,7 +5317,7 @@ export class RunHarness extends EventEmitter {
    * what the run wrote, with the baseline its resume sync returned (I4); without it the writable copy is rebuilt too.
    * The ledger records the set (`loaded`: its sha256 and every file's), each step its `memory` field.
    */
-  async _mountFrozenMemory({ root, mount, rules, dirs, onError, keep = null }) {
+  async _mountFrozenMemory({ root, mount, rules, dirs, onError, scope, keep = null }) {
     const loaded = memoryLoadedPath(this.pipeline.dir);
     const resumed = existsSync(loaded);
     if (!resumed) {
@@ -5281,7 +5338,7 @@ export class RunHarness extends EventEmitter {
     }
     const entries = await readFrozenSet(loaded, { onError });
     // `mount: null` writes the rules copy only and never touches the writable copy.
-    const written = await writeFrozenCopies({ entries, mount: keep ? null : mount, rules, dirs });
+    const written = await this._inRulesFolder(this.runCwd, scope, (rulesIn) => writeFrozenCopies({ entries, mount: keep ? null : mount, rules, dirs, rulesIn }));
     const baseline = keep ? keep.baseline : written;
     const teamCount = entries.filter((e) => /^team(\/|$)/.test(e.rel) && !e.roles.length).length;
     this.memory = { root, mount, rules, dirs, baseline, entries, manifest: frozenManifest(entries),
@@ -5395,14 +5452,14 @@ export class RunHarness extends EventEmitter {
   /**
    * The §8.8 entries of `key` (a member's projectKey, or 'runRoot'), minus any `engineConfig` path whose file exists
    * and is not worca's (engines/project-files.mjs worcaOwnsProjectFile): an agent may write .cursor/mcp.json as part of the task, and
-   * that file must survive teardown. Every reader of the set for REMOVAL uses this; the commit and the diffs never
+   * that file must survive teardown. Nor any path a link leads to the project's own files (_leadsElsewhere). Every reader of the set for REMOVAL uses this; the commit and the diffs never
    * see an engineConfig pathspec (_excludePathspecs) and use _engineConfigState instead.
    */
   _injectedFor(key, dir = null) {
     const entries = this.injectedPaths?.[key] ?? [];
     if (!Array.isArray(entries)) return [];
     const base = dir || (key === 'runRoot' ? this.runRoot : this.workDirs?.get(key)) || null;
-    return entries.filter((e) => e?.kind !== 'engineConfig' || !base || worcaOwnsProjectFile(base, e.path));
+    return entries.filter((e) => (e?.kind !== 'engineConfig' || !base || worcaOwnsProjectFile(base, e.path)) && !(e?.path && base && this._leadsElsewhere(key, e, base)));
   }
 
   /**
@@ -5583,7 +5640,7 @@ export class RunHarness extends EventEmitter {
       ];
       this._log('memory', 'info', `${head}: ${details.join('; ')}; waiting for approval in Settings › Memory`, { nodeId, executionId });
       for (const r of failed) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} never reached the writable copy: ${r.reason}`, { nodeId, executionId });
-      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}`);
       await this._recordFailedWrites(failed, now);
     }
     await this._recordMemoryUsage({ res: null, dirs, executionId });
@@ -5636,7 +5693,7 @@ export class RunHarness extends EventEmitter {
       // the run log without opening the 300 KB transcript.
       for (const r of failed) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} never reached the store: ${r.reason}`, { nodeId, executionId });
       for (const r of refused) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} was refused by the store: ${r.reason}`, { nodeId, executionId });
-      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}${held}`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}${held}`);
       // The sync's own dirs: the resume sync runs before this.memory is set.
       await this._recordFailedWrites([...failed, ...refused], now, dirs);
     }
@@ -5651,7 +5708,7 @@ export class RunHarness extends EventEmitter {
       try {
         // the rules copy lives in the cwd: a Folder copy swapped for a link is never written through
         if (this.workMode === 'folder' && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${this.runCwd}`);
-        const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), mount: this.memory.rules, dirs, ownSource: source, onError: (p, err) => this._memoryReadWarn(p, err) }));
+        const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), base: this.runCwd, mount: this.memory.rules, dirs, ownSource: source, onError: (p, err) => this._memoryReadWarn(p, err) }));
         if (stale.length) this._log('memory', 'warn', `memory: the rules copy could not be refreshed for ${stale.join(', ')}; the next agent loads the previous text`);
       } catch (err) {
         this._log('memory', 'warn', `memory: the rules copy could not be refreshed: ${err?.message || err}`);
@@ -5808,7 +5865,7 @@ export class RunHarness extends EventEmitter {
     return out;
   }
 
-  /** `{ mount, rules, dirs, baseline, changes }` — best-effort, atomic via temp + rename. */
+  /** `{ mount, rules, dirs, baseline, changes }` — best-effort, atomic (fs-atomic.mjs). */
   async _writeMemoryLedger({ neutralised = false } = {}) {
     if (!this.pipeline?.dir || (!this.memory && !neutralised)) return;
     const file = this._memoryLedgerPath();
@@ -5819,8 +5876,7 @@ export class RunHarness extends EventEmitter {
       ? { mount: null, rules: null, dirs: [], baseline: {}, changes: this.memoryChanges }
       : { mount: this.memory.mount, rules: this.memory.rules, dirs: this.memory.dirs, baseline: this.memory.baseline, changes: this.memoryChanges,
         ...(this.memory.manifest ? { loaded: this.memory.manifest } : {}) };
-    const tmp = `${file}.tmp-${process.pid}-${++this._ledgerSeq}`;
-    try { await writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8'); await rename(tmp, file); }
+    try { await writeFileAtomic(file, `${JSON.stringify(payload, null, 2)}\n`); }
     catch (err) { this._log('memory', 'warn', `memory ledger not written: ${err?.message || err}`); }
   }
 
@@ -5852,14 +5908,14 @@ export class RunHarness extends EventEmitter {
     const { rejected } = memoryTotals(this.memoryChanges);
     if (rejected) {
       this._log('memory', 'warn', `Memory: ${d.label}: ${rejected} write(s) were rejected during this defragment; counters NOT reset (see the rejections above)`);
-      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragment finished with ${rejected} rejected write(s); counters not reset.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragment finished with ${rejected} rejected write(s); counters not reset.`);
       return;
     }
     const now = new Date().toISOString();
     try {
       await withStoreLock(memoryRoot(), () => bumpScopeState(memoryRoot(), d.scope, { lastDefragAt: now, lastDefragRunId: this.pipeline.id, writesSinceDefrag: 0, failedWrites: 0, lastFailedAt: null, lastFailedRunId: null }));
       this._log('memory', 'info', `Memory: ${d.label} defragmented; write counter reset`);
-      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragmented by this run.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragmented by this run.`);
     } catch (err) {
       this._log('memory', 'warn', `memory: defrag stamp failed: ${err?.message || err}`);
     }
@@ -6028,7 +6084,7 @@ export class RunHarness extends EventEmitter {
     if (res.ok) {
       this.toolInstruction = worktreeGraphInstruction();
       this._log('graph', 'info', `graphify graph built in the sandbox in ${(res.ms / 1000).toFixed(1)} s.`);
-      await appendAudit(this.pipeline.dir, 'Preflight: built graphify graph in the sandbox worktree (AST-only).').catch(() => {});
+      await appendAudit(this.pipeline.dir, 'Preflight: built graphify graph in the sandbox worktree (AST-only).');
     } else {
       this.toolInstruction = '';
       this._log('graph', 'warn', `graphify build in the sandbox failed (${res.error}); proceeding without graph grounding`);
@@ -6097,11 +6153,13 @@ export class RunHarness extends EventEmitter {
       const who = key ? ` for ${key}` : '';
       if (res.ok) {
         // Only beside runGraphifyUpdate's self-ignoring sentinel: a repo that tracks graphify-out/ would commit it.
-        if (existsSync(join(dir, 'graphify-out', '.gitignore'))) await writeFile(join(dir, GRAPH_DONE), '', 'utf8').catch(() => {});
+        if (existsSync(join(dir, 'graphify-out', '.gitignore'))) {
+          await inRealFolder(dir, join(dir, dirname(GRAPH_DONE)), (out) => writeFileAtomic(out.at(basename(GRAPH_DONE)), ''), { create: false }).catch(() => {});
+        }
         if (key) this.toolInstructions.set(key, worktreeGraphInstruction()); else this.toolInstruction = worktreeGraphInstruction();
         const secs = Math.round((Date.now() - started) / 1000);
         this._log('graph', 'info', `graphify graph built${who} in worktree after ${secs} s; agents started from now on get it.`);
-        await appendAudit(this.pipeline.dir, `Preflight: built graphify graph${who} in worktree (AST-only, ${secs} s, in the background).`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Preflight: built graphify graph${who} in worktree (AST-only, ${secs} s, in the background).`);
       } else {
         this._log('graph', 'warn',
           `graphify build${who} ${res.timedOut ? 'timed out' : 'failed'}; proceeding without graph grounding` + errDetail(res),
@@ -6140,20 +6198,19 @@ export class RunHarness extends EventEmitter {
     // for the reviewer's diff only — it never creates a commit). On error/stop this
     // is what captures the partial work made up to that point.
     const key = this.members[0]?.projectKey ?? null;
-    const injected = key ? this._injectedFor(key, info.worktreeDir) : [];
     const ec = await this._engineConfigState(info.worktreeDir, { ignoreAbort: true });
     const commit = await this._commitWork(info, this.state.branch,
       { excludePathspecs: this._excludePathspecs(key), forcePaths: ec.forced, unstagePaths: ec.owned });
     if (key) await this._dropMergeBaseRef(key);
     // The memory mount (the one legacy injected path) was synced at _buildResults; remove it now
     // so it rides neither the retained-work snapshot nor an outlived checkout.
-    await removeInjectedPaths(info.worktreeDir, injected);
+    if (key) await this._removeMounts(key, info.worktreeDir);
     const retained = await this._recordCommitFailure(commit, { info, branchRecord: this.state.branch });
     const merged = await this._mergeBack(key, info, this.state.branch, { retained });
     if (retained) {
       await this._snapshotRetained(info);
       this.workDir = this.projectDir;
-      await this._persist().catch(() => {});
+      await this._persist();
       return;
     }
     // branch:null — the branch is kept (done/error/stopped alike), except after a merge back:
@@ -6175,7 +6232,7 @@ export class RunHarness extends EventEmitter {
       await appendAudit(
         this.pipeline.dir,
         `Worktree removed at \`${info.worktreeDir}\` (${dropped ? `deleted branch \`${info.branch}\`; no changes` : `${merged ? 'deleted' : 'kept'} branch \`${info.branch}\``}).`,
-      ).catch(() => {});
+      );
     }
     // Reflect the post-teardown reality in state for any late observer.
     if (this.state.branch) {
@@ -6183,7 +6240,7 @@ export class RunHarness extends EventEmitter {
       this.state.branch.branchKept = !merged && !dropped;
     }
     this.workDir = this.projectDir;
-    await this._persist().catch(() => {});
+    await this._persist();
   }
 
   /**
@@ -6207,7 +6264,7 @@ export class RunHarness extends EventEmitter {
       const commit = await this._commitWork(info, branchRecord,
         { excludePathspecs: this._excludePathspecs(projectKey_), forcePaths: ec.forced, unstagePaths: ec.owned });
       await this._dropMergeBaseRef(projectKey_);
-      await removeInjectedPaths(info.worktreeDir, this._injectedFor(projectKey_, info.worktreeDir));
+      await this._removeMounts(projectKey_, info.worktreeDir);
       const retained = await this._recordCommitFailure(commit, { key: projectKey_, info, branchRecord });
       const merged = await this._mergeBack(projectKey_, info, branchRecord, { retained });
       if (retained) {
@@ -6233,7 +6290,7 @@ export class RunHarness extends EventEmitter {
         await appendAudit(
           this.pipeline.dir,
           `Worktree \`${projectKey_}\` removed at \`${info.worktreeDir}\` (${memberBranchNote(info.branch, { readOnly, dropped, merged })}).`,
-        ).catch(() => {});
+        );
       }
       if (branchRecord) {
         branchRecord.worktreeRemoved = true;
@@ -6247,7 +6304,7 @@ export class RunHarness extends EventEmitter {
     if (!anyRetained) this._mirrorPrimaryBranchTeardown();
     this.branchInfo = null;
     this.workDir = this.projectDir;
-    await this._persist().catch(() => {});
+    await this._persist();
   }
 
   /**
@@ -6270,7 +6327,7 @@ export class RunHarness extends EventEmitter {
         ...(holder ? { holder } : {}) };
       this._log('worktree', 'warn', `${key}: not merged back into ${source} (${kind}): ${reason}`);
       if (this.pipeline) {
-        await appendAudit(this.pipeline.dir, `Not merged back into \`${source}\` (\`${key}\`): ${reason}. The work stays on \`${info.branch}\`.`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Not merged back into \`${source}\` (\`${key}\`): ${reason}. The work stays on \`${info.branch}\`.`);
       }
       return false;
     };
@@ -6289,7 +6346,7 @@ export class RunHarness extends EventEmitter {
           branchRecord.mergeBack = { merged: true, sha: to, commits: 0, at };
           this._log('worktree', 'info', `${key}: nothing to merge back into ${source} (the run ended ${this.state.status || 'early'} with no commits)`);
           if (this.pipeline) {
-            await appendAudit(this.pipeline.dir, `Nothing to merge back into \`${source}\` (\`${key}\`): the run made no commits.`).catch(() => {});
+            await appendAudit(this.pipeline.dir, `Nothing to merge back into \`${source}\` (\`${key}\`): the run made no commits.`);
           }
           return true;
         }
@@ -6304,7 +6361,7 @@ export class RunHarness extends EventEmitter {
       const where = r.holder ? ` in the local copy of run ${r.holder}` : '';
       this._log('worktree', 'info', `${key}: merged back into ${source}${where} (${r.commits} commit(s), now ${r.to.slice(0, 10)})`);
       if (this.pipeline) {
-        await appendAudit(this.pipeline.dir, `Merged back: \`${source}\` fast-forwarded to \`${r.to.slice(0, 10)}\`${where} (${r.commits} commit(s), \`${key}\`).`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Merged back: \`${source}\` fast-forwarded to \`${r.to.slice(0, 10)}\`${where} (${r.commits} commit(s), \`${key}\`).`);
       }
       return true;
     } catch (err) {
@@ -6361,18 +6418,19 @@ export class RunHarness extends EventEmitter {
       const wt = info.worktreeDir;
       const injected = this.injectedPaths?.[key] ?? [];
       // (1) rescue FIRST — read-only, so a later step failing cannot lose the edit.
-      const rescued = await rescueModifiedMounts({
-        baseDir: wt, entries: injected, pipelineDir, scope: key, pipelineId: this.pipeline?.id,
-      });
-      for (const w of rescued) await this._recordRunWarning(w);
+      await this._rescueMounts(key, wt);
       // (2) strip the worca-cc-managed CLAUDE.md fence BEFORE the commit.
       for (const e of injected) {
         if (e?.kind !== 'claudeMdSection' || !e.path) continue;
         try {
-          const file = join(wt, e.path);
-          const before = await readFile(file, 'utf8');
-          const after = stripClaudeMdFence(before, this.pipeline?.id);
-          if (after !== before) await writeFile(file, after, 'utf8');
+          // A project may link its CLAUDE.md inside the checkout; one that leads out of it is not worca's to rewrite.
+          const [root, file] = await Promise.all([realpath(wt), realpath(join(wt, e.path))]);
+          await inRealFolder(root, dirname(file), async (d) => {
+            const at = d.at(basename(file));
+            const before = await readRegularText(at);
+            const after = stripClaudeMdFence(before, this.pipeline?.id);
+            if (after !== before) await writeFileAtomic(at, after, { mode: (await lstat(at)).mode & 0o777 });
+          }, { create: false });
         } catch { /* best-effort: a missing file needs no strip */ }
       }
       // (3) commit onto the kept branch, excluding every injected path.
@@ -6390,7 +6448,7 @@ export class RunHarness extends EventEmitter {
       const retained = await this._recordCommitFailure(commit, { key, info, branchRecord });
       // (4) remove what worca-cc injected, so nothing can be committed dangling or
       // outlive the run root. An engine config file worca did not write stays (_injectedFor).
-      await removeInjectedPaths(wt, this._injectedFor(key, wt));
+      await this._removeMounts(key, wt);
       const merged = await this._mergeBack(key, info, branchRecord, { retained });
       if (retained) {
         await this._snapshotRetained(info, key);
@@ -6432,7 +6490,7 @@ export class RunHarness extends EventEmitter {
         await appendAudit(
           this.pipeline.dir,
           `Worktree \`${key}\` removed at \`${wt}\` (${memberBranchNote(info.branch, { readOnly, dropped, merged })}).`,
-        ).catch(() => {});
+        );
       }
       if (branchRecord) {
         branchRecord.worktreeRemoved = true;
@@ -6451,18 +6509,19 @@ export class RunHarness extends EventEmitter {
       const work = join(this.runRoot, WORK_DIR_NAME);
       // P3-D19: rescue and remove only inside the run's own work/ — never through one an agent swapped for a link (the
       // harvest below refuses that one and keeps the root)
-      if (await ownWorkDir(work)) {
+      const own = await this._openCheckout(work);
+      if (own) {
         // rescue FIRST (read-only), as the git and folder arms do: an agent's edit to a mounted skill is never lost
         const rescued = await rescueModifiedMounts({
-          baseDir: work, entries: this.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: this.pipeline?.id, strict: true,
+          baseDir: own, entries: this.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: this.pipeline?.id,
         });
         for (const w of rescued) await this._recordRunWarning(w);
-        await removeInjectedPaths(work, this._injectedFor(NO_PROJECT_KEY, work), { strict: true });
+        await removeInjectedPaths(own, this._injectedFor(NO_PROJECT_KEY, work)).finally(() => own.close());
       }
       const h = await harvestWork({ workDir: work, pipelineDir });
       if (h.ok) {
         for (const f of h.files) this._artifact(WORK_ARTIFACT_KIND, join(pipelineDir, ...f.split('/')));
-        if (h.files.length) await appendAudit(pipelineDir, `Kept ${h.files.length} file${h.files.length === 1 ? '' : 's'} from work/ as artifacts.`).catch(() => {});
+        if (h.files.length) await appendAudit(pipelineDir, `Kept ${h.files.length} file${h.files.length === 1 ? '' : 's'} from work/ as artifacts.`);
         await updateRunManifest(this.runRoot, { workHarvested: { files: h.files.length, bytes: h.bytes, unindexed: h.unindexed, at } });
       } else {
         retainedMembers.push({ projectKey: NO_PROJECT_KEY, copyDir: work, workMode: 'none', reason: RETAIN_REASONS.WORK_COPY_FAILED, at });
@@ -6475,7 +6534,7 @@ export class RunHarness extends EventEmitter {
       // by the §8.11 known set, so only this rescue can catch edits inside it.
       const rootRescued = await rescueModifiedMounts({
         baseDir: this.runRoot, entries: this.injectedPaths?.runRoot ?? [], pipelineDir,
-        scope: 'runRoot', pipelineId: this.pipeline?.id,
+        scope: 'runRoot', pipelineId: this.pipeline?.id, links: false,
       });
       for (const w of rootRescued) await this._recordRunWarning(w);
       // A retained root keeps its checkouts for the person; the scratch folder is only the agents' throwaways.
@@ -6512,7 +6571,7 @@ export class RunHarness extends EventEmitter {
         }
       }
     }
-    await this._persist().catch(() => {});
+    await this._persist();
   }
 
   /**
@@ -6600,7 +6659,7 @@ export class RunHarness extends EventEmitter {
     if (this.pipeline) {
       await appendAudit(this.pipeline.dir, notWritten ? message
         : `Commit FAILED for \`${info?.branch || '(unknown)'}\` at git ${result.step}: ${message}. ` +
-        `Worktree RETAINED at \`${info?.worktreeDir || '(unknown)'}\`.`).catch(() => {});
+        `Worktree RETAINED at \`${info?.worktreeDir || '(unknown)'}\`.`);
     }
     // Persist NOW. The callers' later _persist() is best-effort/swallowed; the
     // retention stamp must not ride on it (F2's crash window). _persist() also
@@ -6690,10 +6749,10 @@ export class RunHarness extends EventEmitter {
     if (why) throw markTerminal(new Error(`partial re-scan: ${why}; use Re-scan for a full one`));
     let map = stored.map;
     if (map.graph && map.graph.file) {
-      const copied = await copyFile(join(workspaceStorePath(wsId), WORKSPACE_GRAPH_FILE), join(this.pipeline.dir, WORKSPACE_GRAPH_FILE)).then(() => true, () => false);
+      const copied = await copyRegularFile(join(workspaceStorePath(wsId), WORKSPACE_GRAPH_FILE), join(this.pipeline.dir, WORKSPACE_GRAPH_FILE)).then(() => true, () => false);
       map = { ...map, graph: copied ? { ...map.graph, file: WORKSPACE_GRAPH_FILE } : { mode: 'none', file: null, nodes: 0, bridges: 0 } };
     }
-    await writeFile(dest, JSON.stringify({ map }), 'utf8');
+    await writeFileAtomic(dest, JSON.stringify({ map }));
   }
 
   /**
@@ -6764,10 +6823,10 @@ export class RunHarness extends EventEmitter {
     this.state.workspaceScan = { ...res, at: new Date().toISOString() };
     if (res.outcome === 'failed') {
       this._log('orchestrator', 'warn', `Workspace not saved: ${res.error}`);
-      await appendAudit(this.pipeline.dir, `Workspace **not saved**: ${res.error}`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Workspace **not saved**: ${res.error}`);
     } else {
       this._log('orchestrator', 'info', `Workspace ${res.outcome}: ${this.workspace.name} (${res.workspaceId})`);
-      await appendAudit(this.pipeline.dir, `Workspace **${res.outcome}**: \`${res.workspaceId}\`.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Workspace **${res.outcome}**: \`${res.workspaceId}\`.`);
     }
   }
 
@@ -6799,6 +6858,13 @@ export class RunHarness extends EventEmitter {
     if (!cwd) return { ok: true, committed: false, sha: null };
     if (this._isWorkspaceScan()) {
       this._log('git', 'info', 'Read-only workspace scan: nothing is committed.');
+      return { ok: true, committed: false, sha: null };
+    }
+    // A link an agent put at the checkout's path leads to another repository, maybe another person's: nothing is committed there.
+    const own = await openCheckout(cwd);
+    await own?.close();
+    if (!own && existsSync(cwd)) {
+      await this._recordRunWarning(`nothing was committed: the checkout at ${cwd} is not the run's own folder`);
       return { ok: true, committed: false, sha: null };
     }
     // ignoreAbort on every call: teardown runs after stop/error has aborted the
@@ -6930,7 +6996,7 @@ export class RunHarness extends EventEmitter {
       await appendAudit(
         this.pipeline.dir,
         `Committed agent work to \`${info.branch}\` at \`${sha.slice(0, 10)}\`.`,
-      ).catch(() => {});
+      );
     }
     return { ok: true, committed: true, sha };
   }
@@ -7158,13 +7224,13 @@ export class RunHarness extends EventEmitter {
     const waitNow = !!(net && !net.reachable);
     if (!waitNow && verdict.outcome !== 'retry' && verdict.outcome !== 'prompt') return verdict;   // no recovery round
     this._log(node.key, 'warn', `recoverable ${cls} error: ${err.message}`, err?.stream ? ERR_STREAM : null);
-    await appendAudit(this.pipeline.dir, `Recoverable **${cls}** error on ${node.key}: ${firstLine(err.message)}`).catch(() => {});
+    await appendAudit(this.pipeline.dir, `Recoverable **${cls}** error on ${node.key}: ${firstLine(err.message)}`);
 
     if (waitNow && this.auto) {
       const out = await this._networkWait(node.key, net);
       if (out === 'back') {
         this._log(node.key, 'info', `network back; retrying ${node.key}`);
-        await appendAudit(this.pipeline.dir, `Network back: ${net.host} answers again; retrying ${node.key}${byActor(NETWORK_ACTOR)}.`, { actor: NETWORK_ACTOR }).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Network back: ${net.host} answers again; retrying ${node.key}${byActor(NETWORK_ACTOR)}.`, { actor: NETWORK_ACTOR });
         return { outcome: 'retry', reset: true };                          // a fresh retry budget (D7)
       }
       if (out === 'aborted') return { outcome: 'retry' };                  // the caller unwinds as the pause / stop
@@ -7320,7 +7386,7 @@ export class RunHarness extends EventEmitter {
     // Never null the point here (a crash before the next completion would leave the row unresumable).
     if (this.state.resumePoint) this.state.resumePoint = { ...this.state.resumePoint, network: this._net ? { ...this._net } : undefined };
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** An execution succeeded: the outage is over unless a sibling still waits (D6). */
@@ -7442,7 +7508,7 @@ export class RunHarness extends EventEmitter {
       for (const key of frozen) this._clockPause(key);
       this.state.totalActiveMs = sumStepActive(this.state.steps);
       this._emit('state', this.getState()); // UI freezes the live timer
-      this._persist().catch(() => {});
+      this._persist();
     }
 
     this._emit('question', {
@@ -7509,7 +7575,7 @@ export class RunHarness extends EventEmitter {
         this._asksWaiting += 1;
         this._runClockPause();
         this._emit('state', this.getState());
-        this._persist().catch(() => {});
+        this._persist();
         // A throw inside a Promise executor REJECTS the ask (and fails the node): night mode
         // must never break a question the user could still answer.
         const nq = { id, kind, questions, issues, recovery, wireId, executionId, deliveryNo, holdNo, workflow, plan, form, version, answerSchema, autoValues, nodeId, agent, origin };
@@ -7549,7 +7615,7 @@ export class RunHarness extends EventEmitter {
       for (const key of stillRunning) this._clockResume(key);
       if (restarted || stillRunning.length) {
         this._emit('state', this.getState());
-        this._persist().catch(() => {});
+        this._persist();
       }
     }
   }
@@ -7784,7 +7850,7 @@ export class RunHarness extends EventEmitter {
   _nightAutoFallback(q, why) {
     if (this.pendingQuestion?.id !== q.id) return;
     const payload = autoAnswerPayload(q);
-    const record = { choice: JSON.stringify(payload).slice(0, 500), strategy: 'auto', confidence: null, flagged: true, rationale: `gave the --yes answer instead: ${why}`, reversible: null };
+    const record = { choice: proseHead(JSON.stringify(payload), 500), strategy: 'auto', confidence: null, flagged: true, rationale: `gave the --yes answer instead: ${why}`, reversible: null };
     this._night.decisions.set(q.id, { ...record, kind: q.kind, questionId: q.id });
     let ok = false;
     try { ok = this.answer(q.id, payload, NIGHT_ACTOR); } catch { ok = false; }
@@ -7830,7 +7896,7 @@ export class RunHarness extends EventEmitter {
       const c = awayAnswerCounts([rec]);
       this._night.answers += c.answers; this._night.checks += c.checks;
     }
-    this._log('night', rec.flagged ? 'warn' : 'info', `Away mode ${record.guardrail ? `limit ${record.guardrail}` : `answered ${q.kind} ${q.id} → ${String(record.choice).slice(0, 120)}`}${rec.flagged ? ' (please check)' : ''}`);
+    this._log('night', rec.flagged ? 'warn' : 'info', `Away mode ${record.guardrail ? `limit ${record.guardrail}` : `answered ${q.kind} ${q.id} → ${proseHead(record.choice, 120)}`}${rec.flagged ? ' (please check)' : ''}`);
     this.state.night = this._nightSnapshot();
     this._emit('state', this.getState());
     if (this.policyRun) this._persistPolicyState({ unattended: true, night: { decisions: this._night.count, flagged: this._night.flagged, answers: this._night.answers, checks: this._night.checks } });
@@ -7884,12 +7950,12 @@ export class RunHarness extends EventEmitter {
     // A paused run resumes from its saved point, which captured the switch at pause time.
     if (status === 'paused' && this.state.resumePoint?.night) {
       this.state.resumePoint.night.override = mode;
-      this._persist().catch(() => {});
+      this._persist();
     }
     // No _recordAction: lastAction is "who stopped / paused / resumed" (the Paused-by banner and
     // _auditAction read it). The audit line below names who flipped the switch.
     const label = RUN_SWITCH_OPTIONS.find((o) => o.value === mode)?.label ?? mode;
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, `- Away mode on this run set to **${label}**${byActor(by)}.`, { actor: by }).catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, `- Away mode on this run set to **${label}**${byActor(by)}.`, { actor: by });
     this.state.night = this._nightSnapshot();
     this._emit('state', this.getState());
     this._nightArm();
@@ -8012,9 +8078,8 @@ export class RunHarness extends EventEmitter {
       systemPrompt: res?.systemPrompt ?? null, prompt: res?.prompt ?? null, rawReply: res?.rawReply ?? null,
     };
     try {
-      const dir = join(this.pipeline.dir, 'night');
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, `${id}.json`), JSON.stringify(rec, null, 2) + '\n', 'utf8');
+      // The agent can write in the pipeline dir: never through a link planted at `night` or at the file's name.
+      await inRealFolder(this.pipeline.dir, join(this.pipeline.dir, 'night'), (dir) => writeFileAtomic(dir.at(`${id}.json`), JSON.stringify(rec, null, 2) + '\n'));
     } catch { /* best effort */ }
   }
 
@@ -8190,7 +8255,13 @@ export class RunHarness extends EventEmitter {
     // worktree failed with "sourceBranch is not a valid ref". Require dir to BE the repo toplevel; a dir inside a repo
     // is refused (terminal: a resume would replay into the same refusal); only a dir in NO repo is `git init`ed.
     const projReal = await realpath(dir).catch(() => resolve(dir));
-    const top = await this._git(['rev-parse', '--show-toplevel'], { cwd: dir });
+    // A git that gave no answer (too slow and ended, held by a pipe, its config refused) says nothing about the folder:
+    // read as "no repository" or "no commit" it would be git-inited or get a commit of everything in it.
+    const answered = (r) => {
+      if (r.ok || r.code >= 0 || !gitAvailable() || this.abort.signal.aborted) return r;
+      throw new Error(`git gave no answer in ${dir}: ${r.stderr.trim() || 'it was ended'}`);
+    };
+    const top = answered(await this._git(['rev-parse', '--show-toplevel'], { cwd: dir }));
     let topReal = null;
     if (top.ok && top.stdout.trim()) {
       topReal = await realpath(top.stdout.trim()).catch(() => top.stdout.trim());
@@ -8201,7 +8272,7 @@ export class RunHarness extends EventEmitter {
     // changed since, on the first run and on the setup replay alike.
     if (this._isWorkspaceScan()) {
       const why = !isOwnRepo ? 'is not its own git repository'
-        : (await this._git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: dir })).ok ? null : 'has no commit';
+        : answered(await this._git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: dir })).ok ? null : 'has no commit';
       if (why) throw new Error(`read-only workspace scan: ${dir} ${why}`);
     }
     if (!isOwnRepo) {
@@ -8223,11 +8294,11 @@ export class RunHarness extends EventEmitter {
       if (made) {
         const hint = worcaNestedRepoHint(dir, made);
         this._log('git', 'warn', hint);
-        if (this.pipeline) await appendAudit(this.pipeline.dir, `Warning: ${hint}`).catch(() => {});
+        if (this.pipeline) await appendAudit(this.pipeline.dir, `Warning: ${hint}`);
       }
     }
     // Is there any commit yet?
-    const head = await this._git(['rev-parse', 'HEAD'], { cwd: dir });
+    const head = answered(await this._git(['rev-parse', 'HEAD'], { cwd: dir }));
     if (!head.ok) {
       await this._gitIndexWrite(['add', '-A'], { cwd: dir });
       const commit = await this._git([
@@ -8244,7 +8315,7 @@ export class RunHarness extends EventEmitter {
         this._log('git', 'warn', `initial commit failed: ${commit.stderr.trim()}`, errStreamAttr(commit.stderr));
       }
     }
-    const ref = await this._git(['rev-parse', 'HEAD'], { cwd: dir });
+    const ref = answered(await this._git(['rev-parse', 'HEAD'], { cwd: dir }));
     return ref.ok ? ref.stdout.trim() : null;
   }
 
@@ -8433,7 +8504,7 @@ export class RunHarness extends EventEmitter {
           : `task-source write-back failed: ${outcome.error}; use "Report result" in the results view to retry`);
       } else if (outcome?.ok && !outcome.skipped) {
         // Ticket updates (D11): the plugin's outcome line ends the audit line, quoted as data ("…: “Moved to Resolved.”")
-        await appendAudit(this.pipeline.dir, reportedAuditLine(outcome, event)).catch(() => {});
+        await appendAudit(this.pipeline.dir, reportedAuditLine(outcome, event));
       }
     } catch (err) {
       this._log('writeback', 'warn', event === 'started'
@@ -8456,9 +8527,9 @@ export class RunHarness extends EventEmitter {
     // assigned before stop won the race) alongside a torn-down worktree.
     this.state.resumePoint = null;
     if (this.pipeline) {
-      await this._persist().catch(() => {});
+      await this._persist();
       const rs = this.state.reviewStop;
-      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${reviewReasonSentence(rs.reason)}`).catch(() => {});
+      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${reviewReasonSentence(rs.reason)}`);
       else await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
       // The diff artifact must survive a non-done terminal path too: the work done
       // up to this point IS committed onto the kept feature branch by the teardown
@@ -8529,7 +8600,7 @@ export class RunHarness extends EventEmitter {
         await appendAudit(
           this.pipeline.dir,
           `Git checkpoint for \`${m.projectKey}\` at \`${ref.slice(0, 10)}\`.`,
-        ).catch(() => {});
+        );
       } else {
         this._log('git', 'warn', `No git checkpoint ref for ${m.projectKey} (continuing).`);
       }
@@ -8591,10 +8662,13 @@ export class RunHarness extends EventEmitter {
    * that names a path an ignore rule already matches ("paths are ignored … use -f"), which would fail every commit.
    * worca's own info/exclude line keeps them out (engines/project-files.mjs writes one for every file it writes inside a
    * work tree), and the callers take them back out of the index (_engineConfigState `owned`).
+   * A mount path is given as git names it, through a link inside the checkout; one that a link leads to the project's own
+   * files is no mount any more and is never named: the commit takes what is named here out of the index (_leadsElsewhere).
    * @param {string} projectKey
    * @returns {string[]}
    */
   _excludePathspecs(projectKey) {
+    const root = this.workDirs?.get(projectKey);
     const entries = this.injectedPaths?.[projectKey] ?? [];
     // Workflow tests 3a (D55): what "Before each try, run" made is not the try's work. Absent on every other run.
     // `literal`: a `*`, `?` or `[` in a path the setup made is that character, never a pattern.
@@ -8603,8 +8677,8 @@ export class RunHarness extends EventEmitter {
     const plugins = Array.isArray(this._tryPluginPaths) ? this._tryPluginPaths.map((p) => `:(exclude,literal)${p}`) : [];
     if ((!Array.isArray(entries) || !entries.length) && !setup.length && !plugins.length) return [];
     return [...(Array.isArray(entries) ? entries : [])
-      .filter((e) => e && e.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig')
-      .map((e) => `:(exclude)${e.path}`), ...setup, ...plugins];
+      .filter((e) => e && e.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig' && !this._leadsElsewhere(projectKey, e))
+      .map((e) => (root ? gitPathOf(root, e.path) : e.path)).filter(Boolean).map((p) => `:(exclude)${p}`), ...setup, ...plugins];
   }
 
   /**
@@ -8798,7 +8872,7 @@ export class RunHarness extends EventEmitter {
     // test/run-harness-hooks pins the contract).
     this._emit('state', this.getState());
     // Persist on phase boundaries so history/audit stay fresh.
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   _recordStep(phase, cycle, status, nodeId = null) {
@@ -8926,7 +9000,7 @@ export class RunHarness extends EventEmitter {
     // (The `_log` above is kept regardless: it also EMITS, which is what a watching
     // UI sees.)
     if (this.logWriter?.isClosed?.()) {
-      await appendAudit(this.pipeline.dir, `Direction **${rec.id}** posted (${rec.source}): ${rec.text}`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Direction **${rec.id}** posted (${rec.source}): ${rec.text}`);
     }
     return rec;
   }
@@ -9148,21 +9222,21 @@ export class RunHarness extends EventEmitter {
     const initPaused = this.modelConfirm?.at === 'init' && this.modelConfirm.stepKey === key;
     if (!e.init && !initPaused && typeof e.sessionId === 'string' && step && step.sessionId !== e.sessionId) {
       step.sessionId = e.sessionId;
-      this._persist().catch(() => {});
+      this._persist();
     }
     if (!e.init) return;
     this._log(role, 'debug', `[init] model=${e.model || '?'}`, attr);
     // #1450 D-g: "Let Claude Code decide" is consent — a premium pick is said, never paused on.
     if (typeof e.modelNote === 'string' && e.modelNote) {
       this._log(role, 'info', e.modelNote, attr);
-      if (this.pipeline?.dir) appendAudit(this.pipeline.dir, e.modelNote).catch(() => {});
+      if (this.pipeline?.dir) appendAudit(this.pipeline.dir, e.modelNote);
     }
     // §4.7: stamp the session's ACTUAL model on the step (mirrors the
     // sessionId stamp above) so the UI can resolve the "default" caption to
     // a concrete name. Display-only; sub-agent events never carry init.
     if (step && e.model && step.modelUsed !== e.model) {
       step.modelUsed = e.model;
-      this._persist().catch(() => {});
+      this._persist();
     }
     // §10: an init without an `mcpServers` list says nothing about the copies (never "absent").
     if (Array.isArray(e.mcpServers) && this.mcpLayer?.copies.length) this._recordMcpInit(e.mcpServers);
@@ -9625,7 +9699,7 @@ export class RunHarness extends EventEmitter {
         skills: merged,
         ts: new Date().toISOString(),
       });
-      this._persist().catch(() => {}); // mirrors _recordCost: per-step skills survive a reload
+      this._persist(); // mirrors _recordCost: per-step skills survive a reload
     } else {
       const rec = this.state.subAgents.find((s) => s.id === subId);
       if (!rec) return;
@@ -9660,7 +9734,7 @@ export class RunHarness extends EventEmitter {
         graphifyCount: step.graphifyCount,
         ts: new Date().toISOString(),
       });
-      this._persist().catch(() => {}); // mirrors _recordSkills: survives a reload
+      this._persist(); // mirrors _recordSkills: survives a reload
     } else {
       const rec = this.state.subAgents.find((s) => s.id === subId);
       if (!rec) return;
@@ -9781,7 +9855,7 @@ export class RunHarness extends EventEmitter {
     if (calls.free) step.bridgeFreeCalls = (step.bridgeFreeCalls || 0) + calls.free;
     this.state.updatedAt = new Date().toISOString();
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** Book `costUsd` on step `stepKey` (and the run total + spend ledger). `aux` names a worca-owned
@@ -9828,7 +9902,7 @@ export class RunHarness extends EventEmitter {
     }
     this.state.updatedAt = new Date().toISOString();
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** The step a cost books on: `key`, else the preflight bookend, else the first row (null when
@@ -9857,7 +9931,7 @@ export class RunHarness extends EventEmitter {
       const seen = (this._sessionMismatchAudited ||= new Set());
       if (!seen.has(sid)) { seen.add(sid); this._sessionAudit(line); }
     } else if (line) this._sessionAudit(line);
-    if (SESSION_PERSIST_KINDS.has(rec.kind)) this._persist().catch(() => {});
+    if (SESSION_PERSIST_KINDS.has(rec.kind)) this._persist();
     // One conversation has no main agent (Task 65): its turns are the steps' own, so they write no `host` record.
     if (this.telemetry && summary?.mode !== 'shared') this._hostTelemetry(sid, rec);
   }
@@ -9890,7 +9964,7 @@ export class RunHarness extends EventEmitter {
   }
 
   _sessionAudit(line) {
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, line).catch(() => {});
+    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, line);
   }
 
   /** C7: the member row's reference into its session (a partial one at bind, the full one after booking). The member's own
@@ -9909,7 +9983,7 @@ export class RunHarness extends EventEmitter {
       this._upsertSubAgent(sub);
     }
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** C39: a member waiting for its session's host says "queued" until it starts or is cancelled. */
@@ -10035,7 +10109,7 @@ export class RunHarness extends EventEmitter {
     if (Number.isFinite(floorUsd) && floorUsd >= 0) b.floorUsd = (b.floorUsd || 0) + floorUsd;
     this.state.updatedAt = new Date().toISOString();
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** Remember one streamed top-level assistant message of step `stepKey` until a `result` prices it. */
@@ -10205,7 +10279,6 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  /** @returns {Promise<boolean>} whether the state reached the row. */
   /** The round / resolve markers, on state.branch from the first frame and the first save: the Runs list and a chat's run
    *  card fold a fix run under its origin while its worktree is still being set up (_setupRunRoot replaces this record). */
   _earlyBranch() {
@@ -10213,6 +10286,11 @@ export class RunHarness extends EventEmitter {
     return roundOf || resolves ? { ...(resolves ? { resolves } : {}), ...(roundOf ? { roundOf } : {}) } : null;
   }
 
+  /**
+   * Save the run state to its row. Never rejects: callers fire it without a `.catch`, so a failed write and a
+   * failure while handling that write (the warn, the pause) both end here as `false`.
+   * @returns {Promise<boolean>} whether the state reached the row.
+   */
   async _persist() {
     const rpNow = this.state.resumePoint;
     if (rpNow && typeof rpNow === 'object' && this._metricsIv) rpNow.interventions = { ...this._metricsIv };
@@ -10236,10 +10314,12 @@ export class RunHarness extends EventEmitter {
       // Best effort, but never silent (3.6): a full disk would freeze the run's saved position while the
       // run kept going, and a crash would then resume from far back. A few failures in a row pause it.
       this._persistFailures = (this._persistFailures || 0) + 1;
-      if (this._persistFailures === 1) this._log('orchestrator', 'warn', `could not save the run state: ${firstLine(err?.message || err)}`);
-      if (this._persistFailures === PERSIST_FAILURE_PAUSE && this.state.status === 'running') {
-        this._pauseFor(REASON.ERROR, err, { detail: `the run could not save its state ${PERSIST_FAILURE_PAUSE} times in a row (${firstLine(err?.message || err)}); free disk space or fix the database, then resume` });
-      }
+      try {
+        if (this._persistFailures === 1) this._log('orchestrator', 'warn', `could not save the run state: ${firstLine(err?.message || err)}`);
+        if (this._persistFailures === PERSIST_FAILURE_PAUSE && this.state.status === 'running') {
+          this._pauseFor(REASON.ERROR, err, { detail: `the run could not save its state ${PERSIST_FAILURE_PAUSE} times in a row (${firstLine(err?.message || err)}); free disk space or fix the database, then resume` });
+        }
+      } catch { /* the warn or the pause failed too: still never reject into a caller that does not catch */ }
       return false;
     }
   }
@@ -10570,7 +10650,7 @@ export class RunHarness extends EventEmitter {
         // The parked sandbox ended (its max wait, a provider restart): every finished step is already home, so
         // continue in a fresh one. A step whose agent session lived in the old sandbox re-runs fresh.
         this._execLog('warn', `sandbox ${record.sandboxId} is gone (${firstLine(err.message)}); starting a fresh ${b.label} from the work so far`);
-        await appendAudit(this.pipeline.dir, `Resume: the ${b.label} ${record.sandboxId} was gone; continued in a fresh one.`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Resume: the ${b.label} ${record.sandboxId} was gone; continued in a fresh one.`);
         await this._startExecEnv();
         return;
       }
@@ -10584,7 +10664,7 @@ export class RunHarness extends EventEmitter {
     if (target && (target.name !== record.environment || (target.buildId || null) !== (record.environmentBuild || null))) {
       const change = `${was(record.environment, record.environmentBuild)} → ${was(target.name, target.buildId)}`;
       this._execLog('info', `the run's ${b.environmentNoun} changed while it was paused (${change}); replacing sandbox ${record.sandboxId} with a fresh ${b.label}`);
-      await appendAudit(this.pipeline.dir, `Resume: the ${b.environmentNoun} changed (${change}); continued in a fresh ${b.label}.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Resume: the ${b.environmentNoun} changed (${change}); continued in a fresh ${b.label}.`);
       const old = this.execEnv; this.execEnv = null;
       await old.close('environment changed').catch(() => {});
       this._releaseExecEnvSlot();
@@ -10639,7 +10719,7 @@ export class RunHarness extends EventEmitter {
     this._metricsIv.pausedAt = new Date().toISOString();   // resume() measures the parked time from here
     this._metricsIv.lastPauseReason = this.pauseReason || null;
     // _setPauseReason (run-harness.mjs:820) always stores a string or null.
-    this._metricsIv.lastPauseDetail = this.pauseDetail == null ? null : String(this.pauseDetail).slice(0, 400);
+    this._metricsIv.lastPauseDetail = this.pauseDetail == null ? null : redactAskText(this.pauseDetail).slice(0, 400);
     if (rp && typeof rp === 'object') {
       if (this._setupDone) { delete rp.setupIncomplete; delete rp.titleProvisional; }
       else {
@@ -10824,35 +10904,50 @@ export class RunHarness extends EventEmitter {
     if (this.isWorkspace) await this._buildWorktreeGraphAll(); else await this._buildWorktreeGraph();
     this._checkAbort();
     this._setupStage('Preparing the agents');
-    // 3d) the skills gate + legacy injection — run()'s block, agent keys from the frozen manifest
-    const requiredSkills = collectRequiredSkills(this.registry, this._engineAgentKeys());
+    // 3d) the skills gate, the legacy injection and the assets: run()'s own method, agent keys from the frozen manifest
+    const resolvedSkills = await this._gateSkillsAndAssets(this._engineAgentKeys());
+    await appendAudit(this.pipeline.dir, 'Setup replayed on resume (the paused run never finished it).');
+    return resolvedSkills;
+  }
+
+  /**
+   * run()'s step 3d, which the setup replay on resume runs too: one method, so the two cannot drift apart.
+   * - Skills: resolve and validate every skill the agents declare (a missing one throws, the run pauses, and the replay
+   *   gates again on resume). In legacy run-root mode, copy the bundled and plugin skills into each real isolated
+   *   worktree, never the main projectDir (a copy must never pollute the user's working tree), in the folder the run's
+   *   engine reads: Claude Code's `.claude/skills`, every other engine's `.agents/skills`.
+   * - Assets: stage every declared asset into the RUN FOLDER. Unlike a skill, which must land on the engine's scan path
+   *   inside a worktree, an asset is plain files the agent reads or copies, and the run folder is the one directory
+   *   every agent reaches under both run-root modes (before this, the deck kit shipped inside worca while the builder
+   *   prompt said "cp from the project checkout", and a run whose project was an unrelated repo only found the kit by
+   *   globbing the filesystem). On a replay it is needed as much as the gate: an agent whose `requiresAssets` folder
+   *   was never staged would have nothing to copy. stageAssets overwrites by design, so running it again is safe.
+   * @param {Iterable<string>} agentKeys
+   * @returns {Promise<Map>} the resolved skills, empty when no agent declares one
+   */
+  async _gateSkillsAndAssets(agentKeys) {
+    const keys = [...(agentKeys || [])];   // read twice below, so a one-shot iterator is copied first
+    const requiredSkills = collectRequiredSkills(this.registry, keys);
     let resolvedSkills = new Map();
     if (requiredSkills.length) {
       const skillCtx = { repoRoot: REPO_ROOT, projectDir: this.projectDir, pluginDirs: pluginSkillDirs() };
-      resolvedSkills = validateSkills(requiredSkills, skillCtx);   // throws => caught => the run PAUSES again
+      resolvedSkills = validateSkills(requiredSkills, skillCtx);   // throws => caught => the run PAUSES
       if (this.runRootMode !== 'detached') {
         const candidates = this.isWorkspace ? [...this.workDirs.values()] : [this.workDir];
         const worktrees = candidates.filter((d) => d && d !== this.projectDir);
-        const injected = await injectSkills(resolvedSkills, { targets: worktrees });
+        const injected = await injectSkills(resolvedSkills, { targets: worktrees, rel: skillsRelFor(this.claude.engine) });
         if (injected.length) {
           await appendAudit(this.pipeline.dir, `Skills: injected ${injected.join(', ')} into ${worktrees.length} worktree(s).`);
         }
       }
     }
     this._checkAbort();
-    // 3d-bis) declared assets — run()'s block, same reason it exists there. The
-    // skills gate alone is not enough: a run that paused during setup and is
-    // resumed would reach an agent whose `requiresAssets` folder was never
-    // staged, and the agent's "copy it from the run folder" instruction would
-    // have nothing to copy. stageAssets overwrites by design, so replaying it is
-    // both safe and the point (the shipped asset is canonical).
-    const requiredAssets = collectRequiredAssets(this.registry, this._engineAgentKeys());
+    const requiredAssets = collectRequiredAssets(this.registry, keys);
     if (requiredAssets.length) {
       const staged = await stageAssets(requiredAssets, { root: REPO_ROOT, target: this.pipeline.dir, pluginDirs: pluginAssetDirs() });
       await appendAudit(this.pipeline.dir, `Assets: staged ${staged.join(', ')} into the run folder.`);
     }
     this._checkAbort();
-    await appendAudit(this.pipeline.dir, 'Setup replayed on resume (the paused run never finished it).').catch(() => {});
     return resolvedSkills;
   }
 
@@ -10926,7 +11021,7 @@ export class RunHarness extends EventEmitter {
       agentKey: null, trigger: { wireIds: [], freshPorts: [] },
     });
     this._emit('state', this.getState());
-    this._persist().catch(() => {});
+    this._persist();
   }
 
   /** The Sync stage row (x:sync:1) opens lazily — an all-up-to-date run shows none (plan D6).
@@ -11004,7 +11099,7 @@ export class RunHarness extends EventEmitter {
     if (!(c.ok && c.created)) return;
     this._createdSources.set(m.projectKey, c.to);
     this._log('sync', 'info', `${m.projectKey}: created local ${name} tracking ${remote}/${name}`);
-    await appendAudit(this.pipeline.dir, `Created local \`${name}\` in \`${m.projectKey}\` from \`${remote}/${name}\` (\`${String(c.to).slice(0, 10)}\`).`).catch(() => {});
+    await appendAudit(this.pipeline.dir, `Created local \`${name}\` in \`${m.projectKey}\` from \`${remote}/${name}\` (\`${String(c.to).slice(0, 10)}\`).`);
   }
 
   /** The branch record a member's diff-base fields ride: `state.branch` on a single-project run (it is what
@@ -11176,7 +11271,7 @@ export class RunHarness extends EventEmitter {
         } else {
           line = `Diff base for \`${key}\` moved to \`${s(want)}\`: the branch ${base.rebased ? 'was rebased or reset' : 'moved'} onto \`${base.ref}\` at \`${s(base.onto)}\`${want === base.onto ? '' : ' (git\'s own replay of the run\'s start onto it)'}. Base-branch commits do not count; the conflict resolution and the run's own work do.`;
         }
-        if (was && this.pipeline?.dir) await appendAudit(this.pipeline.dir, line).catch(() => {});
+        if (was && this.pipeline?.dir) await appendAudit(this.pipeline.dir, line);
       } catch (err) {
         this._log('worktree', 'warn', `${key}: diff base refresh failed: ${err?.message || err}`);
       }
@@ -11255,7 +11350,7 @@ export class RunHarness extends EventEmitter {
     };
     await appendAudit(this.pipeline.dir, `Sync \`${m.projectKey}\`: ${source} ${r.result}${r.reason ? ` (${r.reason})` : ''}` +
       `${r.commits ? `, ${r.commits} commit(s)` : ''}${r.to ? ` → \`${String(r.to).slice(0, 10)}\`` : ''}` +
-      ` (onDiverged ${cfg.onDiverged}, from ${cfg.policySource}).`).catch(() => {});
+      ` (onDiverged ${cfg.onDiverged}, from ${cfg.policySource}).`);
     // Run on the source branch: the run fast-forwards `source` onto its own work at the end, so it must
     // START from `source` itself, brought up to date. A diverged base (either policy) or a remote start
     // (dirty checkout, a checkout in another worktree, onDiverged 'origin') leaves `source` behind —
@@ -11305,7 +11400,7 @@ export class RunHarness extends EventEmitter {
     });
     if (this._runSlot.waited) {
       this._setupStage(prev);
-      await appendAudit(this.pipeline.dir, `Waited for a free run slot (at most ${max} runs at once, Settings › Runs › Machine load).`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Waited for a free run slot (at most ${max} runs at once, Settings › Runs › Machine load).`);
     }
   }
 

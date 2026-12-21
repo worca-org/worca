@@ -23,6 +23,8 @@ test('normalizeAnalysis redacts secrets from the rationale (stored, broadcast an
   const out = normalizeAnalysis({ decisions: [{ id: 'q1', choice: 'A', confidence: 80, rationale: `the .env holds ${key}`, reversible: true, scores: {} }] });
   assert.ok(!out.q1.rationale.includes(key));
   assert.match(out.q1.rationale, /sk-ant-<redacted>/);
+  const cut = normalizeAnalysis({ decisions: [{ id: 'q1', choice: 'A', confidence: 80, rationale: `${'x'.repeat(1989)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`, reversible: true, scores: {} }] });
+  assert.doesNotMatch(cut.q1.rationale, /ghp_A/, 'redacted before the cut at 2,000');
 });
 
 test('prompt carries question, options, criteria weights, memory and task', () => {

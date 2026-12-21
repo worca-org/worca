@@ -50,7 +50,7 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
       await app.fresh({ fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
-        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
         if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...DETAIL_ROW, status: 'stopped' }], ghAvailable: false });
         if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
         return null;

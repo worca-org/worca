@@ -454,7 +454,8 @@ so `worca run --exec-env e2b`, `worca e2b sweep` and `npm run e2b:build` work th
 - Environment: a sandbox gets the run engine's own settings (`ANTHROPIC_*`/`CLAUDE_*`, `OPENAI_*`/`CODEX_*`,
   `COPILOT_*` or `CURSOR_*`), the locale and, for scripts, the `WORCA_*` script variables. No engine's credential,
   endpoint or provider variable goes in, even when declared. Other `WORCA_*` variables, `OTEL_*` (telemetry
-  exporters), `E2B_*`, `GH_*`/`GITHUB_*` and any other `*_TOKEN`, `*_SECRET` or `*_KEY` stay on your machine. A
+  exporters), `E2B_*`, `GH_*`/`GITHUB_*` and any other `*_TOKEN`, `*_SECRET`, `*_KEY`, `*_PASSWORD`, `*_PASSWD`, `*_PASS` or
+  `*_CREDENTIAL(S)` stay on your machine. A
   script's own secret fields still reach it.
 - Hooks: the host guard is off inside the sandbox (no Worca server runs there), and agent-user isolation
   (`agentSpawn`, sudo) does not apply. A model routed through the model bridge or a `localhost`

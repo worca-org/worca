@@ -17,14 +17,16 @@ import { worcaHome } from '../src/core/projects.mjs';
 
 const home = useTempHome(after);
 
-// A hook inside the mount's sweep: turn.mjs imports `rm` from node:fs/promises by name, so the CJS object is patched and
-// the ESM bindings re-synced. One row arms it, for one folder name only.
-const realRm = fs.promises.rm;
+// A hook inside the mount's sweep: real-folder.mjs imports `rmdir` (on Windows `rm`) from node:fs/promises by name, so the
+// CJS object is patched and the ESM bindings re-synced. One row arms it, for one folder name only.
 let onSweepRm = null;
-fs.promises.rm = async function (p, ...a) {
-  if (onSweepRm && /askm_0000f00d$/.test(String(p))) { const f = onSweepRm; onSweepRm = null; f(); }
-  return realRm.call(this, p, ...a);
-};
+for (const name of ['rm', 'rmdir']) {
+  const real = fs.promises[name];
+  fs.promises[name] = async function (p, ...a) {
+    if (onSweepRm && /askm_0000f00d$/.test(String(p))) { const f = onSweepRm; onSweepRm = null; f(); }
+    return real.call(this, p, ...a);
+  };
+}
 syncBuiltinESMExports();
 
 const RESULT = (over = {}) => ({
@@ -379,7 +381,7 @@ test('a failed mount never breaks the turn: no skills this turn, a notice, the p
       turn = makeTurn(s, { skills: SKILLS() }, {
         runClaudeImpl: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); },
       });
-      // The delete lands inside the sweep's own rm: after the folder checks, before the mount.
+      // The delete lands inside the sweep's own removal: after the folder checks, before the mount.
       onSweepRm = () => { turn.stop(); deleteThread(s.thread.id); };
       try {
         assert.equal((await turn.run()).status, 'stopped');

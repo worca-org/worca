@@ -6,9 +6,10 @@
 // A rename Windows refuses for a moment (antivirus, a reader holding the file: EPERM, EBUSY, EACCES) is tried again with a
 // short backoff; when it still fails the raw file stays, one warning is logged, and the read path (pendingTryLogRedactor,
 // connectors.mjs readConnectorCalls) applies the redactors still held for that file.
-import { lstatSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
+import { lstatSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 
 /** The waits (ms) between rename attempts after a refused one: about one second in all, as graceful-fs does. */
 export const RENAME_RETRY_DELAYS_MS = Object.freeze([10, 20, 40, 60, 80, 100, 150, 200, 200, 200]);
@@ -42,7 +43,7 @@ export function redactTryLogOnce(file, redactor) {
     try {
       const st = lstatSync(file);
       if (!st.isFile()) return 'unchanged';   // a symlink (or anything but a plain file): never followed
-      const text = readFileSync(file, 'utf8');
+      const text = readRegularTextSync(file);
       const parts = text.split('\n');
       const torn = parts.pop();          // after the last newline: '' or a line still being written
       const lines = parts.map((l) => {

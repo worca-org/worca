@@ -17,7 +17,7 @@
 .info-bubble{position:fixed;z-index:70;background:var(--ink);color:var(--on-ink);border-radius:var(--r-card);
   padding:10px 13px;font-size:12px;line-height:1.5;max-width:340px;box-shadow:var(--shadow-pop);
   pointer-events:none;}
-.info-bubble code{font-family:var(--mono);font-size:11px;background:var(--on-ink-code);
+.info-bubble code{font-family:var(--mono);font-size:.92em;background:var(--on-ink-code);
   border-radius:var(--r-sm);padding:1px 4px;}
 .info-bubble .tip-desc{display:block;}
 .info-bubble .tip-line{display:block;margin-top:6px;font-family:var(--mono);font-size:11px;letter-spacing:.02em;opacity:.75;}

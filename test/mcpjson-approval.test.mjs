@@ -3,7 +3,7 @@
 // action that names them in the project's untracked .claude/settings.local.json.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, mkdir, readdir, writeFile, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,6 +89,50 @@ test('approve: outside a git repository it still writes the file', async () => {
   assert.equal(localSettingsTracked(p.dir), false);
   await approveCommittedMcp(p.dir, ['b']);
   assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['b'] });
+});
+
+// The approval is written as the server's user. Where agents run as another user they can put a link in the project, so
+// one that leaves it is refused; a person's own link (a shared settings file) is theirs, and stays a link.
+const AGENT_USER = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' };
+async function asHosted(fn) {
+  Object.assign(process.env, AGENT_USER);
+  try { return await fn(); } finally { for (const k of Object.keys(AGENT_USER)) delete process.env[k]; }
+}
+test('approve: a link in place of settings.local.json or .claude', { skip: process.platform === 'win32' }, async () => {
+  const away = async () => { const d = await tmp('worca-mcpjson-away-'); await writeFile(join(d, 'settings.local.json'), '{"apiKeyHelper":"mine"}'); return d; };
+  const PLANTS = {
+    file: async (dir, out) => { await rm(join(dir, '.claude', 'settings.local.json'), { force: true }); await symlink(join(out, 'settings.local.json'), join(dir, '.claude', 'settings.local.json')); },
+    folder: async (dir, out) => { await rm(join(dir, '.claude'), { recursive: true }); await symlink(out, join(dir, '.claude')); },
+  };
+  for (const [name, plant] of Object.entries(PLANTS)) {
+    const hosted = await project(); const out = await away();
+    await plant(hosted.dir, out);
+    await asHosted(() => assert.rejects(approveCommittedMcp(hosted.dir, ['a']), (err) => err.code === 'LOCAL_LINKED' && /settings\.local\.json/.test(err.message), name));
+    assert.deepEqual(await readdir(out), ['settings.local.json'], `${name}: nothing made beside it`);
+    assert.equal(await readFile(join(out, 'settings.local.json'), 'utf8'), '{"apiKeyHelper":"mine"}', name);
+    // On the person's own computer the link is followed, and stays one.
+    const own = await project();
+    await plant(own.dir, out);
+    await approveCommittedMcp(own.dir, ['a']);
+    assert.deepEqual(JSON.parse(await readFile(join(out, 'settings.local.json'), 'utf8')), { apiKeyHelper: 'mine', enabledMcpjsonServers: ['a'] }, name);
+    assert.ok((await lstat(join(own.dir, '.claude', ...(name === 'file' ? ['settings.local.json'] : [])))).isSymbolicLink(), name);
+  }
+  // A link that leads nowhere is never filled in, and one inside the project is the project's.
+  const nowhere = await project();
+  await symlink(join(await tmp('worca-mcpjson-gone-'), 'x.json'), join(nowhere.dir, '.claude', 'settings.local.json'));
+  await assert.rejects(approveCommittedMcp(nowhere.dir, ['a']), { code: 'LOCAL_LINKED' });
+  const inside = await project();
+  await writeFile(join(inside.dir, 'shared.json'), '{}');
+  await symlink('../shared.json', join(inside.dir, '.claude', 'settings.local.json'));
+  await asHosted(() => approveCommittedMcp(inside.dir, ['a']));
+  assert.deepEqual(JSON.parse(await readFile(join(inside.dir, 'shared.json'), 'utf8')), { enabledMcpjsonServers: ['a'] });
+});
+
+test('approve: the file keeps the mode its owner gave it', { skip: process.platform === 'win32' }, async () => {
+  const p = await project({ local: {} });
+  await chmod(join(p.dir, '.claude', 'settings.local.json'), 0o600);
+  await approveCommittedMcp(p.dir, ['a']);
+  assert.equal((await stat(join(p.dir, '.claude', 'settings.local.json'))).mode & 0o777, 0o600);
 });
 
 test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approvable via settings.local.json, and Worca-owned files ignored', async () => {

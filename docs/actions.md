@@ -371,6 +371,7 @@ Chat reads Actions and drafts their config, but it never runs anything.
   files in a worktree (`package.json` scripts, a `Makefile`, the README) and proposes a card. The
   card shows every command word for word, next to what it replaces, and nothing is stored until you
   click **Save**. Saving goes through the same validation as the Project and Workspace Actions tabs.
+  Save is refused when the setup, actions or stacks were edited after the card was made: ask the chat again.
 - **Debug from the chat.** "Why is Run stuck on starting?" reads the instance's ready error and log
   tail. Usually the app listens on another port than the `PORT` Worca gave it.
 - **No start, stop, check out or discard.** There is no tool for them: Chat names the button

@@ -13,6 +13,7 @@ import { isTabScope, tabScope } from '../../../src/core/tool-tabs-mirror.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PREVIEW_REFUSED, REMOTE_MODE, TOOL_RUN_ENDED, askIdParam, askThreadVisible, askViewer, askWebAccessFor, badRequest, chatLinkRoots, chatLinks, chatToolFolder, frameCheck, gitMissing, isLiveRun, liveDiffOf, liveRunEntry, previewProxy, previewRefusal, previewTokens, rawOpts, requireActions, resolveRunScope, runRowForScope, sendRawFile, tabFailure, tabOwnerOf, tabTools, terminalCallerOk, toolTabs } from '../../server.mjs';
+import { sendMapped } from '../http.mjs';
 
 export function register(app) {
 
@@ -22,7 +23,7 @@ export function register(app) {
 const TOOL_FOLDER_STATUS = { BAD_PATH: 400, NOT_A_FOLDER: 400, NOT_A_FILE: 400, NOT_FOUND: 404, NO_FOLDER: 409, REFUSED: 403, TOO_LARGE: 413 };
 function toolFolderError(res, e) {
   const status = TOOL_FOLDER_STATUS[e?.code];
-  if (status) return res.status(status).json({ error: e.message, code: e.code });
+  if (status) return sendMapped(res, e, status, { code: e.code });
   console.error(`[worca-ui] tools: ${e?.message || e}`);
   return res.status(500).json({ error: 'tools failed' });
 }
@@ -204,7 +205,7 @@ app.get('/api/tools/tabs', (req, res) => {
   if (!terminalCallerOk(req, res)) return;
   const s = toolTabsScopeOf(req, res);
   if (!s) return;
-  try { res.json({ tabs: toolTabs.list(s.owner, s.scope) }); } catch (e) { res.status(500).json({ error: e?.message || String(e) }); }
+  res.json({ tabs: toolTabs.list(s.owner, s.scope) });
 });
 app.put('/api/tools/tabs', (req, res) => {
   if (!terminalCallerOk(req, res)) return;
@@ -212,8 +213,7 @@ app.put('/api/tools/tabs', (req, res) => {
   if (!s) return;
   const b = req.body || {};
   if (!Array.isArray(b.tabs) || b.tabs.length > 256 || (b.seen != null && !Array.isArray(b.seen))) return badRequest(res, 'tabs must be a list');
-  try { res.json({ tabs: toolTabs.replace(s.owner, s.scope, b.tabs, { seen: b.seen || [] }) }); }
-  catch (e) { res.status(500).json({ error: e?.message || String(e) }); }
+  res.json({ tabs: toolTabs.replace(s.owner, s.scope, b.tabs, { seen: b.seen || [] }) });
 });
 // Pick element: the picked element of a local preview, rendered on a fresh load and clipped to it (D7).
 app.post('/api/tools/browser/pick', async (req, res) => {

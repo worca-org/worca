@@ -12,7 +12,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import * as workspaces from '../src/core/workspaces.mjs';
@@ -110,10 +110,30 @@ test('scanMemberProblems: nothing for repositories with a commit; one line per m
   const plain = tmpDir('worca-cc-wslaunch-plain-');
   created.push(plain);
   const missing = join(ok, 'missing');
-  assert.deepEqual(scanMemberProblems([ok]), []);
-  assert.deepEqual(scanMemberProblems([ok, sub, fresh, plain, missing]), [
+  assert.deepEqual(await scanMemberProblems([ok]), []);
+  assert.deepEqual(await scanMemberProblems([ok, sub, fresh, plain, missing]), [
     `${sub} is not its own git repository`, `${fresh} has no commit`, `${plain} is not its own git repository`, `${missing} does not exist`,
   ]);
+});
+
+// One hung git (a stalled network mount, a credential prompt) must hold only the request that asked, never the whole
+// server: a check scheduled right after the call runs while git is still answering.
+test('scanMemberProblems keeps the event loop free while git answers slowly', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async () => {
+  const ok = await repo('slow', { 'a.txt': 'a\n' });
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = tmpDir('worca-cc-wslaunch-slowgit-');
+  created.push(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 0.3\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${prevPath}`;
+  try {
+    let ticked = false;
+    const scan = Promise.resolve(workspaces.scanMemberProblems([ok])).then((problems) => ({ problems, ticked }));
+    setImmediate(() => { ticked = true; });
+    assert.deepEqual(await scan, { problems: [], ticked: true });
+  } finally {
+    process.env.PATH = prevPath;
+  }
 });
 
 test('POST /api/workspaces/scan: 400 naming each member inside another repository or without a commit; no run starts, every tree byte-identical', async () => {

@@ -126,7 +126,7 @@ function historyArms(box) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (url.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: false });
     if (url.endsWith(DETAIL_URL)) return ok(box.detail);
     if (url.endsWith('/api/budget')) return ok(box.budget);

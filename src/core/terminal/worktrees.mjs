@@ -17,6 +17,7 @@ import { branchWorktreeRoot } from './paths.mjs';
 import * as store from './store.mjs';
 import { gitAvailable, gitMissingError, GIT_MISSING } from '../git-available.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 const codeError = (code, message) => Object.assign(new Error(message), { code });
 // `busyDirs` may be a Set or a getter (() => Set): a getter is read again right before git removes the
@@ -74,7 +75,7 @@ export async function openBranchWorktree({ projectKey, projectDir, branch, by = 
     if (holder) await createDetachedWorktree({ projectDir, worktreeDir: dir, ref: branch });
     else await attachWorktree(projectDir, dir, branch);
   } catch (e) {
-    throw codeError('WORKTREE_FAILED', `Worca could not create a folder for "${branch}": ${String(e?.stderr || e?.message || e).trim().slice(0, 300)}`);
+    throw codeError('WORKTREE_FAILED', `Worca could not create a folder for "${branch}": ${redactHead(String(e?.stderr || e?.message || e).trim(), 300)}`);
   }
   store.insertBranchWorktree({ dir, projectKey, branch, detached, by, now });
   return { dir, projectKey, branch, detached, reused: false, warning: detached ? detachedWarning(branch, holder) : null };

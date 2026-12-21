@@ -86,7 +86,7 @@ async function bootPublish({ rows = [row()], det = detail(), status, after = nul
     }
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: rows, ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`) || url.endsWith(`/api/workspaces/team-a/runs/${ID}`)) return ok(det);
     return null;
@@ -314,7 +314,7 @@ test('a re-read of the publish state keeps the button and the note until the ans
     if (STATUS_RE.test(url)) { reads += 1; return reads === 1 ? ok({ ok: true, members: first }) : reread.p; }
     if (url.endsWith('/api/history/pr')) return prLookup.p;
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: [row({ pr: undefined })], ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`)) return ok(detail());
     return null;
@@ -350,7 +350,7 @@ test('a publish state that can no longer be read takes the button and the note a
     if (STATUS_RE.test(url)) { reads += 1; return reads === 1 ? ok({ ok: true, members: [member({ remote: 'origin', state: 'moved' })] }) : fail(500, { error: 'no' }); }
     if (url.endsWith('/api/history/pr')) return prLookup.p;
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: [row({ pr: undefined })], ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`)) return ok(detail());
     return null;

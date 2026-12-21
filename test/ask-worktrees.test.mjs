@@ -6,13 +6,13 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { rm, writeFile } from 'node:fs/promises';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { addProject } from '../src/core/projects.mjs';
+import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { createThread, deleteThread } from '../src/core/ask/store.mjs';
 import { prepare, getDb, _resetForTests } from '../src/core/db.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -68,6 +68,19 @@ test('open/list/get/remove round trip; row shape; detached checkout on disk', as
   assert.ok(!existsSync(wt.path));
   assert.deepEqual(listAskWorktrees(t.id), []);
   await assert.rejects(() => removeAskWorktree({ threadId: t.id, wtId: wt.worktreeId }), AskWorktreeError);
+});
+
+test('a link in place of the chat\'s worktrees folder: no checkout is made behind it', { skip: process.platform === 'win32' && 'links' }, async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-link', path: repo })).find((x) => x.name === 'awt-link');
+  const t = createThread();
+  const away = tmpDir('worca-cc-awt-away-');
+  created.push(away);
+  mkdirSync(join(worcaHome(), 'ask', t.id), { recursive: true });
+  symlinkSync(away, join(worcaHome(), 'ask', t.id, 'wt'), 'dir');
+  await assert.rejects(() => openAskWorktree({ threadId: t.id, projectKey: p.key, ref: 'main' }), { code: 'CHAT_FOLDER' });
+  assert.deepEqual(readdirSync(away), []);
+  assert.deepEqual(listAskWorktrees(t.id), []);
 });
 
 test('errors: unknown thread, unknown project, bad ref, both-or-neither target, non-repo dir', async () => {

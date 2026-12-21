@@ -4,8 +4,9 @@
 // behaves the same on Windows. Bounded (entries, depth, bytes) and never throws.
 // Every `/` in the output is a DISPLAY separator (a directory marker, the
 // `.github/workflows` label) — never fed to a path API.
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join, extname } from 'node:path';
+import { readRegularText } from '../regular-file.mjs';
 
 export const FINGERPRINT_LIMITS = Object.freeze({ maxBytes: 2048, maxEntries: 2000, depth: 2, maxTopEntries: 60, maxDeps: 80 });
 /** A manifest larger than this is skipped, never slurped (the walk is bounded; the reads must be too). */
@@ -39,8 +40,7 @@ const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 async function depsOf(path, name, max) {
   let text = '';
   try {
-    if ((await stat(path)).size > MAX_MANIFEST_BYTES) return [];
-    text = await readFile(path, 'utf8');
+    text = await readRegularText(path, { follow: true, maxBytes: MAX_MANIFEST_BYTES });
   } catch { return []; }
   const out = [];
   try {
@@ -53,16 +53,17 @@ async function depsOf(path, name, max) {
       const m = /dependencies\s*=\s*\[([\s\S]*?)\]/.exec(text);
       for (const s of (m ? m[1] : '').match(/"([^"]+)"|'([^']+)'/g) || []) out.push(s.replace(/["']/g, '').split(/[<>=!~;\s\[]/)[0]);
     } else if (name === 'go.mod') {
-      for (const m of text.matchAll(/^\s*([\w.\-/]+\.[\w.\-/]+)\s+v[\w.\-+]+/gm)) out.push(m[1]);
+      // A line's own indent, never the blank lines above it: \s here would read a run of them again from each one.
+      for (const m of text.matchAll(/^[^\S\n]*([\w.\-/]+\.[\w.\-/]+)\s+v[\w.\-+]+/gm)) out.push(m[1]);
     } else if (name === 'Cargo.toml') {
       const m = /\[dependencies\]([\s\S]*?)(\n\[|$)/.exec(text);
       for (const line of (m ? m[1] : '').split(/\r?\n/)) { const d = /^\s*([A-Za-z0-9_\-]+)\s*=/.exec(line); if (d) out.push(d[1]); }
     } else if (name === 'Gemfile') {
-      for (const m of text.matchAll(/^\s*gem\s+['"]([^'"]+)['"]/gm)) out.push(m[1]);
+      for (const m of text.matchAll(/^[^\S\n]*gem\s+['"]([^'"]+)['"]/gm)) out.push(m[1]);
     } else if (name === 'pom.xml') {
       for (const m of text.matchAll(/<artifactId>([^<]+)<\/artifactId>/g)) out.push(m[1]);
     } else if (name === 'build.gradle' || name === 'build.gradle.kts') {
-      for (const m of text.matchAll(/(?:implementation|api|testImplementation|compileOnly)\s*\(?\s*['"]([^'"]+)['"]/g)) out.push(m[1]);
+      for (const m of text.matchAll(/(?:implementation|api|testImplementation|compileOnly)\s*(?:\(\s*)?['"]([^'"]+)['"]/g)) out.push(m[1]);
     } else if (CSPROJ_RE.test(name)) {
       for (const m of text.matchAll(/<PackageReference\s+Include="([^"]+)"/g)) out.push(m[1]);
     } else if (name === 'pubspec.yaml') {

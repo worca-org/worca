@@ -3,6 +3,7 @@
 // branch dropdown, the details dialog, the diverged/offline chooser, and the Projects chips.
 // Models are pure (unit-tested without a DOM); the dialogs follow modal-guard.mjs
 // (Escape and a real outside click close them; focus returns to the opener).
+import { hx } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
@@ -260,18 +261,7 @@ export function syncStageTitle(record, base = '') {
 // Built with the global `document` (as schedule-sheet.mjs is). Untrusted text (branch names,
 // commit subjects, authors) only ever goes through textContent.
 
-function h(tag, attrs = {}, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k === 'hidden') node.hidden = !!v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat()) if (kid != null) node.append(kid);
-  return node;
-}
+const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function svgIcon(paths, size = 17) {

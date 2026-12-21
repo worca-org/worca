@@ -15,6 +15,7 @@ import { DIRECTIONS_CLOSED, DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../shared/graph/constants.mjs';
 import { createAllowlistGuard, parseIdList } from './allowlist.mjs';
 import { runRef, fmtRunCost, fmtMs } from './renderers.mjs';
+import { proseHead, redactAskText } from '../ask/redact.mjs';
 import { promptFields, parseAnswerLine } from '../../shared/forms/project.mjs';
 import { giveUpOption, describePauseReason, pauseConsequences } from '../failure-policy.mjs';
 import { chatActor } from '../identity.mjs';
@@ -133,13 +134,13 @@ function resolveTarget(arg, live, rows, { wantLive = false, targetable = LIVE, n
 function disambiguate(candidates) {
   const lines = ['Ambiguous: use a longer suffix:'];
   for (const c of candidates.slice(0, 6)) {
-    lines.push(`• ${statusEmoji(c.status)} \`${runRef(c.id)}\` ${String(c.title || '').slice(0, 50)}`);
+    lines.push(`• ${statusEmoji(c.status)} \`${runRef(c.id)}\` ${proseHead(c.title || '', 50)}`);
   }
   return reply(lines.join('\n'), 'warning');
 }
 
 function runLine(r) {
-  const title = String(r.title || '(untitled)').slice(0, 60);
+  const title = proseHead(r.title || '(untitled)', 60);
   return `${statusEmoji(r.status)} \`${runRef(r.runId || r.id)}\` ${r.status}: ${title}`;
 }
 
@@ -255,7 +256,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         return reply([runLine({ ...r, runId: r.id }),
           ...(fmtRunCost(r.runEngine, r.totalCostUsd, r.runEngines) ? [`   **Cost:** ${fmtRunCost(r.runEngine, r.totalCostUsd, r.runEngines)}`] : []),
           ...(r.pauseReason ? [`   **Pause reason:** ${describePauseReason(r.pauseReason) || r.pauseReason}`] : []),
-          ...(r.pauseDetail ? [`   **${pauseConsequences(r.pauseReason).severity === 'error' ? 'Error' : 'Cause'}:** ${r.pauseDetail}`] : []),
+          ...(r.pauseDetail ? [`   **${pauseConsequences(r.pauseReason).severity === 'error' ? 'Error' : 'Cause'}:** ${redactAskText(r.pauseDetail)}`] : []),
         ].join('\n'));
       }
       const r = t.run;
@@ -307,7 +308,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       const t = resolveTarget(args[0], live, [], { wantLive: true });
       if (!t.error) {
         await actions.stop(t.run.runId, actor);
-        return doneReply(`⏹ Stopping \`${runRef(t.run.runId)}\` (${String(t.run.title || '').slice(0, 50)}).`);
+        return doneReply(`⏹ Stopping \`${runRef(t.run.runId)}\` (${proseHead(t.run.title || '', 50)}).`);
       }
       // Not live: a PAUSED run is stopped through its saved row — by an explicit ref only, so
       // a bare /stop never reaches past the live runs to discard parked work. An interrupted
@@ -342,8 +343,8 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         return reply(`\`${runRef(row.id)}\` is interrupted; it stays resumable: \`/resume ${runRef(row.id)}\`.`, 'warning');
       }
       const out = await actions.stopPaused(row.id, actor);
-      if (out?.ok) return doneReply(`⏹ Stopped \`${runRef(row.id)}\` (${String(row.title || '').slice(0, 50)}).`);
-      return reply(`Could not stop \`${runRef(row.id)}\`: ${out?.error || 'unknown error'}`, 'error');
+      if (out?.ok) return doneReply(`⏹ Stopped \`${runRef(row.id)}\` (${proseHead(row.title || '', 50)}).`);
+      return reply(`Could not stop \`${runRef(row.id)}\`: ${redactAskText(out?.error || 'unknown error')}`, 'error');
     },
 
     resume: async ({ args, actor }) => {
@@ -368,10 +369,10 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       }
       const out = engine ? await actions.resume(t.row.id, actor, { engine }) : await actions.resume(t.row.id, actor);
       const on = engine ? ` on ${engineLabel(engine)}` : '';
-      if (out?.ok) return reply(`▶️ Resuming \`${runRef(t.row.id)}\`${on}: ${String(t.row.title || '').slice(0, 50)}`);
+      if (out?.ok) return reply(`▶️ Resuming \`${runRef(t.row.id)}\`${on}: ${proseHead(t.row.title || '', 50)}`);
       // The engine gate's consent is a UI checkbox, never a chat word: the refusal sends the person there.
       const why = out?.code === 'engine-refused' ? engineRefusalFor(out.error, 'chat') : out?.error;
-      return reply(`Could not resume \`${runRef(t.row.id)}\`${on}: ${why || 'unknown error'}`, 'error');
+      return reply(`Could not resume \`${runRef(t.row.id)}\`${on}: ${redactAskText(why || 'unknown error')}`, 'error');
     },
 
     // G18 (groupRefusal) is checked in handleIncoming before these run.
@@ -392,7 +393,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         const change = (hasRefArg ? args.slice(1) : args).join(' ').trim();
         if (!change) return reply(`Say what to change: \`/answer ${formRef} <what to change>\`; or \`/approve ${formRef}\` to accept, \`/cancel ${formRef}\` to cancel.`, 'warning');
         if (await actions.answer(t.run.runId, pq.id, { decision: 'revise', text: change }, actor) === false) return notTaken(formRef);
-        return reply(`✏️ \`${formRef}\`: asked Auto to revise the workflow: “${change.slice(0, 120)}”`, 'success');
+        return reply(`✏️ \`${formRef}\`: asked Auto to revise the workflow: “${proseHead(change, 120)}”`, 'success');
       }
       if (pq.kind === 'form') {
         // Spec §8: `/answer <ref> field=value | field2=a,b`. The grammar itself —
@@ -713,7 +714,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         return await handler({ chatKey, platform, plugin, channelId, channelConfig, guard, msg, args: parsed.args, actor });
       } catch (err) {
         logger('error', `chat command /${parsed.command} failed: ${err?.message || err}`);
-        return reply(`Command failed: ${String(err?.message || err).slice(0, 200)}`, 'error');
+        return reply(`Command failed: ${redactAskText(String(err?.message || err)).slice(0, 200)}`, 'error');
       }
     },
   };

@@ -38,6 +38,7 @@ import { callModel, maybeFollowUpFiles, bookable, ledgerExtra } from './intervie
 import { attachmentsDir, attachmentFile } from './attachment-paths.mjs';
 import { MAX_DOWNLOAD_JOBS, runDownload, downloadInterrupted } from './attachment-fetch.mjs';
 import { stagedName, uniqueStagedName } from './staged-name.mjs';
+import { errText } from '../../shared/error-text.mjs';
 
 export { attachmentsDir, attachmentFile };
 export { stagedName, uniqueStagedName } from './staged-name.mjs';
@@ -60,7 +61,6 @@ const FS_CODES = new Set(['ENOENT', 'EEXIST', 'EACCES', 'EBUSY', 'EPERM', 'EISDI
 // Bodies, read folders and copies are the user's alone (POSIX modes; no effect on Windows).
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-const message = (err) => (err && err.message ? err.message : String(err));
 const iso = () => new Date().toISOString();
 
 // ---------------------------------------------------------------- bodies (D9)
@@ -68,7 +68,7 @@ const iso = () => new Date().toISOString();
 const readBase = () => { const d = join(worcaHome(), 'tmp', 'requirements'); mkdirSync(d, { recursive: true, mode: DIR_MODE }); return d; };
 
 function removeBody(row) {
-  try { rmSync(attachmentFile(row), { force: true }); } catch (e) { console.error('requirements: could not remove a file body:', message(e)); }
+  try { rmSync(attachmentFile(row), { force: true }); } catch (e) { console.error('requirements: could not remove a file body:', errText(e)); }
 }
 export function removeOwnerBodies(rows) { for (const r of rows || []) removeBody(r); }
 
@@ -79,7 +79,7 @@ function notifyOwner(owner, d) {
   try {
     if (owner.type === 'feature') d.onChange(owner.id);
     else if (owner.scopeType) d.onBriefChange(owner.scopeType, owner.scopeKey);
-  } catch (e) { console.error('requirements: a file frame failed:', message(e)); }
+  } catch (e) { console.error('requirements: a file frame failed:', errText(e)); }
 }
 
 /** The owner's row, or NOT_FOUND (an id of another owner reads as missing). */
@@ -159,7 +159,7 @@ function pump() {
     void (async () => {
       try { await runJob(e); } catch (err) {
         // a download's log line keeps the first line only (its error may carry a plugin's output)
-        console.error(`requirements: a file job (${e.kind}) failed:`, e.kind === 'download' ? message(err).split(/\r?\n/)[0].slice(0, 200) : message(err));
+        console.error(`requirements: a file job (${e.kind}) failed:`, e.kind === 'download' ? errText(err).split(/\r?\n/)[0].slice(0, 200) : errText(err));
       }
       finally { running.delete(e.id); settle(e); pump(); }
     })();
@@ -330,18 +330,18 @@ async function readCall(e, row, { question = null } = {}) {
     const out = err instanceof Error ? err : new Error(String(err));
     throw Object.assign(out, { model, engine, notices: out.notices || notices });
   } finally {
-    if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch (x) { console.error('requirements: could not remove a read folder:', message(x)); } }
+    if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch (x) { console.error('requirements: could not remove a read folder:', errText(x)); } }
   }
 }
 
 /** What a failed read stores: Worca's own codes and messages only (UNCHECKED, TIMEOUT, BAD_REPLY with the reply check's
  *  reason); anything else is FAILED with a product message, an fs error naming the stored file. Never raw error text. */
 function failureOf(err) {
-  if (err instanceof RoundError) return { code: 'BAD_REPLY', message: `Worca's reply could not be read (${message(err)}).` };
+  if (err instanceof RoundError) return { code: 'BAD_REPLY', message: `Worca's reply could not be read (${errText(err)}).` };
   if (err && err.code === 'UNCHECKED') return { code: 'UNCHECKED', message: UNCHECKED };
-  if (err && err.code === 'TIMEOUT') return { code: 'TIMEOUT', message: message(err) };   // callModel's own words
+  if (err && err.code === 'TIMEOUT') return { code: 'TIMEOUT', message: errText(err) };   // callModel's own words
   // 9c: a file the harness cannot take (gap 8) and a harness that is not ready (D13) keep their own words and codes
-  if (err && (err.code === 'SKIPPED_ENGINE' || err.code === 'NOT_READY' || err.code === 'NOT_OFFERED')) return { code: err.code, message: message(err) };
+  if (err && (err.code === 'SKIPPED_ENGINE' || err.code === 'NOT_READY' || err.code === 'NOT_OFFERED')) return { code: err.code, message: errText(err) };
   const fs = !!err && (typeof err.syscall === 'string' || FS_CODES.has(err.code));
   return { code: 'FAILED', message: fs ? STORED_FILE : TRY_AGAIN };
 }
@@ -374,7 +374,7 @@ async function runRead(e) {
     model = model || err?.model || null;
     const now = getAttachment(e.id);
     const failure = failureOf(err);
-    if (failure.code === 'FAILED') console.error(`requirements: reading file ${e.id} failed:`, message(err));
+    if (failure.code === 'FAILED') console.error(`requirements: reading file ${e.id} failed:`, errText(err));
     tx(() => {
       if (now && !e.cancelled) updateAttachment(now.id, { status: 'failed', error: { ...failure, at: iso() } });
       bookWrites(e, cost, model, 'read', e.cancelled ? null : now, { engine: err?.engine, notices: err?.notices, costKind: err?.costKind, inputTokens: err?.inputTokens, outputTokens: err?.outputTokens });
@@ -424,7 +424,7 @@ async function runAsk(e) {
     finishAsk(e, { answer: normalizeAnswer(r.text), costUsd: cost, model, engine: r.engine, notices: r.notices, costKind: r.costKind, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
   } catch (err) {
     const failure = failureOf(err);
-    if (failure.code === 'FAILED') console.error(`requirements: asking about file ${e.id} failed:`, message(err));
+    if (failure.code === 'FAILED') console.error(`requirements: asking about file ${e.id} failed:`, errText(err));
     failAsk(e, failure, cost || Number(err?.costUsd) || 0, model || err?.model || null, { via: { engine: err?.engine, notices: err?.notices, costKind: err?.costKind, inputTokens: err?.inputTokens, outputTokens: err?.outputTokens } });
   }
 }
@@ -581,7 +581,7 @@ export function askAttachment(owner, id, question, { by = null } = {}, deps = {}
   let b;
   try { b = d.budget(); } catch (err) {
     // A budget that cannot be read is a failed ask, never a raw error: nothing is queued or spent.
-    console.error(`requirements: the budget check for an ask about file ${row.id} failed:`, message(err));
+    console.error(`requirements: the budget check for an ask about file ${row.id} failed:`, errText(err));
     const out = updateAttachment(row.id, { error: { code: 'FAILED', message: TRY_AGAIN, at: iso(), job: 'ask', question: q } }, { by });
     notifyOwner(owner, d);
     return out;
@@ -601,14 +601,14 @@ function storeBody(temp, target, id, d) {
     d.copyBody(temp, target);
     return true;
   } catch (err) {
-    console.error(`requirements: could not store the new version of file ${id}:`, message(err));
+    console.error(`requirements: could not store the new version of file ${id}:`, errText(err));
   } finally {
-    try { rmSync(temp, { force: true }); } catch (x) { console.error('requirements: could not remove a temp body:', message(x)); }
+    try { rmSync(temp, { force: true }); } catch (x) { console.error('requirements: could not remove a temp body:', errText(x)); }
   }
   // Whatever stands at the target (the old body under the same extension, or a part of the copy) is not this version.
-  try { rmSync(target, { force: true }); } catch (x) { console.error(`requirements: could not remove the stale body of file ${id}:`, message(x)); }
+  try { rmSync(target, { force: true }); } catch (x) { console.error(`requirements: could not remove the stale body of file ${id}:`, errText(x)); }
   try { updateAttachment(id, { status: 'failed', error: { code: 'STORE_FAILED', message: STORE_FAILED, at: iso() } }); } catch (x) {
-    console.error('requirements: could not mark a replaced file failed:', message(x));
+    console.error('requirements: could not mark a replaced file failed:', errText(x));
   }
   return false;
 }
@@ -638,16 +638,16 @@ export function replaceAttachment(owner, id, upload, { keepSummary = false, by =
         status: 'reading', error: null, summary: keep ? row.summary : '', summaryEdited: keep, asks: [], history,
         readCostUsd: null, readModel: null, readAt: null }, { by }));
   } catch (err) {
-    try { rmSync(temp, { force: true }); } catch (x) { console.error('requirements: could not remove a temp body:', message(x)); }
+    try { rmSync(temp, { force: true }); } catch (x) { console.error('requirements: could not remove a temp body:', errText(x)); }
     throw err;
   }
   const stored = storeBody(temp, newFile, row.id, d);
-  if (newFile !== oldFile) { try { rmSync(oldFile, { force: true }); } catch (x) { console.error('requirements: could not remove an old body:', message(x)); } }
+  if (newFile !== oldFile) { try { rmSync(oldFile, { force: true }); } catch (x) { console.error('requirements: could not remove an old body:', errText(x)); } }
   if (stored) {
     // The thread's "replaced" line only for a version that is in place; the replace stands even if the line cannot be written.
     if (owner.type === 'feature') {
       try { appendTurn(owner.id, { kind: 'file', payload: { action: 'replaced', id: row.id, name: next.name, before: row.name } }, { by }); } catch (x) {
-        console.error(`requirements: could not record the replace of file ${row.id}:`, message(x));
+        console.error(`requirements: could not record the replace of file ${row.id}:`, errText(x));
       }
     }
     enqueue({ id: row.id, name: next.name, owner, kind: 'read', by, d });
@@ -748,9 +748,9 @@ function rowAsChosen(f) {
  *  refuses) answers 500 "Worca could not finish that. Try again." */
 export async function withStagedRunFiles(runId, list, start, { base = tmpdir() } = {}) {
   const dir = join(base, `orchestrator-extras-${runId}`);
-  const drop = () => rm(dir, { recursive: true, force: true }).catch((e) => console.error(`requirements: could not remove the staged files of run ${runId}:`, message(e)));
+  const drop = () => rm(dir, { recursive: true, force: true }).catch((e) => console.error(`requirements: could not remove the staged files of run ${runId}:`, errText(e)));
   try { await mkdir(dir, { recursive: true, mode: DIR_MODE }); } catch (err) {
-    console.error(`requirements: could not stage the files of run ${runId}:`, message(err));
+    console.error(`requirements: could not stage the files of run ${runId}:`, errText(err));
     await drop();
     return { status: 500, body: { error: 'Worca could not finish that. Try again.' } };
   }
@@ -772,7 +772,7 @@ export async function withStagedRunFiles(runId, list, start, { base = tmpdir() }
       }
       if (f.sha256 && (await sha256OfFile(dest)) !== f.sha256) throw new Error('the copy is not the version the start chose');
     } catch (err) {
-      console.error(`requirements: a file of run ${runId} could not be staged:`, message(err));
+      console.error(`requirements: a file of run ${runId} could not be staged:`, errText(err));
       await drop();
       const shown = displayName(f.name);
       if (!rowAsChosen(f)) return { status: 409, body: { error: `${shown} could not be sent with the run: it changed while the run started. Try again.` } };

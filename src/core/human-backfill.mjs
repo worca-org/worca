@@ -4,9 +4,10 @@
 // missing file, an unreadable JSON or an unknown store root contributes 0 and never throws.
 // Steps stay NULL — only the run row is credited. Never re-runs on a credited run, and never
 // touches a run whose steps already carry an estimate (the step path owns those).
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectStorePath, workspaceStorePath } from './store.mjs';
+import { readRegularTextSync } from './regular-file.mjs';
 import { estimateStepHours, proseWords, jsonItems, roundHours } from '../shared/human-estimate.mjs';
 
 const TERMINAL = "('done','error','stopped')";   // `interrupted` and `paused` are resumable (stats.mjs buckets them together): the step path owns them
@@ -14,7 +15,7 @@ const SKIP_JSON = new Set(['results.json', 'run.json', 'memory.json']);
 const MD_DIR_RE = /^(plans|reviews)\//;
 const VERSION_RE = /-v(\d+)\.md$/i;
 
-function readTextSafe(path) { try { return readFileSync(path, 'utf8'); } catch { return null; } }
+function readTextSafe(path) { try { return readRegularTextSync(path); } catch { return null; } }
 
 /** The pipeline dir under <root>/pipelines whose name ends with `-<id>` (the run-dir naming). */
 function pipelineDirFor(root, id, cache) {

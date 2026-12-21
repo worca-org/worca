@@ -3,10 +3,11 @@
 // components, card types, endpoints and workflows, and the open specs in plans/, kept within a word budget. Pinned
 // lines are stored apart and merged into every build; a build happens only when the source hash or the pins change.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { projectStorePath } from './store.mjs';
+import { readRegularTextSync } from './regular-file.mjs';
 import { listMemory, readMemory, memoryRoot, projectScope } from './memory-store.mjs';
 import { listMemberFiles, readText, isTestPath } from './workspace-map/files.mjs';
 import { proseWords } from '../shared/human-estimate.mjs';
@@ -275,7 +276,7 @@ export function renderHouseBrief(lines, pinned = [], { budget = HOUSE_BRIEF_WORD
 
 const briefPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF_FILE);
 const pinsPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF_PINS_FILE);
-const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+const readJson = (file) => { try { return JSON.parse(readRegularTextSync(file)); } catch { return null; } };
 
 /** → { pins } or { error } (the route answers 400 with it). Blank lines dropped, duplicates collapsed. */
 export function normalisePins(input) {

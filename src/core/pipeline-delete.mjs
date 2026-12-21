@@ -26,7 +26,9 @@ import {
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
 import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
+import { removeFolderTree } from './real-folder.mjs';
 import { getDb, tx } from './db.mjs';
+import { injectedRecordsOf } from './mount-folder.mjs';
 import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks, deleteBranchIfAt } from './worktree.mjs';
 import { updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
@@ -239,12 +241,12 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
 
   // 1) Unlink the EXACT indexed markdown (no baseName-derivation). Pipeline-local
   //    artifacts (prompt/extras/checklist/webui) live INSIDE runDir and are cleared
-  //    by the rm(runDir) below; only the shared store-rooted plan/review md need an
+  //    by the removal of runDir below; only the shared store-rooted plan/review md need an
   //    explicit unlink here.
   const arts = await listArtifacts(row.id);
   for (const a of arts) {
     const abs = artifactAbsPath(a.relPath, runDir || join(pipelinesDir, row.id), storeRootDir);
-    if (!abs || (runDir && abs.startsWith(runDir))) continue; // pipeline-local handled by rm(runDir)
+    if (!abs || (runDir && abs.startsWith(runDir))) continue; // pipeline-local goes with runDir
     try {
       if (existsSync(abs)) { await rm(abs, { force: true }); }
       if (a.kind === 'plan') report.planFiles.push(abs);
@@ -312,7 +314,12 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
 
   // 3) The run folder itself (prompt.md, pipeline.md header, extras/, any
   //    pipeline-local md). Everything else lives inside it.
-  if (runDir) await rm(runDir, { recursive: true, force: true });
+  if (runDir) {
+    await removeFolderTree(join(worcaHome(), 'store'), runDir).catch((e) => {
+      if (e?.code !== 'ENOTDIR') throw e;
+      report.warnings.push(`run folder: ${e.message}; what is left of it stays`);   // an agent's link: never followed
+    });
+  }
 
   // 4) Soft delete: the run's statistical record is permanent (spec §6.7). The
   //    FS was reclaimed above; the row now only carries history. The artifacts
@@ -425,12 +432,13 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   const runRoot = join(worcaHome(), 'runs', row.id);
   if (existsSync(runRoot) && runDir) {
     const manifest = await readRunManifest(runRoot);
-    for (const [scope, entries] of Object.entries(manifest?.injectedPaths || {})) {
+    for (const [scope, entries] of Object.entries(injectedRecordsOf(manifest))) {
       const baseDir = scope === 'runRoot'
         ? runRoot
         : memberCheckoutDir(targets, scope, join(runRoot, 'repos'));
       const warnings = await rescueModifiedMounts({
         baseDir, entries, pipelineDir: runDir, scope, pipelineId: row.id,
+        links: (state?.branches?.[scope] ?? state?.branch)?.mountLinks,
       });
       report.warnings.push(...warnings);
     }
@@ -600,7 +608,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
   report.discarded = report.remaining === 0;
   await appendAudit(runDir,
     `Discarded ${report.worktrees.length} retained worktree(s)${byActor(by)} after saving recovery patch(es): ` +
-    patches.map((p) => `\`${p}\``).join(', '), { actor: by }).catch(() => {});
+    patches.map((p) => `\`${p}\``).join(', '), { actor: by });
   return report;
 }
 

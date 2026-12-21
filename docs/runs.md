@@ -427,7 +427,9 @@ conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fi
 
 To try Worca without spending anything, turn on **Mock mode** on New run (`--mock` on the CLI, or
 `WORCA_MOCK=1` for a whole server). The pipeline runs against a deterministic offline mock, with no `claude` and no
-tokens. It's meant for demos, development and CI.
+tokens. It's meant for demos, development and CI. `WORCA_MOCK` (or `ORCH_MOCK`) is off when it is empty, `0`,
+`false`, `no` or `off` (any case), and on for any other value; the server, the runs, the CLI and the metrics all
+read it this way.
 
 ![Runs in Simple mode: three runs waiting on clarify questions under Needs you, the rest grouped by project, and a finished run's summary open. Ready to ship, 21m 32s, $4.82, +36 −0 across 4 files](screenshots/running.png)
 

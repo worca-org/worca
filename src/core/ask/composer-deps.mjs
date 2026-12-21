@@ -21,6 +21,8 @@ import { classifyLoops } from '../../shared/graph/loops.mjs';
 import { applyCanvasOps, buildGraph, newRealErrors } from '../../shared/graph/canvas-ops.mjs';
 import { summarizeCanvas, CANVAS_BLOCK_END } from '../../shared/graph/canvas-summary.mjs';
 import { composerCardFrom, COMPOSER_LIMITS } from './composer-payload.mjs';
+import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
+import { redactAskText } from './redact.mjs';
 import { buildGraphManifest } from '../../shared/graph/manifest.mjs';
 import { listScriptNodes } from '../workflow-share.mjs';
 
@@ -32,7 +34,7 @@ const DEFAULT_IO = { getThread, listMessages, loadAgentRegistry, listScripts, re
 const str = (v, n = 500) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);   // "toString" is not a taken key
-const issue = (e) => ({ code: e.code, message: e.message, ...(e.nodeId ? { nodeId: e.nodeId } : {}) });
+const issue = (e) => ({ code: e.code, message: redactAskText(e.message), ...(e.nodeId ? { nodeId: e.nodeId } : {}) });
 const isDraft = (reg, key) => has(reg, key) && reg[key].origin === 'draft';
 // The Windows device stems the script store refuses (script-store.mjs WIN_DEVICE_RE, not exported): an agent is a file
 // `<key>.md` too. The tools test pins this list against assertKeyAllowed.
@@ -43,7 +45,8 @@ export async function composerPromptBlock(thread, io = DEFAULT_IO) {
   const c = thread && thread.composer;
   if (!c || !c.graph) return `[composer canvas]\n(no canvas came with this message)\n${CANVAS_BLOCK_END}`;
   const { agents, scripts } = await registries(io, c.drafts);
-  return summarizeCanvas(c.graph, portsFnFor(agents, scripts), { selection: c.selection || null });
+  // Redacted before the summary cuts a value, as get_canvas shows the same graph.
+  return summarizeCanvas(deepStrings(c.graph, redactAskText), portsFnFor(agents, scripts), { selection: c.selection || null });
 }
 
 async function registries(io, drafts = []) {
@@ -95,7 +98,8 @@ function composerKit({ io, seed, session = null, canvas = true }) {
     // D11: on Ask a draft key the library holds by now (saved through Edit…) is no draft. The composer's
     // browser already leaves those out (pendingDrafts → inLibrary), so its set stays exactly what it was.
     const drafts = (c.drafts || []).filter((d) => canvas || isDraft(d.kind === 'script' ? scripts : agents, d.key));
-    work = { tpl: normalizeTemplate(c.graph || EMPTY), agents, scripts, reserved, drafts: new Set(drafts.map((d) => d.key)), selection: c.selection || null };
+    const tpl = normalizeTemplate(c.graph || EMPTY);
+    work = { tpl, start: tpl, agents, scripts, reserved, drafts: new Set(drafts.map((d) => d.key)), selection: c.selection || null };
     return work;
   }
   /** A draft whose card would pass COMPOSER_LIMITS.card never reaches the dock (composerCardFrom returns null), yet the
@@ -110,11 +114,21 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       warnings: r.warnings.filter((w) => CANVAS_WARNING_CODES.includes(w.code)).map(issue),
     };
   };
+  /** The chat reads every canvas, script, agent and workflow redacted. A mark that comes back would be saved over the
+   *  credential it hides, or in its place in a copy, and filling the stored value in would hand it to the chat with the
+   *  result: refuse. A mark the canvas itself holds, now or when the turn began, is its own text. */
+  const marked = (v) => holdsForeignMark(v, [work.start.nodes, work.tpl.nodes]);
+  const maskedValue = (v) => (marked(v)
+    ? 'a value holds a redacted value (***, <redacted>) in place of a credential — leave that param out of the change, or ask the user to edit it on the canvas' : null);
+  const maskedCopy = (v) => (marked(v)
+    ? 'the text holds a redacted value (***, <redacted>), and the mark would be saved in place of the credential it stands for — leave it out, and ask the user to type the credential in after saving; a text that is about the mark itself has to describe it in words, or build it from two parts in a script' : null);
   /** A drafted card's `then`: place it ($new) and wire it on a COPY — it lands only when the user saves the draft.
    *  `pf` is the ports function WITH the draft (the draft is not in the working registry yet). */
   function simulateThen(then, kind, key, pf) {
     if (!then || typeof then !== 'object') return null;
     const ops = [{ op: 'add_node', ref: '$new', kind, key, ...(then.near ? { near: then.near } : {}) }, ...(Array.isArray(then.ops) ? then.ops : [])];
+    const masked = maskedValue(ops);
+    if (masked) return { ok: false, error: `then: ${masked}` };
     const before = validateGraph(work.tpl, pf);
     const r = applyCanvasOps(work.tpl, ops, { portsFn: pf });
     if (!r.ok) return { ok: false, error: `then: ${r.error}` };
@@ -158,6 +172,8 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       // ("Save & add to canvas" runs its then) or inside a build_workflow (Apply saves it first).
       const unsaved = (Array.isArray(ops) ? ops : []).find((o) => o && o.op === 'add_node' && typeof o.key === 'string' && work.drafts.has(o.key));
       if (unsaved) return { ok: false, error: `"${unsaved.key}" is an unsaved draft — edit_canvas cannot place it until the user saves it. Put its placement and wiring in the draft's then (draft it again with then), or use it inside build_workflow.` };
+      const masked = maskedValue(ops);
+      if (masked) return { ok: false, error: masked };
       const before = validateGraph(work.tpl, portsFn());
       const r = applyCanvasOps(work.tpl, ops, { portsFn: portsFn() });
       if (!r.ok) return { ok: false, error: r.error };
@@ -168,6 +184,8 @@ function composerKit({ io, seed, session = null, canvas = true }) {
     },
     async build({ name, domain, reasoning, nodes, wires, thenRun = false }) {
       await load();
+      const masked = maskedCopy(nodes);
+      if (masked) return { ok: false, error: masked };
       const r = buildGraph({ nodes, wires }, { portsFn: portsFn() });
       if (!r.ok) return r;
       const rep = report(r.tpl);
@@ -199,6 +217,9 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       await load();
       const displayName = str(input.displayName, 60);
       if (!displayName) return { ok: false, error: 'displayName is required' };
+      const { then: _then, ...text } = input;   // thenOf checks its ops
+      const masked = maskedCopy(text);
+      if (masked) return { ok: false, error: masked };
       const key = keyFromName(displayName);
       if (!AGENT_KEY_RE.test(key)) return { ok: false, error: 'the name needs letters' };
       // createAgent's Save looks the key up on a plain object (loadAgentRegistry()[key]): "constructor" or "toString"
@@ -244,6 +265,9 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       await load();
       const displayName = str(input.displayName, 60);
       if (!displayName) return { ok: false, error: 'displayName is required' };
+      const { then: _then, ...text } = input;   // thenOf checks its ops
+      const masked = maskedCopy(text);
+      if (masked) return { ok: false, error: masked };
       const key = str(input.key, 64) || keyFromName(displayName);
       if (!SCRIPT_KEY_RE.test(key)) return { ok: false, error: `"${key}" is not a usable script key` };
       // createScript's own gates, so the card's Save cannot refuse a draft this accepted: reserved keys in any case and
@@ -295,7 +319,7 @@ function composerKit({ io, seed, session = null, canvas = true }) {
     async getAgent(key) {
       const a = await io.readAgent(String(key || ''));
       if (!a) return { ok: false, error: `no agent "${key}"` };
-      return { ok: true, meta: a.meta, markdown: String(a.markdown || '').slice(0, 16384) };
+      return { ok: true, meta: a.meta, markdown: redactAskText(a.markdown).slice(0, 16384) };
     },
     async getWorkflow(id) {
       const wf = id === 'wf_default' ? GRAPH_DEFAULT_WORKFLOW : id === MEMORY_DEFRAG_WORKFLOW_ID ? GRAPH_MEMORY_DEFRAG_WORKFLOW : await io.readWorkflow(String(id || ''));
@@ -305,6 +329,12 @@ function composerKit({ io, seed, session = null, canvas = true }) {
   };
   if (!canvas) { delete kit.canvas; delete kit.edit; }                                 // Ask has no canvas tools
   return kit;
+}
+
+/** The commands a proposed Ask workflow runs, for its card: the tool's answer carried them redacted. The same list its
+ *  Save re-derives and compares (workflow-share.mjs listScriptNodes), over the library and this chat's drafts. */
+export async function scriptNodesForThread(threadId, nodes, io = DEFAULT_IO) {
+  return listScriptNodes({ nodes }, (await registries(io, askDraftsOf(io, threadId))).scripts);
 }
 
 export function defaultComposerDeps({ threadId, io = DEFAULT_IO } = {}) {

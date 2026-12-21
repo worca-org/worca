@@ -11,8 +11,10 @@
 // Every source is optional. Without gh and without the Action the page still renders; the
 // status block says which source was missing so the page can explain the gap. Never throws.
 import { execFile } from 'node:child_process';
-import { lstat, readdir, readFile, realpath, mkdir, writeFile, rename } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, mkdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
+import { writeFileAtomic } from '../fs-atomic.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { METRICS_DIR, metricsRoot, worktreePath, readableBranchDir, azureMetricsSlug, canonicalMetricsSlug, azureCoordsForSlug, metricsSlugFromUrl } from './sync.mjs';
 import { prepare } from '../db.mjs';
 import { listPullRequests } from '../pr/azure.mjs';
@@ -299,9 +301,7 @@ async function loadCache() {
 async function saveCache(cache) {
   try {
     await mkdir(metricsRoot(), { recursive: true });
-    const tmp = `${cachePath()}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(cache));
-    await rename(tmp, cachePath());
+    await writeFileAtomic(cachePath(), JSON.stringify(cache));
   } catch { /* a cache that cannot be written is only slower next time */ }
 }
 
@@ -544,11 +544,11 @@ export async function prWorkflowText() { return readFile(PR_WORKFLOW_TEMPLATE, '
 export async function installPrWorkflow(projectDir, { force = false } = {}) {
   const text = await prWorkflowText();
   const path = join(projectDir, ...PR_WORKFLOW_PATH.split('/'));
-  const current = await readFile(path, 'utf8').catch(() => null);
+  const current = await readRegularText(path, { follow: true }).catch(() => null);
   if (current === text) return { path, status: 'unchanged' };
   if (current != null && !force) return { path, status: 'differs' };
   await mkdir(join(projectDir, '.github', 'workflows'), { recursive: true });
-  await writeFile(path, text);
+  await writeFileAtomic(path, text);
   return { path, status: current == null ? 'created' : 'updated' };
 }
 

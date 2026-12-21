@@ -46,6 +46,7 @@ const WORKER = [
   '  return {',
   '    async start() {',
   "      ctx.log('info', 'starting with token ' + ctx.config.token);",
+  "      ctx.log('info', 'x'.repeat(8 * 1024 - 3) + ctx.config.token + ' the end');",
   "      return { identity: 'fixture-bot' };",
   '    },',
   '    async stop() {},',
@@ -148,6 +149,8 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
   // secrets in worker logs are redacted before reaching the host logger
   const startLog = await waitFor(() => seen.logs.find((l) => /starting with token/.test(l.msg)), { label: 'start log' });
   assert.doesNotMatch(startLog.msg, /sekret/);
+  const longLog = await waitFor(() => seen.logs.find((l) => /xxxx/.test(l.msg)), { label: 'a long line' });
+  assert.match(longLog.msg, /xxx<re$/, 'masked before it is cut: no part of the secret stands at the cut');
 
   const ok = await host.sendMessage({
     plugin: NAME, channelId: 'main', chatId: '42',

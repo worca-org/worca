@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'nod
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { listFolder, readFolderFile, openFolderFile, workingTreeChanges, cleanRel, TOOL_FOLDER_LIMITS } from '../src/core/tool-folder.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const made = [];
@@ -131,4 +132,18 @@ test('openFolderFile: a handle on a file inside the folder; the same refusals as
   await assert.rejects(openFolderFile(root, 'nope.txt'), { code: 'NOT_FOUND' });
   symlinkSync('.git', join(root, 'g'));
   await assert.rejects(openFolderFile(root, 'g/config'), { code: 'BAD_PATH' }, 'a link to .git under another name');
+});
+
+test('a folder swapped for a link after the path was checked hands over nothing, text or raw', { skip: process.platform === 'win32' }, async () => {
+  const base = realpathSync(tmpDir('worca-tool-swap-'));
+  mkdirSync(join(base, 'root', 'src'), { recursive: true });
+  mkdirSync(join(base, 'vault'));
+  writeFileSync(join(base, 'root', 'src', 'a.txt'), 'IN');
+  writeFileSync(join(base, 'vault', 'a.txt'), 'SECRET');
+  const { flips } = await swappedWhileOpened({ folder: join(base, 'root', 'src'), target: join(base, 'vault') }, async () => {
+    await assert.rejects(readFolderFile(join(base, 'root'), 'src/a.txt'), { code: 'NOT_FOUND' });
+    await assert.rejects(openFolderFile(join(base, 'root'), 'src/a.txt'), { code: 'NOT_FOUND' });
+  });
+  assert.equal(flips, 2);
+  assert.equal((await readFolderFile(join(base, 'root'), 'src/a.txt')).text, 'IN');
 });

@@ -296,6 +296,40 @@ test('read: pages the stripped output by characters', async () => {
   assert.equal(p1.text, 'redxxxxxxx'); assert.equal(p1.nextOffset, 10); assert.equal(p1.totalChars, 103);
 });
 
+test('a secret that a page border, the tail or the output cap runs through is redacted whole', async () => {
+  const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+  const { svc, terminals } = make();
+  const a = await svc.run('ask_0000aaaa', { command: 'cat log' });
+  const live = terminals.get(a.sessionId).live;
+  live.out = `${'x'.repeat(7989)} ${TOKEN} end`;                              // the 8,000 character page ends inside it
+  const p1 = await svc.read('ask_0000aaaa', { blockId: a.blockId });
+  const p2 = await svc.read('ask_0000aaaa', { blockId: a.blockId, offset: p1.nextOffset });
+  assert.equal(p1.text + p2.text, `${'x'.repeat(7989)} ghp_<redacted> end`);
+  assert.equal(p2.totalChars, (p1.text + p2.text).length, 'both pages count the same text');
+  live.out = `${TOKEN} ${'y'.repeat(1990)}`;                                    // the 2,000 character tail starts inside it
+  assert.doesNotMatch((await svc.wait('ask_0000aaaa', { blockId: a.blockId, timeoutSec: 0, pollMs: 1 })).tail, /9j0|K1l2/);
+  assert.equal((await svc.wait('ask_0000aaaa', { blockId: a.blockId, match: TOKEN, timeoutSec: 1, pollMs: 1 })).matched, true, 'match reads what was printed');
+  terminals.finish(a.sessionId, 0, `${TOKEN.slice(12)}\nnext line`);              // a capped block starts inside it
+  terminals.blocks.get(a.blockId).truncated = true;
+  assert.equal((await svc.read('ask_0000aaaa', { blockId: a.blockId })).text, 'next line');
+  assert.equal(svc.view(a.blockId).tail, 'next line');
+});
+
+test('a capped block whose first line is the output itself loses only the word the cap ran through', async () => {
+  const { svc, terminals } = make();
+  const a = await svc.run('ask_0000aaaa', { command: 'cat bundle.json' });
+  const json = Array.from({ length: 4000 }, (_, i) => `"key${i}":${i}`).join(',');
+  terminals.finish(a.sessionId, 0, `9j0K1l2",${json}}\nDone in 3s\n`);
+  terminals.blocks.get(a.blockId).truncated = true;
+  const p1 = await svc.read('ask_0000aaaa', { blockId: a.blockId });
+  assert.equal(p1.text.slice(0, 20), `",${json}`.slice(0, 20), 'the first page is the output, less the cut word');
+  assert.equal(p1.totalChars, `",${json}}\nDone in 3s\n`.length);
+  const b = await svc.run('ask_0000aaaa', { command: 'cat one-run' });
+  terminals.finish(b.sessionId, 0, `${'z'.repeat(50_000)}\nDone in 3s\n`);          // one run with no border at all
+  terminals.blocks.get(b.blockId).truncated = true;
+  assert.ok((await svc.read('ask_0000aaaa', { blockId: b.blockId })).totalChars > 40_000);
+});
+
 test('command lines are redacted in read, list and the card view', async () => {
   const { svc, terminals, updates } = make();
   const secret = 'gho_abcdefghijklmnopqrstuvwxyz0123456789';

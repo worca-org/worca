@@ -4,6 +4,7 @@ import { currentBillTo } from '../../../src/core/billing.mjs';
 import { providersState, testProviderConnection } from '../../../src/core/bridge/provider-ops.mjs';
 import { freeDailyStatus } from '../../../src/core/openrouter-free.mjs';
 import { testSpeech } from '../../../src/core/speech.mjs';
+import { errorResponse } from '../http.mjs';
 
 export function register(app) {
 
@@ -17,7 +18,7 @@ app.get('/api/openrouter/free-daily', async (req, res) => {
   try {
     res.json(await freeDailyStatus({ person: currentBillTo(), force: req.query.refresh === '1' }));
   } catch (err) {
-    res.status(500).json({ enabled: false, error: err && err.message ? err.message : String(err) });
+    res.status(500).json({ enabled: false, ...errorResponse(err).body });
   }
 });
 
@@ -27,11 +28,7 @@ app.post('/api/providers/speech/test', async (req, res) => {
 });
 
 app.get('/api/providers', async (req, res) => {
-  try {
-    res.json(await providersState({ quota: req.query.quota === '1' }));
-  } catch (err) {
-    res.status(500).json({ error: err && err.message ? err.message : String(err) });
-  }
+  res.json(await providersState({ quota: req.query.quota === '1' }));
 });
 
 // The OpenRouter row's Test: a typed key (sent only when changed) goes to OpenRouter's own address.

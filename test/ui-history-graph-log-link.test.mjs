@@ -190,7 +190,7 @@ function historyArms(box) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return box.log == null ? fail(404, { error: 'no log' }) : okText(box.log);
+    if (url.split('?')[0].endsWith('/log')) return box.log == null ? fail(404, { error: 'no log' }) : okText(box.log);
     if (url.endsWith('/api/history')) return ok({ pipelines: [ROW], ghAvailable: false });
     if (url.endsWith(DETAIL_URL)) return ok(box.detail);
     if (url.endsWith('/api/budget')) return ok(okBudget());
@@ -289,7 +289,7 @@ test('a source intent parked before the log fetch resolves is applied on paint a
       let attempts = 0;
       const ctx = await openDetail({
         arms: (url) => {
-          if (!url.endsWith('/log')) return null;
+          if (!url.split('?')[0].endsWith('/log')) return null;
           attempts += 1;
           return attempts === 1 ? fail(500, { error: 'boom' }) : okText(LOG_NDJSON);
         },

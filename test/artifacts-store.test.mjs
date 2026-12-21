@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { artifactPaths, ensureArtifactDirs, createPipeline, planPath, reviewPath, readStoreMeta } from '../src/core/artifacts.mjs';
 import { projectKey, storeRoot, workspaceStorePath } from '../src/core/store.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -26,6 +26,29 @@ test('createPipeline stamps projectKey + projectName into the pipelines row', as
     assert.equal(row.target, 'project');
     assert.equal(row.workspace_key, null);
     assert.equal(row.workspace_meta, null);
+  } finally {
+    _resetForTests();
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+test('a run with no title is named by its first line: a plain word after "bearer" stays, a pasted token does not', async () => {
+  const home = tmpDir('worca-cc-name-');
+  const proj = tmpDir('worca-cc-name-proj-');
+  const prev = process.env.WORCA_HOME;
+  process.env.WORCA_HOME = home;
+  _resetForTests();
+  try {
+    const named = async (prompt) => {
+      const { id, dir } = await createPipeline(proj, { prompt });
+      return [getDb().prepare('SELECT title FROM pipelines WHERE id = ?').get(id).title, basename(dir)];
+    };
+    const [title, folder] = await named('# Add bearer authentication to the API\n\nEvery route.');
+    assert.equal(title, 'Add bearer authentication to the API');
+    assert.match(folder, /-add-bearer-authentication-to-the-api-[0-9a-f]{8}$/);
+    const [masked, kept] = await named('Replace token=hunter2 in the docs');
+    assert.equal(masked, 'Replace token=<redacted> in the docs');
+    assert.doesNotMatch(kept, /hunter2/);
   } finally {
     _resetForTests();
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;

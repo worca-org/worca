@@ -55,9 +55,7 @@
 
 /* Chips the rows add to the shared .badge contract (:798). */
 .badge.act-busy{background:var(--blue-bg);color:var(--blue-ink-strong);gap:5px}
-.act-spin{width:9px;height:9px;flex:none;border-radius:50%;border:2px solid currentColor;
-  border-right-color:transparent;animation:ws-spin .8s linear infinite}
 
-@media (prefers-reduced-motion:reduce){.act-fold>summary::before{transition:none}.act-spin{animation:none}}
+@media (prefers-reduced-motion:reduce){.act-fold>summary::before{transition:none}}
 
 .act-port-range .drow-control .input{width:110px}

@@ -188,6 +188,21 @@ test('remove_model: cleared refs, a restored built-in and a memory-defrag model 
   ]);
 });
 
+test('a value the chat read with its credential hidden is refused, never stored over the real one', async () => {
+  const stored = { id: 'm1', label: 'M1', env: { ANTHROPIC_BASE_URL: 'https://app:pw1Sup3r@gw.example.test' }, upstream: { ...LLAMA, baseUrl: 'https://app:pw1Sup3r@llm.example.test/v1' } };
+  const { validate, calls } = fixture({ globals: [stored], providers: { openai: { baseUrl: 'https://app:pw1Sup3r@llm.example.test/v1' } } });
+  for (const inp of [
+    { kind: 'edit_model', id: 'm1', model: { upstream: { baseUrl: 'https://***@llm.example.test/v1' } } },
+    { kind: 'edit_model', id: 'm1', model: { env: { ANTHROPIC_BASE_URL: maskEntry(stored).env.ANTHROPIC_BASE_URL } } },
+    { kind: 'add_model', model: { id: 'm2', upstream: { ...LLAMA, baseUrl: 'https://***@llm.example.test/v1' } } },
+    { kind: 'provider', provider: 'openai', set: { baseUrl: 'https://***@llm.example.test/v2' } },
+    { kind: 'provider', provider: 'openrouter', set: { order: ['ghp_<redacted>'] } },
+    { kind: 'import_endpoint', ids: ['x'], baseUrl: 'https://***@llm.example.test/v1' },
+  ]) assert.deepEqual(await validate(inp), { ok: false, errors: [MODEL_ERRORS.redacted] }, JSON.stringify(inp));
+  assert.deepEqual(calls, [], 'refused before any setter runs');
+  assert.equal((await validate({ kind: 'edit_model', id: 'm1', model: { label: 'M1 ***' } })).ok, true, 'a label may hold stars');
+});
+
 test('provider: base URL / key reference / concurrency validate; sign-in fields and literal keys are refused', async () => {
   const { validate } = fixture({ providers: { openai: { apiKey: 'sk-stored-literal-9999' } } });
   let r = await validate({ kind: 'provider', provider: 'openai', set: { baseUrl: 'http://127.0.0.1:8080/v1', apiKey: null } });

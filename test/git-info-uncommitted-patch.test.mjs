@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, rm, unlink } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { closeSync, constants as fsc, existsSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { uncommittedPatch } from '../src/core/git-info.mjs';
@@ -38,6 +38,22 @@ test('edits, deletions and untracked files land in the patch; the real index is 
   assert.match(patch, /staged\.txt/);
   assert.deepEqual(indexState(dir), before, 'neither the index nor the status changed');
   assert.equal(existsSync(`${out}.part`), false);
+});
+
+test('a pipe an agent put in the index\'s place is not waited on: the patch starts from the base', { skip: process.platform === 'win32' }, async () => {
+  const dir = repo();
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\n');
+  const index = join(dir, '.git', 'index');
+  await unlink(index);
+  assert.equal(spawnSync('mkfifo', [index]).status, 0);
+  let waited = false;   // a copy that waits is let go, so the row fails instead of hanging
+  const free = setTimeout(() => { waited = true; closeSync(openSync(index, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
+  const out = join(await outDir(), 'u.patch');
+  const r = await uncommittedPatch(dir, { base: 'refs/heads/main', outFile: out });
+  clearTimeout(free);
+  assert.equal(waited, false, 'no wait');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(await readFile(out, 'utf8'), /\+two/);
 });
 
 test('a clean folder yields no file', async () => {

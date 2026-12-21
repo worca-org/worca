@@ -8,16 +8,19 @@
 //
 // Verified on gemini 0.63.0 (its policy file also on 0.71.1) and qwen 0.25.0 (test/fixtures/gemini/README.md,
 // test/fixtures/qwen/README.md).
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep, isAbsolute } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
+import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
+import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
+import { redactHead } from '../ask/redact.mjs';
 
 const str = (v) => (typeof v === 'string' ? v : '');
 
@@ -105,7 +108,7 @@ export const NO_MCP_SERVER = '__worca_no_mcp_server__';
 export function readMcpServers(mcpConfigPath, bin) {
   if (!mcpConfigPath) return null;
   let doc;
-  try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
+  try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
   const servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
   return Object.keys(servers).length ? servers : null;
 }
@@ -131,17 +134,18 @@ export function familyMcpServers(servers) {
 
 // ── errors ───────────────────────────────────────────────────────────────────
 
+/** The family's own failure words for the shared classifier. */
+const FAMILY_ERRORS = Object.freeze({
+  auth: /API_KEY_INVALID|API key not valid|UNAUTHENTICATED|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed|invalid api key|authentication (?:required|failed)|Please set an Auth method|No auth type is selected|must specify the (?:GEMINI|GOOGLE)_API_KEY/i,
+  usageLimit: /per_?day|per day|daily (?:limit|quota)|usage limit|reached your[^.]*\blimit\b/i,
+  rateLimit: /RESOURCE_EXHAUSTED/,
+});
+
 /** Errors both CLIs print (Google's API errors through Gemini, and Qwen's own providers).
  *  @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyFamilyError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && err.message) || err || '');
-  if (/API_KEY_INVALID|API key not valid|UNAUTHENTICATED|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed|invalid api key|authentication (?:required|failed)|Please set an Auth method|No auth type is selected|must specify the (?:GEMINI|GOOGLE)_API_KEY/i.test(msg)) return 'auth';
-  if (/per_?day|per day|daily (?:limit|quota)|usage limit|reached your[^.]*\blimit\b/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|RESOURCE_EXHAUSTED|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/insufficient_quota|quota|billing|payment required/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), FAMILY_ERRORS);
 }
 
 // ── preflight ────────────────────────────────────────────────────────────────
@@ -155,7 +159,7 @@ export function readDotenv(files) {
   const out = {};
   for (const f of files) {
     let text = '';
-    try { text = readFileSync(f, 'utf8'); } catch { continue; }
+    try { text = readRegularTextSync(f, { follow: true }); } catch { continue; }
     for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/gm)) {
       const v = m[2].replace(/^(['"])(.*)\1$/, '$2');
       if (!(m[1] in out) && v) out[m[1]] = v;
@@ -167,7 +171,7 @@ export function readDotenv(files) {
 /** A settings file's chosen sign-in (`security.auth.selectedType`, or the older top-level `selectedAuthType`). */
 export function settingsAuthType(file) {
   try {
-    const s = JSON.parse(readFileSync(file, 'utf8'));
+    const s = JSON.parse(readRegularTextSync(file, { follow: true }));
     return str(s?.security?.auth?.selectedType) || str(s?.selectedAuthType) || null;
   } catch { return null; }
 }
@@ -280,7 +284,7 @@ const FATAL_DETAIL_LINES = 8;
 const FATAL_DETAIL_MAX = 800;
 const fatalDetail = (lines) => {
   const s = lines.join(' ');
-  return s.length > FATAL_DETAIL_MAX ? `${s.slice(0, FATAL_DETAIL_MAX)}…` : s;
+  return s.length > FATAL_DETAIL_MAX ? `${redactHead(s, FATAL_DETAIL_MAX)}…` : s;
 };
 
 /**
@@ -418,7 +422,7 @@ export async function runFamilyProcess(spec, {
     } catch (err) {
       // A resumed session the CLI no longer knows (it answered before any stream line): one fresh attempt, said out loud.
       if (ask || !session || err?.sawOutput || err?.name === 'AbortError' || !spec.resumeNotFoundRe.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] ${name}: session ${session.slice(0, 12)}… is gone; starting a fresh one` });
+      safeEmit(onEvent, sessionGoneEvent(name, session));
       session = null;
       out = await attempt(randomUUID(), false);
     }
