@@ -71,7 +71,8 @@ function mockMode() {
   return envFlag('WORCA_MOCK', 'ORCH_MOCK');
 }
 
-async function mockCall(op, args) {
+/** `source` is the installed plugin's manifest task source (else null): a canned answer may follow its shape. */
+async function mockCall(op, args, source) {
   const entry = _mockResponses && op in _mockResponses ? _mockResponses[op] : (await mockFixtures()).MOCK_DEFAULTS[op];
   if (entry === undefined) {
     // Mirror the real child's answer for an unimplemented op — Task 13's
@@ -79,7 +80,7 @@ async function mockCall(op, args) {
     throw new PluginOpError('unimplemented', `mock: no canned response for op "${op}"`);
   }
   try {
-    return await (typeof entry === 'function' ? entry(args) : entry);
+    return await (typeof entry === 'function' ? entry(args, source) : entry);
   } catch (err) {
     if (err instanceof PluginOpError) throw err;
     throw new PluginOpError(err?.kind || 'plugin', err?.message || String(err));
@@ -301,7 +302,7 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     let mockSource = null;
     try { mockSource = loadSource(plugin, sourceId).source; } catch { mockSource = null; }
     if (mockSource) assertProfileInvariant({ plugin, sourceId, source: mockSource, profile, allowLegacyDefault });
-    const r = await mockCall(op, args);
+    const r = await mockCall(op, args, mockSource);
     if (op === 'reportResult') writePluginState(plugin, { lastReport: JSON.stringify(args) }, prof);
     return r;
   }

@@ -198,6 +198,23 @@ test('reference lookups: a PR or a 404 gives no tasks; a 401 still rejects kind 
   ]);
 });
 
+test('a repository that is not owner/repo never reaches a URL: a pasted reference is search text, a Repository value is refused', async () => {
+  for (const text of ['../x#1', 'a/..#1', 'https://github.com/../x/issues/1', 'https://github.com/-a/b/pull/2', 'a.b/c#3']) {
+    assert.equal(parseIssueRef(text, ''), null, text);
+  }
+  assert.deepEqual(parseIssueRef('mona_acme/repo#7', ''), { repo: 'mona_acme/repo', number: 7 });
+  const fetch = fakeFetch([]);
+  const src = createTaskSource(makeCtx(), { fetch });
+  for (const repo of ['a/b/c', '../x', 'a/b?x=1', 'acme']) {
+    for (const search of [undefined, '#1', 'alpha']) {
+      await assert.rejects(() => src.listTasks({ inputs: { repo }, search }),
+        (e) => e.kind === 'plugin' && e.message === 'a project is a repository: owner/repo', `${repo} ${search}`);
+    }
+  }
+  assert.deepEqual(await src.listTasks({ inputs: {}, search: '../x#1' }), { tasks: [] });
+  assert.equal(fetch.calls.length, 0);
+});
+
 // ── getTask ────────────────────────────────────────────────────────────────────
 test('getTask: assembles issue body + ## Comments section + meta', async () => {
   const fetch = fakeFetch([
@@ -263,6 +280,22 @@ test('error kinds: 401 -> auth, 403+ratelimit-0 -> rate-limit, fetch rejection -
     fetch: fakeFetch([{ match: /./, reply: res(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1750000000' }) }]),
   });
   await assert.rejects(() => limited.listTasks({ inputs: { repo: 'acme/api' } }), (e) => e.kind === 'rate-limit');
+
+  for (const [headers, message] of [
+    [{ 'retry-after': '30' }, 'GitHub rate limit reached (retry after 30s)'],
+    [{ 'retry-after': 'Fri, <b>soon</b>' }, 'GitHub rate limit reached: wait a few minutes and try again'],
+  ]) {
+    const later = createTaskSource(makeCtx(), { fetch: fakeFetch([{ match: /./, reply: res(403, { message: 'Forbidden' }, headers) }]) });
+    await assert.rejects(() => later.getTask('acme/api#1'), (e) => {
+      assert.deepEqual([e.kind, e.message, e.status, e.detail], ['rate-limit', message, 403, 'Forbidden']);
+      return true;
+    });
+  }
+  // A 429 with no readable body is still a rate limit.
+  const bare = createTaskSource(makeCtx(), {
+    fetch: fakeFetch([{ match: /./, reply: { ...res(429, null), json: async () => { throw new SyntaxError('no body'); } } }]),
+  });
+  await assert.rejects(() => bare.getTask('acme/api#1'), (e) => e.kind === 'rate-limit' && e.status === 429 && e.detail === '');
 
   const offline = createTaskSource(makeCtx(), { fetch: async () => { throw new TypeError('fetch failed'); } });
   await assert.rejects(() => offline.getTask('acme/api#1'), (e) => e.kind === 'network');

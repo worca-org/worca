@@ -50,9 +50,9 @@ Which failures are a line and which fail the write-back:
 
 - A 4xx refusal of the move (not 401, not 429, and for GitHub not a rate limit) becomes a "Not moved: …" line, and the
   comment is still posted.
-- A refused API token (401), a rate limit (429, or GitHub's 403 rate limits: the primary limit with no requests left, or a
-  403 whose message says "rate limit"), a server error (5xx), a network error or a timeout fails the write-back instead, so
-  it can be tried again. Any other GitHub 403 is a refusal and becomes a line.
+- A refused API token (401), a rate limit, a server error (5xx), a network error or a timeout fails the write-back instead,
+  so it can be tried again. A rate limit is a 429 and, for GitHub, also a 403 with no requests left, with a `retry-after`,
+  or whose message names a rate limit or abuse detection. Any other GitHub 403 is a refusal and becomes a line.
 
 After a failed comment, a retry finds the ticket already moved and says "Already in …" for **Any Done status** and for a
 rule that names one of the project's statuses. A typed transition name carried over from the old setting says it only when
@@ -79,6 +79,9 @@ Scrum's and Basic's Done); a Resolved item is not done yet, and Any Done status 
 A rule that names a state moves the item to that state of its own type; a type without that state leaves the item where it
 is and says so (`Not moved: Shop's Task type has no status named Resolved.`). An item already Completed or Removed stays.
 A move Azure refuses reads `Not moved: Azure Boards refused the move to Closed: <Azure's message>.`
+In the list of statuses, a state name that several types share appears once, with the category most of those types give it
+(a tie goes to the one Azure lists first). If Azure cannot say which work item types are hidden, the list still loads, with
+their states too.
 
 **GitHub Issues.** Three statuses: Open, Closed (as completed) and Closed as not planned. Any Done status closes an open
 issue as completed; a closed issue stays as it is, so one closed as not planned is never turned into a completed one. A rule

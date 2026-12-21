@@ -8,6 +8,16 @@ import { placeFlyout } from '../side-flyout.mjs';
 export const FALLBACK_ERROR = 'Worca could not finish that. Try again.';
 let seq = 0;
 const nameOf = (p) => String(p.name || p.label || p.value);
+/** A key longer than this may break anywhere (GitHub's owner/repo); a shorter one (SHOP) stays in one piece beside a long name. */
+const LONG_KEY = 24;
+/** A project's key as the chips, the rule rows and these rows show it: always the whole key. */
+export function keySpan(doc, value) {
+  const s = doc.createElement('span');
+  const key = String(value);
+  s.className = key.length > LONG_KEY ? 'mk-mono mk-tu-key mk-tu-key-long' : 'mk-mono mk-tu-key';
+  s.textContent = key;
+  return s;
+}
 
 /**
  * @param {{doc:Document, anchor:HTMLElement, host?:Element|null, profileLabel:string, tracker:string, isPicked:(v:string)=>boolean,
@@ -84,7 +94,7 @@ export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tr
     const box = mk('span', 'mk-tu-pcheck');
     box.setAttribute('aria-hidden', 'true');
     r.addEventListener('click', () => { setActive(r); toggle(r, p); });
-    r.append(box, mk('span', 'mk-mono mk-tu-key', String(p.value)), mk('span', 'mk-tu-pname', nameOf(p)));
+    r.append(box, keySpan(doc, p.value), mk('span', 'mk-tu-pname', nameOf(p)));
     return r;
   }
   function paint() {

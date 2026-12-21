@@ -4,7 +4,7 @@
 // back. Removing a project from Projects you work on keeps its rule (D2). Pure DOM; `doc` and `api` are injected.
 import { icon } from '../icons.mjs';
 import { createMoveSelect, FALLBACK_ERROR } from './move-select.mjs';
-import { openProjectsPopover } from './projects-popover.mjs';
+import { keySpan, openProjectsPopover } from './projects-popover.mjs';
 
 /** How many projects' statuses load at once when the section opens, to find a status that is gone (§8, board 5 E). */
 export const STATUS_LOADS = 4;
@@ -103,7 +103,7 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       const c = mk('span', 'chip mk-tu-chip');
       c.setAttribute('role', 'listitem');
       c.dataset.value = p.value;
-      c.append(mk('span', 'mk-mono mk-tu-key', p.value));
+      c.append(keySpan(doc, p.value));
       if (p.label && p.label !== p.value) c.append(mk('span', 'mk-tu-cname', p.label));
       const x = mk('button', 'mk-tu-x');
       x.type = 'button';
@@ -244,7 +244,7 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       name.append(mk('span', 'mk-tu-rname', TU_COPY.all), mk('span', 'hint mk-tu-rsub', TU_COPY.allSub));
     } else if (r.project) {
       row.dataset.project = r.project;
-      name.append(mk('span', 'mk-mono mk-tu-key', r.project));
+      name.append(keySpan(doc, r.project));
       if (r.label && r.label !== r.project) name.append(mk('span', 'mk-tu-rname', r.label));
     } else {
       row.classList.add('mk-tu-newrow');

@@ -10,11 +10,13 @@
 .mk-tu-add-rule{align-self:flex-start;}
 .mk-tu-h{margin:0;font:600 var(--fs-meta)/var(--lh-body) var(--sans);color:var(--ink-2);}
 .mk-tu-chiprow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-.mk-tu-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-.mk-tu-chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 4px 2px 10px;font-weight:500;color:var(--ink);}
+.mk-tu-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:100%;}
+.mk-tu-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:28px;padding:2px 4px 2px 10px;font-weight:500;color:var(--ink);}
 .mk-tu-key{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink);}
+/* A long key (GitHub's owner/repo) wraps and is never cut (plans/mocks/ticket-updates-long-keys.html); short keys may not break */
+.mk-tu-key-long{min-width:0;overflow-wrap:anywhere;}
 .mk-tu-cname,.mk-tu-rname{min-width:0;overflow-wrap:anywhere;}
-.mk-tu-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);cursor:pointer;}
+.mk-tu-x{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);cursor:pointer;}
 .mk-tu-x:hover{background:var(--hover);color:var(--ink);}
 .mk-tu-x:focus-visible,.mk-tu-move:focus-visible,.mk-tu-remove:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .mk-tu-carried{margin:0;padding:8px 12px;border-radius:var(--r-sm);background:var(--field);color:var(--ink);}
@@ -27,7 +29,7 @@
 .mk-tu-rsub{font-size:var(--fs-meta);}
 .mk-tu-pwrap,.mk-tu-project{width:100%;}
 .mk-tu-remove{grid-column:3;}
-.mk-tu-gone{grid-column:1 / -1;margin:0;font-size:var(--fs-meta);color:var(--red-ink-strong);}
+.mk-tu-gone{grid-column:1 / -1;margin:0;overflow-wrap:anywhere;font-size:var(--fs-meta);color:var(--red-ink-strong);}
 .mk-tu-movewrap{min-width:0;}
 .mk-tu-move{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:0 8px 0 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--field);color:var(--ink);font:inherit;text-align:left;cursor:pointer;}
 .mk-tu-move:hover{border-color:var(--hover-outline);}
@@ -57,10 +59,11 @@
 .mk-tu-group{padding:8px 8px 2px;font-size:var(--fs-caption);font-weight:600;color:var(--ink-2);}
 .mk-tu-live{margin:0;padding:4px 8px;font-size:var(--fs-meta);color:var(--ink-2);}
 .mk-tu-live:empty{display:none;}
+.mk-tu-group,.mk-tu-live{overflow-wrap:anywhere;}
 .mk-tu-retry{align-self:flex-start;margin:0 8px 4px;}
 .mk-tu-retry[hidden]{display:none;}
 .mk-tu-search{width:100%;}
-.mk-tu-prow{display:grid;grid-template-columns:16px auto minmax(0,1fr);align-items:center;gap:8px;min-height:32px;padding:4px;border-radius:var(--r-xs);cursor:pointer;}
+.mk-tu-prow{display:grid;grid-template-columns:16px fit-content(60%) minmax(0,1fr);align-items:center;gap:8px;min-height:32px;padding:4px;border-radius:var(--r-xs);cursor:pointer;}
 .mk-tu-pcheck{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border:1.5px solid var(--ink-2);border-radius:var(--r-xs);background:var(--field);}
 .mk-tu-prow[aria-selected="true"] .mk-tu-pcheck{border-color:var(--ink);background:var(--ink);}
 .mk-tu-prow[aria-selected="true"] .mk-tu-pcheck::after{content:"";width:4px;height:8px;margin-top:-2px;border:solid var(--panel);border-width:0 2px 2px 0;transform:rotate(45deg);}

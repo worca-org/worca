@@ -560,6 +560,20 @@ test('WORCA_MOCK=1 short-circuits without spawning (plugin need not exist)', asy
   }
 });
 
+test('WORCA_MOCK=1: a canned function also gets the manifest source, null when the plugin is not installed', async () => {
+  process.env.WORCA_MOCK = '1';
+  try {
+    const seen = [];
+    setMockSourceResponses({ listTasks: (args, source) => { seen.push(source && source.id); return { tasks: [] }; } });
+    await callSource({ plugin: NAME, sourceId: 'main', op: 'listTasks' });
+    await callSource({ plugin: 'not-installed', sourceId: 'x', op: 'listTasks' });
+    assert.deepEqual(seen, ['main', null]);
+  } finally {
+    delete process.env.WORCA_MOCK;
+    setMockSourceResponses(null);
+  }
+});
+
 test('WORCA_MOCK=1: the Ticket updates answers (plans/ticket-updates-design.md D17)', async () => {
   process.env.WORCA_MOCK = '1';
   const call = (op, args) => callSource({ plugin: 'not-installed', sourceId: 'x', op, args });

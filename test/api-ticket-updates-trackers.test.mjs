@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { readTicketUpdates, writeTicketUpdates } from '../src/core/plugin-config.mjs';
-import { setMockSourceResponses } from '../src/core/plugin-shim.mjs';
+import { callSource, setMockSourceResponses } from '../src/core/plugin-shim.mjs';
+import { STATUSES } from '../plugins/github-source/connector/index.mjs';
 
 useTempHome(after, 'worca-tu-trackers-');
 const prev = { flags: process.env.WORCA_FLAGS, mock: process.env.WORCA_MOCK };
@@ -40,6 +41,25 @@ const TU = '/api/plugins/github-source/ticket-updates';
 const enc = encodeURIComponent;
 const NONE_ALL = { project: '', moment: 'finished', target: { kind: 'none' } };
 const NOT_PLANNED = { kind: 'status', value: 'not_planned', label: 'Closed as not planned', category: 'cancelled' };
+
+// first: no projects are picked yet, so New run's list is the whole one
+test("mock mode: github-source's list is repositories and its statuses GitHub's; an uninstalled plugin keeps the made-up projects", async () => {
+  setMockSourceResponses(null);
+  const r = await call('POST', '/api/sources/call', { plugin: 'github-source', sourceId: 'github', op: 'listProjects' });
+  assert.equal(r.status, 200);
+  const repos = r.json.result;
+  assert.ok(repos.length >= 5);
+  for (const p of repos) {
+    assert.match(p.value, /^[a-z-]+\/[a-z-]+$/);
+    assert.deepEqual(p, { value: p.value, label: p.value, name: p.value.split('/')[1] });
+  }
+  assert.ok(repos.some((p) => p.value.length > 60), 'one long key, so mock mode shows how it wraps');
+  assert.deepEqual((await call('GET', `${TU}/projects?sourceId=github`)).json.projects, repos);
+  // the shim's copy of the statuses stays the connector's own
+  assert.deepEqual((await call('GET', `${TU}/statuses?sourceId=github&project=${enc(repos[0].value)}`)).json.statuses,
+    STATUSES.map((s) => ({ ...s })));
+  assert.equal((await callSource({ plugin: 'not-installed', sourceId: 'x', op: 'listProjects' }))[0].value, 'SHOP');
+});
 
 test('decision 1: a project may be owner/repo: its statuses, a save and the GET take it; any other slash is refused', async () => {
   setMockSourceResponses(null);

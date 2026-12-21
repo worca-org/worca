@@ -49,6 +49,16 @@ test('the block sits after P6 and before P7 (the Marketplace block); tokens only
   assert.match(block, /\.mk-tu-add-rule\{align-self:flex-start;\}/);
 });
 
+test('a long key wraps (GitHub\'s owner/repo): in its chip, its rule row, the popover row and every line that names it', () => {
+  assert.match(block, /\.mk-tu-key-long\{min-width:0;overflow-wrap:anywhere;\}/);
+  assert.match(block, /\.mk-tu-chips\{[^}]*min-width:0;max-width:100%;/);
+  assert.match(block, /\.mk-tu-chip\{[^}]*max-width:100%;/);
+  assert.match(block, /\.mk-tu-x\{[^}]*flex:none;/, 'the × keeps its size beside a long key');
+  assert.match(block, /\.mk-tu-prow\{display:grid;grid-template-columns:16px fit-content\(60%\) minmax\(0,1fr\);/, 'the name keeps room');
+  assert.match(block, /\.mk-tu-gone\{[^}]*overflow-wrap:anywhere;/);
+  assert.match(block, /\.mk-tu-group,\.mk-tu-live\{overflow-wrap:anywhere;\}/, "the listbox's heading and loading line name the key too");
+});
+
 test('board 6: at 600 px and narrower each rule stacks, chips 36 px with 32 px ×, every button, select, option and row 44 px', () => {
   // House style writes the query without a space (17 uses in style.css)
   const phone = block.slice(block.indexOf('@media (max-width:600px)'));

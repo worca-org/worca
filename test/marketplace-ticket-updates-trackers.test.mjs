@@ -1,7 +1,7 @@
 // test/marketplace-ticket-updates-trackers.test.mjs — PR 1's Ticket updates section, unchanged, for azure-boards-source and
 // github-source (plans/ticket-updates-pr2-plan.md decision 5): a single-profile source, owner/repo keys in the statuses URL, a
-// carried-over yes/no setting, and a select-type old field that gives way to "Moved to Ticket updates.". No UI code changes in
-// PR 2: a failure here means the section needs a change, which needs an approved mock first.
+// long one that wraps (plans/mocks/ticket-updates-long-keys.html), a carried-over yes/no setting, and a select-type old field
+// that gives way to "Moved to Ticket updates.".
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -53,6 +53,39 @@ test('azure-boards-source: closeOnComplete yes is carried over as Any Done statu
     'Filled in from the old Close work item on completion setting. Nothing changes until you save; after that, the old setting is no longer used.');
   assert.deepEqual(tu.body().rules, [{ project: '', moment: 'finished', target: { kind: 'category', value: 'done' } }]);
   assert.equal(tu.dirty(), false, '§10 B: carried over is not a change');
+});
+
+test('a long owner/repo key is whole in the chip and the rule row and marked to wrap; a short one is not', async () => {
+  const long = `acme-platform-engineering/${'r'.repeat(39)}`;
+  assert.equal(long.length, 65);
+  const get = { ...GH_SAVED, projects: [{ value: long, label: 'long' }, { value: 'Acme/API', label: 'API' }],
+    rules: [GH_SAVED.rules[0], { project: long, label: 'long', moment: 'finished', target: NOT_PLANNED }, GH_SAVED.rules[1]] };
+  const h = sheetHarness({ trackDom, routes: { ...ghRoutes(get),
+    [`GET ${GH}/statuses?sourceId=github&project=${encodeURIComponent(long)}`]: ok({ statuses: GH_STATUSES }) } });
+  const tu = createTicketUpdates({ doc: h.doc, api: h.deps.api, plugin: 'github-source', sourceId: 'github', tracker: 'GitHub Issues' });
+  h.doc.body.append(tu.el);
+  await tu.load();
+  await settle();
+  for (const sel of ['.mk-tu-chip', '.mk-tu-rule:not(.mk-tu-all)']) {
+    assert.deepEqual([...tu.el.querySelectorAll(`${sel} .mk-tu-key`)].map((k) => [k.textContent, k.classList.contains('mk-tu-key-long')]),
+      [[long, true], ['Acme/API', false]], sel);
+  }
+});
+
+test('azure-boards-source: closeOnComplete no carries nothing over: no note, All projects is Don\'t move, not dirty', async () => {
+  const AZ = '/api/plugins/azure-boards-source/ticket-updates';
+  const get = { available: true, connection: 'saved', profile: { id: 'work', label: 'Work' }, saved: false, projects: [], rules: [],
+    legacy: { field: 'closeOnComplete', label: 'Close work item on completion', target: null } };
+  const h = sheetHarness({ trackDom, routes: { [`GET ${AZ}?sourceId=azure-boards&profile=work`]: ok(get) } });
+  const tu = createTicketUpdates({ doc: h.doc, api: h.deps.api, plugin: 'azure-boards-source', sourceId: 'azure-boards', profile: 'work',
+    tracker: 'Azure Boards' });
+  h.doc.body.append(tu.el);
+  await tu.load();
+  await settle();
+  assert.equal(tu.el.querySelector('.mk-tu-carried'), null);
+  assert.equal(tu.el.querySelector('.mk-tu-all .mk-tu-move-t').textContent, "Don't move");
+  assert.deepEqual(tu.body().rules, [{ project: '', moment: 'finished', target: { kind: 'none' } }]);
+  assert.equal(tu.dirty(), false);
 });
 
 // ---- inside the manage sheet: the old select field ----

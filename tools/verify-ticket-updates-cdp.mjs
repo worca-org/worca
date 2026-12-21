@@ -4,6 +4,7 @@
 // keys: the focus stays in the popover's search box, Enter toggles the active row), add a project rule, pick a status, Save,
 // reopen; New run's project select (source-pane.mjs's remote select, over POST /api/sources/call) holds only the picked ones;
 // a mock write-back carries the move; contrast of the section, the open listbox and the open popover in light and dark;
+// long keys (GitHub's owner/repo) wrapping in the chips, rule rows, popover and listbox, at desktop and phone width;
 // 390 px. After every open of the move listbox and the projects popover (desktop and 390 px) the popup must not cover its
 // button and must stay inside the viewport. Screenshots of boards 1, 3, 4 and 6, light and dark, go to TU_SHOTS (else a new temp folder), kept and printed at
 // the end. NOT part of `npm test`.
@@ -451,6 +452,91 @@ const out = await retryWriteback(p.id);
 const last = JSON.parse(readPluginState('jira-source', 'acme').lastReport || '{}');
 check('a finished run reports with the SHOP rule\'s move', JSON.stringify(last.move) === JSON.stringify({ status: '10012', name: 'Resolved' }), JSON.stringify(last.move));
 check('and hears what happened', out.note === 'Moved to Resolved.', JSON.stringify(out));
+
+// ---- long keys (GitHub's owner/repo; plans/mocks/ticket-updates-long-keys.html): jsdom has no layout, so the wrapping is proved
+// here. The section is mounted with a stub api in a box as wide as the sheet's body, its popups inside the same box.
+const LONG65 = 'acme-platform-engineering/customer-notifications-delivery-service';
+const HUGE = `acme/${'r'.repeat(100)}`;
+const SHOP_NAME = 'Shop and everything a customer touches, from the basket to the parcel';
+const mountLong = () => A.evalJs(`(async () => {
+  const { createTicketUpdates } = await import('/marketplace/ticket-updates-section.mjs');
+  const [long, huge, shop] = ${JSON.stringify([LONG65, HUGE, SHOP_NAME])};
+  const projects = [{ value: 'SHOP', label: shop }, { value: long, label: 'customer-notifications-delivery-service' },
+    { value: huge, label: huge.split('/')[1] }];
+  const done = { kind: 'category', value: 'done' };
+  const info = { available: true, connection: 'saved', profile: { id: 'default', label: 'GitHub Issues' }, saved: true, projects,
+    rules: [{ project: '', moment: 'finished', target: done }, { project: 'SHOP', label: shop, moment: 'finished', target: done },
+      { project: long, label: projects[1].label, moment: 'finished', target: { kind: 'status', value: 'gone', label: 'Released' } },
+      { project: huge, label: projects[2].label, moment: 'finished', target: done }] };
+  const api = async (method, url) => ({ ok: true, status: 200, data: url.includes('/statuses?')
+    ? { statuses: [{ value: 'completed', label: 'Closed', category: 'done' }, { value: 'open', label: 'Open', category: 'todo' }] }
+    : url.includes('/projects?') ? { projects: projects.map((p) => ({ ...p, name: p.label })) } : info });
+  document.getElementById('tu-long')?.remove();
+  const box = document.createElement('div');
+  box.id = 'tu-long';
+  box.style.cssText = 'position:fixed;left:0;top:0;z-index:1000;width:min(552px, calc(100vw - 32px));max-height:100vh;overflow:auto;'
+    + 'background:var(--panel);';
+  document.body.append(box);
+  const tu = createTicketUpdates({ doc: document, api, plugin: 'github-source', sourceId: 'github', tracker: 'GitHub Issues', popHost: box });
+  box.append(tu.el);
+  await tu.load();
+  return box.getBoundingClientRect().width; })()`);
+/** Every chip, rule row and gone line of the box: keys inside their containers, never over the move select, SHOP in one piece. */
+const longKeys = () => js(`const box = document.getElementById('tu-long'); const bad = [];
+  const rect = (n) => n.getBoundingClientRect();
+  const within = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5;
+  const oneLine = (n) => rect(n).height <= parseFloat(getComputedStyle(n).fontSize) * 2;
+  const chips = [...box.querySelectorAll('.mk-tu-chip')];
+  for (const c of chips) {
+    const key = c.querySelector('.mk-tu-key');
+    if (!within(rect(c), rect(c.parentElement)) || !within(rect(key), rect(c))) bad.push('chip ' + c.dataset.value);
+  }
+  const rules = [...box.querySelectorAll('.mk-tu-rule[data-project]')];
+  for (const r of rules) {
+    const key = r.querySelector('.mk-tu-key'); const k = rect(key); const m = rect(r.querySelector('.mk-tu-movewrap'));
+    const name = r.querySelector('.mk-tu-rname');
+    if (!within(k, rect(key.parentElement))) bad.push('rule key ' + r.dataset.project);
+    if (k.right > m.left + 0.5 && k.left < m.right - 0.5 && k.bottom > m.top + 0.5 && k.top < m.bottom - 0.5) bad.push('over the select ' + r.dataset.project);
+    if (rect(name).width < 16) bad.push('no room for the name of ' + r.dataset.project);
+  }
+  const shop = [...box.querySelectorAll('[data-value="SHOP"] .mk-tu-key, [data-project="SHOP"] .mk-tu-key')];
+  if (shop.length !== 2 || !shop.every(oneLine)) bad.push('SHOP is not on one line');
+  if (box.scrollWidth > box.clientWidth) bad.push('the box scrolls sideways ' + box.scrollWidth + '>' + box.clientWidth);
+  return { bad, chips: chips.length, rules: rules.length, gone: !!box.querySelector('.mk-tu-gone'),
+    x: [...box.querySelectorAll('.mk-tu-x')].map((n) => [Math.round(rect(n).width), Math.round(rect(n).height)].join('x')) };`);
+const longKeyProof = async (where, board, xSize) => {
+  const width = await mountLong();
+  check(`${where}: the long-key box shows the gone line`, await until(() => has('#tu-long .mk-tu-gone')), String(width));
+  const r = await longKeys();
+  check(`${where}: chips, rule rows and the gone line hold long keys`, r.chips === 3 && r.rules === 3 && r.gone && !r.bad.length, JSON.stringify(r));
+  check(`${where}: every chip × keeps its size`, r.x.length === 3 && r.x.every((s) => s === xSize), JSON.stringify(r.x));
+  aa(`${where}: long keys`, await contrastBoth(['#tu-long .mk-tu'], `${board}-section`));
+  await click('#tu-long .mk-tu-add-projects');
+  check(`${where}: the popover lists the long keys`, await until(() => js(`return document.querySelectorAll('#tu-long .mk-tu-prow').length === 3;`)));
+  const pop = await js(`const p = document.querySelector('#tu-long .mk-tu-projpop'); const list = p.querySelector('.mk-tu-plist');
+    const shop = p.querySelector('[data-value="SHOP"] .mk-tu-key');
+    return { sideways: p.scrollWidth > p.clientWidth || list.scrollWidth > list.clientWidth,
+      names: [...p.querySelectorAll('.mk-tu-pname')].map((n) => Math.round(n.getBoundingClientRect().width)),
+      shopOneLine: shop.getBoundingClientRect().height <= parseFloat(getComputedStyle(shop).fontSize) * 2 };`);
+  check(`${where}: the popover does not scroll sideways, every name shows, SHOP is on one line`,
+    !pop.sideways && pop.names.every((w) => w >= 40) && pop.shopOneLine, JSON.stringify(pop));
+  aa(`${where}: the popover with long keys`, await contrastBoth(['#tu-long .mk-tu-projpop'], `${board}-popover`));
+  await click('#tu-long .mk-tu-done');
+  await reveal(`#tu-long .mk-tu-rule[data-project="${HUGE}"]`);
+  await click(`#tu-long .mk-tu-rule[data-project="${HUGE}"] .mk-tu-move`);
+  check(`${where}: the listbox of the long key opens`, await until(() => has('#tu-long .mk-tu-group')));
+  const list = await js(`const p = document.querySelector('#tu-long .mk-tu-movepop'); return [p.scrollWidth, p.clientWidth];`);
+  check(`${where}: the listbox does not scroll sideways`, list[0] <= list[1], JSON.stringify(list));
+  await shot(`${board}-listbox`);
+  await js(`document.getElementById('tu-long').remove(); return true;`);
+};
+await click('#mk-sheet [data-act="cancel"]');
+await until(() => js(`return document.getElementById('mk-sheet-host')?.classList.contains('hidden') === true;`));
+await longKeyProof('desktop', 'keys-desktop', '24x24');
+await A.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+check('390 px again for the long keys', await until(() => js(`return window.innerWidth === 390;`)));
+await longKeyProof('390 px', 'keys-phone', '32x32');
+await A.send('Emulation.clearDeviceMetricsOverride');
 
 check('no page errors', A.pageErrors.length === 0, A.pageErrors.join(' | '));
 log(failed ? `${failed} check(s) failed` : 'all checks passed');

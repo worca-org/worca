@@ -2634,10 +2634,13 @@ async function cmdPlugin(argv) {
             fail('--args must be valid JSON');
           }
         }
-        const { callSource } = await import('../core/plugin-shim.mjs');
+        const { callSource, raisedTimeoutMs, sourceTimeoutMs } = await import('../core/plugin-shim.mjs');
+        const { LIST_PROJECTS_TIMEOUT_MS } = await import('../core/ticket-updates-routes.mjs');
         // --profile targets one instance of a multi-profile source; absent, the
         // shim falls back to the implicit default bucket (single-profile case).
-        const result = await callSource({ plugin: name, sourceId, op, args, profile: a.profile || undefined });
+        // The list ops page through a whole list, so they get the server's longer timeout (or the source's own).
+        const result = await callSource({ plugin: name, sourceId, op, args, profile: a.profile || undefined,
+          ...(op === 'listProjects' || op === 'listRepos' ? { timeoutMs: raisedTimeoutMs(LIST_PROJECTS_TIMEOUT_MS, sourceTimeoutMs(name, sourceId)) } : {}) });
         process.stdout.write(JSON.stringify(result, null, 2) + '\n'); // stdout = result ONLY
         return 0;
       }

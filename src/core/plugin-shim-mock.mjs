@@ -26,6 +26,15 @@ const mockUrl = (key) => `https://mock.test/browse/${key}`;
 // reportResult that answers by its move, so the Marketplace section and its browser proof run offline.
 const MOCK_PROJECTS = [['SHOP', 'Shop'], ['CRM', 'Customer portal'], ['OPS', 'Operations'], ['SUP', 'Support desk'],
   ['MKT', 'Marketing site'], ['DATA', 'Data platform']].map(([value, name]) => ({ value, label: `${name} (${value})`, name }));
+// A source whose Repository input lists projects keys a project as owner/repo (GitHub Issues): it gets repositories and
+// GitHub's three statuses. Told from the manifest's shape, never by a plugin's name. The last key is long on purpose.
+const repoKeyed = (source) => !!source?.inputs?.some((i) => i.key === 'repo' && i.optionsFrom === 'listProjects');
+const MOCK_REPOS = ['acme/web', 'acme/api', 'acme/mobile-app', 'acme-labs/design-system',
+  'acme-platform-engineering/customer-notifications-delivery-service']
+  .map((value) => ({ value, label: value, name: value.split('/')[1] }));
+// A copy of github-source's STATUSES (core imports no plugin); test/api-ticket-updates-trackers.test.mjs compares the two.
+const MOCK_REPO_STATUSES = [['open', 'Open', 'todo'], ['completed', 'Closed', 'done'], ['not_planned', 'Closed as not planned', 'cancelled']]
+  .map(([value, label, category]) => ({ value, label, category }));
 function mockStatuses(project) {
   const done = [{ value: '10001', label: 'Done', category: 'done' }, { value: '10002', label: 'Released', category: 'done' },
     ...(project === 'SHOP' ? [{ value: '10012', label: 'Resolved', category: 'done' }] : [])];
@@ -92,8 +101,8 @@ export const MOCK_DEFAULTS = {
   // Write-back stays on (what a missing capabilities op defaulted to before A6), the mock source can export and import, and it
   // answers Ticket updates' ops (D17).
   capabilities: () => ({ writeBack: true, export: true, import: true, ticketUpdates: true }),
-  listProjects: () => MOCK_PROJECTS.map((p) => ({ ...p })),
-  listStatuses: (args = {}) => mockStatuses(args.project),
+  listProjects: (_args, source) => (repoKeyed(source) ? MOCK_REPOS : MOCK_PROJECTS).map((p) => ({ ...p })),
+  listStatuses: (args = {}, source) => (repoKeyed(source) ? MOCK_REPO_STATUSES.map((s) => ({ ...s })) : mockStatuses(args.project)),
   legacyMove: () => ({ field: 'transitionOnComplete', target: null }),
   exportOptions: (args = {}) => ({
     projects: [{ value: 'SHOP', label: 'SHOP: Shop web' }, { value: 'OPS', label: 'OPS: Operations' }],
