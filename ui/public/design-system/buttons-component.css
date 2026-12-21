@@ -39,6 +39,8 @@
 .btn-quiet.is-danger:hover:not(:disabled){color:var(--red-ink-strong);}
 .btn.is-picked{background:var(--field);border-color:var(--ink);color:var(--ink);font-weight:600;}
 .btn.is-picked:hover:not(:disabled){background-color:var(--field);border-color:var(--ink);}
+/* A quiet button that opens the page you are on (aria-current="page", e.g. the sidebar quick strip) holds the sidebar's selection look (the main menu's open row). */
+.btn-quiet[aria-current="page"]{background-color:var(--side-sel-bg);color:var(--side-sel-ink);}
 /* Two tones: the raised grey (.btn-soft) and the accent (.btn-accent, with .btn-primary beside it so toasts and the
    one-primary rule still see the main action). No border, weight 600. Held (aria-disabled, never disabled) and starting
    (data-state="starting" or aria-busy) are drawn on the two tones only, at (0,3,0) after every hover rule above, so

@@ -209,6 +209,7 @@ one-primary rule still see the main action. A tone has two states of its own: he
 `disabled`, so the focus stays) and starting (`data-state="starting"` or `aria-busy="true"`, the accent's tint). Neither
 has a hover look. Feature CSS may place a pill (flex, `min-width`, margin), not paint it: no height, padding, corner,
 colour or weight of its own.
+A quiet button that opens the page you are on carries `aria-current="page"` and wears the sidebar's selection look (`--side-sel-bg` fill, `--side-sel-ink` text), the same as the main menu's open row.
 Two states. `.btn-quiet.is-danger` is a quiet button in `--red-ink-strong` that stays red on hover. `.btn.is-picked` is a
 button that holds a pick (the Any day button while a day is picked). It wears the house's pressed look, as a pressed filter
 chip does: `--field` fill, an ink edge, ink text, 600. Solid ink stays the primary's. The Needs you cards' buttons are plain

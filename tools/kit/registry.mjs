@@ -434,6 +434,7 @@ const except = (control, stray, why, ...selectors) => selectors.map((selector) =
  */
 export const CONTROL_EXCEPTIONS = Object.freeze([
   ...except(true, false, 'the sidebar rows: navigation between pages, not actions', '.nav button'),
+  ...except(true, false, 'the sidebar quick buttons: icon controls that open a page or a menu, not actions', '.side-quick-btn'),
   ...except(true, true, 'an option row of a listbox or picker a feature builds', '[role="option"]'),
   ...except(true, false, 'a chip a person presses is drawn as a chip (Chips and badges, Filter chip), not as a §1.2 button', '[class*="chip"]'),
   ...except(true, false, 'the Actions page tiles: cards a person opens', '.act-tile'),

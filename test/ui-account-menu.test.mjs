@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { BUDGET_WARN_AT } from '../ui/public/stats-view.mjs';
 import {
   spendRing, ringDash, spendPeriod, renderSpendCard, RING_R, MINI_R, INNER_R, ringSvg,
@@ -498,4 +499,26 @@ test('paintAccountCorner: always initials, never an image', () => {
   const node = ava.firstChild;
   paintAccountCorner(btn, cases[2][0]);
   assert.equal(ava.firstChild, node, 'a repaint with the same account writes nothing');
+});
+
+// ── The sidebar merge: the pages section (#acct-pages) hides when no group passes the level and flag gates ──
+test('paintAcctPages: Simple shows only Build with the Requirements flag on; with it off #acct-pages is hidden; Advanced and Expert show', async () => {
+  const { paintAcctPages } = await import('../ui/public/account-menu.mjs');
+  const doc = new JSDOM(readIndexHtml()).window.document;
+  const pages = doc.getElementById('acct-pages');
+  const on = (keys) => (k) => keys.includes(k);
+  paintAcctPages(doc, { level: 'simple', flagOn: on(['requirements']) });
+  assert.equal(pages.hidden, false, 'Simple: Build (Requirements) passes');
+  paintAcctPages(doc, { level: 'simple', flagOn: on([]) });
+  assert.equal(pages.hidden, true, 'Simple without the flag: no group, no empty divider');
+  paintAcctPages(doc, { level: 'advanced', flagOn: on([]) });
+  assert.equal(pages.hidden, false, 'Advanced: Insights and Add-ons');
+  paintAcctPages(doc, { level: 'expert', flagOn: on([]) });
+  assert.equal(pages.hidden, false);
+  paintAcctPages(doc, { level: 'simple', flagOn: on(['requirements']) });
+  assert.equal(pages.hidden, false, 'shown again');
+  doc.querySelector('#acct-pages .msub[aria-labelledby="acct-k-addons"]').dataset.levelKeep = '1';
+  paintAcctPages(doc, { level: 'simple', flagOn: on([]) });
+  assert.equal(pages.hidden, false, 'a kept group (its page is open) shows at Simple');
+  assert.doesNotThrow(() => paintAcctPages(new JSDOM('').window.document, { level: 'simple', flagOn: () => false }), 'no section: nothing to do');
 });

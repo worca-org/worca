@@ -579,6 +579,7 @@ export function memberCostUsd(...xs) {
 
 /** The row's hover text (spec §2.4). `cost` null: the engine reports none (engineReportsCost). */
 export function costTitle(r) {
+  if (r.kind === 'chat' || r.kind === 'chat-group') return '';   // a chat row shows no cost, not even on hover
   if (r.kind === 'chain' || r.kind === 'chat-group') return `Group total ${fmtUsd(r.costUsd || 0)}`;
   return r.cost == null ? 'Cost unknown' : `Cost ${fmtUsd(r.cost)}`;
 }
@@ -1048,10 +1049,11 @@ const isRunsParent = (r, parent) => r.kind === 'chain' || parent;
 const PR_FORMS = new Set(['in-review', 'merged']);
 
 function renderItem(doc, r, { section = '', level = 'top', checked, selecting, spansProjects = false, position = '', parentWhere = '', now = Date.now(),
-  roundsOpen = new Set(), roundsAll = new Set() } = {}) {
+  roundsOpen = new Set(), roundsAll = new Set(), bareChats = false } = {}) {
   const item = doc.createElement('div');
   const groupRowTop = r.kind === 'chain' && level === 'top';   // the group row's own frame (group row plan)
-  item.className = `runs-item${groupRowTop ? ' is-group' : ''}${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
+  const bare = bareChats && r.kind === 'chat';   // the Chats list: a chat row starts with its title, no leading dot, bubble or mark
+  item.className = `runs-item${bare ? ' is-bare' : ''}${groupRowTop ? ' is-group' : ''}${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
   item.dataset.rowKey = r.key;
   item.dataset.level = level;
   item.dataset.stateWord = r.model.word;                 // the layout audit's "said once" check (tools/runs-layout-audit.mjs)
@@ -1065,7 +1067,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const a = doc.createElement('a');
   a.className = `runs-row runs-row-${r.kind}`;
   a.setAttribute('href', r.href);
-  a.title = costTitle(r);   // §2.4: the PR chip keeps its own title
+  const costText = costTitle(r);   // §2.4: the PR chip keeps its own title
+  if (costText) a.title = costText;
   for (const [k, v] of Object.entries({ rowKey: r.key, kind: r.kind, state: r.model.state, pipelineId: r.pipelineId, projectKey: r.projectKey,
     groupId: r.kind === 'chain' ? r.groupId : '' })) if (v) a.dataset[k] = v;
   if (r.runId) a.dataset.runId = r.runId;   // this exact line: test/ui-guide-hops.test.mjs reads it as the guide hop's painter
@@ -1099,12 +1102,12 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   if (level === 'member') line = dropLead(memberLine(r.model, line), r.kind === 'chat' ? parentWhere : '');
   // A run under its chat (chats-list.mjs withRuns) is never selected there: no box, its ring stays in select mode.
   const mark0 = isRun && r.ring ? renderStatusRing(doc, r.ring) : renderStatusDot(doc, r.model);
-  pick.append(...(r.chatId ? [mark0] : [mark0, box]));
+  pick.append(...(bare ? [box] : r.chatId ? [mark0] : [mark0, box]));
   // D6: a stack's sub-line is its newest round's (the stack line below the row); the row keeps its own line only while
   // it needs a person for its own reason, and the round line comes second.
   const stack = !!(r.rounds && r.rounds.length);
   const title = textEl(doc, 'span', 'runs-row-title', position ? `${position} · ${r.title}` : r.title);
-  const mark = r.kind === 'chat' ? chatMark(doc, r) : null;   // a chat a chat integration opened: its platform's logo; a design chat: Design's
+  const mark = r.kind === 'chat' && !bare ? chatMark(doc, r) : null;   // a chat a chat integration opened: its platform's logo; a design chat: Design's
   if (mark) title.prepend(mark);
   if (groupRowTop) {
     // The group row is set as any top-level row; this mark, between its ring and its title, says it holds several runs.
@@ -1154,7 +1157,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     list.setAttribute('role', 'list');
     for (const mb of r.members) {
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
-        { level: 'member', checked, selecting, now, roundsOpen, roundsAll, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
+        { level: 'member', checked, selecting, now, bareChats, roundsOpen, roundsAll, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
           position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc || mb.plans ? '' : String(memberRunNumber(r, mb) ?? mb.position) }));
     }
     item.append(list);
@@ -1183,7 +1186,7 @@ export function paintRings(host, model) {
 
 export function renderRunsList(doc, model, { checked = new Set(), selecting = false, emptyText = 'No runs yet.', note = '',
   loading = false, offline = false, retry = false, emptyByShow = SHOW_EMPTY, loadingText = RUNS_LOADING,
-  offlineText = RUNS_OFFLINE, roundsOpen = new Set(), roundsAll = new Set() } = {}) {
+  offlineText = RUNS_OFFLINE, roundsOpen = new Set(), roundsAll = new Set(), bareChats = false } = {}) {
   const out = [];
   for (const s of model.sections) {
     const sec = doc.createElement('section');
@@ -1197,12 +1200,22 @@ export function renderRunsList(doc, model, { checked = new Set(), selecting = fa
       head.className = 'runs-sec-head';
       if (collapsible) { head.type = 'button'; head.dataset.sectionKey = s.id; head.setAttribute('aria-expanded', s.collapsed ? 'false' : 'true'); }
       head.append(textEl(doc, 'span', 'runs-sec-title', s.title), ...(s.kind ? [kindChip(doc, s.kind)].filter(Boolean) : []), textEl(doc, 'span', 'runs-count', String(s.count)));
+      // The sidebar's chats (chats-list.mjs project sections): a leading icon and a trailing chevron. Runs sections
+      // carry neither, so their heads stay as they were.
+      if (s.icon) head.prepend(icon(doc, s.icon, 14, 'runs-sec-ic'));
+      if (s.chev && collapsible) {
+        const chev = doc.createElement('span');
+        chev.className = 'runs-sec-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.append(icon(doc, 'chevron-down', 12));
+        head.append(chev);
+      }
     }
     const rows = doc.createElement('div');
     rows.className = 'runs-sec-rows';
     rows.hidden = !!s.collapsed;
     const sectionWord = s.id === 'needs' || s.id === 'running' ? s.id : '';
-    if (!s.collapsed) for (const r of s.rows) rows.append(renderItem(doc, r, { section: sectionWord, checked, selecting, spansProjects: model.spansProjects, now: model.now, roundsOpen, roundsAll }));
+    if (!s.collapsed) for (const r of s.rows) rows.append(renderItem(doc, r, { section: sectionWord, checked, selecting, spansProjects: model.spansProjects, now: model.now, roundsOpen, roundsAll, bareChats }));
     sec.append(...(head ? [head] : []), rows);
     if (s.more) {
       // #948 s2: "Show more" under the Chats column's project and flat lists; Runs keeps "Show older".
