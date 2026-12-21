@@ -30,6 +30,7 @@ export const MCP_ERRORS = Object.freeze({
   unknownField: (where, k) => `${where}: field "${shown(k)}" is not declared by the stored definition`,
   masked: (where) => `${where} is ${MASK}: send ${MASK} back only where list_mcp_servers showed it, to keep the stored value there — otherwise send the real value`,
   noChange: 'nothing changes — the stored definition already says exactly this',
+  api: `API servers (type api) are added and edited on ${MCP_PAGE}, not from chat`,
   cardSecret: 'the card would carry a value that looks like a secret — leave it out (the note too) and send {"secret": true} for its env or header',
 });
 
@@ -215,6 +216,7 @@ export function defLines(def) {
   } else {
     out.push({ label: 'URL', value: (Array.isArray(def.url) ? def.url : [def.url]).map((p) => slotText(p, f)).join('') });
     for (const [k, v] of Object.entries(def.headers || {})) out.push({ label: `header ${k}`, value: slotText(v, f, k) });
+    for (const t of def.type === 'api' ? def.tools || [] : []) out.push({ label: `tool ${t.name}`, value: `${t.method} ${t.path}${t.changesData ? ' · changes data' : ''}${t.off ? ' · off' : ''}` });
   }
   if (def.description) out.push({ label: 'Description', value: def.description });
   return out;
@@ -232,6 +234,7 @@ export function describeForChat(def) {
       : { url: Array.isArray(def.url) ? def.url.map((p) => slot(p)) : slot(def.url), headers: map(def.headers) }),
     fields: f.map(({ key, label, secret, required }) => ({ key, label, secret: !!secret, required: !!required })),
     ...(def.description ? { description: def.description } : {}),
+    ...(def.type === 'api' ? { tools: (def.tools || []).map((t) => `${t.name} · ${t.method} ${t.path}${t.off ? ' · off' : ''}`) } : {}),
   };
 }
 
@@ -287,6 +290,7 @@ export function createMcpChangeValidator(r) {
     const base = { type: 'mcp', kind, ...(note ? { note } : {}) };
 
     if (kind === 'add') {
+      if (str(inp.type) === 'api') return fail([MCP_ERRORS.api]);
       const built = buildDefinition(inp, null);
       const { def, errors } = validateMcpDefinition(built.def, { name, source: 'manual' });
       const all = [...built.errors, ...errors];
@@ -312,7 +316,8 @@ export function createMcpChangeValidator(r) {
         change: { name: entry.name, serverId: entry.id, expect } });
     }
 
-    // edit: the WHOLE new definition, as list_mcp_servers returned it.
+    // edit: the WHOLE new definition, as list_mcp_servers returned it. Not of an API server: chat sees no tools.
+    if (entry.def.type === 'api') return fail([MCP_ERRORS.api]);
     const built = buildDefinition(inp, entry.def);
     if (built.errors.length) return fail(built.errors);
     const { def, errors } = validateMcpDefinition(keepMasked(built.def, entry.def), { name: entry.name, source: 'manual' });

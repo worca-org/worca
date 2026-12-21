@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { SECRET_NAME_RE, QUERY_SECRET_RE, hasTokenShape, mcpSecretFindings } from '../mcp-secrets.mjs';
 import { looksLikeSecret } from '../policy/registry.mjs';
+import { validateApiTools, apiToolTexts, API_DEF_MAX_BYTES } from './api-definition.mjs';
 
 export const SERVER_NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
 // Ids (§4.2, §4.4, §12): set ids (user, General, Team `team-…`); server ids `manual:<name>`,
@@ -38,8 +39,13 @@ const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/; // RFC 7230 token
 const REFUSED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade']);
 const RESERVED_ENV_RE = /^(MCPSECRET_|MCPCHILD_)/i;
+const OAUTH_SCOPES_MAX = 20;
+const OAUTH_SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/;   // RFC 6749 scope-token
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const TYPES = new Set(['stdio', 'http', 'sse']);
+// `api` (plans/api-servers-plan.md): a REST API the API bridge serves as MCP tools. Manual servers only, until the
+// plugin manifest and team policy learn it under a plugin API of their own.
+const API_SOURCES = new Set(['manual']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isRef = (v) => isObj(v) && typeof v.field === 'string';
@@ -75,7 +81,8 @@ export function validateMcpDefinition(raw, { name, source }) {
   if (typeof name !== 'string' || !SERVER_NAME_RE.test(name)) err(`name "${typeof name === 'string' ? name : ''}": 1–20 lowercase letters, digits or -, starting with a letter`);
   else if (name === 'worca') err('name "worca" is reserved');
   if (!isObj(raw)) return { def: null, errors: [...errors, 'the definition must be an object'] };
-  if (!TYPES.has(raw.type)) return { def: null, errors: [...errors, 'type must be stdio, http or sse'] };
+  const api = raw.type === 'api' && API_SOURCES.has(source);
+  if (!TYPES.has(raw.type) && !api) return { def: null, errors: [...errors, `type must be stdio, http or sse${API_SOURCES.has(source) ? ' (or api)' : ''}`] };
   const def = { type: raw.type };
   const plugin = source === 'plugin';
 
@@ -174,7 +181,56 @@ export function validateMcpDefinition(raw, { name, source }) {
       def.headers = keyedSlots(raw.headers, 'headers', 'header', (k) =>
         !HEADER_NAME_RE.test(k) ? 'not a valid header name' : REFUSED_HEADERS.has(k.toLowerCase()) ? 'not allowed' : null);
     }
+    // Basic sign-in from a user and a password (an api server only): the API bridge sends
+    // `Authorization: Basic <base64 of user:password>`, so nobody encodes it by hand.
+    if (raw.basic !== undefined) {
+      if (!api) err('basic: only an api server signs in with a user and password');
+      else if (!isObj(raw.basic) || !isRef(raw.basic.password)) err('basic must be { "user": …, "password": { "field": <a secret field> } }');
+      else {
+        const user = slot(raw.basic.user, 'basic user');
+        const password = slot(raw.basic.password, 'basic password');
+        mustBeSecret(password, 'basic password');
+        for (const [k, v] of [['user', user], ['password', password]]) {
+          if (isRef(v) && Object.hasOwn(byKey, v.field) && !byKey[v.field].required) err(`basic ${k}: field ${v.field} must be required`);
+        }
+        if (Object.keys(def.headers ?? {}).some((k) => k.toLowerCase() === 'authorization')) err('basic: the headers already set Authorization');
+        if (user !== undefined && password !== undefined) def.basic = { user, password };
+      }
+    }
+    // OAuth 2.0 client credentials (an api server only): the API bridge fetches an access token from `tokenUrl` with
+    // the client ID and secret, keeps it in memory, renews it before it expires and once after a 401.
+    if (raw.oauth !== undefined) {
+      if (!api) err('oauth: only an api server signs in with OAuth client credentials');
+      else if (!isObj(raw.oauth) || typeof raw.oauth.tokenUrl !== 'string' || !isRef(raw.oauth.clientSecret)) {
+        err('oauth must be { "tokenUrl": "https://…", "scopes"?: [...], "clientId": …, "clientSecret": { "field": <a secret field> } }');
+      } else {
+        const o = raw.oauth;
+        let tu = null;
+        try { tu = new URL(o.tokenUrl); } catch { /* reported below */ }
+        if (!tu || !(tu.protocol === 'https:' || (tu.protocol === 'http:' && LOOPBACK.has(tu.hostname))) || tu.username || tu.password || tu.hash
+          || o.tokenUrl.length > 512 || textProblem(o.tokenUrl)) {
+          err('oauth tokenUrl: an https:// URL (http:// only for localhost), no user, password or #');
+        }
+        let scopes = [];
+        if (o.scopes !== undefined) {
+          if (!Array.isArray(o.scopes) || o.scopes.length > OAUTH_SCOPES_MAX || !o.scopes.every((x) => typeof x === 'string' && OAUTH_SCOPE_RE.test(x))) {
+            err(`oauth scopes: at most ${OAUTH_SCOPES_MAX} scope names, no spaces or quotes`);
+          } else scopes = [...new Set(o.scopes)];
+        }
+        const clientId = slot(o.clientId, 'oauth clientId');
+        const clientSecret = slot(o.clientSecret, 'oauth clientSecret');
+        mustBeSecret(clientSecret, 'oauth clientSecret');
+        for (const [k, v] of [['clientId', clientId], ['clientSecret', clientSecret]]) {
+          if (isRef(v) && Object.hasOwn(byKey, v.field) && !byKey[v.field].required) err(`oauth ${k}: field ${v.field} must be required`);
+        }
+        if (Object.keys(def.headers ?? {}).some((k) => k.toLowerCase() === 'authorization') || def.basic) err('oauth: the definition already signs in with Authorization');
+        if (clientId !== undefined && clientSecret !== undefined) def.oauth = { tokenUrl: o.tokenUrl, ...(scopes.length ? { scopes } : {}), clientId, clientSecret };
+      }
+    }
   }
+
+  if (api) def.tools = validateApiTools(raw.tools, { headers: def.headers, err });
+  else if (raw.tools !== undefined) err('tools: only an api server lists tools');
 
   def.fields = fields;
   if (raw.description !== undefined && typeof raw.description !== 'string') err('description must be text');
@@ -182,6 +238,7 @@ export function validateMcpDefinition(raw, { name, source }) {
   if (def.description.length > 200) err('description: at most 200 characters');
   if (textProblem(def.description)) err(`description: ${textProblem(def.description)}`);
   for (const m of mcpLiteralFindings(def)) errors.push(m); // not push(...): 100k+ findings overflow the stack
+  if (api && !errors.length && canonicalJson(def).length > API_DEF_MAX_BYTES) errors.push(`the definition is over ${API_DEF_MAX_BYTES / 1024} KB; offer fewer tools or shorter descriptions`);
   return { def: errors.length ? null : def, errors };
 }
 
@@ -276,9 +333,12 @@ export function mcpLiteralFindings(def) {
   (Array.isArray(def.args) ? def.args : []).forEach((a, i) => slotText(`args[${i}]`, a));
   for (const [k, v] of Object.entries(def.env ?? {})) slotText(`env ${k}`, v);
   for (const [k, v] of Object.entries(def.headers ?? {})) slotText(`header ${k}`, v);
+  if (def.basic) { slotText('basic user', def.basic.user); slotText('basic password', def.basic.password); }
+  if (def.oauth) { check('oauth tokenUrl', def.oauth.tokenUrl); slotText('oauth clientId', def.oauth.clientId); slotText('oauth clientSecret', def.oauth.clientSecret); }
   for (const p of Array.isArray(def.url) ? def.url : [def.url]) slotText('url', p);
   for (const f of def.fields ?? []) check(`field ${f.key} default`, f.default);
   check('description', def.description);
+  for (const [place, s] of apiToolTexts(def.tools)) check(place, s);
   return [...places].map((p) => `${p}: looks like a secret; make it a secret field`);
 }
 
