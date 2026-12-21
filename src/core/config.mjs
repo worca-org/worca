@@ -101,8 +101,13 @@ export { EFFORTS };
  * Fable 5.2 is 1M-only the same way.
  * Anthropic serves them only to verified organizations, so a run on one fails at
  * its first turn on any other account; no default points at them.
+ * Opus 5.6 (`claude-opus-5-6`) and Sonnet 5.6 (`claude-sonnet-5-6`) joined above
+ * their 5.5 twins on 2026-12-21 (1M-only, no `[1m]` twin; verified to resolve via
+ * `claude --model`, CLI 2.1.354, contextWindow 1e6). Nothing is renamed, and the
+ * defaults on Opus 5.5 and Sonnet 5.5 stay put.
  */
 export const PREDEFINED_MODELS = [
+  { id: 'claude-opus-5-6',        label: 'Opus 5.6',        efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5-5',        label: 'Opus 5.5',        efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5',          label: 'Opus 5',          efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-fable-5-2',       label: 'Fable 5.2',       efforts: ['medium', 'high', 'xhigh', 'max'] },
@@ -115,6 +120,7 @@ export const PREDEFINED_MODELS = [
   { id: 'claude-opus-4-7[1m]',    label: 'Opus 4.7 (1M)',   efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-4-6',        label: 'Opus 4.6',        efforts: ['medium', 'high', 'max'] },
   { id: 'claude-opus-4-6[1m]',    label: 'Opus 4.6 (1M)',   efforts: ['medium', 'high', 'max'] },
+  { id: 'claude-sonnet-5-6',      label: 'Sonnet 5.6',      efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-sonnet-5-5',      label: 'Sonnet 5.5',      efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-sonnet-5',        label: 'Sonnet 5',        efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-sonnet-4-6',      label: 'Sonnet 4.6',      efforts: ['medium', 'high', 'max'] },

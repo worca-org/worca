@@ -712,6 +712,12 @@ with an opaque 401.
 
 ## Cost and quota
 
+Opus 5.6 (`claude-opus-5-6`, $4 / $20 per Mtok) and Sonnet 5.6 (`claude-sonnet-5-6`,
+$2 / $10) sit beside Opus 5.5 and Sonnet 5.5 at the same prices, both with a 1M
+window. The defaults stay on the 5.5 models; pick a 5.6 model on the Models page.
+Anthropic serves Opus 5.6 only with 30-day data retention or zero data retention;
+an organization with neither sees a run on it fail at its first turn.
+
 The CLI prices a bridged call by its model *name*, which it does not know, so
 it reports **$0**. Copilot bills premium requests, not tokens, so imported
 Copilot entries are pinned *Free* and Worca counts the requests a run
