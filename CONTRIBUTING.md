@@ -130,8 +130,9 @@ covered and its exit code, for example
 
 A full suite that runs past its limit is not started again blind. The runner
 records it beside the lock (`/tmp/worca-cc-full-suite-<uid>.timeouts.json`) and
-refuses an identical relaunch for 24 hours, or until a full suite in that
-checkout finishes (green or red). Identical means the same checkout folder,
+refuses an identical relaunch for 24 hours, or until a run of the same tier in
+that checkout finishes (green or red); a fast-tier run never clears the full
+suite's record. Identical means the same checkout folder,
 `HEAD`, working tree (tracked changes and untracked files), tier, selected
 files and Node version; a higher limit, a longer wait or another
 `--concurrency` is not a change. Run the unfinished files alone

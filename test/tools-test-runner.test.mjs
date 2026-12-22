@@ -776,6 +776,22 @@ test('relaunchCheck: refuses only the same root and fingerprint within 24 h, unl
   assert.deepEqual(relaunchCheck({ version: 1, entries: {} }, { root: '/r', fingerprint: 'f1', now: e.at, override: false }), { refuse: false });
 });
 
+test('relaunch records are per tier: a passing fast tier neither clears nor replaces the full suite\'s record', async () => {
+  const [nextTimeoutRecords, relaunchCheck, recordKey] = await Promise.all(['nextTimeoutRecords', 'relaunchCheck', 'recordKey'].map(testExport));
+  const now = 10 * DAY;
+  const full = recordKey('/r', 'all'), fast = recordKey('/r', 'fast');
+  assert.notEqual(full, fast);
+  const timedOut = entry({ fingerprint: 'full-fp', at: now - 60_000 });
+  const base = { version: 1, entries: { [full]: timedOut } };
+  const afterFastPass = nextTimeoutRecords(base, { root: fast, outcome: 'passed', fingerprint: 'fast-fp', now });
+  assert.deepEqual(afterFastPass.entries, { [full]: timedOut });
+  assert.equal(relaunchCheck(afterFastPass, { root: full, fingerprint: 'full-fp', now, override: false }).refuse, true,
+    'the unchanged full suite is still refused');
+  const fastTimeout = entry({ fingerprint: 'fast-fp', at: now });
+  const afterFastTimeout = nextTimeoutRecords(base, { root: fast, outcome: 'run-timeout', fingerprint: 'fast-fp', now, entry: fastTimeout });
+  assert.deepEqual(afterFastTimeout.entries, { [full]: timedOut, [fast]: fastTimeout });
+});
+
 test('nextTimeoutRecords: a run timeout records, a finished run clears, other outcomes and other roots are kept, old entries drop', async () => {
   const nextTimeoutRecords = await testExport('nextTimeoutRecords');
   const now = 10 * DAY;
@@ -1617,7 +1633,7 @@ test('a full suite that timed out is refused when relaunched unchanged, and runs
       assert.match(lastLine(r1.stdout), /^test run: RUN TIMEOUT · phase run · full suite, 2 files · exit 4 — /);
       assert.match(lastLine(r1.stdout), /1 of 2 files did not finish: test\/hang\.test\.mjs/);
       const rec = JSON.parse(readFileSync(records, 'utf8'));
-      const mine = rec.entries[realpathSync(root)];
+      const mine = rec.entries[`${realpathSync(root)}#all`];
       assert.ok(mine, JSON.stringify(rec));
       assert.deepEqual(mine.unfinished, ['test/hang.test.mjs']);
       assert.equal(mine.total, 2);

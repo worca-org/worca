@@ -328,7 +328,13 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isEntry = (e) => isObject(e) && typeof e.fingerprint === 'string' && Number.isFinite(e.at) && Number.isFinite(e.limitMin)
   && Array.isArray(e.unfinished) && e.unfinished.every((u) => typeof u === 'string');
 
-/** The relaunch records: `{ version: 1, entries: { [root]: Entry } }`. A missing or junk file reads as empty, a junk entry is dropped; never throws. */
+/**
+ * The records' key for a checkout and tier: a tier run neither clears nor replaces another tier's record (a passing
+ * fast tier never ran the file that hung the full suite).
+ */
+export const recordKey = (root, tier) => `${root}#${tier}`;
+
+/** The relaunch records: `{ version: 1, entries: { [recordKey]: Entry } }`. A missing or junk file reads as empty, a junk entry is dropped; never throws. */
 export function readTimeoutRecords(file) {
   try {
     const v = JSON.parse(readFileSync(file, 'utf8'));
@@ -448,7 +454,7 @@ async function main() {
   // Only a locked run (a local full suite) has the relaunch guard: file lists, shards, CI and WORCA_TEST_NO_LOCK never
   // fingerprint, read or write the records.
   const recordsFile = locked ? fullSuiteTimeoutFile(lockFile) : null;
-  const rootReal = locked ? realpathSync(ROOT) : null;
+  const recordRoot = locked ? recordKey(realpathSync(ROOT), o.tier) : null;
   const fingerprint = () => suiteFingerprint(ROOT, { tier: o.tier, files });
   let fp = null;
   if (locked) {
@@ -456,7 +462,7 @@ async function main() {
     try { waitMs = lockWaitMs(); } catch (e) { console.error(e.message); process.exit(EXIT.usage); }
     const fp0 = fingerprint();
     if (!fp0) console.log('relaunch guard off: git cannot fingerprint this checkout (not the top folder of a git checkout, no commit, or git failed), so a timed-out suite here can be relaunched unchanged');
-    const check = relaunchCheck(readTimeoutRecords(recordsFile), { root: rootReal, fingerprint: fp0, now: Date.now(), override: o.rerunAfterTimeout });
+    const check = relaunchCheck(readTimeoutRecords(recordsFile), { root: recordRoot, fingerprint: fp0, now: Date.now(), override: o.rerunAfterTimeout });
     if (check.refuse) end({ outcome: 'refused', phase: 'preflight', code: EXIT.refused, record: check.entry });
     const onPurpose = (e) => console.log(`relaunch guard: this same full suite ran past its ${e.limitMin} min limit at ${new Date(e.at).toTimeString().slice(0, 8)}; running it again on purpose (--rerun-after-timeout)`);
     if (check.overridden) onPurpose(check.overridden);
@@ -474,7 +480,7 @@ async function main() {
     fp = fingerprint();   // what actually runs, not what queued
     // Checked again now the lock is ours: the run we queued behind may have timed out on this same suite while we
     // waited, and its record is written before it lets the lock go. Refused here, before any temp folder, wipe or child.
-    const again = relaunchCheck(readTimeoutRecords(recordsFile), { root: rootReal, fingerprint: fp, now: Date.now(), override: o.rerunAfterTimeout });
+    const again = relaunchCheck(readTimeoutRecords(recordsFile), { root: recordRoot, fingerprint: fp, now: Date.now(), override: o.rerunAfterTimeout });
     if (again.refuse) end({ outcome: 'refused', phase: 'queue', code: EXIT.refused, record: again.entry });
     if (again.overridden && !check.overridden) onPurpose(again.overridden);
   }
@@ -544,7 +550,7 @@ async function main() {
   // The relaunch record, written while the lock is still ours (the exit handler releases it).
   if (locked) {
     const before = readTimeoutRecords(recordsFile);
-    const after = nextTimeoutRecords(before, { root: rootReal, outcome, fingerprint: fp, now: Date.now(),
+    const after = nextTimeoutRecords(before, { root: recordRoot, outcome, fingerprint: fp, now: Date.now(),
       entry: { at: Date.now(), limitMin, total: files.length, unfinished: unfinished.slice(0, 10), tier: o.tier } });
     if (JSON.stringify(after) !== JSON.stringify(before)) writeTimeoutRecords(recordsFile, after);
   }
