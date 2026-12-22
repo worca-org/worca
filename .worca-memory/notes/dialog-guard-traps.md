@@ -2,7 +2,7 @@
 name: dialog-guard-traps
 description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
 paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
-updated: 2026-12-22T10:11:09.756Z
+updated: 2026-12-22T10:37:42.812Z
 author: Denislav Prinov
 ---
 
@@ -31,6 +31,11 @@ a start, a list of writes sent one after another): Escape then closes a changed 
   cover it. Give `stops` its row in each wrapper too (`openModal`, `createSheet`, `createDialog`): one that drops it stays quiet.
 - After each `await` of such work ask whether THIS dialog is still on screen (`pluginModalShows(node)`, `layer().shows(node)`).
   `isConnected` is not enough: a closed `#plugin-modal` keeps its last body.
+
+- `stops` is only for work that closing really stops. One short write cannot be stopped: hold the dialog with `busy` instead. When
+  a list of writes stops half way, or a refusal lands after the dialog closed, tell the person with a toast: a message written into
+  the closed body is lost (plugin Settings, review, 2026-12-22, major).
+- When you look for more sites, list every `pluginModal(` call too, not only `guardModal(` and `openModal(`.
 
 **Anything that makes the rest of `<body>` inert must skip `dialog[open]`,** or the question cannot be pressed.
 
