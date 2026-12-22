@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T05:04:12.716Z
+updated: 2026-12-22T05:47:48.148Z
 author: Denislav Prinov
 ---
 
@@ -81,3 +81,7 @@ entry of the one still running. Start the third call after the first has ended, 
 from the headers; the shared client read the JSON first. 382 tests and 57 mutants stayed green, but a slow body held the limit window
 back for up to 20 s, and a watch said `failed` for `rate-limit`. List for each copy what it decides before the body, and pin it with
 a fake whose `json()` sets a flag. Compare old and new over a real socket that sends the headers first.
+
+**Old against new `applySettingsPatch` over odd values:** `setWorcaRoot` and `setProjectsRoot` MAKE the folder they get, a relative one
+under the cwd (`"x"` gave `<worktree>/x/.worca-cc`), and `git status` never shows empty folders. Run both versions with `cwd` = a
+scratch folder and a sandbox HOME.
