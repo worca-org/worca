@@ -396,8 +396,10 @@ export class TerminalManager extends EventEmitter {
     if (ev.type === 'start') {
       const at = this.now();
       s.atPrompt = false;
+      // Enters a person typed along with this command (`ls` + an extra Enter) are still answered after it ends, maybe once
+      // Ask has typed its line: keep them as late answers. A program's own start clears the debt.
+      s.lateDue = s.pendingRun ? 0 : s.promptsDue;
       s.promptsDue = 0;
-      s.lateDue = 0;
       clearTimeout(s.settleTimer);
       s.blockSeq += 1;
       s.snap.commands = s.blockSeq;
@@ -437,7 +439,7 @@ export class TerminalManager extends EventEmitter {
   _armSettle(s) {
     clearTimeout(s.settleTimer);
     s.settleTimer = setTimeout(() => {
-      s.lateDue += s.promptsDue;                      // kept: a late answer is still absorbed; only a start mark clears the debt
+      s.lateDue += s.promptsDue;                      // kept: a late answer is still absorbed; a start mark clears the debt
       s.promptsDue = 0;
       if (s.promptSeen && s.snap.status === 'running') this._atPrompt(s, false);
     }, this.settleMs);

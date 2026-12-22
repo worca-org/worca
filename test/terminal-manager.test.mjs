@@ -487,3 +487,21 @@ test('runCommand under a PTY: a command that starts late and ignores the Ctrl+C 
   assert.equal(m.isRetired(s.id), false);
   assert.equal(m.get(s.id).currentBlock.runBy, 'ask:x');
 });
+
+test('runCommand: a person\'s command plus an extra Enter is two prompt marks; the second does not end Ask\'s start wait', async () => {
+  const { m, writes, mark } = fakeShell(['A'], 'pty');
+  const s = await m.open({ cwd: work, scope: 'project', by: 'ask:x', baseEnv, agent: true });
+  m.write(s.id, 'ls\r\r', 'ada');
+  const p = m.runCommand(s.id, 'npm ci', { by: 'ask:x', ackMs: 5000, readyMs: 5000 });
+  mark('C'); mark('D'); mark('A');                                // ls ran
+  await new Promise((r) => setImmediate(r));
+  assert.equal(writes.at(-1), '\x15npm ci\r');
+  mark('A');                                                      // the extra Enter's answer, after Ask typed
+  mark('C');
+  assert.deepEqual(await p, { seq: 2 });
+  assert.equal(m.get(s.id).currentBlock.runBy, 'ask:x');
+  mark('D'); mark('A');
+  const noop = m.runCommand(s.id, '# x', { by: 'ask:x', ackMs: 5000 });
+  mark('A');                                                      // nothing is due any more: this is Ask's own answer
+  await assert.rejects(noop, (e) => e.code === 'NOT_STARTED' && /ran nothing/.test(e.message));
+});
