@@ -1,0 +1,33 @@
+---
+name: dialog-guard-traps
+description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
+paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
+updated: 2026-12-22T05:19:11.569Z
+author: Denislav Prinov
+---
+
+Found 2026-12-22, moving the hand-written dialogs onto `modal-guard.mjs`.
+
+**`guard.changed()` sees inputs, selects, textareas and `button[aria-pressed]`, nothing else.** A model pick (`.mdl-pick`), chips
+or a list kept in a variable read as "no change", so Escape drops them without a question. Give the dialog a second check of
+that state. A control that is no edit (a report switch, a filter) gets `data-dirty-ignore`.
+
+**A dialog that loads after it opened reads its own load as the person's edit, and a plain `markClean()` after the load forgets
+an edit made while it loaded.** Read "edited" BEFORE you draw, draw, and mark clean only when it was not (`refill(fn)` in
+requirements-view's `openModal`). Cover the failed load as well, and every later refill (again, retry): each is its own call.
+
+**Escape runs in two phases.** The pages' own listeners are capture listeners on the document; the guard's is a bubble
+listener. A page listener must ask `pageEscapeYields(e)` (app.js) before it acts, or one Escape closes the dialog and leaves the
+page. The Models panel and the Runs selection have such a listener too, not only the four detail pages.
+
+**Every key handler of a dialog needs `guard.isTop()`,** on `document` or `window` alike, Enter and shortcuts included: the
+"Discard changes?" question sits on top, and Cmd+Enter behind it would still save.
+
+**Anything that makes the rest of `<body>` inert must skip `dialog[open]`,** or the question cannot be pressed.
+
+**Tests that stay green with the rule gone:**
+- The model menu stops every key at its own root, so a Tab sent to it never reaches the dialog's document listener. Send the Tab on
+  `document` with the focus inside the menu to pin `yields`.
+- After Discard the dialog closes one tick later: await before you assert. An Escape on an unchanged dialog closes it at once.
+- A row that leaves a dialog open breaks the rows after it in a shared window: many reds from one break is that, not many pins.
+- 'viewer' and 'decision' behave alike: swapping them turns nothing red.
