@@ -208,7 +208,7 @@ export function groupHeadline(row) {
   if (stop && stop.position === cur.position) {
     const last = (stop.waiting ?? after) === 0;
     const byReviewer = stop.reason === 'stopped' && reviewReasonFor(row, cur) ? ' by the reviewer' : '';
-    const headline = stop.reason === 'stopped' ? `Run ${k} was stopped${byReviewer}` : stop.reason === 'no-changes' ? `Run ${k} finished without changing anything` : stop.reason === 'not-started' ? `Run ${k} could not start` : `Run ${k} failed`;
+    const headline = stop.reason === 'stopped' ? `Run ${k} was stopped${byReviewer}` : stop.reason === 'no-changes' ? `Run ${k} changed nothing` : stop.reason === 'not-started' ? `Run ${k} could not start` : `Run ${k} failed`;
     const sub = last ? (k === total && total > 1 ? 'the last run' : '') : `${stop.waiting ?? after} run${(stop.waiting ?? after) === 1 ? '' : 's'} wait${(stop.waiting ?? after) === 1 ? 's' : ''}`;
     return { headline: total === 1 && stop.reason === 'stopped' ? `Run 1 was stopped${byReviewer}` : headline, sub };
   }

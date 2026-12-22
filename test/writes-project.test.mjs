@@ -2,6 +2,9 @@
 // resumed run answers as it started; and the audit sentence for files changed anyway.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AUTOMATION_TEMPLATES } from '../src/core/automation-templates.mjs';
+import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
 import { writesProjectOf, nothingChangedOf, notWrittenText, NOT_WRITTEN_PATHS_MAX } from '../src/shared/graph/writes-project.mjs';
 
 const agent = (id, extra = {}) => ({ id, kind: 'agent', key: id, ...extra });
@@ -33,7 +36,7 @@ test('notWrittenText: one file, three files, and 25 files (\'and 5 more\')', () 
 });
 
 test('nothingChangedOf: positive evidence only, per record kind', () => {
-  const code = manifest([agent('a')]);
+  const code = manifest([agent('a', { progressStage: 'build' })]);
   const base = { manifest: code, workMode: 'git' };
   const dropped = { branchDeleted: { reason: 'unchanged' } };
   assert.equal(nothingChangedOf({ ...base, records: [dropped] }), true, 'a dropped unchanged feature branch');
@@ -57,4 +60,27 @@ test('nothingChangedOf: positive evidence only, per record kind', () => {
 test('nothingChangedOf: a manifest whose agents all say writesProject:false is never unchanged', () => {
   const plan = manifest([agent('a', NOT)]);
   assert.equal(nothingChangedOf({ manifest: plan, workMode: 'git', records: [{ branchDeleted: { reason: 'unchanged' } }] }), false);
+});
+
+test('nothingChangedOf: every automation template, with the shipped sidecars, is flagged only when it has a build step', () => {
+  const reg = loadAgentRegistry(DEFAULT_AGENTS_DIR, { userAgentsDir: null });
+  const dropped = { branchDeleted: { reason: 'unchanged' } };
+  const flagged = {};
+  for (const [key, tpl] of Object.entries(AUTOMATION_TEMPLATES)) {
+    const m = buildGraphManifest(tpl, reg);
+    flagged[key] = nothingChangedOf({ manifest: m, workMode: 'git', records: [dropped] });
+    const hasBuild = m.graph.nodes.some((n) => n.kind === 'agent' && n.progressStage === 'build');
+    assert.equal(flagged[key], hasBuild, key);
+  }
+  assert.deepEqual(flagged, { rootCause: false, planOnly: false, triage: false, review: false, fix: true, approvedFix: true });
+});
+
+test('nothingChangedOf: only a manifest with a build step can be unchanged', () => {
+  const rec = [{ branchDeleted: { reason: 'unchanged' } }];
+  const run = (m) => nothingChangedOf({ manifest: m, workMode: 'git', records: rec });
+  assert.equal(run(manifest([agent('a', { progressStage: 'plan' }), agent('b', { progressStage: 'review' }), agent('c')])), false);
+  assert.equal(run(manifest([agent('a', { progressStage: 'plan' }), agent('b', { progressStage: 'build' })])), true);
+  assert.equal(run(manifest([agent('a', { progressStage: 'build' }), { id: 's', kind: 'script', key: 'x' }])), true);
+  assert.equal(run(manifest([agent('a', { progressStage: 'build', writesProject: false })])), false);
+  assert.equal(run(null), false);
 });

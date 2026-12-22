@@ -98,7 +98,7 @@ run 1 is due now, run k waits **after** run k−1 and starts from its branch. Th
 
 - While the run before works, asks a question, is paused or was interrupted and can still be resumed, the next run
   waits.
-- When the run before is done, the next run starts on its feature branch. A run whose workflow writes code and that
+- When the run before is done, the next run starts on its feature branch. A run whose workflow has a build step (an implementer, test writer or decomposer step) and that
   finishes without a commit in any of its repositories is still done, but it counts as having delivered nothing: the next
   run waits and the sequence stops there (see below). Under "Run after" the policy `done` then marks the next run missed
   ("The run before it finished without changing anything."); the policy `any` lets it start.
@@ -112,8 +112,8 @@ as skipped.
 
 ## When a run fails
 
-What counts as "finished without changing anything": a run whose workflow writes code, done with no commit in any of its
-repositories (or, for a folder, no changed file). A plan-only run never counts, and runs from before this release have
+What counts as "finished without changing anything": a run whose workflow has a build step (an implementer, test writer or decomposer step), done with no commit in any of its
+repositories (or, for a folder, no changed file). A run without a build step (plan only, review, triage, a deck) never counts, and runs from before this release have
 no record and count as done. Retry, Skip and Cancel the rest work as for any stop.
 
 A sequence stops when one of its runs fails, is stopped (by you, or by the reviewer because the plan said to stop), could not start, or finishes without changing anything. Worca finds that stop on its next

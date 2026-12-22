@@ -13,7 +13,7 @@ import { readScript } from './script-store.mjs';
 // WORCA_HOME, an export in Part 4): the key, the origin, the agent's markdown text (its frontmatter included) or the
 // script's source, and the sidecar fields that change what a run does. Never an absolute path (agentPath, scriptPath,
 // scriptsDir, commandResolved), never a display-only field (displayName, description, color, icon, order, domain,
-// portSummary, placeable, progressStage), and not humanEffort (a savings estimate) or metaVersion (the sidecar format).
+// portSummary, placeable), nor progressStage (read from the run's own manifest: a build stage also marks a build step), and not humanEffort (a savings estimate) or metaVersion (the sidecar format).
 // `frontmatter` is left out: it is parsed from the markdown text, which is hashed whole.
 export const AGENT_HASH_FIELDS = Object.freeze(['key', 'origin', 'runnerType', 'scope', 'fanOut', 'asksQuestions', 'questionsLocked',
   'questionsDefault', 'promptHints', 'requiresSkills', 'requiresAssets', 'inputs', 'outputs', 'verdict', 'ask', 'sideEffect',
@@ -33,7 +33,7 @@ export const AGENT_HASH_EXCLUDED = Object.freeze({
   domain: 'organisational tag, display only',
   portSummary: 'derived text of inputs/outputs, which are hashed',
   placeable: 'palette visibility, not run behaviour',
-  progressStage: 'run page progress label, display only',
+  progressStage: 'run progress stage; a build stage also marks a build step (writes-project.mjs), read from the run\'s own manifest, so a sidecar edit never changes a run that started',
   humanEffort: 'a savings estimate for Statistics, not run behaviour',
   metaVersion: 'the sidecar format, not behaviour',
   agentFile: 'the file name; its text is hashed',

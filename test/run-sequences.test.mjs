@@ -1,6 +1,10 @@
 // test/run-sequences.test.mjs — plan 04 C3 (README S16): the run sequence store and prepareRunSequence, tested
 // without the server. The traps first: the first member is a ticket; one card links one ticket; tickets are purged
 // after 30 days; a ticket's files go when its run ends.
+import { AUTOMATION_TEMPLATES } from '../src/core/automation-templates.mjs';
+import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
+import { nothingChangedOf } from '../src/shared/graph/writes-project.mjs';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -676,6 +680,42 @@ test('a build member that changed nothing holds the next one and stops the seque
   assert.equal(v.state, 'stopped');
   assert.deepEqual(v.stop, { position: 1, title: 'Roles and permissions', reason: 'no-changes', waiting: 1, alsoSkips: ['Invites'] });
   assert.equal(predecessorState({ kind: 'pipeline', id: 'f0000021' }, { policy: 'hold' }).state, 'bad', 'the gate agrees with the stop');
+});
+
+// What the harness saves on member 1's row for a run of this template that committed nothing.
+const outcomeOfEmptyRun = (key) => {
+  const manifest = buildGraphManifest(AUTOMATION_TEMPLATES[key], loadAgentRegistry(DEFAULT_AGENTS_DIR, { userAgentsDir: null }));
+  const flagged = nothingChangedOf({ manifest, workMode: 'git', records: [{ branchDeleted: { reason: 'unchanged' } }] });
+  return flagged ? { nothingChanged: true } : {};
+};
+const seedFirstMember = (pid, key) => {
+  const made = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: pid, projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify(outcomeOfEmptyRun(key)), pid);
+  markTicketFired(made.members[0].ticketId, { pipelineId: pid, now: T0 });
+  noteMemberPipeline(made.members[0].ticketId, pid);
+  return made;
+};
+
+test("a sequence 'plan only, then build' goes on to run 2: the plan-only run's saved outcome has no nothingChanged", async () => {
+  const made = seedFirstMember('f0000051', 'planOnly');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.stop, null);
+  assert.notEqual(seq.state, 'stopped');
+  const started = [];
+  await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t); return { ok: true }; } });
+  assert.equal(started.length, 1, 'member 2 starts');
+});
+
+test('an empty build run still stops the sequence', async () => {
+  const made = seedFirstMember('f0000052', 'fix');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.state, 'stopped');
+  assert.equal(seq.stop.position, 1);
+  assert.equal(seq.stop.reason, 'no-changes');
+  let started = 0;
+  await runDueTickets({ now: T0 + MIN, start: async () => { started += 1; return { ok: true }; } });
+  assert.equal(started, 0);
 });
 
 test('a growing sequence never flags its planning run as unchanged: growth builds on it whatever it committed', () => {

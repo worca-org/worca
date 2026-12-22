@@ -6518,7 +6518,7 @@ export class RunHarness extends EventEmitter {
   }
 
   /**
-   * Record `state.nothingChanged` on a done run whose workflow writes code, that worked on a repository or folder and
+   * Record `state.nothingChanged` on a done run whose manifest has a build step, that worked on a repository or folder and
    * delivered nothing (every record says so: see nothingChangedOf). Never changes the status; never throws.
    */
   async _noteNothingChanged() {
