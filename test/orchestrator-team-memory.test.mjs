@@ -91,6 +91,25 @@ test('opted in: team notes load read-only, local shadows team by name, the block
   assert.match(ci.meta.extra[TEAM_MARKER_KEY], /^[0-9a-f]{40}$/, 'and the push marked it shared');
 });
 
+test('a teammate\'s note with roles reaches only those roles\' prompts, with the team wording — never the rules copy or another role', { skip, timeout: 120000 }, async () => {
+  const { bare, dir } = await project('teamroles');
+  const roled = `---\nname: x\ndescription: Read before implementing\nroles: implementer\nteamFormat: 2\n---\nRun the codegen before the suite.\n`;
+  pushTeamNotes(bare, { 'impl-trap': roled, 'deploy-trap': note('Read before deploying', 'Migrate first.') });
+  const seen = [];
+  const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true, runners: { producer: async (ctx) => {
+    seen.push({ key: ctx.node.key, block: ctx.memoryBlock, team: await ls(join(ctx.memoryRules, 'team')) });
+    return runAgentExecution(ctx);
+  } } });
+  assert.equal((await orch.run()).status, 'done');
+  assert.ok(seen.some((s) => s.key === 'implementer') && seen.length > 1, JSON.stringify(seen.map((s) => s.key)));
+  for (const s of seen) {
+    assert.deepEqual(s.team, ['deploy-trap.md'], `${s.key}: the role note never enters the rules copy`);
+    const has = s.block.includes('## Worca memory for the implementer role') && s.block.includes('### team/impl-trap.md\n\nRun the codegen before the suite.');
+    assert.equal(has, s.key === 'implementer', `${s.key}: only the implementer's prompt`);
+    if (has) assert.match(s.block, /a `team\/` one is a teammate's: write a note of the same name into the project folder to change it/);
+  }
+});
+
 test('team notes only ("only"): the plain local notes stay out of both copies, the team\'s version of a clash loads, a note the run writes is shared and no later agent loads it', { skip, timeout: 120000 }, async () => {
   const { bare, dir, key } = await project('teamonly');
   writeProjectSettings({ projectDir: dir }, { 'memory.team': 'only' });

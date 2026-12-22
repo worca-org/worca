@@ -455,4 +455,14 @@ test('renderRoleNotes: the bodies of the notes kept for one role, for that role 
   assert.equal(renderRoleNotes(entries, 'implementer'), '');
   assert.equal(renderRoleNotes(entries, null), '');
   assert.equal(renderRoleNotes([], 'reviewer'), '');
+  // no team note among them: the wording before team notes could carry roles, byte for byte
+  assert.ok(block.includes('\n\nNotes kept for this role only (they are in the writable copy too, to edit).\n\n'), block);
+});
+
+test('renderRoleNotes: a teammate\'s role note (team/) changes the intro — it is no note in the writable copy', () => {
+  const entry = (path, roles, body) => ({ path, rel: path.split('/').slice(0, -1).join('/'), name: path.split('/').pop().slice(0, -3), text: `---\nname: n\nroles: ${roles}\n---\n${body}\n`, roles: roles.split(', ') });
+  const block = renderRoleNotes([entry('project/mine.md', 'reviewer', 'Mine.'), entry('team/theirs.md', 'reviewer', 'Theirs.')], 'reviewer');
+  assert.match(block, /^## Worca memory for the reviewer role\n\nNotes kept for this role only\. A project or global one is in the writable copy too, to edit; a `team\/` one is a teammate's: write a note of the same name into the project folder to change it\.\n\n### project\/mine\.md\n\nMine\.\n\n### team\/theirs\.md\n\nTheirs\.\n$/);
+  assert.match(renderRoleNotes([entry('team/acme/theirs.md', 'reviewer', 'Theirs.')], 'reviewer'), /a `team\/` one is a teammate's/, 'a workspace member\'s team folder too');
+  assert.doesNotMatch(renderRoleNotes([entry('project/mine.md', 'reviewer', 'Mine.'), entry('team/other.md', 'planner', 'Not mine.')], 'reviewer'), /teammate/, 'only a team note that is rendered counts');
 });

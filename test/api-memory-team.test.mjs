@@ -528,3 +528,17 @@ test('E10: Not now is guarded, closes the offer for good; Turn on is the normal 
   assert.equal((await projectRow(turn.key)).teamMemoryOffer, undefined, 'and stays hidden after a switch-off');
   assert.equal((await call('POST', '/api/memory/team/nope-00000000/available/dismiss')).status, 404);
 });
+
+test('roles round trip: a Memory-page save with roles reaches the branch with them; GET returns the text with roles; the Team rows keep their keys', { skip }, async () => {
+  const text = '---\nname: review-trap\ndescription: Read before reviewing\nroles: reviewer, planner\n---\nCheck the migration order.\n';
+  assert.equal((await call('PUT', `/api/memory/projects/${shop.key}/files/review-trap`, { text })).status, 200);
+  await drainTeamMemoryFlushes();
+  const r = await call('POST', `/api/memory/team/${shop.key}/sync`);
+  assert.equal(r.json.flush.ok, true);
+  const shared = git(bare, 'show', `${TEAM_MEMORY_BRANCH}:${TEAM_NOTES_REL}/review-trap.md`);
+  assert.match(shared, /^roles: planner, reviewer\nteamFormat: 2$/m);
+  assert.match((await call('GET', `/api/memory/projects/${shop.key}/files/review-trap`)).json.text, /^roles: reviewer, planner$/m, 'the local line is never rewritten');
+  const row = (await call('GET', `/api/memory/team/${shop.key}`)).json.notes.find((n) => n.name === 'review-trap');
+  assert.deepEqual(Object.keys(row).sort(), ['author', 'behind', 'local', 'mounted', 'name', 'scoped', 'state', 'team', 'updated']);
+  assert.equal(row.state, 'shared');
+});

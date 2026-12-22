@@ -99,8 +99,8 @@ test('list_memory / read_memory / forget over the fake store: B24 shapes, every 
   store.set('projects/demo-00000001/conv', { description: 'Naming', paths: [], body: 'kebab.\n' });
   const both = await tools.call('list_memory', {});
   assert.deepEqual(both, {
-    global: [{ name: 'testing', description: 'How tests run', paths: ['test/**'], source: 'ask:t', updated: 'U', bytes: 8 }],
-    project: { projectKey: 'demo-00000001', files: [{ name: 'conv', description: 'Naming', paths: [], source: 'ask:t', updated: 'U', bytes: 7 }] },
+    global: [{ name: 'testing', description: 'How tests run', paths: ['test/**'], roles: [], source: 'ask:t', updated: 'U', bytes: 8 }],
+    project: { projectKey: 'demo-00000001', files: [{ name: 'conv', description: 'Naming', paths: [], roles: [], source: 'ask:t', updated: 'U', bytes: 7 }] },
   });
   assert.deepEqual(Object.keys(await tools.call('list_memory', { scope: 'global' })), ['global']);
   const noProject = fakeTools({ pin: null });
@@ -108,7 +108,7 @@ test('list_memory / read_memory / forget over the fake store: B24 shapes, every 
   await assert.rejects(() => noProject.tools.call('list_memory', { scope: 'project' }), /list_memory: which project\?/);
   await assert.rejects(() => tools.call('list_memory', { scope: 'everything' }), /list_memory: scope must be "global" or "project"/);
   const f = await tools.call('read_memory', { scope: 'global', name: 'testing' });
-  assert.deepEqual(f, { scope: 'global', projectKey: null, name: 'testing', description: 'How tests run', paths: ['test/**'], source: 'ask:t', updated: 'U', body: 'npm ci.\n' },
+  assert.deepEqual(f, { scope: 'global', projectKey: null, name: 'testing', description: 'How tests run', paths: ['test/**'], roles: [], source: 'ask:t', updated: 'U', body: 'npm ci.\n' },
     'B24: the parsed meta + body, and NO `text` — the model never needs the fence twice');
   store.set('global/secrets', { description: `token ghp_${'a'.repeat(24)} in the hook`, paths: [], body: `Use ghp_${'b'.repeat(24)} for CI.\n` });
   const red = await tools.call('read_memory', { scope: 'global', name: 'secrets' });
@@ -364,14 +364,21 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
 });
 
 test('team memory: list_memory adds the read-only team rows only when the deps provide them; read_memory falls back to a team note; forget names it', async () => {
-  const team = [{ name: 'deploy-trap', description: 'Read before deploying', paths: [], updated: '2026-10-16T09:00:00.000Z', author: 'Ana', shadowed: false }];
+  const leak = `ghp_${'c'.repeat(24)}`;
+  const team = [{ name: 'deploy-trap', description: 'Read before deploying', paths: [], roles: ['planner', leak], updated: '2026-10-16T09:00:00.000Z', author: 'Ana', shadowed: false },
+    { name: 'older', description: 'From a team.json without roles', paths: [], updated: '2026-10-16T09:00:00.000Z', author: 'Ana', shadowed: false }];
   const { tools } = fakeTools({ pin: { projectKey: 'demo-00000001' }, memoryExtra: {
     listTeam: async () => team,
-    readTeam: async (_k, name) => (name === 'deploy-trap' ? { meta: { name, description: 'Read before deploying', paths: [], updated: team[0].updated }, body: 'Migrate first.\n', author: 'Ana' } : null),
+    readTeam: async (_k, name) => (name === 'deploy-trap' ? { meta: { name, description: 'Read before deploying', paths: [], updated: team[0].updated, extra: { roles: `Planner, ${leak}` } }, body: 'Migrate first.\n', author: 'Ana' }
+      : name === 'older' ? { meta: { name, description: 'd', paths: [], updated: team[0].updated }, body: 'Old.\n', author: 'Ana' } : null),
   } });
   const listed = await tools.call('list_memory', { scope: 'project' });
-  assert.deepEqual(listed.project.team.map((t) => [t.name, t.author]), [['deploy-trap', 'Ana']]);
+  assert.deepEqual(listed.project.team.map((t) => [t.name, t.author]), [['deploy-trap', 'Ana'], ['older', 'Ana']]);
+  assert.deepEqual(listed.project.team.map((t) => t.roles), [['planner', 'ghp_<redacted>'], []], 'roles, every value redacted; [] for none');
   const read = await tools.call('read_memory', { scope: 'project', name: 'deploy-trap' });
+  assert.deepEqual(read.roles, ['planner', 'ghp_<redacted>']);
+  assert.deepEqual((await tools.call('read_memory', { scope: 'project', name: 'older' })).roles, []);
+  assert.doesNotMatch(JSON.stringify([listed, read]), new RegExp(leak));
   assert.equal(read.layer, 'team');
   assert.equal(read.readOnly, true);
   assert.match(read.body, /Migrate first/);
@@ -391,9 +398,9 @@ test('team memory, the REAL bundle: the Ask mount carries an opted-in project\'s
   const p = (await addProject({ name: 'teamask', path: gitDir('teamask') })).find((x) => x.name === 'teamask');
   writeProjectSettings({ projectKey: p.key }, { 'memory.team': true });
   const at = new Date().toISOString();
-  const entry = (name, body) => team.noteEntry(name, teamNoteText({ name, description: `About ${name}`, paths: [], updated: at }, body, { author: 'Ana' }));
+  const entry = (name, body, roles = '') => team.noteEntry(name, teamNoteText({ name, description: `About ${name}`, paths: [], updated: at, extra: { roles } }, body, { author: 'Ana' }));
   team.writeSnapshot(p.key, { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: at, missing: false,
-    notes: { deploy: entry('deploy', 'Migrate first.'), style: entry('style', 'Team style.') } });
+    notes: { deploy: entry('deploy', 'Migrate first.', 'Reviewer, ask'), style: entry('style', 'Team style.') } });
   await writeMemory(memoryRoot(), projectScope(p.key), 'style', '---\nname: style\ndescription: Mine\n---\nMy style.\n', { source: 'user' });
   const base = await refreshAskMemoryMount({ projectKey: p.key, projectName: 'teamask' });
   const teamDir = join(base, '.claude', 'rules', 'worca', 'team');
@@ -402,14 +409,22 @@ test('team memory, the REAL bundle: the Ask mount carries an opted-in project\'s
   updateThread(th.id, { context: { pinned: true, projectKey: p.key } });
   const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });
   const listed = await tools.call('list_memory', { scope: 'project', projectKey: p.key });
-  assert.deepEqual(listed.project.team.map((t) => [t.name, t.author, t.shadowed]), [['deploy', 'Ana', false], ['style', 'Ana', true]]);
+  assert.deepEqual(listed.project.team.map((t) => [t.name, t.author, t.shadowed, t.roles]), [['deploy', 'Ana', false, ['ask', 'reviewer']], ['style', 'Ana', true, []]]);
   const read = await tools.call('read_memory', { scope: 'project', projectKey: p.key, name: 'deploy' });
-  assert.deepEqual([read.layer, read.readOnly, read.author], ['team', true, 'Ana']);
+  assert.deepEqual([read.layer, read.readOnly, read.author, read.roles], ['team', true, 'Ana', ['ask', 'reviewer']]);
+  assert.deepEqual((await tools.call('read_memory', { scope: 'project', projectKey: p.key, name: 'style' })).roles, [], 'a local note: its own roles, none');
   await tools.call('remember', { scope: 'project', projectKey: p.key, name: 'deploy', mode: 'append', body: 'Also warm the cache.' });
   const changed = await readMemory(memoryRoot(), projectScope(p.key), 'deploy');
   assert.match(changed.body, /Migrate first\.\n\nAlso warm the cache\./);
   assert.equal(changed.meta.description, 'About deploy');
   assert.equal(changed.meta.extra.author, undefined, 'never the team\'s extras');
+  assert.equal(changed.meta.extra.teamFormat, undefined, 'never the team\'s format key');
+  assert.equal(changed.meta.extra.roles, 'ask, reviewer', 'the team\'s roles are the note\'s: kept, or the write would share it unscoped');
+  // a local note keeps its own roles through a remember
+  await writeMemory(memoryRoot(), projectScope(p.key), 'mine', '---\nname: mine\ndescription: Mine\nroles: planner\n---\nMine.\n', { source: 'user' });
+  await tools.call('remember', { scope: 'project', projectKey: p.key, name: 'mine', mode: 'append', body: 'More.' });
+  assert.equal((await readMemory(memoryRoot(), projectScope(p.key), 'mine')).meta.extra.roles, 'planner');
+  assert.deepEqual((await tools.call('read_memory', { scope: 'project', projectKey: p.key, name: 'mine' })).roles, ['planner']);
   writeProjectSettings({ projectKey: p.key }, { 'memory.team': null });
   await refreshAskMemoryMount({ projectKey: p.key, projectName: 'teamask' });
   assert.deepEqual(readdirSync(teamDir), [], 'off: the team folder is emptied');

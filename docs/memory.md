@@ -37,6 +37,21 @@ Each note carries a state: **Local only**, **Shared**, **Team only**,
 **Sync now** to fetch and push straight away. The notes that existed before
 you turned team memory on stay on this machine until you pick which to share
 with **Share existing notes…** (or **Review notes…** in the one-time offer).
+A shared note keeps its `roles`: they travel with the team copy, so a
+teammate's run loads it for the same agents, and an edit that changes only the
+roles is shared like any other edit. A note shared by an older Worca shares its
+roles at its next save. A teammate still on an older Worca keeps everyone's
+roles in their own copy when they follow the team, but any edit they push, a
+body edit too, leaves the team copy without roles: a machine that has the note
+keeps its own roles, while a machine without a copy (and a chat or run that
+loads the team copy) then loads it for every agent until a newer Worca saves
+it again. Run one Worca version per machine: an older server left running
+beside a newer one reads the newer markers as edits.
+
+Roles load a note for the agent a run step starts. A sub-agent that agent
+starts gets its parent's notes, and a role key that names no agent loads the
+note nowhere. A defragment run shares nothing with the team.
+
 Click **Compare…** to settle a note the team holds differently from you, and
 **Undo last seeding** to put your local notes back as they were before the
 seeding. It also releases the notes the seeding held back. Notes it already
@@ -50,8 +65,10 @@ Click **Turn on** to use it, or **Not now** to leave it.
 
 The **Notes** view lists the files in a scope. Click a file to open it, or
 click **New file** to add one. A file is markdown with a short header: its
-name, a one-line description of when it matters, and optional `paths` so it
-loads only when a matching file is read. Worca stamps the source and the date.
+name, a one-line description of when it matters, optional `paths` so it
+loads only when a matching file is read, and optional `roles` (agent keys such
+as `planner` or `reviewer`, comma-separated; `ask` is the chat) so it loads
+only for those agents. Worca stamps the source and the date.
 Click **Save** to keep your edit, or **Delete** to remove the file.
 
 The **History** card lists snapshots of the scope. Each one holds every file

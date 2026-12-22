@@ -173,3 +173,20 @@ test('Take team, then a local deletion of the taken copy whose team delete lands
   assert.equal((await flushTeamMemory(p.key)).pushed, 0);
   assert.equal(onTeam(p, 'build'), null, 'my text from before opt-in never goes to the team');
 });
+
+test('roles against a teammate on an older Worca: a copy equal but for my roles is the same note (the preview\'s fetch adopts it); Take team of another keeps my roles', { skip }, async () => {
+  const p = await project('rolesseed', {});
+  await writeMemory(memoryRoot(), projectScope(p.key), 'review', '---\nname: review\ndescription: About review\nroles: reviewer\n---\nSame body.\n', { source: 'user', now: NOW });
+  await writeMemory(memoryRoot(), projectScope(p.key), 'deploy', '---\nname: deploy\ndescription: About deploy\nroles: planner\n---\nMine.\n', { source: 'user', now: NOW });
+  teammate(p, { review: 'Same body.', deploy: 'Theirs.' });
+  const pv = await previewTeamSeed(p.key);
+  assert.equal(pv.notes.find((n) => n.name === 'review'), undefined, 'not a clash to decide');
+  assert.deepEqual(await states(p, ['review']), ['shared'], 'adopted: tracked, following');
+  assert.equal((await local(p, 'review')).meta.extra.roles, 'reviewer');
+  assert.equal(pv.notes.find((n) => n.name === 'deploy')?.team?.same, false);
+  const r = await seedTeamMemory(p.key, [decisionsOf(pv)('deploy', 'take-team')]);
+  assert.deepEqual(r.tookTeam, ['deploy']);
+  const f = await local(p, 'deploy');
+  assert.deepEqual([f.body.trim(), f.meta.extra.roles, f.meta.extra.teamFormat], ['Theirs.', 'planner', undefined]);
+  assert.deepEqual(await states(p, ['deploy']), ['shared'], 'it matches the legacy copy: tracked, following');
+});

@@ -10,14 +10,14 @@ import { renderSeedReview, collectSeedDecisions } from '../ui/public/memory-view
 import { gitDir } from './helpers/git-dir.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
-import { memoryRoot, projectScope, writeMemory, readMemory, removeMemory, setMemoryExtra, listSnapshots, listMemory, restoreSnapshot, snapshotScope } from '../src/core/memory-store.mjs';
+import { memoryRoot, projectScope, writeMemory, readMemory, removeMemory, setMemoryExtra, listSnapshots, listMemory, restoreSnapshot, snapshotScope, hashText, canonicalRoles } from '../src/core/memory-store.mjs';
 import { mountDirs, mountMemory, refreshMount } from '../src/core/memory-sync.mjs';
 import { defaultMemoryDeps, refreshAskMemoryMount } from '../src/core/ask/memory-deps.mjs';
 import {
-  contentHash, teamNoteText, noteFindings, queueTeamChanges, flushTeamMemory, teamMemoryStatus, mountTeamLayer, teamMountNames, teamMountNotes, teamMountRel, teamChangesFromSync,
+  contentHash, contentIds, teamNoteText, noteFindings, queueTeamChanges, flushTeamMemory, teamMemoryStatus, mountTeamLayer, teamMountNames, teamMountNotes, teamMountRel, teamChangesFromSync,
   changedNoteNames, isTeamMemoryOn, deleteTeamNote, teamMemorySettingChanged, teamListing, readTeamNote, recordExistingNotes, switchTeamMemoryOn,
   teamNoteStates, teamOnlyLoad, memoryLoadPlan, memoryLoadPlans, loadFilteredDirs, holdApplies, previewTeamSeed, seedTeamMemory, undoTeamSeed, readSeedOffer, dismissSeedOffer, resolveTeamClash,
-  teamMemoryRoot, TEAM_MARKER_KEY, _testing,
+  teamMemoryRoot, withTeamMarker, TEAM_MARKER_KEY, _testing,
 } from '../src/core/memory-team.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { withQueuedLock } from '../src/core/team-branch.mjs';
@@ -54,7 +54,54 @@ test('contentHash: name, description, paths and body only — never source, upda
 
 test('teamNoteText: the branch file has no source and no local extras, and names its author', () => {
   const t = teamNoteText({ name: 'trap', description: 'd', paths: ['a/**'], source: 'run:1', updated: NOW, extra: { team: 'x' } }, 'Body.', { author: 'Ana' });
-  assert.equal(t, `---\nname: trap\ndescription: d\npaths: a/**\nupdated: ${NOW}\nauthor: Ana\n---\nBody.\n`);
+  assert.equal(t, `---\nname: trap\ndescription: d\npaths: a/**\nupdated: ${NOW}\nauthor: Ana\nteamFormat: 2\n---\nBody.\n`);
+  // roles travel in their canonical form (sorted, unique, lower-cased); the local line is never rewritten
+  const r = teamNoteText({ name: 'trap', description: 'd', paths: [], updated: NOW, extra: { team: 'x', roles: ' Reviewer,planner , reviewer' } }, 'Body.');
+  assert.equal(r, `---\nname: trap\ndescription: d\nupdated: ${NOW}\nroles: planner, reviewer\nteamFormat: 2\n---\nBody.\n`);
+});
+
+test('contentHash of a note without roles equals the old formula (markers, records and journals keep their value)', () => {
+  const old = (m, b) => hashText(JSON.stringify([String(m.name || ''), String(m.description || ''), (m.paths || []).join(', '), String(b ?? '').replace(/\s+$/, '')]));
+  for (const m of [
+    { name: 'a', description: 'd', paths: ['src/**'], extra: {} },
+    { name: 'b', description: '', paths: [] },
+    { name: 'c', description: 'd', paths: [], extra: { roles: ' , ' } },   // empty once parsed
+    { name: 'd', description: 'd', paths: [], extra: { roles: '' , owner: 'y' } },
+  ]) {
+    assert.equal(contentHash(m, 'Body.\n'), old(m, 'Body.\n'), m.name);
+    assert.deepEqual(contentIds(m, 'Body.\n'), { hash: old(m, 'Body.\n'), legacy: null }, m.name);
+  }
+  const roled = { name: 'e', description: 'd', paths: [], extra: { roles: 'planner' } };
+  assert.deepEqual(contentIds(roled, 'Body.'), { hash: contentHash(roled, 'Body.'), legacy: old(roled, 'Body.') });
+  assert.equal(_testing.legacyContentHash(roled, 'Body.'), old(roled, 'Body.'));
+});
+
+test('roles count once canonical: order, case and duplicates do not change the hash; another set does', () => {
+  const m = (roles) => ({ name: 'n', description: 'd', paths: [], extra: roles === null ? {} : { roles } });
+  const h = contentHash(m('planner, reviewer'), 'B');
+  for (const same of ['reviewer,planner', 'PLANNER, Reviewer, planner', ' reviewer ,, planner ']) assert.equal(contentHash(m(same), 'B'), h, same);
+  for (const other of ['planner', 'planner, reviewer, ask', null]) assert.notEqual(contentHash(m(other), 'B'), h, String(other));
+  assert.deepEqual(canonicalRoles(m('Reviewer, planner,reviewer')), ['planner', 'reviewer']);
+  assert.deepEqual(canonicalRoles(m(null)), []);
+  assert.deepEqual(canonicalRoles({}), []);
+});
+
+test('local hash equals the pushed text\'s hash, whatever the roles hold (control characters, spaces, duplicates, quotes)', () => {
+  const C = String.fromCharCode;
+  for (const roles of ['planner', ` Planner${C(1)}x , ask,ask `, `a${C(0x2028)}b, [worca context], c`, '"a", "b"', '\'a\'', '>', 'planner, ', `x${C(127)}`]) {
+    const meta = { name: 'n', description: 'd', paths: ['src/**'], updated: NOW, extra: { roles, team: 'z' } };
+    const e = _testing.noteEntry('n', teamNoteText(meta, 'Body.\n', { author: 'Ana' }));
+    assert.equal(e.hash, contentHash(meta, 'Body.\n'), JSON.stringify(roles));
+    assert.deepEqual(e.roles, canonicalRoles(meta), JSON.stringify(roles));
+  }
+});
+
+test('noteEntry exposes the canonical roles and the copy\'s format: 2 for a roles-aware push, 1 for a legacy or hand-pushed copy', () => {
+  const pushed = _testing.noteEntry('n', teamNoteText({ name: 'n', description: 'd', paths: [], updated: NOW, extra: { roles: 'Reviewer, planner' } }, 'B'));
+  assert.deepEqual([pushed.roles, pushed.format], [['planner', 'reviewer'], 2]);
+  const legacy = _testing.noteEntry('n', `---\nname: n\ndescription: d\nupdated: ${NOW}\nauthor: Ana\n---\nB\n`);
+  assert.deepEqual([legacy.roles, legacy.format, legacy.author], [[], 1, 'Ana']);
+  assert.equal(_testing.noteEntry('n', `---\nname: n\ndescription: d\nroles: ask\nteamFormat: 1\n---\nB\n`).format, 1);
 });
 
 test('noteFindings: the gate covers every field the branch file carries — `updated` too (a hand-edited store file)', () => {
@@ -65,6 +112,12 @@ test('noteFindings: the gate covers every field the branch file carries — `upd
   assert.match(teamNoteText(hidden, 'Body.\n'), /DB_PASSWORD =Xk9/);
   assert.deepEqual(noteFindings(hidden, 'Body.\n').map((f) => [f.field, f.rule, f.line]), [['description', 'env-credential', null]]);
   assert.deepEqual(noteFindings({ ...meta, description: 'DB_PASSWORD=Xk9pLmQ2wErT77' }, 'Body.\n').map((f) => f.field), ['description']);
+  // roles leave the machine now: a secret in them is a finding — as stored (an upper-case token the canonical form
+  // lower-cases away) and as rendered
+  const token = `SK${'0123456789abcdef'.repeat(2)}`;
+  assert.deepEqual(noteFindings({ ...meta, extra: { roles: `reviewer, ${token}` } }, 'Body.\n').map((f) => [f.field, f.rule]), [['roles', 'api-token']]);
+  assert.deepEqual(noteFindings({ ...meta, extra: { roles: `reviewer, ghp_${'a1'.repeat(18)}` } }, 'Body.\n').map((f) => [f.field, f.rule]), [['roles', 'api-token']]);
+  assert.deepEqual(noteFindings({ ...meta, extra: { roles: 'reviewer, planner' } }, 'Body.\n'), []);
 });
 
 test('queue: off is a no-op with nothing on disk; on, a new note is queued and a note with a secret is BLOCKED with the line of the LOCAL file', async () => {
@@ -1603,4 +1656,360 @@ test('1b take team of a team note over this machine\'s per-file cap: the preview
   assert.equal(existsSync(_testing.paths(K).seedJournal), false, 'no journal');
   assert.match((await readMemory(memoryRoot(), projectScope(K), 'big')).body, /Mine, small\./, 'my note (a case variant of the team\'s) is untouched');
   assert.equal(await readSeedOffer(K), 'pending');
+});
+
+// ── roles are content (identity, transport, the transition from markers that ignored them) ───────────────────
+const roled = (description, body, roles) => `---\nname: x\ndescription: ${description}\nroles: ${roles}\n---\n${body}\n`;
+const localIds = async (K, name) => { const f = await readMemory(memoryRoot(), projectScope(K), name); return contentIds({ ...f.meta, name }, f.body); };
+/** What an older Worca's push left on a note with roles: its marker and records hold the hash that ignored roles. */
+const legacyTracked = async (K, name, text) => {
+  await put(K, name, text);
+  const { legacy } = await localIds(K, name);
+  await setMemoryExtra(memoryRoot(), projectScope(K), name, TEAM_MARKER_KEY, legacy);
+  _testing.markShared(K, name, legacy);
+  return legacy;
+};
+/** A branch file an older Worca pushed (no roles, no format key). */
+const legacyEntry = (name, desc, body) => _testing.noteEntry(name, `---\nname: ${name}\ndescription: ${desc}\nupdated: ${NOW}\nauthor: mate\n---\n${body}\n`);
+/** A branch file this version pushes. */
+const awareEntry = (name, desc, body, roles = '', paths = []) => _testing.noteEntry(name, teamNoteText({ name, description: desc, paths, updated: NOW, extra: { roles } }, body, { author: 'mate' }));
+const teamSnap = (notes) => ({ schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: NOW, missing: false, deleted: [], notes });
+/** A client's save of an edited text (the Memory page, a run's sync-back): the stored marker rides along (teamClientText). */
+const edit = async (K, name, text) => put(K, name, withTeamMarker(text, (await readMemory(memoryRoot(), projectScope(K), name))?.meta.extra[TEAM_MARKER_KEY] ?? null, name));
+const textOf = async (K, name) => (await readMemory(memoryRoot(), projectScope(K), name))?.text ?? null;
+const writeRecord = (K, name, rec) => { mkdirSync(_testing.paths(K).status, { recursive: true }); writeFileSync(join(_testing.paths(K).status, `${name}.json`), JSON.stringify(rec)); };
+const readRecord = (K, name) => JSON.parse(readFileSync(join(_testing.paths(K).status, `${name}.json`), 'utf8'));
+
+test('a role-only edit of a tracked copy is queued (it changes the note for the team)', async () => {
+  const K = 'roleedit-00000030';
+  on(K);
+  await tracked(K, 'n', roled('d', 'Body.', 'planner'));
+  await edit(K, 'n', roled('d', 'Body.', 'planner, reviewer'));
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
+  // reordering is no edit
+  await tracked(K, 'm', roled('d', 'Body.', 'planner, reviewer'));
+  await edit(K, 'm', roled('d', 'Body.', 'Reviewer,planner'));
+  assert.deepEqual(await queueTeamChanges(K, ['m'], { flush: false }), { queued: [], blocked: [] });
+});
+
+test('an old marker on a note with roles is in sync: no file write, no queue, no follow; shared and not behind', async () => {
+  const K = 'oldmark-00000031';
+  on(K);
+  await legacyTracked(K, 'n', roled('d', 'Body.', 'planner'));
+  await legacyTracked(K, 'm', roled('d', 'Mine.', 'planner'));
+  rmSync(join(_testing.paths(K).status, 'm.json'));   // only the marker says it (its record is gone: off and on again)
+  const before = await textOf(K, 'n');
+  const snap = teamSnap({ n: legacyEntry('n', 'd', 'Body.'), m: legacyEntry('m', 'd', 'Mine.') });
+  _testing.writeSnapshot(K, snap);
+  assert.deepEqual(await _testing.reconcileTracked(K, snap, { at: NOW }), { followed: [], removed: [], adopted: [], untracked: [] });
+  assert.equal(await textOf(K, 'n'), before, 'the note file is untouched');
+  assert.deepEqual([...(await _testing.queuedNames(K))], []);
+  const row = await rowOf(K, 'n');
+  assert.deepEqual([row.state, row.behind], ['shared', false]);
+  assert.equal((await rowOf(K, 'm')).state, 'shared', 'the upgrade listed it by its marker');
+  // a client (the Memory page, a run's sync-back) holding that synced text keeps its own marker
+  const { meta } = (await readMemory(memoryRoot(), projectScope(K), 'n'));
+  const t = `---\nname: n\ndescription: d\nroles: planner\n${TEAM_MARKER_KEY}: ${meta.extra[TEAM_MARKER_KEY]}\n---\nBody.\n`;
+  assert.match(withTeamMarker(t, 'f'.repeat(40), 'n'), new RegExp(`${TEAM_MARKER_KEY}: ${meta.extra[TEAM_MARKER_KEY]}`));
+});
+
+test('no mass requeue: an upgrade over 30 notes (half with roles, old and new markers) writes no note file and queues nothing', async () => {
+  const K = 'nomass-00000032';
+  on(K);
+  const notes = {};
+  for (let i = 0; i < 30; i++) {
+    const name = `n${i}`;
+    if (i % 2) { await tracked(K, name, note(`d${i}`, `Body ${i}.`)); notes[name] = legacyEntry(name, `d${i}`, `Body ${i}.`); }
+    else if (i % 4) { await legacyTracked(K, name, roled(`d${i}`, `Body ${i}.`, 'planner')); notes[name] = legacyEntry(name, `d${i}`, `Body ${i}.`); }
+    else { await tracked(K, name, roled(`d${i}`, `Body ${i}.`, 'reviewer')); notes[name] = awareEntry(name, `d${i}`, `Body ${i}.`, 'reviewer'); }
+  }
+  const before = await Promise.all(Object.keys(notes).map((n) => textOf(K, n)));
+  const snap = teamSnap(notes);
+  _testing.writeSnapshot(K, snap);
+  for (let pass = 0; pass < 2; pass++) {
+    assert.deepEqual(await _testing.reconcileTracked(K, snap, { at: NOW }), { followed: [], removed: [], adopted: [], untracked: [] }, `pass ${pass}`);
+  }
+  assert.deepEqual(await Promise.all(Object.keys(notes).map((n) => textOf(K, n))), before, 'every note file byte for byte');
+  assert.deepEqual([...(await _testing.queuedNames(K))], []);
+  assert.deepEqual([...new Set((await teamMemoryStatus(K)).notes.map((n) => `${n.state}:${n.behind}`))], ['shared:false']);
+});
+
+test('an old marker, team still there: the next save shares the roles; team moved on: a save pushes nothing and the follow keeps the local roles', async () => {
+  const K = 'oldsave-00000033';
+  on(K);
+  await legacyTracked(K, 'still', roled('d', 'Body.', 'planner'));
+  await legacyTracked(K, 'moved', roled('d', 'v1', 'planner'));
+  await legacyTracked(K, 'other', roled('d', 'v1', 'planner'));
+  const snap = teamSnap({ still: legacyEntry('still', 'd', 'Body.'), moved: legacyEntry('moved', 'd', 'v2 from a teammate'), other: awareEntry('other', 'd', 'v2 from a teammate', 'ask') });
+  _testing.writeSnapshot(K, snap);
+  for (const name of ['still', 'moved', 'other']) await put(K, name, (await textOf(K, name)).replace(/^source: .*\n/m, ''));   // a re-save
+  assert.deepEqual(await queueTeamChanges(K, ['still', 'moved', 'other'], { flush: false }), { queued: ['still'], blocked: [] },
+    'the team still holds what this machine synced: the roles go now; the others are no change');
+  assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: NOW })).followed, ['moved', 'other']);
+  for (const name of ['moved', 'other']) {
+    const f = await readMemory(memoryRoot(), projectScope(K), name);
+    assert.match(f.body, /v2 from a teammate/, `${name}: the teammate's body`);
+    assert.equal(f.meta.extra.roles, 'planner', `${name}: the local roles stay`);
+    assert.equal(f.meta.extra.teamFormat, undefined);
+    assert.equal(f.meta.extra[TEAM_MARKER_KEY], snap.notes[name].hash, `${name}: marked with the team's hash`);
+  }
+  assert.equal((await rowOf(K, 'moved')).state, 'shared', 'a legacy copy: the local roles match it legacy-wise, still following');
+  const other = await rowOf(K, 'other');
+  assert.deepEqual([other.state, other.shadows], ['local', true], 'other roles than the team\'s: reads as edited, visibly');
+  assert.deepEqual(await queueTeamChanges(K, ['moved'], { flush: false }), { queued: ['moved'], blocked: [] }, 'its next save shares the local roles over the team\'s body');
+});
+
+test('an old marker queued while the team held it, and the team moved on before the flush: the flush pushes nothing (no revert)', async () => {
+  const K = 'oldflush-00000033';
+  on(K);
+  await legacyTracked(K, 'n', roled('d', 'Body.', 'planner'));
+  _testing.writeSnapshot(K, teamSnap({ n: legacyEntry('n', 'd', 'Body.') }));
+  await put(K, 'n', (await textOf(K, 'n')).replace(/^source: .*\n/m, ''));   // a re-save: its roles go
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
+  _testing.writeSnapshot(K, teamSnap({ n: legacyEntry('n', 'd', 'v2 from a teammate') }));
+  // no op is planned, so the flush never reaches the (missing) checkout
+  assert.deepEqual(await flushTeamMemory(K, { projectDir: join(memoryRoot(), 'no-such-checkout') }), { ok: true, pushed: 0 });
+  assert.deepEqual([...(await _testing.queuedNames(K))], []);
+});
+
+test('follow of a roles-aware copy replaces the roles (none removes the line); of a legacy copy keeps them — teamFormat never lands locally', async () => {
+  const K = 'followroles-00000034';
+  on(K);
+  for (const name of ['aware', 'legacy', 'none']) await tracked(K, name, roled('d', 'v1', 'planner'));
+  const snap = teamSnap({ aware: awareEntry('aware', 'd', 'v2', 'reviewer, ask'), legacy: legacyEntry('legacy', 'd', 'v2'), none: awareEntry('none', 'd', 'v2') });
+  _testing.writeSnapshot(K, snap);
+  assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: NOW })).followed, ['aware', 'legacy', 'none']);
+  const roles = {};
+  for (const name of ['aware', 'legacy', 'none']) {
+    const f = await readMemory(memoryRoot(), projectScope(K), name);
+    assert.match(f.body, /v2/);
+    assert.doesNotMatch(f.text, /teamFormat/, `${name}: no transport key`);
+    roles[name] = f.meta.extra.roles ?? null;
+    assert.equal((await rowOf(K, name)).state, 'shared', name);
+  }
+  assert.deepEqual(roles, { aware: 'ask, reviewer', legacy: 'planner', none: null });
+});
+
+test('adoption: a plain note equal to a legacy team copy but for its roles starts tracking; teamFormat never lands locally', async () => {
+  const K = 'adoptroles-00000035';
+  on(K);
+  await put(K, 'legacy', roled('d', 'Same.', 'planner'));
+  await put(K, 'aware', note('d', 'Same.'));
+  await put(K, 'awareroles', roled('d', 'Same.', 'planner'));
+  const snap = teamSnap({ legacy: legacyEntry('legacy', 'd', 'Same.'), aware: awareEntry('aware', 'd', 'Same.'), awareroles: awareEntry('awareroles', 'd', 'Same.') });
+  const before = await textOf(K, 'legacy');
+  assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: NOW })).adopted, ['aware', 'legacy'], 'a roles-aware copy without roles says "for every agent": no adoption of a roled note');
+  const f = await readMemory(memoryRoot(), projectScope(K), 'legacy');
+  assert.equal(f.meta.extra[TEAM_MARKER_KEY], snap.notes.legacy.hash);
+  assert.equal(f.meta.extra.roles, 'planner');
+  assert.equal(f.text.replace(/^team: .*\n/m, ''), before, 'only the marker line is added');
+  _testing.writeSnapshot(K, snap);
+  assert.equal((await rowOf(K, 'legacy')).state, 'shared');
+});
+
+test('Take team: a roles-aware copy gives the team\'s roles, a legacy copy keeps mine; the record holds the written text\'s hash; teamFormat never lands locally', async () => {
+  const K = 'takeroles-00000036';
+  await seeded(K, { aware: ['Deploy', 'Mine.'], legacy: ['Deploy', 'Mine.'] }, {});
+  for (const name of ['aware', 'legacy']) await put(K, name, roled('Deploy', 'Mine.', 'planner'));
+  _testing.writeSnapshot(K, teamSnap({ aware: awareEntry('aware', 'Deploy', 'Theirs.', 'reviewer'), legacy: legacyEntry('legacy', 'Deploy', 'Theirs.') }));
+  const pv = await previewTeamSeed(K);
+  const r = await seedTeamMemory(K, [decide(pv, 'aware', 'take-team'), decide(pv, 'legacy', 'take-team')]);
+  assert.deepEqual(r.tookTeam.sort(), ['aware', 'legacy']);
+  const roles = {};
+  for (const name of ['aware', 'legacy']) {
+    const f = await readMemory(memoryRoot(), projectScope(K), name);
+    assert.match(f.body, /Theirs\./);
+    assert.doesNotMatch(f.text, /teamFormat/);
+    roles[name] = f.meta.extra.roles;
+    assert.equal(readRecord(K, name).hash, contentHash({ ...f.meta, name }, f.body), `${name}: the record names what was written`);
+    assert.equal((await rowOf(K, name)).state, 'shared', name);
+  }
+  assert.deepEqual(roles, { aware: 'reviewer', legacy: 'planner' });
+  assert.deepEqual([...(await _testing.queuedNames(K))], []);
+});
+
+test('preview: a legacy team copy equal but for my roles is `same`; a roles-aware copy that differs by its roles is not (adoption\'s rule)', async () => {
+  const K = 'sameroles-00000037';
+  await seeded(K, { n: ['Deploy', 'Same.'], a: ['Deploy', 'Same.'] }, {});
+  await put(K, 'n', roled('Deploy', 'Same.', 'planner'));
+  await put(K, 'a', roled('Deploy', 'Same.', 'planner'));
+  _testing.writeSnapshot(K, teamSnap({ n: legacyEntry('n', 'Deploy', 'Same.'), a: awareEntry('a', 'Deploy', 'Same.') }));
+  const notes = (await previewTeamSeed(K)).notes;
+  assert.equal(notes.find((x) => x.name === 'n')?.team?.same, true);
+  const a = notes.find((x) => x.name === 'a');
+  assert.deepEqual([a?.state, a?.team?.same], ['local', false], 'a real role clash: Keep mine / Take team, never "already the same"');
+});
+
+test('a kept baseline from before the upgrade: a re-save is no change (D1); after the record upgrade, a role-only edit of it is shared', async () => {
+  const K = 'keptroles-00000038';
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  const ids = await localIds(K, 'n');
+  writeRecord(K, 'n', { state: 'kept', hash: ids.legacy, sharedHash: null, reason: null, findings: null, error: null, at: NOW });   // an older Worca's opt-in record
+  on(K);
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: [], blocked: [] }, 'D1 before the upgrade');
+  await _testing.reconcileTracked(K, teamSnap({}), { at: NOW });
+  assert.equal(readRecord(K, 'n').hash, ids.hash, 'the record now names the roles too');
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: [], blocked: [] }, 'D1 after the upgrade');
+  await put(K, 'n', roled('d', 'Body.', 'reviewer'));
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
+  // the baseline kept BESIDE another record (`kept`: the opt-in text, under an edit that was blocked) is upgraded too —
+  // in a store an older Worca left (this version never looked at it: no legacy-ids file)
+  rmSync(_testing.paths(K).legacyIds, { force: true });
+  await put(K, 'b', roled('d', 'Opt-in.', 'planner'));
+  const b = await localIds(K, 'b');
+  writeRecord(K, 'b', { state: 'blocked', hash: 'a'.repeat(40), sharedHash: null, kept: b.legacy, reason: 'x', findings: null, error: null, at: NOW });
+  await _testing.reconcileTracked(K, teamSnap({}), { at: NOW });
+  assert.equal(readRecord(K, 'b').kept, b.hash, 'the kept baseline now names the roles too');
+  await put(K, 'b', roled('d', 'Opt-in.', 'reviewer'));
+  assert.deepEqual(await queueTeamChanges(K, ['b'], { flush: false }), { queued: ['b'], blocked: [] }, 'a role-only edit of the baseline is no undo');
+});
+
+test('roles ADDED to a note this version recorded or synced without them are an edit: kept, tracked with the team moved on, host-refused, kept after a team delete — the record upgrade never makes them the baseline', async () => {
+  const K = 'addroles-0000003b';
+  await put(K, 'k', note('d', 'Kept.'));
+  await recordExistingNotes(K);   // this version's switch-on: a `kept` baseline without roles
+  on(K);
+  await tracked(K, 't', note('d', 'v1'));
+  await put(K, 'r', note('d', 'Refused.'));
+  writeRecord(K, 'r', { state: 'blocked', hash: (await localIds(K, 'r')).hash, sharedHash: null, reason: 'the remote refused it',
+    findings: [{ rule: 'remote', kind: 'remote', label: 'refused by the remote', field: 'body', line: null }], error: null, at: NOW });
+  await put(K, 'g', note('d', 'Gone from the team.'));
+  writeRecord(K, 'g', { state: 'kept', hash: (await localIds(K, 'g')).hash, sharedHash: null, kept: null, reason: null, findings: null, error: null, at: NOW });
+  const inSync = teamSnap({ t: legacyEntry('t', 'd', 'v1') });
+  _testing.writeSnapshot(K, inSync);
+  assert.deepEqual(await _testing.reconcileTracked(K, inSync, { at: NOW }), { followed: [], removed: [], adopted: [], untracked: [] });
+  const kept = readRecord(K, 'k').hash;
+  const moved = teamSnap({ t: legacyEntry('t', 'd', 'v2 from a teammate') });
+  _testing.writeSnapshot(K, moved);
+  for (const [name, body] of [['k', 'Kept.'], ['r', 'Refused.'], ['g', 'Gone from the team.']]) await put(K, name, roled('d', body, 'planner'));
+  await edit(K, 't', roled('d', 'v1', 'planner'));
+  // A reconcile between the edit and its queue call: the role edit is an edit (never followed over), and the upgrade
+  // never rewrites the roles-less baseline to it.
+  assert.deepEqual((await _testing.reconcileTracked(K, moved, { at: NOW })).followed, []);
+  assert.equal(readRecord(K, 'k').hash, kept, 'the baseline is still the note without roles');
+  assert.match(await textOf(K, 't'), /roles: planner\n[^]*v1/);
+  assert.equal((await rowOf(K, 't')).state, 'local', 'the Team view: an edit, not in sync');
+  assert.deepEqual(await queueTeamChanges(K, ['k', 't', 'r', 'g'], { flush: false }), { queued: ['k', 't', 'r', 'g'], blocked: [] });
+  // and the flush plans each one (no checkout here: the push fails, and only a planned note's claim goes back)
+  assert.equal((await flushTeamMemory(K, { projectDir: join(memoryRoot(), 'no-such-checkout') })).ok, false);
+  assert.deepEqual([...(await _testing.queuedNames(K))].sort(), ['g', 'k', 'r', 't']);
+  // the same content re-saved without the roles is still no change (D1)
+  await put(K, 'k', note('d', 'Kept.'));
+  assert.deepEqual(await queueTeamChanges(K, ['k'], { flush: false }), { queued: [], blocked: [] });
+});
+
+test('switching on: a note with roles synced by an older Worca (its marker ignores roles) is recorded shared, not as a baseline', async () => {
+  const K = 'onroles-00000039';
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  const ids = await localIds(K, 'n');
+  await setMemoryExtra(memoryRoot(), projectScope(K), 'n', TEAM_MARKER_KEY, ids.legacy);
+  await recordExistingNotes(K);
+  assert.deepEqual([readRecord(K, 'n').state, readRecord(K, 'n').hash, readRecord(K, 'n').sharedHash], ['shared', ids.hash, ids.legacy]);
+  on(K);
+  const snap = teamSnap({ n: legacyEntry('n', 'd', 'Body.') });
+  _testing.writeSnapshot(K, snap);
+  assert.deepEqual([(await rowOf(K, 'n')).state, (await _testing.reconcileTracked(K, snap, { at: NOW })).followed], ['shared', []], 'still in sync after the switch-on');
+});
+
+test('the upgrade runs with no branch on origin too: a role added afterwards to a roles-less kept note is an edit', async () => {
+  const K = 'nobranch-0000003c';
+  await put(K, 'n', note('d', 'Body.'));
+  writeRecord(K, 'n', { state: 'kept', hash: (await localIds(K, 'n')).hash, sharedHash: null, reason: null, findings: null, error: null, at: NOW });
+  on(K);
+  await _testing.reconcileTracked(K, { ...teamSnap({}), missing: true }, { at: NOW });
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
+});
+
+test('a host-refused version with roles stays refused before and after the record upgrade', async () => {
+  const K = 'refusedroles-0000003a';
+  on(K);
+  await put(K, 'n', roled('d', 'Body.', 'planner'));
+  const ids = await localIds(K, 'n');
+  writeRecord(K, 'n', { state: 'blocked', hash: ids.legacy, sharedHash: null, reason: 'the remote refused it', findings: [{ rule: 'remote', kind: 'remote', label: 'refused by the remote', field: 'body', line: null }], error: null, at: NOW });
+  assert.equal((await rowOf(K, 'n')).state, 'blocked');
+  for (const pass of ['before', 'after']) {
+    if (pass === 'after') await _testing.reconcileTracked(K, teamSnap({}), { at: NOW });
+    await put(K, 'n', roled('d', 'Body.', 'planner'));
+    assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: [], blocked: [] }, pass);
+  }
+  assert.equal(readRecord(K, 'n').hash, ids.hash);
+});
+
+test('a sandbox run\'s role-only edit is held: blocked with the held reason, nothing queued', async () => {
+  const K = 'sandboxroles-0000003b';
+  on(K);
+  await tracked(K, 'n', roled('d', 'Body.', 'planner'));
+  await writeMemory(memoryRoot(), projectScope(K), 'n', withTeamMarker(roled('d', 'Body.', 'planner, implementer'), (await readMemory(memoryRoot(), projectScope(K), 'n')).meta.extra[TEAM_MARKER_KEY], 'n'), { source: 'sandbox:x', now: NOW });
+  const r = await queueTeamChanges(K, ['n'], { flush: false });
+  assert.deepEqual(r.queued, []);
+  assert.match(r.blocked[0]?.reason || '', /^held for review/);
+  assert.equal((await rowOf(K, 'n')).state, 'blocked');
+});
+
+test('a concurrent role-only edit is never followed over: landed before the read, queued, or landed between the read and the write', async () => {
+  const K = 'concroles-0000003c';
+  on(K);
+  for (const name of ['landed', 'queued', 'racing']) await tracked(K, name, roled('d', 'v1', 'planner'));
+  await edit(K, 'landed', roled('d', 'v1', 'planner, reviewer'));
+  await edit(K, 'queued', roled('d', 'v1', 'planner, reviewer'));
+  mkdirSync(_testing.paths(K).outbox, { recursive: true });
+  writeFileSync(join(_testing.paths(K).outbox, 'queued.json'), JSON.stringify({ op: 'sync' }));
+  const snap = teamSnap({ landed: awareEntry('landed', 'd', 'v2'), queued: awareEntry('queued', 'd', 'v2'), racing: awareEntry('racing', 'd', 'v2') });
+  const g = gateCopy((src, dst) => src.endsWith(`${sep}racing.md`) && /-team(-\d+)?[\\/][a-z]+\.md$/.test(dst));
+  let r;
+  try {
+    const p = _testing.reconcileTracked(K, snap, { at: NOW });
+    await g.atGate;
+    await edit(K, 'racing', roled('d', 'v1', 'planner, reviewer'));
+    g.release();
+    r = await p;
+  } finally { g.restore(); }
+  assert.deepEqual(r.followed, []);
+  for (const name of ['landed', 'queued', 'racing']) {
+    const f = await readMemory(memoryRoot(), projectScope(K), name);
+    assert.deepEqual([f.body.trim(), f.meta.extra.roles], ['v1', 'planner, reviewer'], name);
+  }
+});
+
+test('a legacy-marked note\'s role edit made before its queue call survives a follow, and that queue call then shares it', async () => {
+  const K = 'legacyedit-0000003d';
+  on(K);
+  await legacyTracked(K, 'n', roled('d', 'v1', 'planner'));
+  await edit(K, 'n', roled('d', 'v1', 'reviewer'));
+  const snap = teamSnap({ n: legacyEntry('n', 'd', 'v2 from a teammate') });
+  _testing.writeSnapshot(K, snap);
+  await _testing.reconcileTracked(K, snap, { at: NOW });
+  const f = await readMemory(memoryRoot(), projectScope(K), 'n');
+  assert.deepEqual([f.body.trim(), f.meta.extra.roles], ['v2 from a teammate', 'reviewer']);
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
+});
+
+test('a mount over a roles-aware copy: the note is in Ask\'s team folder only when `ask` is listed, and counts always-on for the caps', async () => {
+  const K = 'mountroles-0000003e';
+  on(K);
+  const snap = teamSnap({ chat: awareEntry('chat', 'd', 'For the chat.', 'ask', ['src/**']), plan: awareEntry('plan', 'd', 'For the planner.', 'planner'), all: awareEntry('all', 'd', 'For everyone.') });
+  _testing.writeSnapshot(K, snap);
+  const dirs = mountDirs({ members: [{ projectKey: K, projectName: 'P' }] });
+  const ask = join(tmp, 'mountroles-ask');
+  await mountTeamLayer({ rules: ask, dirs, role: 'ask' });
+  assert.deepEqual(readdirSync(join(ask, 'team')).sort(), ['all.md', 'chat.md']);
+  const planner = join(tmp, 'mountroles-planner');
+  await mountTeamLayer({ rules: planner, dirs, role: 'planner' });
+  assert.deepEqual(readdirSync(join(planner, 'team')).sort(), ['all.md', 'plan.md']);
+  assert.deepEqual(teamMountNames({ chat: snap.notes.chat, s: { updated: '2026-10-01T00:00:00.000Z', bytes: 10, paths: ['src/**'] } }, [], { maxFiles: 1, maxBytes: 32768 }).includes('chat'), true);
+  assert.deepEqual(teamMountNames({ chat: { ...snap.notes.chat, updated: '2026-09-01T00:00:00.000Z' }, on: { updated: '2026-10-01T00:00:00.000Z', bytes: 10, paths: [] } }, [], { maxFiles: 1, maxBytes: 32768 }), ['on'],
+    'a roled note with paths takes an always-on slot: it loses the one slot to a newer always-on note');
+});
+
+test('teamListing rows carry the canonical roles — also from a team.json an older Worca wrote (no \`roles\` in its entries)', async () => {
+  const K = 'listroles-0000003f';
+  on(K);
+  const old = legacyEntry('hand', 'd', 'Hand pushed.');
+  const handText = old.text.replace('author: mate\n', 'author: mate\nroles: Reviewer, planner\n');
+  const { roles: _r, format: _f, ...oldEntry } = _testing.noteEntry('hand', handText);
+  _testing.writeSnapshot(K, teamSnap({ aware: awareEntry('aware', 'd', 'B', 'ask'), none: awareEntry('none', 'd', 'B'), hand: oldEntry }));
+  assert.deepEqual((await teamListing(K)).map((r) => [r.name, r.roles]), [['aware', ['ask']], ['hand', ['planner', 'reviewer']], ['none', []]]);
 });

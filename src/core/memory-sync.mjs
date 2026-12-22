@@ -323,7 +323,11 @@ export function renderRoleNotes(entries, role) {
   const mine = key ? (entries || []).filter((e) => e.roles.includes(key)) : [];
   if (!mine.length) return '';
   const parts = mine.map((e) => `### ${e.path}\n\n${String(parseMemoryFile(e.text).body || '').trim()}`);
-  return `## Worca memory for the ${key} role\n\nNotes kept for this role only (they are in the writable copy too, to edit).\n\n${parts.join('\n\n')}\n`;
+  // Why: A teammate's note (`team/`) has no writable copy: a project note of its name changes it.
+  const intro = mine.some((e) => /^team(\/|$)/.test(String(e.rel || '')))
+    ? 'Notes kept for this role only. A project or global one is in the writable copy too, to edit; a `team/` one is a teammate\'s: write a note of the same name into the project folder to change it.'
+    : 'Notes kept for this role only (they are in the writable copy too, to edit).';
+  return `## Worca memory for the ${key} role\n\n${intro}\n\n${parts.join('\n\n')}\n`;
 }
 
 export async function restoreRulesCopy(o) { return withStoreLock(memoryRulesPath(o.cwd), () => restoreRulesCopyUnlocked(o)); }

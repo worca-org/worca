@@ -29,21 +29,25 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
     if (WRITE && hasChat) throw new AskToolError(`${tool}: ${scopeRefusalText(null)}`);
     throw new AskToolError(`${tool}: which project? pass projectKey (see list_projects) or pin a project for this chat`);
   }
-  const shapeMemoryFile = (e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, source: e.source, updated: e.updated, bytes: e.bytes });
+  // `roles`: the agent keys a note loads for (`ask` = this chat), [] = every agent — memory-store's rolesOf, kept here
+  // because this module imports nothing.
+  const rolesOfMeta = (meta) => String(meta?.extra?.roles ?? '').split(',').map((r) => r.trim().toLowerCase()).filter(Boolean);
+  const taggedRoles = (roles) => (Array.isArray(roles) ? roles : []).map((r) => tagged(r));
+  const shapeMemoryFile = (e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, roles: taggedRoles(e.roles), source: e.source, updated: e.updated, bytes: e.bytes });
   const teamRowsOf = async (projectKey) => {
     let rows = null;
     try { rows = typeof memoryOf().listTeam === 'function' ? await memoryOf().listTeam(projectKey) : null; } catch { rows = null; }
-    return Array.isArray(rows) ? { team: rows.map((e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, updated: e.updated, author: e.author, shadowed: e.shadowed })) } : {};
+    return Array.isArray(rows) ? { team: rows.map((e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, roles: taggedRoles(e.roles), updated: e.updated, author: e.author, shadowed: e.shadowed })) } : {};
   };
   const teamNoteOf = async (r, name) => (r.scope === 'project' && typeof memoryOf().readTeam === 'function' ? memoryOf().readTeam(r.projectKey, name) : null);
   const normalizePaths = (v) => (Array.isArray(v) ? v.map((x) => String(x ?? '')) : String(v ?? '').split(',')).map((s2) => s2.trim()).filter(Boolean);
 
   const defs = [
     { name: 'list_memory',
-      description: 'List worca\'s memory files — the durable rules and preferences agents and this chat keep — for scope "global" and/or the resolved project: name, hook (description), paths, source, updated, bytes. Omit scope for both. On a project whose team memory is on, `team` lists the notes teammates share (read-only).',
+      description: 'List worca\'s memory files — the durable rules and preferences agents and this chat keep — for scope "global" and/or the resolved project: name, hook (description), paths, roles (the agent keys a note loads for, "ask" = this chat; [] = every agent), source, updated, bytes. Omit scope for both. On a project whose team memory is on, `team` lists the notes teammates share (read-only), with their roles.',
       inputSchema: SCHEMA.obj({ scope: SCHEMA.s('"global" | "project" (default: both)'), projectKey: SCHEMA.s('the project for scope "project" (default: the chat\'s project)') }) },
     { name: 'read_memory',
-      description: 'Read one memory file: its hook, paths, provenance and markdown body. scope is "global" or "project". A project name with no local file reads the teammates\' shared note of that name. ' + MARKS_NOTE,
+      description: 'Read one memory file: its hook, paths, roles (the agent keys it loads for; [] = every agent), provenance and markdown body. scope is "global" or "project". A project name with no local file reads the teammates\' shared note of that name. ' + MARKS_NOTE,
       inputSchema: SCHEMA.obj({ scope: SCHEMA.s('"global" | "project"'), name: SCHEMA.s('file name without .md'), projectKey: SCHEMA.s('the project for scope "project"') }, ['scope', 'name']) },
     { name: 'remember',
       description: 'Save a durable rule or preference into worca\'s memory — one topic per file; global for how the user works, project for facts about one repository. mode "replace" (default) writes the body, "append" adds it under the existing body. description is the one-line hook shown in every index and paths a comma-separated glob list; both keep their current values when omitted. A hidden value read_memory marked goes back in only by its mark, tag included. Never store secrets, credentials or run-specific progress.',
@@ -77,10 +81,10 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
       try { f = await memoryOf().read(r.scopeObj, name); } catch (err) { throw memoryError('read_memory', err); }
       if (!f) {
         const t = await teamNoteOf(r, name);
-        if (t) return { scope: r.scope, projectKey: r.projectKey, name: t.name || name, layer: 'team', readOnly: true, description: tagged(t.meta.description), paths: t.meta.paths, author: t.author ?? null, updated: t.meta.updated, body: tagged(t.body) };
+        if (t) return { scope: r.scope, projectKey: r.projectKey, name: t.name || name, layer: 'team', readOnly: true, description: tagged(t.meta.description), paths: t.meta.paths, roles: taggedRoles(rolesOfMeta(t.meta)), author: t.author ?? null, updated: t.meta.updated, body: tagged(t.body) };
         throw new AskToolError(`read_memory: no memory file "${name}" in ${r.scope}`);
       }
-      return { scope: r.scope, projectKey: r.projectKey, name, description: tagged(f.meta.description), paths: f.meta.paths, source: f.meta.source, updated: f.meta.updated, body: tagged(f.body) };
+      return { scope: r.scope, projectKey: r.projectKey, name, description: tagged(f.meta.description), paths: f.meta.paths, roles: taggedRoles(rolesOfMeta(f.meta)), source: f.meta.source, updated: f.meta.updated, body: tagged(f.body) };
     },
     async remember(input) {
       const r = await memoryScopeOf('remember', input);

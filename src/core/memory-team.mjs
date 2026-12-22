@@ -10,7 +10,7 @@ import { memoryCaps, teamMemoryEnabled, teamMemoryLoad } from './settings.mjs';
 import './settings-cascade.mjs';
 import {
   memoryRoot, projectScope, scopeDir, listMemory, readMemory, writeMemory, removeMemory, setMemoryExtra, snapshotScope, isHeldSource,
-  listSnapshots, SNAPSHOT_KEEP, parseMemoryFile, rolesOf, renderMemoryFile, repairMemoryFile, hashText, isValidMemoryName, flattenLine,
+  listSnapshots, SNAPSHOT_KEEP, parseMemoryFile, rolesOf, canonicalRoles, renderMemoryFile, repairMemoryFile, hashText, isValidMemoryName, flattenLine,
   TEAM_MARKER_KEY, MemoryError,
 } from './memory-store.mjs';
 import { withStoreLock } from './memory-sync.mjs';
@@ -53,6 +53,7 @@ const worktreeDir = (key) => join(keyDir(key), 'worktree');
 const lockFile = (key) => join(teamMemoryRoot(), 'locks', `${key}.lock`);
 const offerFile = (key) => join(teamMemoryRoot(), 'offers', `${key}.json`);
 const seedFile = (key) => join(keyDir(key), 'seed.json');
+const legacyIdsFile = (key) => join(keyDir(key), 'legacy-ids.json');
 
 const isKey = (key) => typeof key === 'string' && PROJECT_KEY_RE.test(key);
 export function isTeamMemoryOn(projectKey) { return isKey(projectKey) && teamMemoryEnabled({ projectKey }); }
@@ -66,17 +67,45 @@ async function jsonFiles(dir) {
   catch { return []; }
 }
 
+export const TEAM_FORMAT = 2;
+export const TEAM_FORMAT_KEY = 'teamFormat';
+const contentFields = (meta, body) => [String(meta?.name || ''), String(meta?.description || ''), (meta?.paths || []).join(', '), String(body ?? '').trimEnd()];
+function legacyContentHash(meta, body) { return hashText(JSON.stringify(contentFields(meta, body))); }
+// Why: A note without roles hashes as before roles counted, so every marker, record and intent of one keeps its value.
 export function contentHash(meta, body) {
-  return hashText(JSON.stringify([String(meta?.name || ''), String(meta?.description || ''), (meta?.paths || []).join(', '), String(body ?? '').trimEnd()]));
+  const roles = canonicalRoles(meta);
+  return roles.length ? hashText(JSON.stringify([...contentFields(meta, body), roles.join(', ')])) : legacyContentHash(meta, body);
 }
+export function contentIds(meta, body) {
+  return { hash: contentHash(meta, body), legacy: canonicalRoles(meta).length ? legacyContentHash(meta, body) : null };
+}
+const idMatches = (stored, ids) => !!stored && (stored === ids.hash || (ids.legacy !== null && stored === ids.legacy));
+function isRolesAware(x) {
+  const f = x?.format ?? (typeof x?.text === 'string' ? parseMemoryFile(x.text).meta.extra[TEAM_FORMAT_KEY] : x?.extra?.[TEAM_FORMAT_KEY]);
+  return Number(f) >= TEAM_FORMAT;
+}
+// Why: A legacy copy (an older Worca's push) says nothing about roles: equal but for them is the same note.
+const sameAsTeam = (team, ids) => !!team && (team.hash === ids.hash || (ids.legacy !== null && team.hash === ids.legacy && !isRolesAware(team)));
+// Why: The frontmatter reader unquotes matching quotes and reads a lone `>`/`|` as a block: quote such a value once more.
+const SCALAR_SAFE = (v) => (/^[>|][+-]?$/.test(v) || (v.length >= 2 && /^["']/.test(v) && v.at(-1) === v[0]) ? (v[0] === '"' ? `'${v}'` : `"${v}"`) : v);
 export function teamNoteText(meta, body, { author = null } = {}) {
-  return renderMemoryFile({ name: meta.name, description: meta.description, paths: meta.paths, source: '', updated: meta.updated, extra: author ? { author } : {} }, body);
+  const roles = canonicalRoles(meta);
+  const extra = { [TEAM_FORMAT_KEY]: String(TEAM_FORMAT), ...(roles.length ? { roles: SCALAR_SAFE(roles.join(', ')) } : {}), ...(author ? { author } : {}) };
+  return renderMemoryFile({ name: meta.name, description: meta.description, paths: meta.paths, source: '', updated: meta.updated, extra }, body);
+}
+// Why: A legacy team copy never removes local roles; a roles-aware one wins only when the local roles went through the team.
+function followedExtra(teamMeta, localMeta, { exact, marker }) {
+  const extra = { ...teamMeta.extra, [TEAM_MARKER_KEY]: marker };
+  delete extra[TEAM_FORMAT_KEY];
+  const roles = isRolesAware(teamMeta) && exact ? teamMeta.extra.roles : localMeta?.extra?.roles;
+  if (roles) extra.roles = roles; else delete extra.roles;
+  return extra;
 }
 export function withTeamMarker(text, marker, name, { ownPush = false } = {}) {
   const s = String(text ?? '');
   const { meta, body } = parseMemoryFile(s);
   const own = meta.extra[TEAM_MARKER_KEY] ?? null;
-  const keep = marker && own && own !== marker && !ownPush && contentHash({ ...meta, name }, body) === own ? own : (marker ?? null);
+  const keep = marker && own && own !== marker && !ownPush && idMatches(own, contentIds({ ...meta, name }, body)) ? own : (marker ?? null);
   if (own === keep) return s;
   const extra = { ...meta.extra };
   if (keep) extra[TEAM_MARKER_KEY] = keep; else delete extra[TEAM_MARKER_KEY];
@@ -97,6 +126,8 @@ export function noteFindings(meta, body, text = '') {
   const fields = [
     ...field('name', meta?.name), ...field('description', meta?.description), ...field('paths', (meta?.paths || []).join(', ')),
     ...field('updated', meta?.updated),
+    // Why: As stored: the canonical form lower-cases, which hides an upper-case token from the scan of the rendered line.
+    ...field('roles', meta?.extra?.roles),
   ];
   let rendered = [];
   try {
@@ -113,7 +144,8 @@ export function noteFindings(meta, body, text = '') {
 }
 function noteEntry(name, text, bytes = Buffer.byteLength(text, 'utf8')) {
   const { meta, body } = parseMemoryFile(text);
-  return { text, hash: contentHash({ ...meta, name }, body), description: meta.description, paths: meta.paths, updated: meta.updated || null, author: meta.extra.author || null, bytes };
+  return { text, hash: contentHash({ ...meta, name }, body), description: meta.description, paths: meta.paths, roles: canonicalRoles(meta),
+    format: isRolesAware(meta) ? TEAM_FORMAT : 1, updated: meta.updated || null, author: meta.extra.author || null, bytes };
 }
 
 const statusPath = (key, name) => join(statusDir(key), `${name}.json`);
@@ -121,11 +153,25 @@ async function readStatus(key, name) { const s = await readJson(statusPath(key, 
 function readJsonNow(p) { try { const s = JSON.parse(readFileSync(p, 'utf8')); return s && typeof s === 'object' ? s : null; } catch { return null; } }
 function readStatusNow(key, name) { return readJsonNow(statusPath(key, name)); }
 function writeStatus(key, name, s) { writeJsonAtomic(statusPath(key, name), s); }
+// Why: A legacy hash is ambiguous (an older Worca's sync, or roles added later): only notes listed here answer to it.
+function readLegacyIds(key) {
+  const j = readJsonNow(legacyIdsFile(key));
+  return j && j.schema === 1 && j.notes && typeof j.notes === 'object' && !Array.isArray(j.notes) ? j : null;
+}
+function writeLegacyIds(key, notes) { writeJsonAtomic(legacyIdsFile(key), { schema: 1, notes }); }
+const gatedIds = (ids, legacyIds, name) => (ids.legacy === null || !legacyIds || (Object.hasOwn(legacyIds.notes, name) && legacyIds.notes[name] === ids.hash) ? ids : { ...ids, legacy: null });
+function setLegacyId(key, name, hash) {
+  const cur = readLegacyIds(key);
+  if (!cur || (hash ? cur.notes[name] === hash : !Object.hasOwn(cur.notes, name))) return;
+  const notes = { ...cur.notes };
+  if (hash) notes[name] = hash; else delete notes[name];
+  writeLegacyIds(key, notes);
+}
 async function removeStatus(key, name) { await rm(statusPath(key, name), { force: true }); }
 const keptRecord = (hash, at) => ({ state: 'kept', hash, sharedHash: null, reason: null, findings: null, error: null, at });
 const baselineRecord = (hash, kept, at) => ({ ...keptRecord(hash, at), kept: kept && kept !== hash ? kept : null });
 const keptHashOf = (s) => (s?.state === 'kept' ? s.hash : s?.kept) || null;
-const isKeptHash = (s, h) => !!h && (keptHashOf(s) === h || (s?.state === 'kept' && s.kept === h));
+const isKeptHash = (s, ids) => idMatches(keptHashOf(s), ids) || (s?.state === 'kept' && idMatches(s.kept, ids));
 const sharedFromHere = (s, { restore = false } = {}) => !!s?.sharedHash && (!restore || s.pushed === s.sharedHash);
 async function readStatuses(key) {
   const out = Object.create(null);
@@ -163,6 +209,13 @@ async function projectDirFor(key, explicit = null) {
   return typeof s.projectDir === 'string' && existsSync(s.projectDir) ? s.projectDir : null;
 }
 
+// Why: A legacy-only marker is a change while the team still holds what this machine synced, so the roles reach the team.
+async function unchangedSinceSync(marker, ids, name, snapshot) {
+  if (!marker) return false;
+  if (marker === ids.hash) return true;
+  if (ids.legacy === null || marker !== ids.legacy) return false;
+  return teamNoteFor(await snapshot(), name)?.hash !== marker;
+}
 const _turns = createKeyedQueue();
 function inTurn(projectKey, fn) { return _turns.run(projectKey, fn); }
 function inTeamLockThenStoreLockThenTurn(projectKey, fn) {
@@ -177,7 +230,9 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
   const scope = projectScope(projectKey);
   const out = { queued: [], blocked: [] };
   let snap;
-  const holds = async (name) => holdApplies(snap === undefined ? (snap = await readTeamSnapshot(projectKey)) : snap, name);
+  const snapshotNow = async () => (snap === undefined ? (snap = await readTeamSnapshot(projectKey)) : snap);
+  const holds = async (name) => holdApplies(await snapshotNow(), name);
+  const legacyIds = readLegacyIds(projectKey);
   for (const name of new Set(Array.isArray(names) ? names : [])) {
     if (!isValidMemoryName(name)) continue;
     const local = await readMemory(memoryRoot(), scope, name).catch(() => null);
@@ -195,7 +250,9 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
     let forced = !!force;
     if (local) {
       const meta = { ...local.meta, name };
-      hash = contentHash(meta, local.body);
+      const ids = gatedIds(contentIds(meta, local.body), legacyIds, name);
+      hash = ids.hash;
+      const marker = meta.extra[TEAM_MARKER_KEY] ?? null;
       if (isHeldSource(meta.source)) {
         if (queuedOp !== 'delete') await dropQueued();
         const reason = 'held for review: a sandbox run wrote it. Approve it in Memory first';
@@ -213,19 +270,19 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
         if (status.hash !== hash) writeStatus(projectKey, name, { ...(readStatusNow(projectKey, name) || status), hash, at: now });
         continue;
       }
-      if (restore && meta.extra[TEAM_MARKER_KEY] === hash && status?.sharedHash !== hash && sharedFromHere(status, { restore })) forced = true;
-      if (!forced && (queuedOp === 'delete' || pushingOp === 'delete') && status?.hash === hash) continue;
-      if (!forced && status?.state === 'kept' && status.hash === hash) continue;
-      if (!forced && isKeptHash(status, hash) && meta.extra[TEAM_MARKER_KEY] !== hash) {
+      if (restore && idMatches(marker, ids) && status?.sharedHash !== marker && sharedFromHere(status, { restore })) forced = true;
+      if (!forced && (queuedOp === 'delete' || pushingOp === 'delete') && idMatches(status?.hash, ids)) continue;
+      if (!forced && status?.state === 'kept' && idMatches(status.hash, ids)) continue;
+      if (!forced && isKeptHash(status, ids) && !idMatches(marker, ids)) {
         if (queuedEntry?.force || pushingEntry?.force) continue;
         if (queuedOp !== 'delete') await dropQueued();
         const cur = readStatusNow(projectKey, name) || {};
         const deleting = underDelete || queuedOp === 'delete' || pushingOp === 'delete' || !!pushingEntry?.teamDelete;
         writeStatus(projectKey, name, deleting ? { ...cur, state: 'deleting', hash, kept: hash, reason: null, findings: null, error: null, at: now }
-          : { ...baselineRecord(hash, cur.state === 'kept' && cur.hash !== hash ? cur.hash : null, now), sharedHash: meta.extra[TEAM_MARKER_KEY] ? cur.sharedHash ?? null : null });
+          : { ...baselineRecord(hash, cur.state === 'kept' && !idMatches(cur.hash, ids) ? cur.hash : null, now), sharedHash: marker ? cur.sharedHash ?? null : null });
         continue;
       }
-      if (!forced && meta.extra[TEAM_MARKER_KEY] === hash) {
+      if (!forced && await unchangedSinceSync(marker, ids, name, snapshotNow)) {
         if (queuedOp === 'delete' || pushingOp === 'delete' || queuedEntry?.force || pushingEntry?.force) continue;
         if (underDelete) {
           await dropQueued();
@@ -233,10 +290,10 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
           continue;
         }
         await removeEntry(projectKey, name);
-        if (status && status.state !== 'shared') writeStatus(projectKey, name, { ...status, state: 'shared', hash, sharedHash: hash, kept: keptHashOf(status), reason: null, findings: null, error: null, at: now });
+        if (status && status.state !== 'shared') writeStatus(projectKey, name, { ...status, state: 'shared', hash, sharedHash: marker, kept: keptHashOf(status), reason: null, findings: null, error: null, at: now });
         continue;
       }
-      if (!forced && status?.state === 'blocked' && status.hash === hash && status.findings?.some((f) => f?.rule === 'remote')) continue;
+      if (!forced && status?.state === 'blocked' && idMatches(status.hash, ids) && status.findings?.some((f) => f?.rule === 'remote')) continue;
       const findings = noteFindings(meta, local.body, local.text);
       if (findings.length) {
         if (queuedOp !== 'delete') await dropQueued();
@@ -345,6 +402,9 @@ async function failFlush(key, claimed, code, stderr, hint = null) {
 async function planOps(key, claimed) {
   const scope = projectScope(key);
   const ops = [];
+  let snap;
+  const snapshotNow = async () => (snap === undefined ? (snap = await readTeamSnapshot(key)) : snap);
+  const legacyIds = readLegacyIds(key);
   for (const { name, entry } of claimed) {
     const status = await readStatus(key, name);
     const local = entry.op === 'delete' ? null : await readMemory(memoryRoot(), scope, name).catch(() => null);
@@ -358,7 +418,9 @@ async function planOps(key, claimed) {
       continue;
     }
     const meta = { ...local.meta, name };
-    const hash = contentHash(meta, local.body);
+    const ids = gatedIds(contentIds(meta, local.body), legacyIds, name);
+    const hash = ids.hash;
+    const marker = meta.extra[TEAM_MARKER_KEY] ?? null;
     if (isHeldSource(meta.source)) {
       writeStatus(key, name, { state: 'blocked', hash, sharedHash: status?.sharedHash ?? null, kept: keptHashOf(status),
         reason: 'held for review: a sandbox run wrote it. Approve it in Memory first', findings: [], error: null, at: new Date().toISOString() });
@@ -366,8 +428,8 @@ async function planOps(key, claimed) {
       if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true });
       continue;
     }
-    if (!entry.force && meta.extra[TEAM_MARKER_KEY] === hash) { if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true }); continue; }
-    if (!entry.force && isKeptHash(status, hash)) { if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true }); continue; }
+    if (!entry.force && await unchangedSinceSync(marker, ids, name, snapshotNow)) { if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true }); continue; }
+    if (!entry.force && isKeptHash(status, ids)) { if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true }); continue; }
     const findings = noteFindings(meta, local.body, local.text);
     if (findings.length) {
       writeStatus(key, name, { state: 'blocked', hash, sharedHash: status?.sharedHash ?? null, kept: keptHashOf(status), reason: describeFindings(findings), findings, error: null, at: new Date().toISOString() });
@@ -375,7 +437,9 @@ async function planOps(key, claimed) {
       if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true });
       continue;
     }
-    ops.push({ name, kind: 'upsert', meta, body: local.body, hash, readHash: hashText(local.text) });
+    // Why: Shared only for its roles: the push checks the branch again (`base`), so a teammate's newer version is never reverted.
+    const base = !entry.force && !entry.teamDelete && marker && marker !== hash && marker === ids.legacy ? marker : null;
+    ops.push({ name, kind: 'upsert', meta, body: local.body, hash, readHash: hashText(local.text), ...(base ? { base } : {}) });
   }
   return ops;
 }
@@ -389,8 +453,10 @@ async function applyOps(dir, ops, author) {
   const ls = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   if (!ls.ok) return { code: 'COMMIT_FAILED', stderr: ls.stderr };
   const onBranch = ls.stdout.split('\0').filter(Boolean);
+  // Why: A roles-only share (planOps `base`) goes only while the branch, as fetched now, still holds what this machine synced.
+  for (const op of ops) if (op.base) op.skipped = (await branchNoteHash(notes, op.name)) !== op.base;
   // Why: Deletions first: else a note renamed only in case is deleted right after it is written.
-  for (const op of [...ops].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'delete' ? -1 : 1))) {
+  for (const op of [...ops].filter((o) => !o.skipped).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'delete' ? -1 : 1))) {
     const file = join(notes, `${op.name}.md`);
     const rel = `${TEAM_NOTES_REL}/${op.name}.md`;
     for (const twin of onBranch.filter((p) => p !== rel && p.toLowerCase() === rel.toLowerCase())) {
@@ -406,8 +472,14 @@ async function applyOps(dir, ops, author) {
   }
   return null;
 }
+async function branchNoteHash(notes, name) {
+  const file = join(notes, `${name}.md`);
+  const st = await lstat(file).catch(() => null);
+  if (!st || !st.isFile() || st.size > MAX_TEAM_READ_BYTES) return null;
+  return noteEntry(name, await readFile(file, 'utf8')).hash;
+}
 async function verifyOps(dir, ops) {
-  for (const op of ops) {
+  for (const op of ops.filter((o) => !o.skipped)) {
     const inHead = await runTeamGit(dir, ['cat-file', '-e', `HEAD:${TEAM_NOTES_REL}/${op.name}.md`]);
     if ((op.kind === 'upsert') !== inHead.ok) return `${TEAM_MEMORY_BRANCH} does not hold the expected state of ${op.name}.md`;
   }
@@ -421,29 +493,36 @@ function hostRefusedNames(stderr, ops) {
   for (const m of String(stderr || '').matchAll(re)) if (upserts.has(m[1])) out.add(m[1]);
   return out;
 }
-async function bisectRefusal(key, dir0, ops, opts) {
+// Why: Pinning a note needs a push the remote accepted; a half that pushed nothing (skipped ops only) proves nothing.
+async function bisectRefusal(key, dir0, ops, opts, releaseSkipped = async () => {}) {
   const landed = [];
-  let pending = ops, failure = null;
+  let pending = ops, failure = null, accepted = false, pushed = 0;
+  const land = async (mine, r) => {
+    await releaseSkipped(mine.filter((o) => o.skipped));
+    await finishFlush(key, mine, r.dir);
+    landed.push(...mine);
+    if (r.pushed === true) { accepted = true; pushed += mine.filter((o) => !o.skipped).length; }
+  };
   while (isTeamMemoryOn(key)) {
     if (pending.length === 1) {
       const r = await pushOps(key, dir0, pending, opts);
-      if (r.ok) { await finishFlush(key, pending, r.dir); landed.push(...pending); return { landed, refused: null, failure: null }; }
-      const pinned = r.code === 'PUSH_REJECTED' && pending[0].kind === 'upsert' && landed.length > 0;
-      return { landed, refused: pinned ? pending[0].name : null, failure: r };
+      if (r.ok) { await land(pending, r); return { landed, pushed, refused: null, failure: null }; }
+      const pinned = r.code === 'PUSH_REJECTED' && pending[0].kind === 'upsert' && accepted;
+      return { landed, pushed, refused: pinned ? pending[0].name : null, failure: r };
     }
     const a = pending.slice(0, Math.ceil(pending.length / 2));
     const b = pending.slice(a.length);
     let next = null;
     for (const [mine, other] of [[a, b], [b, a]]) {
       const r = await pushOps(key, dir0, mine, opts);
-      if (r.ok) { await finishFlush(key, mine, r.dir); landed.push(...mine); next = other; break; }
+      if (r.ok) { await land(mine, r); next = other; break; }
       failure = r;
-      if (r.code !== 'PUSH_REJECTED') return { landed, refused: null, failure };
+      if (r.code !== 'PUSH_REJECTED') return { landed, pushed, refused: null, failure };
     }
-    if (!next) return { landed, refused: null, failure };
+    if (!next) return { landed, pushed, refused: null, failure };
     pending = next;
   }
-  return { landed, refused: null, failure };
+  return { landed, pushed, refused: null, failure };
 }
 function commitMessage(ops) {
   const list = (xs) => (xs.length > 5 ? `${xs.slice(0, 5).join(', ')} +${xs.length - 5}` : xs.join(', '));
@@ -486,7 +565,8 @@ async function pushOps(key, projectDir, ops, { hooks, sleep, random }) {
   }
   return r.ok || r.code !== 'PUSH_REJECTED' ? r : { ...r, hint: pushHint(r.stderr, PROTECTION_HINT) };
 }
-async function finishFlush(key, ops, dir) {
+async function finishFlush(key, pushedOps, dir) {
+  const ops = pushedOps.filter((o) => !o.skipped);
   const at = new Date().toISOString();
   const scope = projectScope(key);
   const changed = [];
@@ -525,8 +605,9 @@ async function finishFlush(key, ops, dir) {
       const undone = [];
       for (const c of changed) {
         const cur = await readMemory(memoryRoot(), scope, c.name).catch(() => null);
-        const h = cur ? contentHash({ ...cur.meta, name: c.name }, cur.body) : null;
-        if (h && h !== c.pushed && (h === c.seen || readStatusNow(key, c.name)?.hash === h)) undone.push(c.name);
+        // Why: Gated: a roles-added write's legacy identity equals this version's roles-less hash; that is no undo.
+        const ids = cur ? gatedIds(contentIds({ ...cur.meta, name: c.name }, cur.body), readLegacyIds(key), c.name) : null;
+        if (ids && ids.hash !== c.pushed && (idMatches(c.seen, ids) || idMatches(readStatusNow(key, c.name)?.hash, ids))) undone.push(c.name);
       }
       if (undone.length) await queueNow(key, undone, { force: true, source: 'team-memory' });
     }).catch(() => {});
@@ -558,12 +639,13 @@ export async function flushTeamMemory(projectKey, { projectDir = null, hooks = {
       let refused = !r.ok && r.code === 'PUSH_REJECTED' ? hostRefusedNames(r.stderr, ops) : new Set();
       let landed = 0;
       if (!r.ok && r.code === 'PUSH_REJECTED' && !refused.size && ops.length > 1) {
-        const b = await bisectRefusal(projectKey, dir0, ops, { hooks, sleep, random });
+        const b = await bisectRefusal(projectKey, dir0, ops, { hooks, sleep, random },
+          (skippedOps) => releaseClaims(projectKey, inPush.filter((c) => skippedOps.some((o) => o.name === c.name))));
         const done = new Set(b.landed.map((o) => o.name));
         await releaseClaims(projectKey, inPush.filter((c) => done.has(c.name)));
         inPush = inPush.filter((c) => !done.has(c.name));
         ops = ops.filter((o) => !done.has(o.name));
-        landed = done.size;
+        landed = b.pushed;
         if (!ops.length) return { ok: true, pushed: landed };
         if (b.refused) refused = new Set([b.refused]); else if (b.failure) r = b.failure;
       }
@@ -584,9 +666,12 @@ export async function flushTeamMemory(projectKey, { projectDir = null, hooks = {
         r = await pushOps(projectKey, dir0, ops, { hooks, sleep, random });
       }
       if (!r.ok) return failFlush(projectKey, inPush, r.code, r.stderr, r.hint || null);
+      // Why: A skipped roles-only share is done: its claim goes first, so the follow after the push brings the teammate's version.
+      const skipped = new Set(ops.filter((o) => o.skipped).map((o) => o.name));
+      await releaseClaims(projectKey, inPush.filter((c) => skipped.has(c.name)));
       await finishFlush(projectKey, ops, r.dir);
-      await releaseClaims(projectKey, inPush);
-      return { ok: true, pushed: landed + (r.missing || r.pushed === false ? 0 : ops.length), attempts: r.attempts };
+      await releaseClaims(projectKey, inPush.filter((c) => !skipped.has(c.name)));
+      return { ok: true, pushed: landed + (r.missing || r.pushed === false ? 0 : ops.length - skipped.size), attempts: r.attempts };
     });
   } catch (err) {
     return { ok: false, code: err?.code || 'FLUSH_FAILED', stderr: String(err?.message || err), pushed: 0 };
@@ -735,15 +820,42 @@ export async function refreshTeamLayerWithin(projectKey, { projectDir = null, wa
 }
 export function refreshTeamLayerSoon(projectKey) { if (isTeamMemoryOn(projectKey)) void refreshTeamLayer(projectKey).catch(() => {}); }
 
+async function upgradeLegacyIds(key) {
+  const scope = projectScope(key);
+  const notes = {};
+  for (const e of await listMemory(memoryRoot(), scope)) {
+    const f = await readMemory(memoryRoot(), scope, e.name).catch(() => null);
+    if (!f) continue;
+    const ids = contentIds({ ...f.meta, name: e.name }, f.body);
+    if (ids.legacy === null) continue;
+    const s = readStatusNow(key, e.name);
+    if ([f.meta.extra[TEAM_MARKER_KEY], s?.hash, s?.kept].includes(ids.legacy)) notes[e.name] = ids.hash;
+  }
+  writeLegacyIds(key, notes);
+  return readLegacyIds(key);
+}
+function upgradeLegacyRecord(key, name, ids) {
+  if (ids.legacy === null) return false;
+  const s = readStatusNow(key, name);
+  if (!s || (s.hash !== ids.legacy && s.kept !== ids.legacy)) return false;
+  writeStatus(key, name, { ...s, ...(s.hash === ids.legacy ? { hash: ids.hash } : {}), ...(s.kept === ids.legacy ? { kept: ids.hash } : {}) });
+  return true;
+}
 async function reconcileTracked(key, snapshot, { at = new Date().toISOString() } = {}) {
   const followed = [], removed = [], adopted = [], untracked = [];
-  if (!snapshot || snapshot.missing) return { followed, removed, adopted, untracked };
+  if (!snapshot) return { followed, removed, adopted, untracked };
   const root = memoryRoot();
+  // Why: The upgrade runs at the first reconcile, also with no branch on origin.
+  if (snapshot.missing) {
+    if (!readLegacyIds(key)) await withStoreLock(root, async () => { if (!readLegacyIds(key)) await upgradeLegacyIds(key); });
+    return { followed, removed, adopted, untracked };
+  }
   const scope = projectScope(key);
   const caps = memoryCaps({ projectKey: key });
   const deleted = Array.isArray(snapshot.deleted) ? new Set(snapshot.deleted) : null;
   await withStoreLock(root, async () => {
     const queued = await queuedNames(key);
+    const legacyIds = readLegacyIds(key) || await upgradeLegacyIds(key);
     let snapped = false;
     const snapshotOnce = async () => {
       if (snapped) return;
@@ -758,27 +870,35 @@ async function reconcileTracked(key, snapshot, { at = new Date().toISOString() }
       const local = await readMemory(root, scope, e.name).catch(() => null);
       if (!local) continue;
       const meta = { ...local.meta, name: e.name };
-      const hash = contentHash(meta, local.body);
+      const raw = contentIds(meta, local.body);
+      const ids = gatedIds(raw, legacyIds, e.name);
+      const hash = ids.hash;
       const marker = meta.extra[TEAM_MARKER_KEY] || null;
       const team = byName(snapshot.notes, e.name);
+      upgradeLegacyRecord(key, e.name, ids);
       const expectHash = hashText(local.text);
       try {
         if (!marker) {
-          if (team && team.hash === hash && await setMemoryExtra(root, scope, e.name, TEAM_MARKER_KEY, hash, { expectHash: e.hash })) {
-            writeStatus(key, e.name, { state: 'shared', hash, sharedHash: hash, kept: keptHashOf(readStatusNow(key, e.name)), reason: null, findings: null, error: null, at });
+          if (sameAsTeam(team, raw) && await setMemoryExtra(root, scope, e.name, TEAM_MARKER_KEY, team.hash, { expectHash: e.hash })) {
+            writeStatus(key, e.name, { state: 'shared', hash, sharedHash: team.hash, kept: keptHashOf(readStatusNow(key, e.name)), reason: null, findings: null, error: null, at });
+            setLegacyId(key, e.name, team.hash === hash ? null : hash);
             adopted.push(e.name);
           }
           continue;
         }
         const st = team ? await readStatus(key, e.name) : null;
         if (team && !st?.sharedHash) writeStatus(key, e.name, st ? { ...st, sharedHash: marker } : { state: 'shared', hash: marker, sharedHash: marker, reason: null, findings: null, error: null, at });
-        if (hash !== marker || (team && team.hash === marker)) continue;
+        if (!idMatches(marker, ids) || (team && team.hash === marker)) continue;
         if (team) {
           const t = parseMemoryFile(team.text);
-          const text = renderMemoryFile({ ...t.meta, name: e.name, extra: { ...t.meta.extra, [TEAM_MARKER_KEY]: team.hash } }, t.body);
+          const extra = followedExtra(t.meta, meta, { exact: marker === hash, marker: team.hash });
+          const text = renderMemoryFile({ ...t.meta, name: e.name, extra }, t.body);
           const hookMaxChars = Math.max(caps.hookMaxChars || 0, flattenLine(t.meta.description).trim().length);
           await writeMemory(root, scope, e.name, text, { source: 'team', now: at, caps: { ...caps, hookMaxChars }, snapshot: snapshotOnce, expectHash });
-          writeStatus(key, e.name, { state: 'shared', hash: team.hash, sharedHash: team.hash, kept: keptHashOf(readStatusNow(key, e.name)), reason: null, findings: null, error: null, at });
+          const written = contentHash({ ...t.meta, name: e.name, extra }, t.body);
+          writeStatus(key, e.name, { state: 'shared', hash: written, sharedHash: team.hash, kept: keptHashOf(readStatusNow(key, e.name)), reason: null, findings: null, error: null, at });
+          // Why: Local roles kept over a legacy copy: that content answers to the team's hash legacy-wise (still in sync).
+          setLegacyId(key, e.name, written !== team.hash && !isRolesAware(team) ? written : null);
           followed.push(e.name);
         } else if (deleted?.has(e.name)) {
           await removeMemory(root, scope, e.name, { source: 'team', now: at, snapshot: snapshotOnce, expectHash });
@@ -935,7 +1055,9 @@ export async function teamListing(projectKey) {
   const queued = new Set([...(await queuedNames(projectKey))].map((n) => n.toLowerCase()));
   return Object.keys(snap.notes).sort().filter((name) => local.has(name.toLowerCase()) || !queued.has(name.toLowerCase())).map((name) => {
     const n = snap.notes[name];
-    return { name, description: n.description, paths: n.paths, updated: n.updated, author: n.author, shadowed: local.has(name.toLowerCase()) };
+    // Why: An older team.json's entries have `roles` only in their text.
+    const roles = Array.isArray(n.roles) ? n.roles : canonicalRoles(parseMemoryFile(n.text).meta);
+    return { name, description: n.description, paths: n.paths, roles, updated: n.updated, author: n.author, shadowed: local.has(name.toLowerCase()) };
   });
 }
 export async function readTeamNote(projectKey, name) {
@@ -946,7 +1068,8 @@ export async function readTeamNote(projectKey, name) {
   return { name: n.name, meta: { ...meta, name: n.name }, body, author: n.author };
 }
 
-export function teamNoteStates({ local = [], statuses = {}, queued = new Set(), snapshot = null, maxFiles = 0, maxBytes = 0, load = 'both' }) {
+export function teamNoteStates({ local = [], statuses = {}, queued = new Set(), snapshot = null, maxFiles = 0, maxBytes = 0, load = 'both', legacyIds = null }) {
+  const idsOf = (l) => gatedIds({ hash: l.hash, legacy: l.legacy ?? null }, legacyIds, l.name);
   const team = snapshot && !snapshot.missing ? snapshot.notes || {} : {};
   const localBy = new Map(local.map((l) => [l.name, l]));
   const queuedNames = queued instanceof Map ? [...queued.keys()] : [...queued];
@@ -960,9 +1083,9 @@ export function teamNoteStates({ local = [], statuses = {}, queued = new Set(), 
     const s = byName(statuses, name);
     const row = { name, local: !!l, team: !!t, mounted: mounted.has(name), scoped: isScopedNote(l || t), updated: l?.updated || t?.updated || null, author: t?.author || null };
     if (queued.has(name)) rows.push({ ...row, state: l && s?.state !== 'deleting' && !(queued instanceof Map && queued.get(name) === 'delete') ? 'pending' : 'deleting', error: s?.error || null });
-    else if (l && s?.state === 'blocked' && s.hash === l.hash) rows.push({ ...row, state: 'blocked', reason: s.reason || '', findings: s.findings || [] });
+    else if (l && s?.state === 'blocked' && idMatches(s.hash, idsOf(l))) rows.push({ ...row, state: 'blocked', reason: s.reason || '', findings: s.findings || [] });
     else if (l && s?.state === 'held' && holdApplies(snapshot, name)) rows.push({ ...row, state: 'held' });
-    else if (l && l.marker && l.marker === l.hash) rows.push({ ...row, state: 'shared', behind: t ? t.hash !== l.hash : !!snapshot && !snapshot.missing });
+    else if (l && idMatches(l.marker, idsOf(l))) rows.push({ ...row, state: 'shared', behind: t ? t.hash !== l.marker : !!snapshot && !snapshot.missing });
     else if (l) rows.push({ ...row, state: 'local', shadows: teamLower.has(name.toLowerCase()) });
     else if (t) rows.push({ ...row, state: 'team' });
   }
@@ -977,7 +1100,9 @@ async function readLocalNotes(projectKey) {
   const out = new Map();
   for (const e of await listMemory(memoryRoot(), scope)) {
     const f = await readMemory(memoryRoot(), scope, e.name).catch(() => null);
-    if (f) out.set(e.name, { ...f, hash: contentHash({ ...f.meta, name: e.name }, f.body), marker: f.meta.extra[TEAM_MARKER_KEY] || null, updated: f.meta.updated || null });
+    if (!f) continue;
+    const ids = contentIds({ ...f.meta, name: e.name }, f.body);
+    out.set(e.name, { ...f, ids, hash: ids.hash, marker: f.meta.extra[TEAM_MARKER_KEY] || null, updated: f.meta.updated || null });
   }
   return out;
 }
@@ -991,8 +1116,8 @@ async function noteRows(projectKey, caps) {
   const snapshot = await readTeamSnapshot(projectKey);
   const queued = await readQueuedOps(projectKey);
   const rows = teamNoteStates({
-    local: [...local].map(([name, f]) => ({ name, hash: f.hash, marker: f.marker, updated: f.updated, paths: f.meta.paths, roles: rolesOf(f.meta) })),
-    statuses: await readStatuses(projectKey), queued, snapshot,
+    local: [...local].map(([name, f]) => ({ name, hash: f.hash, legacy: f.ids.legacy, marker: f.marker, updated: f.updated, paths: f.meta.paths, roles: rolesOf(f.meta) })),
+    statuses: await readStatuses(projectKey), queued, snapshot, legacyIds: readLegacyIds(projectKey),
     maxFiles: caps.teamMaxFiles, maxBytes: caps.hardBytesPerFile, load: teamMemoryLoadOf(projectKey),
   });
   return { local, snapshot, rows, queued };
@@ -1092,15 +1217,22 @@ export async function recordExistingNotes(projectKey) {
   const at = new Date().toISOString();
   const { hookMaxChars } = memoryCaps({ projectKey });
   let n = 0;
+  const legacy = {};
   for (const e of await listMemory(memoryRoot(), scope)) {
     const f = await readMemory(memoryRoot(), scope, e.name).catch(() => null);
     if (!f) continue;
-    const hash = contentHash({ ...f.meta, name: e.name }, f.body);
-    if (f.meta.extra[TEAM_MARKER_KEY] === hash) { writeStatus(projectKey, e.name, { state: 'shared', hash, sharedHash: hash, reason: null, findings: null, error: null, at }); continue; }
+    const ids = contentIds({ ...f.meta, name: e.name }, f.body);
+    const marker = f.meta.extra[TEAM_MARKER_KEY] || null;
+    if (idMatches(marker, ids)) {
+      if (marker !== ids.hash) legacy[e.name] = ids.hash;
+      writeStatus(projectKey, e.name, { state: 'shared', hash: ids.hash, sharedHash: marker, reason: null, findings: null, error: null, at });
+      continue;
+    }
     const fixed = parseMemoryFile(repairMemoryFile(f.text, { name: e.name, source: 'user', now: at, hookMaxChars: Math.max(hookMaxChars ?? 0, flattenLine(f.meta.description).trim().length) }).text);
     writeStatus(projectKey, e.name, keptRecord(contentHash({ ...fixed.meta, name: e.name }, fixed.body), at));
     n++;
   }
+  writeLegacyIds(projectKey, legacy);
   return n;
 }
 export async function switchTeamMemoryOn(projectKey, projectDir, writeSwitch) {
@@ -1176,9 +1308,9 @@ function seedDecisions(input) {
     return { name, action: d.action, hash: d.hash, teamHash };
   });
 }
-function teamCopyText(t) {
+function teamCopyText(t, localMeta = null) {
   const tm = parseMemoryFile(t.text);
-  return renderMemoryFile({ ...tm.meta, name: t.name, extra: { ...tm.meta.extra, [TEAM_MARKER_KEY]: t.hash } }, tm.body);
+  return renderMemoryFile({ ...tm.meta, name: t.name, extra: followedExtra(tm.meta, localMeta, { exact: true, marker: t.hash }) }, tm.body);
 }
 
 export async function previewTeamSeed(projectKey, { projectDir = null, name = null } = {}) {
@@ -1199,7 +1331,7 @@ export async function previewTeamSeed(projectKey, { projectDir = null, name = nu
       ...(t ? { text: f.text } : {}),
       team: t ? {
         name: t.name, hash: t.hash, text: t.text, author: t.author || null, updated: t.updated || null, bytes: t.bytes,
-        same: t.hash === f.hash, tooBig: !!caps.hardBytesPerFile && t.bytes > caps.hardBytesPerFile,
+        same: sameAsTeam(t, f.ids), tooBig: !!caps.hardBytesPerFile && t.bytes > caps.hardBytesPerFile,
       } : null,
     });
   }
@@ -1226,7 +1358,7 @@ async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
       p.kept = keptHashOf(readStatusNow(projectKey, p.name));
       if (p.action !== 'share' && !p.t) throw teamError('EBADREQ', `${p.name}: the team holds no note of that name`);
       if (p.action !== 'take-team') continue;
-      p.text = teamCopyText(p.t);
+      p.text = teamCopyText(p.t, p.f.meta);
       p.caps = { ...caps, hookMaxChars: Math.max(caps.hookMaxChars || 0, flattenLine(parseMemoryFile(p.t.text).meta.description).trim().length) };
       const bytes = Buffer.byteLength(repairMemoryFile(p.text, { name: p.t.name, source: 'team', now, hookMaxChars: p.caps.hookMaxChars }).text, 'utf8');
       if (caps.hardBytesPerFile && bytes > caps.hardBytesPerFile) throw new MemoryError('ETOOBIG', `memory: the team's "${p.t.name}" is ${bytes} bytes, over this machine's ${caps.hardBytesPerFile}-byte cap`);
@@ -1248,7 +1380,10 @@ async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
       // Why: On a case-sensitive disk my spelling has a record of its own: without it, a restore shares my old text.
       if (p.t.name !== p.name) { await removeMemory(root, scope, p.name, { source: 'team', now, snapshot: false }); writeStatus(projectKey, p.name, baselineRecord(p.hash, p.kept, now)); }
       await writeMemory(root, scope, p.t.name, p.text, { source: 'team', now, caps: p.caps, snapshot: false });
-      writeStatus(projectKey, p.t.name, { state: 'shared', hash: p.t.hash, sharedHash: p.t.hash, kept: p.kept, reason: null, findings: null, error: null, at: now });
+      const w = parseMemoryFile(p.text);
+      const written = contentHash({ ...w.meta, name: p.t.name }, w.body);
+      writeStatus(projectKey, p.t.name, { state: 'shared', hash: written, sharedHash: p.t.hash, kept: p.kept, reason: null, findings: null, error: null, at: now });
+      setLegacyId(projectKey, p.t.name, written !== p.t.hash && !isRolesAware(p.t) ? written : null);
       tookTeam.push(p.t.name);
     }
     const held = [];
@@ -1357,7 +1492,7 @@ export async function undoTeamSeed(projectKey, { now = new Date().toISOString() 
 
 export const _testing = {
   reset() { _scheduled.clear(); },
-  paths: (key) => ({ dir: keyDir(key), outbox: outboxDir(key), inflight: inflightDir(key), status: statusDir(key), snapshot: snapshotFile(key), worktree: worktreeDir(key), lock: lockFile(key), offer: offerFile(key), available: availableFile(key), seedJournal: seedFile(key) }),
+  paths: (key) => ({ dir: keyDir(key), outbox: outboxDir(key), inflight: inflightDir(key), status: statusDir(key), snapshot: snapshotFile(key), worktree: worktreeDir(key), lock: lockFile(key), offer: offerFile(key), available: availableFile(key), seedJournal: seedFile(key), legacyIds: legacyIdsFile(key) }),
   markShared: (key, name, hash, { followed = false } = {}) => writeStatus(key, name, { state: 'shared', hash, sharedHash: hash, ...(followed ? {} : { pushed: hash }), reason: null, findings: null, error: null, at: new Date().toISOString() }),
-  queuedNames, writeSnapshot, reconcileTracked, readTeamNotes, noteEntry,
+  queuedNames, writeSnapshot, reconcileTracked, readTeamNotes, noteEntry, legacyContentHash, idMatches,
 };

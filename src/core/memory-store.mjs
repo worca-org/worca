@@ -55,6 +55,12 @@ const KNOWN_KEYS = ['name', 'description', 'paths', 'source', 'updated'];
 export function rolesOf(meta) {
   return String(meta?.extra?.roles ?? '').split(',').map((r) => r.trim().toLowerCase()).filter(Boolean);
 }
+/** A note's roles as ONE value, the way team memory hashes and pushes them: rolesOf over the line as rendered
+ *  (flattenLine), each once, sorted by code unit. A set, as every reader treats roles: order, case and repeats are no
+ *  edit. The local `roles:` line is never rewritten to this form. */
+export function canonicalRoles(meta) {
+  return [...new Set(rolesOf({ extra: { roles: flattenLine(meta?.extra?.roles ?? '') } }))].sort();
+}
 const EXTRA_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 export function parseMemoryFile(text) {
