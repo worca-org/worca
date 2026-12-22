@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T13:16:33.383Z
+updated: 2026-12-22T13:27:36.354Z
 author: Denislav Prinov
 ---
 
@@ -25,3 +25,17 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   so afterwards no capped file has room to grow.
 - **"Exports only X" or "grep finds imports only"**: run the grep first. `runs` of ui/server.mjs is read by about 130 test files,
   `wf_default` fallbacks and `isTestPipeline(id)` (a run id) match a workflow-id grep and must stay.
+- **A `ctx` handed into a file that already has a local `ctx`** (thread-turns, run-events, presets, the ask functions of
+  ui/server.mjs) reads the wrong object or throws; `node --check` and an undefined-name scan stay quiet. Rename the locals first.
+  A `let` of server.mjs put on it as a plain property freezes: tests and the boot reassign it. Use a getter.
+- **Harness tests call prototype methods on `Object.create(RunHarness.prototype)` and on plain objects**
+  (`run-harness-git-timeout`, `live-diff`, `fs-atomic`, `claude-runner-broker`): a collaborator held in a constructor field or a
+  prototype getter is undefined there. Reach it through a module function over the host.
+- **Skipping a teardown does not save work.** A failed resume ends as `error` for good (`failure-policy.mjs`, site `resume`):
+  nothing commits the checkouts and Archive removes them. Register every checkout still there, then tear down.
+- **`resolveIdentity` answers `local` for any object that is no request, without an error**: a start path that loses the
+  request is recorded and billed as `local`, and no test goes red.
+- **Splitting artifacts.mjs:** `rowToState` -> `listSubAgents`, `readRunProgress` -> `readPipelineExtras`, `writeState` ->
+  `toPipelineRow`. State, parts and record cycle unless `readRunProgress` lives with the lookups.
+- **Route layers of `tools/split-by-feature/equivalence.mjs` hold a hash of the handler's source**: compare kind, path, methods and
+  handler count when a move rewrites handlers.
