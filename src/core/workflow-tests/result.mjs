@@ -137,7 +137,7 @@ const copyable = async (src) => { try { return !(await lstat(src)).isSymbolicLin
 /**
  * One Library script check (D18, D25) on a COPY of the try's result folder: a script may write into its cwd, and the
  * try's own result must stay as it was for the other checks and the side-by-side view. Serialised (one script check
- * at a time), so the bench's limits (2 at once, one per key: script-bench.mjs:335) only meet a person's own bench runs,
+ * at a time), so the bench's limits (2 at once, one per key: script-bench.mjs `BENCH_MAX_PARALLEL` and `activeByKey`) only meet a person's own bench runs,
  * which are waited out. Met when the bench says `clean`.
  */
 export function runScriptCheck(check, { pipelineId, cwdDir = null, logFile = null, runBench = runBenchOnce, waitMs = BUSY_WAIT_MS, deadlineMs = null,

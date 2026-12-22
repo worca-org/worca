@@ -2,10 +2,11 @@
 // (each builds its own P3 sheet layer): a scripted api ("METHOD url" → response or fn(body)), recorded acts / loads /
 // toasts / navigations / cache drops, scripted confirm / prompt answers, and an instant wait() on a fake clock.
 import { JSDOM } from 'jsdom';
+import { settle as settleWindow } from './wait.mjs';
 
 export const ok = (data) => ({ ok: true, status: 200, data });
 export const fail = (status, data) => ({ ok: false, status, data });
-export const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+export const settle = (n = 12) => settleWindow(null, n);
 export const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 
 export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus = [], routes = {}, confirms = [], prompts = [] } = {}) {

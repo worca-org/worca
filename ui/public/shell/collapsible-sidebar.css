@@ -41,7 +41,7 @@
    accessibility tree. Measured in Chrome: eleven buttons announced with no
    name, and Running announced as "4" (the count span survives, so
    name-from-contents wins). Same visually-hidden recipe as .sr-only
-   (:1603-1604), plus the clip-path .sr-only does not carry — `clip` is
+   (statistics/stat-charts.css), plus the clip-path .sr-only does not carry — `clip` is
    deprecated and its successor is what modern engines honour. position:absolute
    takes it out of flow, so the 40px square still centres its glyph, and the
    button above is position:relative. The Runs badges carry .nav-count, so the
@@ -73,7 +73,4 @@
 /* The rail's foot centres its tiles (Running actions, the account avatar) inside a 4px
    side padding (51px wide). */
 .sidebar.collapsed .side-foot{align-items:center;padding:8px 4px 10px;}
-
-/* Nodes on the rail: one square (no chevron) that opens the same flyout to the right. */
-.sidebar.collapsed .nav-group-chev{display:none;}
 

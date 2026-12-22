@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const fromStamp = (sql, stamp) => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
@@ -13,11 +13,9 @@ const fromStamp = (sql, stamp) => {
   return db;
 };
 
-test('a fresh DB has run_groups.name_source, default user', () => {
+test('a fresh DB: run_groups.name_source defaults to user', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
-  assert.ok(SCHEMA_VERSION >= 79);
-  assert.ok(cols(db, 'run_groups').includes('name_source'));
   db.exec("INSERT INTO run_groups (id, title, created_at, updated_at) VALUES ('grp_1', 'A', 'x', 'x')");
   assert.equal(db.prepare("SELECT name_source FROM run_groups WHERE id = 'grp_1'").get().name_source, 'user');
 });

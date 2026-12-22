@@ -64,7 +64,3 @@ Sheet: promo/review-sheet-cycle<n>.jpg
 ```
 
 The review JSON (to the verdict path): `{ "issues": [ { "severity", "title", "detail", "location" } ], "summary" }`, the same findings, severities `critical | major | minor | suggestion`.
-
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`. Honor every direction whose `id` has no consumption record and that falls within your job (what to look for, what matters more); leave the others for the step that owns them. For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line (your execution id is given in the "New directions since the last step" block when there are pending directions).

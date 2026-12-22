@@ -386,7 +386,7 @@ export function buildClaudeArgs({
   prompt, systemPrompt, permissionMode, model, effort, allowedTools, resumeSessionId,
   mcpConfigPath, mcpServerGrants, permissionRules,
   // Ask Worca hardening options (ask-worca-design.md §6.3). `tools` is renamed on the
-  // way in because the legacy body below already owns a local `tools` (the
+  // way in because the body below already owns a local `tools` (the
   // --allowedTools union).
   tools: builtinTools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages,
   maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, hostGuard, addDirs, disallowedTools, agents,

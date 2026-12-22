@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -90,13 +92,6 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   return { window, calls, wsBox };
 }
 
-// There is no shared settle helper: ui-history.test.mjs inlines single ticks and
-// ui-history-pr.test.mjs loops 4. Three macrotasks covers fetch -> safeJson ->
-// paint for both the list and the detail load.
-async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
-}
-
 function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -179,7 +174,7 @@ test('#history/<key>/<id> opens the detail screen and fetches the keyed detail U
   assert.equal(window.document.querySelector('#hist-detail .hd-title').textContent, ROW.title);
 });
 
-test('back/Back button/Escape: side by side keeps the saved run, the slide layout returns to the list', async () => {
+test('back/Back button/Escape: side by side keeps the saved run, the slide layout returns to the list', async (t) => {
   const ctx = await boot({ fetchHandler: handler });
   // Each row starts side by side on a freshly opened saved run. Reopening right after a
   // slide-out is safe: its 600ms fallback clears the screen only while no run is open.
@@ -245,17 +240,19 @@ test('back/Back button/Escape: side by side keeps the saved run, the slide layou
     { name: 'slide layout: going back to the list empties the saved host after the slide; a run re-opened during the slide keeps its screen', run: async () => {
       const doc = ctx.window.document;
       slide(ctx.window);
-      await openDetail(ctx);
-      go(ctx.window, 'runs');                           // the slide-out: #hist-detail empties after transitionend or 600 ms
-      await settle(ctx.window);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.equal(doc.querySelector('#hist-detail').children.length, 0, 'no stale screen left in the page host');
-      await openDetail(ctx);
-      go(ctx.window, 'runs');
-      await settle(ctx.window);
-      await openDetail(ctx);                            // re-opened before the slide-out's clear runs
-      await new Promise((r) => setTimeout(r, 650));
-      assert.ok(doc.querySelector('#hist-detail .hd'), 'the re-opened screen survives the earlier clear');
+      const timers = useAppTimers(t);
+      const hop = async (hash) => { go(ctx.window, hash); await timers.settle(); };
+      try {
+        await hop(detailHash);
+        await hop('runs');                              // the slide-out: #hist-detail empties after transitionend or 600 ms
+        await timers.advance(600);
+        assert.equal(doc.querySelector('#hist-detail').children.length, 0, 'no stale screen left in the page host');
+        await hop(detailHash);
+        await hop('runs');
+        await hop(detailHash);                          // re-opened before the slide-out's clear runs
+        await timers.advance(600);
+        assert.ok(doc.querySelector('#hist-detail .hd'), 'the re-opened screen survives the earlier clear');
+      } finally { t.mock.timers.reset(); }
     } },
   ]);
 });

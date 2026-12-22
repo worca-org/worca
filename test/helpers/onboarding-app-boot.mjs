@@ -3,12 +3,12 @@
 // "How it works" guidesSeen map and guidesReset (pattern: test/ui-workspaces.test.mjs).
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { settle as settleWindow } from './wait.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 import { GETTING_STARTED_STEPS } from '../../ui/public/getting-started.mjs';
 
 const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
-const tick = () => new Promise((r) => setTimeout(r, 0));
-export const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
+export const settle = (n = 6) => settleWindow(null, n);
 export const click = (win, node) => node.dispatchEvent(new win.Event('click', { bubbles: true, cancelable: true }));
 
 export const WS_ONE = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', description: '', projectPaths: ['/a/svc-iam', '/a/svc-ui'], projectKeys: ['k1', 'k2'], exists: [true, true], createdAt: 'x', updatedAt: 'x' }];
@@ -25,7 +25,7 @@ class WSStub {
 function onboardingPayload(state) {
   return {
     steps: Object.fromEntries(GETTING_STARTED_STEPS.map((s) => [s.id, s.id === 'project'])), done: 1, total: GETTING_STARTED_STEPS.length,
-    claude: { bin: 'claude', hint: null, auth: 'signed-in' }, hidden: state.hidden, welcomeSeen: true, workspaceGuideSeen: state.seen, fresh: false,
+    claude: { bin: 'claude', hint: null, auth: 'signed-in' }, hidden: state.hidden, welcomeSeen: state.welcomeSeen, workspaceGuideSeen: state.seen, fresh: false,
     guidesSeen: structuredClone(state.guidesSeen),
   };
 }
@@ -34,6 +34,7 @@ function onboardingPayload(state) {
 function applyPost(state, body) {
   if (typeof body.workspaceGuideSeen === 'boolean') state.seen = body.workspaceGuideSeen;
   if (typeof body.hidden === 'boolean') state.hidden = body.hidden;
+  if (typeof body.welcomeSeen === 'boolean') state.welcomeSeen = body.welcomeSeen;
   if (body.guidesReset === true) { state.guidesSeen = {}; state.seen = false; }
   if (body.guidesSeen && typeof body.guidesSeen === 'object') Object.assign(state.guidesSeen, body.guidesSeen);
 }
@@ -44,6 +45,7 @@ function applyPost(state, body) {
  * @param {boolean} [o.seen]               the legacy Workspaces flag
  * @param {object}  [o.guidesSeen]         the server's "How it works" map
  * @param {boolean} [o.hidden]             the checklist is hidden from the sidebar
+ * @param {boolean} [o.welcomeSeen]        false: nobody has seen the welcome yet
  * @param {object[]} [o.workspaces]
  * @param {boolean} [o.onboardingDown]     /api/onboarding answers 500
  * @param {string[]} [o.flags]             feature flags on in the shell (<html data-flags>)
@@ -51,10 +53,10 @@ function applyPost(state, body) {
  * @param {(url:string, opts:object)=>object|null} [o.answer]  a body for a request before the defaults (null: the defaults)
  * @param {string}  [o.hash]               the address the app boots on (a reload there), without the '#'
  */
-export async function bootApp({ trackDom, seen = false, guidesSeen = {}, hidden = false, workspaces = [], onboardingDown = false, flags = [], level = '', answer = null, hash = '' } = {}) {
+export async function bootApp({ trackDom, seen = false, guidesSeen = {}, hidden = false, welcomeSeen = true, workspaces = [], onboardingDown = false, flags = [], level = '', answer = null, hash = '' } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
   const { window } = dom;
-  const state = { seen, hidden, guidesSeen: structuredClone(guidesSeen) };
+  const state = { seen, hidden, welcomeSeen, guidesSeen: structuredClone(guidesSeen) };
   const posts = [];
   const requests = [];
   let list = structuredClone(workspaces);

@@ -27,12 +27,6 @@ export function withBillTo(billTo, fn, { owner } = {}) {
   return als.run({ billTo: b, owner: owner === undefined ? b : normalizeBillTo(owner) }, fn);
 }
 
-/** Enter `billTo` for the rest of the current synchronous execution and its async continuations (Express middleware). */
-export function enterBillTo(billTo) {
-  const b = normalizeBillTo(billTo);
-  als.enterWith({ billTo: b, owner: b });
-}
-
 /** The acting person in this async context, or null. */
 export function currentBillTo() {
   return als.getStore()?.billTo ?? null;

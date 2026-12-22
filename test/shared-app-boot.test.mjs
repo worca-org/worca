@@ -13,7 +13,10 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { releaseDom } from './helpers/jsdom-release.mjs';
 import { applyFlags, currentFlags } from '../ui/public/flags.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
+import { guardModal } from '../ui/public/modal-guard.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
 // Records every interval of this process, wrapped before the helper wraps the same global, so a test can tell the
 // app's import-time 1 s tick from one a test started.
@@ -24,7 +27,6 @@ globalThis.setInterval = function (fn, ms, ...rest) {
   timers.made.push(record);
   return nativeSetInterval.call(this, function (...args) { record.fired++; return fn.apply(this, args); }, ms, ...rest);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const reply = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const DEFAULT_BODY = { projects: [], config: { steps: {}, customModels: [] }, models: [], efforts: [] };
@@ -32,12 +34,13 @@ const PROJECTS = { projects: [{ name: 'shared', path: '/tmp/shared', exists: tru
 const MEDIA = { matches: false, media: 'stub', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} };
 let setupWindow = null;
 
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;   // any experimental flag does
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4399/',
   local: { 'shared-boot.local': 'file' },
   session: { 'shared-boot.session': 'file' },
   hooks: { fileHook: 1 },
-  flags: { flagsDemo: true },
+  flags: { [KEY]: true },
   level: 'advanced',
   innerWidth: 1234,
   matchMedia: () => MEDIA,
@@ -114,7 +117,7 @@ test('reset between tests: this test leaves state behind', async () => {
   add('div', { class: 'toast ok' }, app.document.querySelector('#toasts'));
   add('div', { class: 'card-alert' });
   app.go('projects');
-  applyFlags({ flagsDemo: false, commandSummaries: true }, app.document);
+  applyFlags({ [KEY]: false, commandSummaries: true }, app.document);
   applyLevel('simple', app.document);
   app.window.__worcaTestHooks = { leftHook: true };
   await app.window.fetch('/api/left-over');
@@ -142,7 +145,7 @@ test('reset between tests: the next test starts clean', async () => {
   assert.ok(app.document.querySelector('#run-detail'), 'the run page host stays');
   assert.equal(app.window.location.hash, '#runs', 'lands on resetHash');
   assert.deepEqual(currentFlags(app.document), booted.flags, 'the boot flags');
-  assert.equal(currentFlags(app.document).flagsDemo, true);
+  assert.equal(currentFlags(app.document)[KEY], true);
   assert.equal(app.document.documentElement.dataset.level, 'advanced');
   assert.deepEqual({ ...app.window.__worcaTestHooks }, { fileHook: 1 });
   await globalThis.fetch('/api/after-hijack-global');
@@ -166,9 +169,8 @@ test('a reset clears intervals started after the boot and keeps the app\'s own 1
   const seen = ticks;
   await app.fresh();
   const appTicks = fired();
-  await sleep(1200);
+  await waitFor(() => fired() > appTicks);   // the import-time tick still fires after resets
   assert.equal(ticks, seen, 'the test interval is cleared');
-  assert.ok(fired() > appTicks, 'the import-time tick still fires after resets');
 });
 
 test('a reset puts the boot globals back', async (t) => {
@@ -201,6 +203,25 @@ test('the reset flushes queued work before it clears overlays and empties calls'
   assert.deepEqual(app.calls, []);
 });
 
+test('a reset closes the open pop-ups through their own close, a changed form too, and fails on one that stays', async () => {
+  const closed = [];
+  const open = (id, kind) => {
+    const modal = add('div', { class: 'viewer-modal', id });
+    add('input', {}, modal);
+    guardModal(modal, { kind, close: () => { closed.push(id); modal.remove(); } }).opened();
+    return modal;
+  };
+  open('left-viewer', 'viewer');
+  const typed = open('left-form', 'form').querySelector('input');
+  typed.value = 'typed';
+  typed.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await app.fresh();
+  assert.deepEqual(closed, ['left-form', 'left-viewer']);
+  const stays = add('div', { class: 'viewer-modal', id: 'left-stuck' });
+  await assert.rejects(app.fresh(), { message: 'useSharedApp: Escape does not close the open pop-up left-stuck; close it at the end of its test' });
+  stays.remove();
+});
+
 test('fresh() applies per-test storage, hooks, flags, level and hash; the next reset drops them', async () => {
   await app.fresh({
     local: { 'shared-boot.local': 'mine', 'shared-boot.extra': 'l' },
@@ -216,7 +237,7 @@ test('fresh() applies per-test storage, hooks, flags, level and hash; the next r
   assert.equal(app.window.sessionStorage.getItem('shared-boot.session'), 'file');
   assert.deepEqual({ ...app.window.__worcaTestHooks }, { fileHook: 1, testHook: 2 });
   assert.equal(currentFlags(app.document).commandSummaries, true);
-  assert.equal(currentFlags(app.document).flagsDemo, true, 'the boot flags stay under the test\'s own');
+  assert.equal(currentFlags(app.document)[KEY], true, 'the boot flags stay under the test\'s own');
   assert.equal(app.document.documentElement.dataset.level, 'simple');
   assert.equal(app.window.location.hash, '#projects');
   assert.deepEqual(app.calls, [], 'the reset\'s own requests are not the test\'s');
@@ -276,6 +297,16 @@ test('a reset takes the previous test\'s live runs off screen', async () => {
   await app.fresh();
   assert.equal(app.window.location.hash, '#runs');
   assert.equal(row(id), null, 'and gone after it');
+});
+
+test('a reset takes a paused run out of the app\'s run list', async () => {
+  const id = app.uid();
+  app.go('runs');
+  app.recv({ type: 'hello', runs: [{ ...live(id), status: 'paused' }] });
+  await app.settle();
+  assert.ok(row(id), 'on screen first');
+  await app.fresh({ hash: 'runs' });
+  assert.equal(row(id), null);
 });
 
 test('go() sets the hash and dispatches hashchange', async () => {

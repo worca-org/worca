@@ -13,6 +13,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { appendConsumption, appendDirection } from '../src/core/directions.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -31,12 +32,6 @@ after(async () => {
   }
   await rm(sandboxHome, { recursive: true, force: true });
 });
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 /** task -> planner -> implementer -> End (two producer agents in a line). */
 const G = {

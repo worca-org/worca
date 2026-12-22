@@ -711,7 +711,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
       : typeof cfg.askQuestions === 'boolean' ? cfg.askQuestions : Boolean(meta.questionsDefault));
     return { nodeId: id, label: labelOfId(id), model: cfg.model || null, effort: cfg.effort || null,
       fanOut: cfg.fanOut === true, routed: Boolean(m && m.routed), asks,
-      // Task 66's shared-not-independent note reads these from here (its file list has no composer.mjs).
+      // sessionNotes reads these for its shared-not-independent note.
       runnerType: (meta && meta.runnerType) || null, sideEffect: (meta && meta.sideEffect) || null };
   }
   /** The header strip under a world point: the painted rects (view.sessionRects), so paint and hit cannot diverge. */
@@ -730,20 +730,19 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
    *     deliberately does not cover, and showModal's inertness does not stop the
    *     dialog's own keydown from bubbling to this document listener;
    *   · the app's overlays — plain <div role="dialog" aria-modal="true"> that only
-   *     toggle the `hidden` CLASS (index.html:1247 #confirm-modal and four
-   *     siblings), which `dialog[open]` misses entirely; confirmModal auto-focuses
-   *     their <button> (app.js:6973), so a Backspace aimed at a Delete-pipeline
-   *     confirm would otherwise delete the selected NODE behind it. The Ask Worca
-   *     sheet carries role="dialog" WITHOUT aria-modal and is deliberately NOT
-   *     matched: it is a docked, non-modal panel the canvas is used alongside.
+   *     toggle the `hidden` CLASS (#confirm-modal and its siblings), which
+   *     `dialog[open]` misses entirely; confirmModal auto-focuses their <button>,
+   *     so a Backspace aimed at a Delete-pipeline confirm would otherwise delete
+   *     the selected NODE behind it. A docked, non-modal panel with role="dialog"
+   *     and no aria-modal is deliberately NOT matched: the canvas is used alongside it.
    *  The `:not(.hidden):not([hidden])` pair is load-bearing: without it the arm
    *  is permanently true (every overlay is in the DOM from page load) and the
    *  canvas keyboard dies for good. */
   function modalUp() {
     if (doc.querySelector('dialog[open]')) return true;
-    // `aria-modal`, not `role="dialog"`: the Ask Worca sheet (ask-panel.mjs:206) is a
-    // role="dialog" DOCKED panel that stays open while the canvas is used — it must
-    // never own the canvas keyboard. Every app overlay declares aria-modal="true".
+    // `aria-modal`, not `role="dialog"`: a DOCKED panel can be a role="dialog" that
+    // stays open while the canvas is used — it must never own the canvas keyboard.
+    // Every app overlay declares aria-modal="true".
     // A hidden ANCESTOR counts too: the Marketplace sheet hides its host, not the aria-modal panel inside it.
     return [...doc.querySelectorAll('[aria-modal="true"]')].some((m) => !m.closest('.hidden, [hidden]'));
   }

@@ -11,14 +11,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 /** Records every spawn's model; pauses the run once, on the first producer. */
 function recording(getOrch, seen) {

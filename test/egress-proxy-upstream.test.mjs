@@ -6,6 +6,7 @@ import net from 'node:net';
 import { createProxy } from '../src/core/egress-proxy.mjs';
 import { resolveUpstream, createUpstreamConnector, ProxyCredentials } from '../src/core/upstream-proxy.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const OPEN = { mode: 'open', allow: [], deny: [] };
 const CLIENT_AUTHZ = 'Basic Y2xpZW50OnNlY3JldA==';   // a client's own Proxy-Authorization: must never be forwarded
@@ -35,13 +36,7 @@ function headerOrigin() {
 }
 
 /** Poll until `cond()` holds (no fixed sleeps on a loaded runner); throws after `ms`. */
-async function untilTrue(cond, ms = 3000, step = 10) {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, step));
-  }
-}
+const untilTrue = (cond, ms = 3000) => waitFor(cond, { timeout: ms });
 
 /** A port nothing listens on: bind port 0, read it, close the server. */
 async function closedPort() {
@@ -470,8 +465,6 @@ function abortedHttpVia(port, url, abortMs) {
   });
 }
 
-const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-
 for (const scheme of ['basic', 'ntlm']) {
   test(`plain HTTP (${scheme}): clients that abort before a slow 407 still trip the gate, one credential header in total`, async () => {
     const o = await echoOrigin();
@@ -479,13 +472,14 @@ for (const scheme of ['basic', 'ntlm']) {
     const c = await chain(fake, { settings: scheme === 'basic' ? { auth: 'basic' } : {} });
     try {
       for (let i = 0; i < 5; i += 1) await abortedHttpVia(c.port, `http://example.test/a${i}`, 150);
-      await settle(500);
-      const credentials = scheme === 'basic' ? fake.stats.basic : fake.stats.type3;
-      assert.equal(credentials, 1, 'the abandoned request was still judged, so nothing was sent again');
+      const credentials = () => (scheme === 'basic' ? fake.stats.basic : fake.stats.type3);
+      await untilTrue(() => c.connector.status().state === 'tripped').catch(() => {});   // the asserts below say what went wrong
+      assert.equal(credentials(), 1, 'the abandoned request was still judged, so nothing was sent again');
       assert.equal(c.connector.status().state, 'tripped');
       const r = await httpVia(c.port, 'http://example.test/after');
       assert.equal(r.status, 407);
       assert.equal(r.headers['x-worca-proxy'], 'needs-login');
+      assert.equal(credentials(), 1, 'nor by a later request');
     } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
   });
 }

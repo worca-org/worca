@@ -8,10 +8,6 @@ import { checkRows as checkEachRow } from './helpers/rows.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-/** The `careRun` a run started by the old Shaper's Care stored in its manifest (careRunPlan('balanced', { runRoles }),
- *  as feature-record.mjs wrote it before it left in plan 08, 08-12a). */
-const careRunPlan = (position, { runRoles }) => ({ position, testWriter: true, planReviewers: [...runRoles], challenger: false,
-  secondOpinion: null, fixCycles: 2, modelRoles: { deep: 'deep', everyday: 'everyday', quick: 'quick' } });
 
 // The Running detail screen's body: live pipeline graph, banners, question panel.
 //
@@ -1043,7 +1039,7 @@ test('a running script card shows its last captured line; agent lines never repa
   }
 });
 
-// --- the glance (status line, trail, sheet) and the two modes ---------------
+// --- the glance (status line and sheet) and the two modes ---------------
 
 const GLANCE_MANIFEST = {
   version: 2, template: { id: 'wf', name: 'WF' },
@@ -2968,11 +2964,10 @@ test('the run page shows Resuming… at the Resume click, and a refusal that ask
 
 // ── Plan 08, 08-7b: the Shaper's Agents place, its run facts and its /slice reads left with the old Shaper ─────────────
 const d2Agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, label: key, ports: { inputs: [], outputs: [] } });
-const d2Manifest = (careRun) => ({ version: 2, template: { id: 'wf_shape_slice_req' },
+const D2_MANIFEST = { version: 2, template: { id: 'wf_shape_slice_req' },
   graph: { nodes: [['n_clarify', 'clarify'], ['n_plan', 'planner'], ['n_refine', 'refiner'], ['n_impl', 'implementer'], ['n_review', 'reviewer'],
-    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] }, ...(careRun ? { careRun } : {}) });
+    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] } };
 const d2Row = (nodeId, status = 'done') => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, ordinal: 1, cycle: 1, status, startedAt: '2026-11-21T10:00:00Z' });
-const D2_CARE = careRunPlan('balanced', { runRoles: ['product', 'architect'] });
 const d2Steps = (done = ['n_clarify', 'n_plan', 'n_roles', 'n_refine'], live = 'n_tests') => done.map((id) => d2Row(id)).concat(live ? [d2Row(live, 'start')] : []);
 
 test('08-7b: a Care run, whatever the flags: dev\'s Agents tab and tab order, no .rd-run-agents, no facts, no Shaper read', async () => {
@@ -2980,7 +2975,7 @@ test('08-7b: a Care run, whatever the flags: dev\'s Agents tab and tab order, no
   const { window } = ctx;
   const asked = ctx.calls.length;
   frame(ctx, { type: 'run-created', runId: R1, title: 'Export', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
-  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
+  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: D2_MANIFEST, steps: d2Steps(),
     active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS(), branch: { source: 'main', feature: 'f/2', worktreeDir: '/tmp/wt' } });
   go(window, `running/${R1}`);
   await settle(window, 8);

@@ -1,13 +1,13 @@
 // test/ui-branch-sync-model.test.mjs
-// Sync before run (#527): the pure models behind the Source-branch pill, the Projects /
-// Workspaces chips, the Ask proposal note, the run header's Sync label and the refusal copy.
+// Sync before run (#527): the pure models behind the Branches rows, the Projects and Workspaces
+// lists, the Ask proposal note, the run header's Sync label and the refusal copy.
 // The models are plain functions; the DOM helpers at the end run under jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ago, syncPillModel, chipState, projectChipModel, worstChip, sourceRefNote,
+  ago, syncPillModel, chipState, worstChip, sourceRefNote,
   fetchFailureCopy, ffRefusalCopy, syncStageLabel, syncStageTitle, cssEscape,
-  mountSyncRow, paintSyncRow, isSyncableBranchName, fetchedAgo, syncPrefsModel, syncPrefsPatch,
+  isSyncableBranchName, fetchedAgo, syncPrefsModel, syncPrefsPatch,
   runOutcomeModel, listRowModel, projectBarModel, wsRollupModel, NO_COMMITS_HINT,
 } from '../ui/public/branch-sync.mjs';
 import { isSafeBranchName } from '../src/core/git-sync.mjs';
@@ -112,7 +112,7 @@ test('syncPillModel: the four required colours, hidden without a remote, diverge
   assert.deepEqual(syncPillModel(block({ state: 'diverged' })), { tone: 'amber', label: 'Diverged', state: 'diverged' });
   assert.equal(syncPillModel(block({ state: 'remote-only' })).label, 'Remote only');
   assert.equal(syncPillModel(block({ state: 'no-upstream' })).label, 'Not on origin');
-  assert.equal(syncPillModel(block({ state: 'missing' })).label, 'Unknown');
+  assert.deepEqual(syncPillModel(block({ state: 'missing' })), { tone: 'grey', label: 'Unknown', state: 'unknown' });
   assert.equal(syncPillModel(block({ state: 'behind', behind: 5, shallow: true })).label, 'at least 5 behind');
 });
 
@@ -122,6 +122,7 @@ const CHIP_TABLE = [
   [block({ state: 'behind', behind: 1 }), 'behind'],
   [block({ state: 'diverged' }), 'diverged'],
   [block({ dirty: true }), 'dirty'],
+  [block({ dirty: true, checkedOutHere: false }), 'ok'],   // a dirty tree elsewhere is not this base
   [block({ stale: true }), 'offline'],
   [block({ state: 'no-upstream', base: 'feat/x' }), 'local'],
   [block({ state: 'missing' }), 'local'],
@@ -129,31 +130,17 @@ const CHIP_TABLE = [
   [block({ state: 'unknown' }), null],
   [block({ remote: null }), null],
 ];
-test('projectChipModel + chipState table: texts/actions, no-upstream is a grey local chip, never green', async () => {
-  await checkRows([
-    { name: 'projectChipModel: texts and actions', run: () => {
-      assert.deepEqual(projectChipModel(block()), { state: 'ok', tone: 'green', text: 'dev · up to date', action: 'Sync' });
-      assert.deepEqual(projectChipModel(block({ state: 'behind', behind: 3 })),
-        { state: 'behind', tone: 'blue', text: 'dev · 3 behind', action: 'Sync' });
-      assert.deepEqual(projectChipModel(block({ base: 'main', state: 'diverged' })),
-        { state: 'diverged', tone: 'amber', text: 'main · diverged', action: 'Review…' });
-      assert.deepEqual(projectChipModel(block({ base: 'main', dirty: true })),
-        { state: 'dirty', tone: 'amber', text: 'main · dirty', action: 'Sync' });
-      assert.equal(projectChipModel(block({ remote: null })), null);
-      assert.equal(projectChipModel(block({ state: 'unknown' })), null);
-      assert.equal(projectChipModel(block({ state: 'remote-only' })), null, 'on the remote: no chip');
-      assert.equal(projectChipModel(block({ stale: true })).text, 'dev · offline');
-      assert.equal(projectChipModel(block({ dirty: true, checkedOutHere: false })).state, 'ok', 'a dirty tree elsewhere is not this base');
-    } },
-    { name: 'chipState table; no-upstream is a grey "not on the remote" chip, never green', run: () => {
-      for (const [b, want] of CHIP_TABLE) assert.equal(chipState(b), want, JSON.stringify(b));
-      assert.deepEqual(projectChipModel(block({ state: 'no-upstream', base: 'feat/x' })),
-        { state: 'local', tone: 'grey', text: 'feat/x · not on the remote', action: 'Sync' });
-    } },
-  ]);
+test('chipState table: no-upstream is a local chip, never "up to date"', () => {
+  for (const [b, want] of CHIP_TABLE) assert.equal(chipState(b), want, JSON.stringify(b));
 });
 
 test('worstChip: the worst member wins, independent of order', () => {
+  // One member: its own word, in its own colour. A branch that is not on the remote is grey, never green.
+  const alone = (over) => { const { tone, text } = worstChip([block(over)]); return [tone, text]; };
+  assert.deepEqual(alone({}), ['green', 'up to date']);
+  assert.deepEqual(alone({ dirty: true }), ['amber', 'dirty']);
+  assert.deepEqual(alone({ stale: true }), ['grey', 'offline']);
+  assert.deepEqual(alone({ state: 'no-upstream' }), ['grey', 'not on the remote']);
   const a = block(); const b = block({ state: 'behind', behind: 2 }); const c = block({ state: 'diverged' });
   const d = block({ stale: true }); const e = block({ state: 'no-upstream' });
   assert.deepEqual(worstChip([a, b, c]), { state: 'diverged', tone: 'amber', text: 'diverged' });
@@ -255,54 +242,7 @@ async function dom(body = '') {
   }
   return d.window;
 }
-const ROW = `<div class="sync-row" id="sync-row" hidden>
-  <button type="button" class="sync-pill grey" id="sync-pill"><span class="sdot"></span><span class="sync-pill-txt">Checking…</span></button>
-  <button type="button" class="btn btn-sm sync-btn" id="sync-btn"><span>Sync</span></button>
-  <label class="switch-row sync-auto"><input id="syncAuto" class="sw-input" type="checkbox" checked></label>
-</div><button id="opener">open</button>`;
-
-test('paintSyncRow/mountSyncRow: hidden without a remote, tone/label/busy/switch, Unknown disables Sync, wiring fires pill/sync/toggle', async () => {
-  await checkRows([
-    { name: 'paintSyncRow: hidden without a remote; tone, label, aria-label, busy and switch otherwise', run: async () => {
-      const w = await dom(ROW);
-      const host = w.document.getElementById('sync-row');
-      assert.deepEqual(paintSyncRow(host, block({ remote: null })), { hidden: true });
-      assert.equal(host.hidden, true);
-      paintSyncRow(host, block({ state: 'behind', behind: 3 }), { autoSync: false, busy: true });
-      assert.equal(host.hidden, false);
-      const pill = w.document.getElementById('sync-pill');
-      assert.equal(pill.className, 'sync-pill amber');
-      assert.equal(pill.querySelector('.sync-pill-txt').textContent, '3 behind');
-      assert.equal(pill.getAttribute('aria-label'), 'Sync status: 3 behind. Show details');
-      const btn = w.document.getElementById('sync-btn');
-      assert.ok(btn.classList.contains('busy')); assert.equal(btn.disabled, true);
-      assert.equal(w.document.getElementById('syncAuto').checked, false);
-      paintSyncRow(host, block({ state: 'behind', behind: 3 }), { autoSync: true });
-      assert.equal(pill.className, 'sync-pill blue');
-      assert.equal(btn.disabled, false);
-    } },
-    { name: 'mountSyncRow wires pill, Sync and the switch', run: async () => {
-      const w = await dom(ROW);
-      const host = w.document.getElementById('sync-row');
-      const seen = [];
-      mountSyncRow(host, { onPill: () => seen.push('pill'), onSync: () => seen.push('sync'), onToggle: (on) => seen.push(`toggle:${on}`) });
-      w.document.getElementById('sync-pill').click();
-      w.document.getElementById('sync-btn').click();
-      const sw = w.document.getElementById('syncAuto');
-      sw.checked = false; sw.dispatchEvent(new w.Event('change'));
-      assert.deepEqual(seen, ['pill', 'sync', 'toggle:false']);
-    } },
-    { name: 'paintSyncRow: an Unknown pill disables Sync (the server would refuse it)', run: async () => {
-      const { JSDOM } = await import('jsdom');
-      const { window } = new JSDOM('<div id="r"><button class="sync-pill"><span class="sync-pill-txt"></span></button><button class="sync-btn"></button><input type="checkbox"></div>');
-      const host = window.document.getElementById('r');
-      paintSyncRow(host, block({ state: 'unknown' }));
-      assert.equal(host.querySelector('.sync-btn').disabled, true);
-      paintSyncRow(host, block({ state: 'behind', behind: 1 }));
-      assert.equal(host.querySelector('.sync-btn').disabled, false);
-    } },
-  ]);
-});
+const ROW = `<div id="sync-row" hidden><button type="button" id="sync-pill">Details</button></div><button id="opener">open</button>`;
 
 test('openSyncDialog: rows, commits as text, Escape/scrim close with focus return, onSync repaint and refusal note; offline auth copy + Retry, gone opener falls back', async () => {
   await checkRows([

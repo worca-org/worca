@@ -541,7 +541,6 @@ export function renderMemoryBlock(sections, { engine = 'claude', teamDir = null,
 }
 
 // ── health (§8) ──────────────────────────────────────────────────────────────
-export const MEMORY_LEVELS = Object.freeze(['fresh', 'ok', 'due', 'overdue', 'failing']);
 const DEFAULT_DEFRAG = Object.freeze({ writes: 10, files: 30, bytesPct: 60, alwaysOnBytes: 16384 });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const names = (list) => `${list.slice(0, 3).map((e) => `${e.name}.md`).join(', ')}${list.length > 3 ? ', …' : ''}`;
@@ -558,7 +557,7 @@ const names = (list) => `${list.slice(0, 3).map((e) => `${e.name}.md`).join(', '
  * file costs nothing until a matching file is read, so it is excluded from it.
  * failing = the scope's last recorded write ATTEMPT by a run failed (failedWrites > 0 and no store
  * write newer than lastFailedAt); it outranks every other level, fresh included, and a defragment
- * resets the counters.
+ * resets the counters. ok = none of these.
  */
 export function memoryHealth(entries, state, caps) {
   const list = Array.isArray(entries) ? entries : [];

@@ -36,7 +36,7 @@ import { loadAgentRegistry as realLoadAgentRegistry } from '../agent-registry.mj
 import { agentVocabulary } from '../auto/classify.mjs';
 
 /** The agents a hand-authored shape may place (spec §8.5): the classifier's vocabulary, one compact record each.
- *  selfLoop mirrors the assembler's BAD_SELF_LOOP rule EXACTLY (assemble.mjs:349,:363-367): the agent's FIRST
+ *  selfLoop mirrors the assembler's BAD_SELF_LOOP rule EXACTLY (assembleShape in assemble.mjs): the agent's FIRST
  *  `when:'blocking'` output exists and one of its `loop` inputs accepts that type (equal, or the input is `any`).
  *  Read from the registry's port objects, not the card's summary strings. */
 export function shapeAgents(registry, { all = false } = {}) {
@@ -97,7 +97,7 @@ export function catalogPlanning({ loadAgentRegistry = realLoadAgentRegistry, bui
 /**
  * Pure: a stored workflow template → the catalog shape. `tpl.steps` is already
  * Array<Array<{id,key}>> (outer = ordered step groups, inner = parallel nodes,
- * workflows.mjs:93-111 / :208-220), so this is a straight map against the agent
+ * `rowToTpl` in workflows.mjs), so this is a straight map against the agent
  * registry for display names; unknown keys fall back to the key itself.
  */
 export function shapeWorkflow(tpl, registry = {}) {

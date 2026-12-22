@@ -1,14 +1,12 @@
 // src/shared/review/findings.mjs — the finding-disposition contract (#990 slice 3). A role review raises findings; the
 // sink that acts on them (a refiner, an implementer) answers each id: fixed, or disputed with a reason. A finding with
-// no answer stays open, and is never dropped. Every round carries plain counts. Pure and browser-safe: the
-// orchestrator, run.mjs and the plan card import it.
+// no answer stays open, and is never dropped. Every round carries plain counts. Pure and browser-safe.
 export const DISPOSITIONS_MAX_BYTES = 262144;
 const TEXT_MAX = 300;
 const ENTRIES_MAX = 500;
 const CONFLICTS_MAX = 4;
 const CONFLICT_OPTIONS_MAX = 4;
-const CHOICE_MAX = 500;
-const PICKS_SCAN = CONFLICTS_MAX * 4;
+const CONFLICTS_SCAN = CONFLICTS_MAX * 4;
 const oneLine = (v, max = Infinity) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const list = (v, max = ENTRIES_MAX) => (Array.isArray(v) ? v.slice(0, max) : []);
 const live = (round) => (Array.isArray(round?.roles) ? round.roles : []).filter((r) => r && !r.skipped);
@@ -92,7 +90,7 @@ export function normalizeConflicts(raw, round) {
   const known = new Map(live(round).flatMap((r) => (r.findings || []).map((f) => [String(f.id), { role: r.key, section: f.section }])));
   const out = [];
   const seen = new Set();
-  for (const c of list(raw?.conflicts, PICKS_SCAN)) {
+  for (const c of list(raw?.conflicts, CONFLICTS_SCAN)) {
     const ids = list(c?.findings, 2).map((x) => oneLine(x));
     const [a, b] = ids.map((id) => known.get(id));
     if (ids.length < 2 || !a || !b || a.role === b.role || sectionKey(a.section) !== sectionKey(b.section)) continue;
@@ -105,46 +103,6 @@ export function normalizeConflicts(raw, round) {
     if (out.length === CONFLICTS_MAX) break;
   }
   return out;
-}
-
-/** The person's picks → { ok: true, picks: [{ id, choice }] } | { ok: false, error }. Unknown, empty and repeated
- *  ids are dropped; at most 16 raw entries are read. A choice is an option or free text of up to 500 characters. */
-export function normalizePicks(rawPicks, conflicts) {
-  const ids = new Set((Array.isArray(conflicts) ? conflicts : []).map((c) => c.id));
-  const picks = [];
-  for (const p of list(rawPicks, PICKS_SCAN)) {
-    const id = oneLine(p?.id);
-    const choice = typeof p?.choice === 'string' ? oneLine(p.choice) : '';
-    if (!ids.has(id) || !choice || picks.some((x) => x.id === id)) continue;
-    if (choice.length > CHOICE_MAX) return { ok: false, error: `a decision is over ${CHOICE_MAX} characters` };
-    picks.push({ id, choice });
-  }
-  return { ok: true, picks };
-}
-
-/** One Clarifications (Q&A) line per pick, in the plan's Q&A format. */
-export function conflictClarifications(conflicts, picks) {
-  const byId = new Map((Array.isArray(conflicts) ? conflicts : []).map((c) => [c.id, c]));
-  return (Array.isArray(picks) ? picks : []).filter((p) => byId.has(p.id))
-    .map((p) => `- **${p.id}** — ${byId.get(p.id).question} → **${oneLine(p.choice)} (decided at plan approval)**`);
-}
-
-const CLAR_RE = /^##[ \t]+Clarifications \(Q&A\)[ \t]*$/m;
-/** The plan markdown with `lines` added at the end of its "## Clarifications (Q&A)" section (made when missing). The
- *  "No clarifications were required" line is dropped, and a line already in the file is not added again. */
-export function withClarifications(markdown, rawLines) {
-  const text = String(markdown ?? '');
-  const have = new Set(text.split('\n'));
-  const lines = (Array.isArray(rawLines) ? rawLines : []).filter((l) => !have.has(l));
-  if (!lines.length) return text;
-  const m = CLAR_RE.exec(text);
-  if (!m) return `${text.replace(/\s*$/, '')}\n\n## Clarifications (Q&A)\n\n${lines.join('\n')}\n`;
-  const start = m.index + m[0].length;
-  const next = text.slice(start).search(/^##\s/m);
-  const end = next === -1 ? text.length : start + next;
-  const body = text.slice(start, end).replace(/^- No clarifications were required.*$/m, '').replace(/\s*$/, '');
-  return text.slice(0, start) + (body ? `${body}\n` : '\n\n') + `${lines.join('\n')}\n`
-    + (end < text.length ? `\n${text.slice(end)}` : '');
 }
 
 /** The dispositions file beside a findings file: `x-role-findings-r1.md` → `x-role-findings-r1-dispositions.json`. */

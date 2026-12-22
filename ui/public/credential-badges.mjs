@@ -6,16 +6,11 @@
 
 let data = null;
 let pending = null;
-const listeners = new Set();
 
 /** Replace the cached payload (app.js after a fetch; tests directly). */
 export function setCredentialData(d) {
   data = d && d.enabled ? d : null;
-  for (const fn of listeners) { try { fn(); } catch { /* a listener must not break the rest */ } }
 }
-
-/** Repaint hook: called whenever the cached payload changes. */
-export function onCredentialsChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
 /** Fetch /api/credentials once at a time; never throws (no broker or no answer = no badges). */
 export function loadCredentials(fetchImpl = globalThis.fetch) {

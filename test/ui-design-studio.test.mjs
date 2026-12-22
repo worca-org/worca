@@ -104,7 +104,7 @@ test('one head row: the kind and ⋯ sit beside the title, ⋯ leads to All desi
   await settle();
   assert.equal(q('#hs .chat-head-kind').textContent, 'Web page');
   assert.equal(q('#slot .dz-chat-bar'), null, 'no bar of its own over the dock');
-  for (const k of ['confirm', 'design', 'doc', 'fetch', 'host', 'initial', 'onRestored', 'planList', 'renderMarkdown', 'sendWs', 'setPick', 'unpin', 'pictures']) assert.ok(k in made[0], k);
+  for (const k of ['confirm', 'design', 'doc', 'fetch', 'host', 'initial', 'onRestored', 'planList', 'sendWs', 'setPick', 'unpin', 'pictures']) assert.ok(k in made[0], k);
   assert.ok(made[0].host.classList.contains('dz-chat-slot'));
   q('#hs [data-dz-more]').click();
   q('.menu.dz-more .menu-item').click();
@@ -238,16 +238,17 @@ test('a snapshot moves Export as a design-build frame does; another design\'s or
 test('the chat composer: a chat\'s design lends it its pins, Point, gear and payload, nothing more; a new design\'s first message reaches the dock once (takeStart)', async () => {
   const handed = [];
   const own = { lead: 'pins', nodes: ['point', 'gear'], payload: () => ({}), sent: () => {} };
-  const docks = [];
   let cards = 0;
-  const lend = (o) => { docks.push(o); return { composer: own, destroy() {} }; };
-  await rig({ createChat: lend, attach: false, setComposer: (e) => { handed.push(e); return null; }, onCards: () => { cards += 1; } }).settle();
-  assert.equal(docks[0].inline, true, 'inline: the chat draws the messages and the composer');
+  let dock = null;
+  const given = [];
+  const lend = (o) => { dock = o; return { composer: own, destroy() {} }; };
+  const lent = { refresh: () => given.push('refresh'), restore: (text) => given.push(text) };
+  await rig({ createChat: lend, attach: false, setComposer: (e) => { handed.push(e); return lent; }, onCards: () => { cards += 1; } }).settle();
   assert.deepEqual(handed.map((e) => [e.lead, e.nodes, e.payload, e.send, e.scope, e.sets, e.placeholder]),
     [['pins', ['point', 'gear'], own.payload, undefined, undefined, undefined, undefined]], 'the chat keeps its scope, Sets and placeholder');
   assert.ok(cards >= 1, 'the transcript\'s design cards are drawn once the dock is up');
-  await rig({ createChat: lend, attach: false }).settle();
-  assert.equal(docks[1].inline, false, 'with no chat composer to lend, the dock keeps its own');
+  dock.onComposerChange(); dock.restore('A page');
+  assert.deepEqual(given, ['refresh', 'A page'], 'a refused first message\'s words reach the chat\'s composer');
   keepStart(NEW_ID, { text: 'A launch page', files: [] });   // what a new design's send keeps (library.mjs startDesign)
   const made = [];
   const createChat = (o) => { made.push(o); return { destroy() {} }; };

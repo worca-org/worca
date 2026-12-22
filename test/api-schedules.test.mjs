@@ -14,6 +14,7 @@ import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after); // outer isolation: /api/run finishes ASYNC in-process
 
@@ -50,15 +51,7 @@ async function rmWithRetry(d) {
   }
 }
 /** entry.status mirrors the `state` frame, which lands BEFORE the `done` event that records the outcome. */
-async function until(fn, ms = 10000) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('condition never became true');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const until = (fn, ms = 10000) => waitFor(fn, { timeout: ms, step: 25 });
 const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
 
 before(async () => {
@@ -588,8 +581,8 @@ test('chain: B (sameAsSource + sourceFromPrevious) after a same-branch A commits
   const main = headOf(d);
   const a = await (await post('/api/run', { projectDir: d, prompt: 'A', title: 'A', mock: true, sameAsSource: true, sourceBranch: main, scheduledFor: inFuture(1500) })).json();
   const b = await (await post('/api/run', { projectDir: d, prompt: 'B', title: 'B', mock: true, sameAsSource: true, after: { kind: 'ticket', id: a.runId }, sourceFromPrevious: true })).json();
-  await new Promise((r) => setTimeout(r, 1600));
-  await schedulerTick();
+  // A is due 1.5 s out: tick on a clock 2 s ahead. A tick does nothing while another one runs, so ask until A is there.
+  await until(async () => { await schedulerTick({ now: Date.now() + 2000 }); return runs.get(a.runId); });
   const ea = await untilSettled(a.runId);
   assert.equal(ea.status, 'done');
   await until(async () => { await schedulerTick(); return runs.get(b.runId); }, 30000);

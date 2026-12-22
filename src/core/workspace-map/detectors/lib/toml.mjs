@@ -91,15 +91,3 @@ export function keyLine(lines, sections, section, key) {
   }
   return best;
 }
-
-/** 1-based line of the first line inside `section` containing `needle`; 0 when absent. */
-export function lineInSection(lines, sections, section, needle, from = 0) {
-  if (!needle) return 0;
-  const list = byName(sections).get(section.join('\u0000')) || [];
-  for (const s of list) {
-    const lo = Math.max(s.start + 1, from - 1);
-    for (let i = lo; i < s.end; i += 1) if (lines[i].includes(needle)) return i + 1;
-    for (let i = s.start + 1; i < Math.min(lo, s.end); i += 1) if (lines[i].includes(needle)) return i + 1;
-  }
-  return 0;
-}

@@ -49,7 +49,7 @@ function sendWorkflowShareError(res, err) {
   // a server fault — 422, the same code the validator's refusal uses. MAJ-5: a
   // minted id already in use is a 409 carrying that id, so the dialog can offer
   // rename/overwrite. Both bodies carry NO issues/errors array on purpose:
-  // app.js's saveWorkflow maps `error` straight into the save dialog's message
+  // app.js's gvApi.saveWorkflow hands `error` straight into the save dialog's message
   // line, verbatim.
   if (code === 'RESERVED_NAME') return res.status(422).json({ error: message });
   if (code === 'ID_TAKEN') return res.status(409).json({ error: message, id: err.id });

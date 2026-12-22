@@ -1,11 +1,18 @@
 // test/ui-run-start-icon.test.mjs — issue #1706: every control that starts a run, or opens New run to start one,
 // shows the same filled play triangle, from the one helper in ui/public/icons.mjs.
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { ICONS, RUN_ICON, RUN_ICON_PX, iconSvg, runIcon, runIconHtml, setRunButton } from '../ui/public/icons.mjs';
 import { assertRunIcon, RUN_PATH } from './helpers/run-icon.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { detailOn, openDetail, deliverRows, ROW, DETAIL, ok } from './helpers/history-detail-boot.mjs';
+import { checkRows } from './helpers/rows.mjs';
+
+// One test here drives the app and resets it itself (detailOn): the others skip the reset before each.
+const app = useSharedApp({ before, beforeEach: () => {}, after }, { level: 'advanced' });
 
 const newDoc = () => new JSDOM('<body></body>').window.document;
 
@@ -129,14 +136,14 @@ test('shell new-run/new.html: the "Start run now" menu row leads with it; Schedu
 
 // jsdom lays nothing out, so the two rules that would break "the same size and place" are read from the CSS.
 test('css: the Start run now row puts its icon beside the label, not above it', () => {
-  const css = read('scheduled-runs/scheduled-runs.css');
-  assert.match(css, /\.btn-split-menu \.menu-item:has\(> \.run-ic\)\{display:grid;grid-template-columns:auto minmax\(0,1fr\);/);
-  assert.match(css, /\.btn-split-menu \.menu-item > \.run-ic ~ \*\{grid-column:2;\}/);
+  const body = (sel) => styleRules().filter((r) => r.sel === sel).map((r) => r.body.trim()).join('');
+  assert.match(body('.btn-split-menu .menu-item:has(> .run-ic)'), /^display:grid;grid-template-columns:auto minmax\(0,1fr\);/);
+  assert.equal(body('.btn-split-menu .menu-item > .run-ic ~ *'), 'grid-column:2;');
 });
 
 test('css: the controls that are not a .btn space the icon from the label', () => {
-  assert.match(read('design-system/buttons-component.css'),
-    /:is\(\.chat-home-preset,\.ask-card-open-np,\.rd-prs-link\) > \.run-ic\{margin-inline-end:6px;vertical-align:middle;\}/);
+  const rule = styleRules().find((r) => r.sel === ':is(.chat-home-preset,.ask-card-open-np,.rd-prs-link) > .run-ic');
+  assert.equal(rule?.body.trim(), 'margin-inline-end:6px;vertical-align:middle;');
 });
 
 // ---- T3: the inventory ----
@@ -146,45 +153,35 @@ const sources = readdirSync(PUBLIC, { recursive: true }).map((p) => String(p).re
   .filter((p) => /\.(mjs|js|html)$/.test(p) && !p.startsWith('vendor/'));
 
 test('inventory: the filled play glyph is written in icons.mjs only', () => {
-  // app.js playIcon() draws the clarify Submit and "Accept & run": both continue a run, so #1706 leaves them as they are.
-  const allowed = { 'icons.mjs': 1, 'app.js': 1 };
-  assert.ok(sources.includes('app.js') && sources.includes('new-run/new.html'), 'the scan reaches the sources');
-  for (const file of sources) {
+  assert.ok(sources.includes('icons.mjs') && sources.includes('new-run/new.html'), 'the scan reaches the sources');
+  const copies = sources.filter((file) => file !== 'icons.mjs').flatMap((file) => {
     let text = read(file);
     // A static shell cannot call the helper: its exact copy of runIconHtml() is the one other way to write it.
     if (file.endsWith('.html')) text = text.replaceAll(' id="start-btn-play"', '').replaceAll(runIconHtml(), '');
-    assert.equal(text.split(RUN_PATH).length - 1, allowed[file] || 0, file);
-  }
+    return Array(text.split(RUN_PATH).length - 1).fill(file);
+  });
+  // The one other copy is playIcon(), the clarify Submit and "Accept & run": both continue a run, so #1706 leaves them as they are.
+  assert.equal(copies.length, 1, copies.join(', '));
 });
 
-test('inventory: every site that paints a run button still calls the helper', () => {
-  const SITES = [
-    ['app.js', "b.replaceChildren(runIcon(document), 'New')"],
-    ['app.js', "setRunButton(start, 'Start one')"],
-    ['app.js', "label: 'Rerun', icon: RUN_ICON"],
-    ['app.js', "setRunButton(pipelineFix, 'Resolve in a pipeline')"],
-    ['app.js', "setRunButton(b, 'Resolve')"],
-    ['run-presets-view.mjs', "setRunButton(b, 'Use')"],
-    ['chat/home-presets.mjs', 'setRunButton(b, p.name)'],
-    ['run-setup-overlay.mjs', 'setRunButton(go, GO_TEXT)'],
-    ['run-setup-overlay.mjs', 'setRunButton(go, CHECKING_TEXT)'],
-    ['run-setup-overlay.mjs', 'if (!closed) setRunButton(go, GO_TEXT)'],
-    ['ask-panel.mjs', "setRunButton(apply, 'Run now')"],
-    // Run page restyle run 07 (D21): Fix conflicts is the row that needs you's; the page gives it the run icon.
-    ['app.js', "(el.dataset.act === 'fix-conflicts' || el.dataset.act === 'base-pipeline') && !el.querySelector(':scope > .run-ic')) el.prepend(runIcon(document))"],
-    ['run-head.mjs', "label: 'Fix conflicts', icon: RUN_ICON"],
-    ['run-head.mjs', 'b.icon === RUN_ICON ? runIcon(doc)'],
-    ['schedules-view.mjs', "setRunButton(runNow, 'Run now')"],
-    ['schedules-view.mjs', "setRunButton(b, 'Run now')"],
-    ['workspace-map-view.mjs', "setRunButton(btn(doc, 'wm-rescan'), 'Re-scan')"],
-    ['memory-view.mjs', "setRunButton(btn, 'Defragment')"],
-    ['automations-view.mjs', "setRunButton(btn(doc, '', 'btn btn-sm', () => cb.onStartNow(e)), 'Start now')"],
-    ['requirements-view.mjs', "runIcon(document), 'Start in Worca'"],
-    ['requirements-view.mjs', 'runIcon(document), `Start again with v${nextVersion(f)}`'],
-    ['workflows/test-dialogs.mjs', "setRunButton(dlg.okButton, 'Start')"],
-    ['workflows/test-dialogs.mjs', 'setRunButton(dlg.okButton, noA || same || !e'],
-    ['workflows/example-editor.mjs', "setRunButton(btn(doc, '', saving(() => tryBtn, actions.tryOnce), 'btn'), 'Try your draft once now')"],
-    ['workflows/criteria-pages.mjs', "setRunButton(busyBtn(doc, '', () => actions.tryOnce(), 'btn btn-sm btn-primary'), 'Try your draft once now')"],
-  ];
-  for (const [file, needle] of SITES) assert.ok(read(file).includes(needle), `${file}: ${needle}`);
+// ---- a button a page repaints in place ----
+
+test('Fix conflicts in the row that needs you leads with one run icon, however often the row repaints', async () => {
+  const baseCheck = { status: 'conflicts', base: 'feat/log-ux', fileCount: 1, files: ['a.js'], at: new Date().toISOString() };
+  const conflicting = { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck } } };
+  const pr = { number: 7, state: 'OPEN', url: 'https://github.com/acme/web/pull/7', mergeable: 'CONFLICTING' };
+  const rows = [['a branch in conflict with its base', 'base-pipeline', { ...ROW }, conflicting], ['a pull request in conflict', 'fix-conflicts', { ...ROW, pr }, DETAIL]];
+  const arms = (url, opts, box) => (url.startsWith('/api/pr/checks') ? ok({ checks: null, mergeable: pr.mergeable, base: 'main', status: null, watch: { watching: false, status: 'idle' } })
+    : url.endsWith('/api/history') ? ok({ pipelines: box.rows.map((r) => ({ ...r })), ghAvailable: true }) : null);
+  await checkRows(rows.map(([name, act, row, detail]) => ({ name, run: async () => {
+    const ctx = await detailOn(app).detail({ rows: [row], detail, arms });
+    await deliverRows(ctx, [row]);                             // the shared app may still hold the row before this one
+    await openDetail(ctx, '');
+    const button = () => app.document.querySelector(`#hist-detail .rov-lead > .rov-need [data-act="${act}"]`);
+    const first = button();
+    assertRunIcon(first, 'Fix conflicts');
+    await deliverRows(ctx, [{ ...row, title: 'Renamed' }]);
+    assert.equal(button(), first, 'the repaint keeps the button');
+    assertRunIcon(button(), 'Fix conflicts');
+  } })));
 });

@@ -92,7 +92,7 @@ const ROWS = [
     .map((sel) => [sel, 'ui-schedule-dialog: one When block at a time, the rules panel shut']),
   ['.hd-after', 'ui-schedules-after-card: run-chain entry points'], ['.rd-after', 'ui-schedules-after-card: run-chain entry points'],
   ['.cost-pop', 'ui-cost-breakdown: the panel has a [hidden] rule'],
-  ...['.sync-row', '.sync-pill', '.sync-note', '.sync-commits', '.sync-go', '.rd-sync', '#shipit-base-warn', '.proj-sync', '.sync-checked']
+  ...['.sync-pill', '.sync-note', '.sync-commits', '.sync-go', '.rd-sync', '#shipit-base-warn', '.proj-sync', '.sync-checked']
     .map((sel) => [sel, 'ui-branch-sync-model: §6.3 explicit [hidden]']),
   ['.rd-glance', 'ui-running-detail: Details must replace the glance'],
   ['.hd-report', 'the ⋯ carrier keeps its [hidden] rule'],

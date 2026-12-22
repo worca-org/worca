@@ -17,6 +17,7 @@ import { MARK } from '../src/core/chat/receipts.mjs';
 import { SAY } from '../src/core/chat/conversation-bridge.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { holdMockTurn, isTextDelta } from './helpers/ask-hold.mjs';
 
 process.env.WORCA_MOCK = '1';
 useTempHome(after);
@@ -862,7 +863,7 @@ test('13. scope isolation', async () => {
 });
 
 // 14: Stop ends a running reply; New conversation rebinds TH1 to a fresh Ask thread (same scope) and old refs go stale.
-test('14. stop and new conversation', async () => {
+test('14. stop and new conversation', async (t) => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
   await idle(b.askThreadId);
@@ -874,12 +875,13 @@ test('14. stop and new conversation', async () => {
   await idle(b.askThreadId);
   const oldCard = lastCard(b.askThreadId, (x) => x.card?.type === 'question');
   const oldRef = await waitFor(() => latestRefIn('Pick one'));
-  process.env.WORCA_MOCK_SLOW_MS = '300';
+  // The turn is held once its words are out: Stop always meets a reply half way.
+  const hold = holdMockTurn(t, (f) => isTextDelta(f) && f.event.delta.text !== '[mock] ');
   try {
     const prevT = _testing.askJobs.get(b.askThreadId)?.turn;
     say('MOCK_SLOW long answer');
     await newTurn(b.askThreadId, prevT);
-    await settle(1000);
+    await waitFor(() => hold.reached() >= 1);
     let n = replies().length;
     click(latestRefIn('Stop'));
     assert.equal(await replyAfter(n), 'Stopping the reply.');
@@ -889,7 +891,7 @@ test('14. stop and new conversation', async () => {
     assert.ok(!/Got it/.test(last.text), 'a real turn was stopped, not a question event');
     const p = await waitFor(() => newPostsIn().slice().reverse().find((x) => /_Stopped\._$|^_Stopped before any reply\._$/.test(textOf(x))));
     assert.ok(textOf(p).endsWith('_Stopped._') || textOf(p) === '_Stopped before any reply._', textOf(p));
-  } finally { delete process.env.WORCA_MOCK_SLOW_MS; }
+  } finally { hold.dispose(); }
   // the open text card of the old thread would otherwise swallow later messages: it is in the OLD thread after rebind
   // TH1 switched scope in cases 6 and 13: New conversation is gone (case 22 pins the rules). Turn it back on in the
   // store only so this case can still pin the rebind on TH1, which every later case relies on.

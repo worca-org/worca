@@ -269,30 +269,6 @@ export async function mergedAt(coords, pr, { env = process.env } = {}) {
   return iso(pr?.updated_on);
 }
 
-/** D24: mark a draft PR ready for review. The PUT carries the title (an update must) and the description and reviewers
- *  as read, so the update cannot clear them. */
-export async function markReady({ prUrl, env = process.env } = {}) {
-  const p = parseBitbucketPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket pull request URL' };
-  try {
-    const { json } = await bbFetch('read', prApi(p), { env, gate: false });   // part of a write: never held
-    if (json?.draft !== true) return { ok: true };
-    const reviewers = (Array.isArray(json.reviewers) ? json.reviewers : []).filter((r) => r?.uuid).map((r) => ({ uuid: r.uuid }));
-    await bbFetch('write', prApi(p), { method: 'PUT', env,
-      body: { title: json.title, description: typeof json.description === 'string' ? json.description : '', reviewers, draft: false } });
-    return { ok: true };
-  } catch (e) { return watchFailure(e); }
-}
-
-/** D24: close a PR (declined), after a PR-level comment saying why. */
-export async function closePr({ prUrl, comment = '', env = process.env } = {}) {
-  const p = parseBitbucketPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket pull request URL' };
-  if (comment) { const c = await prComment({ prUrl, body: comment, env }); if (!c.ok) return c; }
-  try { await bbFetch('write', `${prApi(p)}/decline`, { method: 'POST', env }); return { ok: true }; }
-  catch (e) { return watchFailure(e); }
-}
-
 // Bitbucket's Markdown escapes HTML, so pr-watch's `<!-- worca:pr-watch -->` marker would show as text in every reply.
 // Outgoing bodies carry a link-reference marker instead, which Bitbucket renders as nothing, and get a blank line
 // before a list (Bitbucket needs one, GitHub does not); incoming bodies map it back, so countsAsRequest still knows

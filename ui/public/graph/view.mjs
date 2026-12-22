@@ -14,8 +14,6 @@
 // This file lives at depth 3 below the repo root, so the shared core is three
 // `..` up; the browser clamps that at the URL root and the server serves it at
 // /src/shared (P1). Absolute specifiers would break the Node-side UI tests.
-// graphBounds/fitBounds are imported HERE even though only Task 3 calls them:
-// this is the file's one geometry import and Task 3 appends code, not imports.
 import {
   ZOOM_MIN, ZOOM_MAX, ZOOM_K, LABEL_H,
   injectGeometry, nodeSize, portAnchor, graphBounds, fitBounds,

@@ -9,16 +9,11 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { autoResumeCandidates } from '../src/core/drain.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 const okVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' });
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 
 /** A producer that calls `stop(orch)` on its first execution, then hangs until aborted. */
 function stopsOnce(getOrch, stop) {

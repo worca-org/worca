@@ -26,8 +26,8 @@ export function shotPlan() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Chrome over CDP as tools/verify-runs-list-cdp.mjs does it. That file exports nothing, so its CHROME_PATHS /
-// CHROME_BIN lookup, the headless spawn and its local cdp() are copied here.
+// Chrome over CDP: a CHROME_BIN or install-path lookup, a headless spawn and a small cdp() of its own. The proofs share
+// launchChrome and connectCdp from tools/lib/cdp.mjs instead.
 async function openChrome() {
   const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];

@@ -19,6 +19,7 @@ import { getDb } from '../src/core/db.mjs';
 import { autoMergeBase, DIFF_BASE_REF_PREFIX } from '../src/core/worktree.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -96,12 +97,6 @@ function teammateAgain(w, file = 'late.txt') {
   git(w.a, ['fetch', '-q', 'origin']);
 }
 
-/** The v2 executor ABI: one entry per declared output port. */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 const ok = (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: 'x' });
 const codeExpect = (files, ls) => Math.round((0.5 + 0.1 * files + Math.pow(ls, 0.85) / 25) * 100) / 100;
 

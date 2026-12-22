@@ -2,14 +2,9 @@
    @keyframes are name-resolved, not cascaded, so their position relative to the
    rules that use them is irrelevant; what matters is that there is exactly one of
    each. Tasks 5, 6, 7, 10 and 12 grep before adding and add nothing. */
-@keyframes wr-spin{to{transform:rotate(360deg);}}
 @keyframes wr-pulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.45;transform:scale(.82);}}
 @keyframes wr-rise{0%{transform:translateY(10px);opacity:0;}100%{transform:translateY(0);opacity:1;}}
 @keyframes wr-blink{0%,49%{opacity:1;}50%,100%{opacity:0;}}
-/* Placed AFTER the rule it neutralizes — source order, not specificity, is what wins. */
-@media (prefers-reduced-motion: reduce){
-  .rc-sic .sic-spin{animation:none;}
-}
 
 /* ---------- Runs: one list beside one content pane (index.html section "runs") ---------- */
 .view[data-view="runs"]{flex:1 1 auto;min-height:0;padding:0;position:relative;}
@@ -258,7 +253,7 @@ button.runs-sec-head:focus-visible{outline:2px solid var(--ink);outline-offset:-
   .runs-shell > *{transition:none !important;}
 }
 /* style.css has no base .mono rule (only ancestor-scoped ones) — scope one to the
-   new subtree, exactly as :1608 does for .hd/#shipit-modal. */
+   new subtree, exactly as history/detail-header.css does for .hd/#shipit-modal. */
 .rd .mono{font-family:var(--mono);}
 
 

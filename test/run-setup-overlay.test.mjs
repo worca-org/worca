@@ -125,6 +125,12 @@ test('the workflow is a text label with no select; the rows show the project con
   assert.equal(o.q('[data-ui="runsetup-go"]').disabled, false);
 });
 
+test('a workflow with no name shows its id', async () => {
+  const o = await open({ workflow: async () => ({ ...WF, name: '' }) }, { workflowName: '' });
+  assert.equal(o.q('[data-ui="runsetup-workflow"]').textContent, 'wf_g');
+  o.handle.close();
+});
+
 test('edits: a model change resets an effort the new model lacks; a loop input is bounded; confirm sends exactly what is shown', async () => {
   const o = await open();
   change(o.q('[data-ui="model-n_impl"]'), 'claude-haiku-5-5');

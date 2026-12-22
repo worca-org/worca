@@ -88,11 +88,6 @@ export function rebindConversation(id, { askThreadId }, { now = Date.now() } = {
   });
 }
 
-export function setHeaderMessage(id, messageId) {
-  getDb();
-  prepare('UPDATE chat_conversations SET header_message_id = ? WHERE id = ?').run(messageId, id);
-}
-
 /** Any successful header scope pick (v86): the header never offers New conversation again for this conversation. Its
  *  live refs are spent in the same transaction, so a click on an older header answers "no longer valid". Idempotent. */
 export function retireNewConversation(id, { now = Date.now() } = {}) {

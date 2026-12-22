@@ -11,6 +11,7 @@ import { fakeAccounts, fileFakeOsStore, readFakeCalls, writeFakeState } from './
 import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
 import { CANARY, MCP_SERVER, PLUGIN, SAVED_AT, liveEntries, readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const ROOT = tmpDir('worca-migrate-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_MIGRATE_WAIT_MS'];
@@ -33,6 +34,7 @@ const { osItemName, osProbeItemName } = await import('../src/core/secrets/os-sto
 const { createVault } = await import('../src/core/secrets/vault.mjs');
 const { newVaultRef } = await import('../src/core/secrets/refs.mjs');
 const { readNotice } = await import('../src/core/secrets/notice.mjs');
+const { MIGRATE_LOCK_FILE } = await import('../src/core/secrets/files.mjs');
 
 const POSIX = process.platform !== 'win32';
 let n = 0;
@@ -508,8 +510,8 @@ test('a store that is present but refuses or hangs: every config file keeps its 
       assert.deepEqual(bytes(), before, name);
       assert.equal(existsSync(vaultFileOf(c.worca)), false, name);
       assert.equal(readNotice({ home: c.worca }), null, name);
-      // Work that lost the race ends on its own (its store calls are time-limited) and releases the locks.
-      await new Promise((res) => setTimeout(res, 700));
+      // Work that lost the race ends on its own (its store calls are time-limited) and releases the lock it ran under.
+      await waitFor(() => !existsSync(join(c.worca, MIGRATE_LOCK_FILE)), { timeout: 3_000 });
       writeFakeState(c.state, { state: 'available' });
       const again = await startSecretVault({ reason: 'start', deployment: 'local', log });
       assert.equal(again.state, 'done', `${name}: ${JSON.stringify(again)}`);

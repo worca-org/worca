@@ -92,6 +92,15 @@ test('status shows the running server\'s view (its E2B env decides the template)
     assert.match(r.errs[0], /computed in this shell/);
   }
 });
+test('a switch with a value is an unknown option, whatever the value: --clear=false keeps the spec', async () => {
+  const before = readProjectExecEnv(KEY).spec;
+  assert.ok(before, 'the rows above stored a spec');
+  for (const word of ['--clear=false', '--clear=no', '--clear=', '--clear=true', '--json=false', '--no-wait=0', '--bogus=1']) {
+    const r = await run(['spec', '--project', KEY, word]);
+    assert.deepEqual([r.code, r.out, r.errs], [2, [], [`unknown option ${word}`]], word);
+    assert.deepEqual(readProjectExecEnv(KEY).spec, before, word);
+  }
+});
 test('spec --clear removes it; --set with --clear, a missing --project and an unknown option are refused', async () => {
   let r = await run(['spec', '--project', KEY, '--clear']);
   assert.equal(r.code, 0); assert.equal(r.out[0], 'spec cleared');

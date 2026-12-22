@@ -258,7 +258,7 @@ async function propagateToVariants(key, baseMeta, dir) {
     // need re-pointing by hand.
     if (baseMeta.verdict && !variant.verdict) raw.verdict = { ...baseMeta.verdict };
     if (!baseMeta.verdict) delete raw.verdict;
-    if (variant.descriptionDerived) raw.description = '';   // never persist a derived blurb (agent-store.mjs:114)
+    if (variant.descriptionDerived) raw.description = '';   // never persist a derived blurb (as updateAgent does)
     delete raw.origin; delete raw.agentPath; delete raw.descriptionDerived;
     const issues = validateMetaV2(raw).errors;
     const merged = issues.length ? null : normalizeMeta(raw);

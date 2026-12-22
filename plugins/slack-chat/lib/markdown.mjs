@@ -125,21 +125,6 @@ export function toTelegramHtml(md) {
 }
 
 // ---------------------------------------------------------------------------
-// Discord markdown (pass-through)
-// ---------------------------------------------------------------------------
-
-/**
- * Convert standard markdown to Discord markdown.
- * Discord supports standard markdown natively, so this is a pass-through.
- *
- * @param {string} md
- * @returns {string}
- */
-export function toDiscordMarkdown(md) {
-  return md ?? '';
-}
-
-// ---------------------------------------------------------------------------
 // Slack mrkdwn
 // ---------------------------------------------------------------------------
 

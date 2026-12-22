@@ -2,7 +2,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -19,17 +18,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'public')
 const html = readIndexHtml();
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
-test('leaving the Requirements view tells it to release the Feature chat sheet (the page must not stay inert)', () => {
-  const app = readFileSync(join(root, 'app.js'), 'utf8');
-  assert.ok(app.replace(/\r?\n\s*/g, ' ').includes("if (name === 'requirements') void requirementsView.show(param); else requirementsView.leave();"));
-});
-test('app.js hands the Requirements view openRun: a started run opens on #running/<runId>', () => {
-  const app = readFileSync(join(root, 'app.js'), 'utf8').replace(/\r?\n\s*/g, ' ');
-  assert.ok(app.includes("openRun: (runId) => { location.hash = `#running/${runId}`; }"));
-});
 const hidden = (doc, view) => doc.querySelector(`[data-view="${view}"]`).classList.contains('hidden');
 
-async function boot(flags) {
+/** `answer(url, opts)`: a test's own answer to a request, or null for the empty one. */
+async function boot(flags, answer = () => null) {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
@@ -37,9 +29,9 @@ async function boot(flags) {
   window.WebSocket = class { constructor() { this.readyState = 1; this._l = {}; ws = this; }
     send() {} close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
   const urls = [];
-  window.fetch = (u) => {
+  window.fetch = (u, opts = {}) => {
     urls.push(String(u));
-    const body = String(u).includes('/api/requirements') ? { features: [] } : { config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: [], pipelines: 0, workspaces: 0 };
+    const body = answer(String(u), opts) || (String(u).includes('/api/requirements') ? { features: [] } : { config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: [], pipelines: 0, workspaces: 0 });
     return Promise.resolve({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
@@ -119,4 +111,41 @@ test('a brief frame reaches the view with its key: the brief page of that scope 
   recv({ type: 'requirements-changed', brief: 'workspace:ws:1' });
   await settle();
   assert.equal(n(), open + 1, 'its own scope: one fetch');
+});
+
+const feature = (ok, over = {}) => ({ seq: 4, id: 'FEAT-4', scopeType: 'project', scopeKey: 'shop-1', title: 'Cancel order', status: 'done', state: ok ? 'ready' : 'decide',
+  rounds: 1, costUsd: 0, busy: false, orientation: null, pending: null, lastError: null, starts: [], unaskedRejections: [], changedSinceStart: [],
+  spec: { goal: { text: 'Cancel', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [], criteria: [], assumptions: [], openQuestions: [], edited: {} },
+  readiness: { ok, passed: ok ? 1 : 0, total: 1, overridable: true, checks: [{ key: 'goal', ok, label: 'Goal with a success measure', hint: '' }] }, ...over });
+
+test('leaving the Requirements page closes its open dialog and gives the app back: nothing is left inert', async () => {
+  const { window, doc } = await boot({ requirements: true }, (url) => (url === '/api/requirements/4' ? { feature: feature(false), turns: [] } : null));
+  window.location.hash = 'requirements/feature/4';
+  await settle();
+  doc.querySelector('[data-ui="start-anyway"]').click();
+  await settle();
+  assert.ok(doc.querySelector('.req-dialog'), 'the start-before-Ready dialog');
+  assert.equal(doc.getElementById('requirements-host').hasAttribute('inert'), true, 'the page behind it');
+  window.location.hash = 'runs';
+  await settle();
+  assert.equal(hidden(doc, 'runs'), false);
+  assert.deepEqual([doc.querySelectorAll('.req-dialog').length, doc.getElementById('requirements-host').hasAttribute('inert')], [0, false]);
+});
+
+test('a run started from a feature opens on its own page', async () => {
+  const { window, doc, recv } = await boot({ requirements: true }, (url, opts) => {
+    if (url === '/api/requirements/4') return { feature: feature(true), turns: [] };
+    if (url === '/api/requirements/4/start' && opts.method === 'POST') return { runId: 'r9', version: 1, feature: feature(true, { state: 'started' }), turns: [] };
+    return url === '/api/requirements/4/note-check' ? { conflicts: [] } : null;
+  });
+  window.location.hash = 'requirements/feature/4';
+  await settle();
+  doc.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  recv({ type: 'hello', bootId: 'b', flags: { requirements: true }, runs: [{ runId: 'r9', status: 'running', title: 'Cancel order', projectDir: '/p/shop' }] });
+  doc.querySelector('[data-ui="runsetup-go"]').click();
+  await settle();
+  await settle();
+  assert.equal(window.location.hash, '#running/r9');
+  assert.equal(hidden(doc, 'requirements'), true);
 });

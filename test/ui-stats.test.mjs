@@ -12,7 +12,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -208,11 +208,12 @@ test('Last month, By person and Custom drive the /api/stats query', async () => 
 });
 
 test('narrow widths: the range control wraps (no sideways scroll) and tables sit in the shared table-wrap', () => {
-  const css = readStyleCss();
-  assert.match(css, /#stats-range\{[^}]*flex-wrap:wrap;/, 'six range buttons wrap at 290px');
-  assert.doesNotMatch(css, /#stats-range\{[^}]*overflow-x:auto/);
+  const rules = styleRules();
+  const range = rules.filter((r) => /#stats-range$/.test(r.sel)).map((r) => r.body).join(' ');
+  assert.match(range, /flex-wrap:wrap;/, 'six range buttons wrap at 290px');
+  assert.doesNotMatch(range, /overflow-x:auto/);
   // A grid item keeps min-width:auto, so a 1fr track grows to a table's min-content width; min-width:0 caps it.
-  assert.match(css, /\.charts-grid>\*\{min-width:0;\}/);
+  assert.ok(rules.some((r) => r.sel === '.charts-grid>*' && r.body.trim() === 'min-width:0;'));
 });
 
 test('a fresh load at #stats shows Statistics, not Chat; a late /api/flags at simple level keeps the hash', async () => {
@@ -331,19 +332,17 @@ test('remembered chip: a stored "tag" opens Cost; By person sends groupBy=person
 });
 
 test('Team metrics › Cost CSS: tokens only (light and dark); hidden parts hide through the global [hidden] rule', () => {
-  const css = readStyleCss();
-  const rules = css.match(/[^}]*(\.tm-heat|\.tm-todo|\.cr-tail|\.tm-view)[^{]*\{[^}]*\}/g) || [];
-  assert.ok(rules.length >= 8, `${rules.length} rules`);
-  for (const r of rules) assert.doesNotMatch(r.slice(r.indexOf('{')), /#[0-9a-f]{3,8}\b|rgb\(/i, r);
-  assert.doesNotMatch(css, /\.alloc-/);
-  // style.css:4 is written with spaces: `[hidden]:not([hidden="until-found"]) { display: none !important; }`
-  assert.match(css, /\[hidden\]:not\(\[hidden="until-found"\]\)\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+  const rules = styleRules();
+  const cost = rules.filter((r) => /\.tm-heat|\.tm-todo|\.cr-tail|\.tm-view/.test(r.sel));
+  assert.ok(cost.length >= 8, `${cost.length} rules`);
+  for (const r of cost) assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|rgb\(/i, r.sel);
+  assert.ok(rules.some((r) => r.sel === '[hidden]:not([hidden="until-found"])' && /^\s*display:\s*none\s*!important;?\s*$/.test(r.body)));
 });
 
 test('Statistics tag filter: placeholder and accessible name say tags', async () => {
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(appPath, 'utf8');
-  const line = src.split('\n').find((l) => l.includes('const statsTagInput'));
-  assert.match(line, /placeholder: 'Filter by tags: client:acme…'/);
-  assert.match(line, /label: 'Filter by tags \(key:value\)'/);
+  const ctx = await boot();
+  await ctx.showStats();
+  const input = ctx.window.document.querySelector('#stats-tags input.tag-input-text');
+  assert.equal(input.placeholder, 'Filter by tags: client:acme…');
+  assert.equal(input.getAttribute('aria-label'), 'Filter by tags (key:value)');
 });

@@ -49,7 +49,7 @@ function hostCarriesData(hostname) {
   return hostname.toLowerCase().split('.').slice(0, -2).some((l) => looksLikeData(l, LABEL_WORDY_CHARS) || labelLooksEncoded(l));
 }
 
-/** N9: Ask's data rule (checkWebUrl, web-fetch.mjs:42, :53-55): a link whose URL is too long or looks like it carries encoded data is
+/** Ask's data rule (checkWebUrl in web-fetch.mjs): a link whose URL is too long or looks like it carries encoded data is
  *  never opened, and here the host name too (above). Worca would otherwise send whatever a result wrote into a link (an example's
  *  data, say) to any public host. */
 export function linkCarriesData(url) {

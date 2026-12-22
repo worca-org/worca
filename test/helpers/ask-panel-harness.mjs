@@ -3,6 +3,7 @@
 // (spec §10.1), so the harness only builds a bare document and records what the
 // panel does with fetch / sendWs / raf / storage.
 import { JSDOM } from 'jsdom';
+import { sleep } from './wait.mjs';
 import { createAskPanel } from '../../ui/public/ask-panel.mjs';
 
 function makeStorage() {
@@ -101,7 +102,7 @@ export function makePanel(overrides = {}) {
     if (!rafQueue.length) rafQueue.push(...lastRafs.values());
     for (let i = 0; i < 5 && rafQueue.length; i++) rafQueue.splice(0).forEach((fn) => fn());
   };
-  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const tick = () => sleep(0);
   return { panel, window, doc: window.document, fetchCalls, wsSends, flush, tick, storage, resizeObservers, orbFrames };
 }
 

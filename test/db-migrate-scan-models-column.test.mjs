@@ -7,9 +7,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
 useTempHome(after);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name);
 
 test('a DB at the current version missing workspaces.scan_models_json gains it on open', () => {
   let db = getDb();

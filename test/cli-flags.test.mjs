@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;   // any experimental flag does
+const row = (state, source) => new RegExp(`^${KEY}\\t${state}\\texperimental\\t${source}$`, 'm');
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after);
 let sandbox;
@@ -35,16 +38,16 @@ test('worca flags list / on / off / reset, and a locked key is refused', async (
       for (const args of [['flags'], ['flags', 'list']]) {
         const r = await run(args);
         assert.equal(r.code, 0, r.stderr);
-        assert.match(r.stdout, /^flagsDemo\toff\texperimental\tdefault$/m);
+        assert.match(r.stdout, row('off', 'default'));
       }
     } },
     { name: 'on / off / reset round-trip settings.json', run: async () => {
-      assert.equal((await run(['flags', 'on', 'flagsDemo'])).code, 0);
-      assert.deepEqual(await stored(), { flagsDemo: true });
-      assert.match((await run(['flags'])).stdout, /^flagsDemo\ton\texperimental\tsettings$/m);
-      assert.equal((await run(['flags', 'off', 'flagsDemo'])).code, 0);
+      assert.equal((await run(['flags', 'on', KEY])).code, 0);
+      assert.deepEqual(await stored(), { [KEY]: true });
+      assert.match((await run(['flags'])).stdout, row('on', 'settings'));
+      assert.equal((await run(['flags', 'off', KEY])).code, 0);
       assert.equal(await stored(), undefined);
-      await run(['flags', 'on', 'flagsDemo']);
+      await run(['flags', 'on', KEY]);
       assert.equal((await run(['flags', 'reset'])).code, 0);
       assert.equal(await stored(), undefined);
     } },
@@ -53,13 +56,13 @@ test('worca flags list / on / off / reset, and a locked key is refused', async (
       assert.equal(r.code, 2);
       assert.match(r.stderr, /unknown flag "ghostFlag"/);
       assert.equal((await run(['flags', 'on'])).code, 2);
-      assert.equal((await run(['flags', 'toggle', 'flagsDemo'])).code, 2);
+      assert.equal((await run(['flags', 'toggle', KEY])).code, 2);
     } },
     { name: 'a WORCA_FLAGS-locked key is refused, and list says it is locked', run: async () => {
-      const r = await run(['flags', 'off', 'flagsDemo'], { WORCA_FLAGS: 'flagsDemo' });
+      const r = await run(['flags', 'off', KEY], { WORCA_FLAGS: KEY });
       assert.equal(r.code, 2);
       assert.match(r.stderr, /locked by WORCA_FLAGS/);
-      assert.match((await run(['flags'], { WORCA_FLAGS: 'flagsDemo' })).stdout, /^flagsDemo\ton\texperimental\tlocked by WORCA_FLAGS$/m);
+      assert.match((await run(['flags'], { WORCA_FLAGS: KEY })).stdout, row('on', 'locked by WORCA_FLAGS'));
     } },
   ]);
 });

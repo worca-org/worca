@@ -1,92 +1,51 @@
 #!/usr/bin/env node
-// tools/verify-schedules-line-cdp.mjs — headless-Chrome proof of the Schedules page's "runs wait in line" (the
-// schedules-runs-wait-in-line plan, section 5.9; docs/scheduled-runs.md). Seven scratch homes, one per mockup state
-// (s1-s7), are seeded in process through the real store functions; the server runs in this process and raw CDP drives
-// Chrome in the light scheme: s1 at 960 px, s2-s7 at 720 px, and every state again at 390 px (board 8 is s3 at 390).
-// Each named check prints ok/FAIL; the tool exits 1 on any failure. The page shots (page-<state>-<width>.png) go to
-// --out (default $SCHEDULES_LINE_SHOTS, else a mkdtemp folder, printed). With --boards, compare-<state>.html puts each
-// mockup board beside its page shot, with a CDP screenshot of it (compare-<state>.png).
-// NOT part of `npm test`: it needs Chrome (test/verify-schedules-line-cdp.test.mjs keeps its source from shrinking).
+// tools/verify-schedules-line-cdp.mjs — proves in Chrome that the Schedules page draws runs that wait in line as the mockup
+// boards do: their words, rails, marks and buttons, at each board's width and at 390 px (docs/scheduled-runs.md).
+// Seven homes, one per mockup state (s1-s7), are seeded through the real store functions; s1 is read at 960 px, s2-s7 at
+// 720 px, and every state again at 390 px (board 8 is s3 at 390), all in the light scheme. The page shots
+// (page-<state>-<width>.png) go to --out, else to SCHEDULES_LINE_SHOTS, else to a new temp folder (printed), and stay. With
+// --boards, compare-<state>.html puts each mockup board beside its page shot, and compare-<state>.png shows it.
 // Run: npm run verify:schedules-line [-- --root DIR] [--out DIR] [--boards DIR] [--report-only]
 //   --root DIR     the tree whose server and store are used and whose ui/public is served (default: this repo)
 //   --out DIR      where the page shots and compare pages go
 //   --boards DIR   the folder holding the mockup boards (board<N>-*.png)
 //   --report-only  print the failed checks but exit 0
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const arg = (k, d = null) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.url))));
-const REPORT_ONLY = process.argv.includes('--report-only');
 const BOARDS = arg('--boards') ? path.resolve(arg('--boards')) : null;
-const fromRoot = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
-
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-const made = [];   // every temp folder this run created (removed by exact path at the end; the shots stay)
-let chrome = null; let srv = null; const failures = []; let finishing = false;
-async function shutdown(code) {
-  try { if (chrome) process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ }
-  try { if (srv) await new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }); } catch { /* closed */ }
-  for (const d of made) { try { await rm(d, { recursive: true, force: true }); } catch { /* kept */ } }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); else if (e && typeof e !== 'string') console.error(e); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** One named check: `n` is its number in the plan's list (1-10; 0 is the seed itself; 11 came with review cycle 1). */
-function check(n, what, ok, detail = '') {
-  const name = `${n}. ${what}`;
-  if (ok) log(`ok   ${name}`);
-  else { failures.push(name); log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`); }
-  return !!ok;
-}
-async function finish() {
-  if (finishing) return;
-  finishing = true;
-  log(failures.length ? `${failures.length} check(s) failed:\n  ${failures.join('\n  ')}` : 'all checks passed');
-  console.log(`shots: ${OUT}`);
-  await shutdown(failures.length && !REPORT_ONLY ? 1 : 0);
-}
-const scratch = async (prefix) => { const d = await mkdtemp(path.join(tmpdir(), prefix)); made.push(d); return d; };
+/** One named check: `n` is its number (0 is the seed itself). */
+const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 
 // ---- homes: HOME holds settings.json; each state's WORCA_HOME/.worca-cc holds its own DB.
 const OUT = arg('--out') ? path.resolve(arg('--out'))
   : process.env.SCHEDULES_LINE_SHOTS ? path.resolve(process.env.SCHEDULES_LINE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sxl-shots-'));
 await mkdir(OUT, { recursive: true });
-const home = await scratch('worca-sxl-home-');
+const home = await proof.tempDir('worca-sxl-home-');
 const homeOf = (id) => path.join(home, id);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = homeOf('s1');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
 // The project the boards name: a repository folder called "worca".
 const DIR = path.join(home, 'code', 'worca');
-await mkdir(DIR, { recursive: true });
-for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: DIR });
-await writeFile(path.join(DIR, 'README.md'), '# worca\n');
-execFileSync('git', ['add', '-A'], { cwd: DIR });
-execFileSync('git', ['commit', '-qm', 'init'], { cwd: DIR });
-
-const { server } = await import(fromRoot('ui/server.mjs'));
-const db = await import(fromRoot('src/core/db.mjs'));
-const { projectKey } = await import(fromRoot('src/core/store.mjs'));
-const sched = await import(fromRoot('src/core/scheduler.mjs'));
-const seqs = await import(fromRoot('src/core/run-sequences.mjs'));
-srv = server;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+const { base, load, switchHome } = await startProofServer({ root: ROOT, home,
+  env: { WORCA_HOME: homeOf('s1'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  async seed() {   // once HOME has moved: git then reads no setting of this machine
+    await mkdir(DIR, { recursive: true });
+    for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: DIR });
+    await writeFile(path.join(DIR, 'README.md'), '# worca\n');
+    execFileSync('git', ['add', '-A'], { cwd: DIR });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: DIR });
+  } });
+const db = await load('src/core/db.mjs');
+const { projectKey } = await load('src/core/store.mjs');
+const sched = await load('src/core/scheduler.mjs');
+const seqs = await load('src/core/run-sequences.mjs');
 log(`server ${base} (root ${ROOT})`);
 
 // ---- seeding through the real store functions; every time is relative to the real now.
@@ -169,13 +128,13 @@ function plainChain(titles, { runAtMs, now }) {
   return out;
 }
 
-// ---- the states (section 2 of the plan): what each seeds and what its page must read.
+// ---- the states: what each seeds and what its page must read.
 const RUNNING = (lo, hi) => new RegExp(`^running now · (${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).join('|')}) min$`);
 const row = (t1, title, rule, eta = '') => ({ t1, t2: 'in line', title, rule, project: 'worca', eta });
 /** "Next", "2nd", "3rd", "4th" … "11th", "12th": a card's place in line, written out here (never from the page's modules). */
 const spot = (i) => { const n = i + 1; return i === 0 ? 'Next' : `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`; };
 let s5At = 0;   // s5's timed head (its seed sets it)
-const D8 = 'Decision D8: a run sequence’s line has no “Add a run at the end” (the board draws one).';
+const NO_ADD = 'A run sequence’s line has no “Add a run at the end” here (the board draws one).';
 const STATES = [
   { id: 's1', board: 1, width: 960,
     seed(now) {
@@ -198,7 +157,7 @@ const STATES = [
     timed: [['Release notes draft', /^in (1 h 59 min|2 h)$/], ['Dependency check', /^in /]],
     needs: [],
     done: [['Defragment: store', 'Running now'], ['Statistics page', 'Running now'], [PLAN, 'Finished in 34 min']],
-    caption: `${D8} The lines keep today’s order: plain rows of runs before run sequences (I7).` },
+    caption: `${NO_ADD} The lines keep today’s order: plain rows of runs before run sequences.` },
   { id: 's2', board: 2, width: 720,
     seed(now) { memorySequence(now, { plan: 'running' }); },
     headline: 'Nothing is scheduled', lines: {}, timed: [], needs: [], empty: true,
@@ -212,7 +171,7 @@ const STATES = [
     lines: { 'Defragment: store': { state: RUNNING(1, 4), mark: 'sx-live-dot', warn: false, rail: true, open: true,
       rows: [row('Next', 'Defragment: scheduler', 'After ‘Defragment: store’'), row('2nd', 'Defragment: settings', 'After ‘Defragment: scheduler’')],
       add: undefined, cancel: 'Cancel the 2 that wait' } },
-    timed: [], needs: [], done: [['Defragment: store', 'Running now'], [PLAN, 'Finished in 34 min']], caption: D8 },
+    timed: [], needs: [], done: [['Defragment: store', 'Running now'], [PLAN, 'Finished in 34 min']], caption: NO_ADD },
   { id: 's4', board: 4, width: 720,
     seed(now) {
       const sq = memorySequence(now, { plan: 'done', grown: true });
@@ -222,7 +181,7 @@ const STATES = [
     headline: '1 run waits its turn',
     lines: { 'Defragment: scheduler': { state: RUNNING(3, 6), mark: 'sx-live-dot', warn: false, rail: true, open: true,
       rows: [row('Next', 'Defragment: settings', 'After ‘Defragment: scheduler’')], add: undefined, cancel: 'Cancel the 1 that waits' } },
-    timed: [], needs: [], done: [['Defragment: scheduler', 'Running now'], ['Defragment: store', 'Finished in 10 min']], caption: D8 },
+    timed: [], needs: [], done: [['Defragment: scheduler', 'Running now'], ['Defragment: store', 'Finished in 10 min']], caption: NO_ADD },
   { id: 's5', board: 5, width: 720,
     seed(now) { s5At = now + 7 * HOUR + 45_000; plainChain(['Nightly cleanup', 'Rebuild the search index', 'Warm the caches'], { runAtMs: s5At, now }); },
     headline: /^Next run starts in (6 h 59 min|7 h)$/,
@@ -243,7 +202,7 @@ const STATES = [
     timed: [],
     needs: [{ title: '‘Defragment: store’ ended with an error', why: '2 runs wait behind it', buttons: ['Start the next anyway', 'Open run'] }],
     done: [['Defragment: store', 'Ended with an error'], [PLAN, 'Finished in 34 min']],
-    caption: `${D8} Done is not redrawn here (plan section 1): its error row reads “Ended with an error” with no duration.` },
+    caption: `${NO_ADD} Done is not redrawn here: its error row reads “Ended with an error” with no duration.` },
   { id: 's7', board: 7, width: 720,
     seed(now) {
       // Board 7 draws "Add a run at the end": a plain row of thirteen runs, the first one working.
@@ -259,12 +218,11 @@ const STATES = [
 ];
 // Board 8 is s3 at 390 px.
 const COMPARE = [...STATES.map((s) => ({ id: s.id, board: s.board, shot: `page-${s.id}-${s.width}.png`, caption: s.caption || '' })),
-  { id: 's8', board: 8, shot: 'page-s3-390.png', caption: D8 }];
+  { id: 's8', board: 8, shot: 'page-s3-390.png', caption: NO_ADD }];
 
 /** Open state `st`'s own home and seed it; then the server must answer what was seeded, its runs still running. */
 async function enter(st) {
-  db.closeDb();
-  process.env.WORCA_HOME = homeOf(st.id);
+  await switchHome(homeOf(st.id));
   await mkdir(homeOf(st.id), { recursive: true });
   liveRuns.length = 0;
   st.seed(Date.now());
@@ -289,37 +247,11 @@ async function stillRunning(st) {
 }
 
 // ---- chrome + cdp
-const profile = await scratch('worca-sxl-profile-');
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1440,900',
-  '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--allow-file-access-from-files', 'about:blank'],
-{ stdio: 'ignore', detached: true });
-let wsUrl = null;
-for (const end = Date.now() + 60_000; !wsUrl && Date.now() < end;) {
-  try {
-    const port = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim();
-    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(`console.error: ${(m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ')}`);
-};
-function cdp(method, params = {}, ms = 20000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--allow-file-access-from-files'] }), { timeoutMs: 20_000 });
+const errors = [];
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
+on('Runtime.consoleAPICalled', ({ type, args = [] }) => { if (type === 'error') errors.push(`console.error: ${args.map((a) => a.value ?? a.description ?? '').join(' ')}`); });
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
@@ -556,4 +488,5 @@ figure{margin:0}figcaption{margin:0 0 6px;font-weight:600}img{display:block;bord
 
 // 10. No page exceptions or console errors, in any state.
 check(10, 'no page exceptions or console errors', errors.length === 0, errors.slice(0, 4).join(' | '));
-await finish();
+console.log(`shots: ${OUT}`);
+await proof.shutdown();

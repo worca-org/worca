@@ -13,7 +13,7 @@ import { icon } from '../icons.mjs';
 import { PDF_KINDS, exportStem } from '../../../src/shared/design-names.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-// The mockup's own icons (canvas build.mjs:114), drawn at 16px with its 1.75 stroke.
+// The mockup's own icons, drawn at 16px with its 1.75 stroke.
 const MENU_ICONS = {
   html: [['path', { d: 'M12 4v11M7 11l5 5 5-5M5 20h14' }]],
   zip: [['rect', { x: '4', y: '3.5', width: '16', height: '17', rx: '2' }], ['path', { d: 'M12 3.5v3M12 8.5v2M12 12.5v2' }]],
@@ -171,7 +171,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
   let film = null;  // a video's MP4 in flight: { ctl, timer, base }, from its start until its file is saved
   let dlg = null;   // the open dialog: { type, modal, h, body, status, actions, guard, opener, ... }
 
-  // The head's trigger and its menu (canvas build.mjs:164-181).
+  // The head's trigger and its menu, as the mockup builds them.
   const trigger = make('button', 'btn');
   trigger.type = 'button';
   trigger.setAttribute('aria-haspopup', 'menu');

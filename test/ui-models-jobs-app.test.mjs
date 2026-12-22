@@ -4,26 +4,21 @@
 // follows the interface level and the flags, opens the block an address, "Used by" or a search row names, and draws
 // from bare stub bodies. The Models page's old Roles and Engines cards are gone; Project settings and the setup
 // assistant still draw their own rows. Stubs route by METHOD and path, as test/ui-models-catalogue-app.test.mjs does.
-import { test, afterEach } from 'node:test';
+// One app per file (test/helpers/shared-app-boot.mjs): the harness a tab nobody has opened yet picks is in
+// test/ui-models-jobs-app-first-load.test.mjs.
+import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { levelRank } from '../ui/public/ui-level.mjs';
 import { ENGINE_NAMES, engineLabel } from '../src/shared/engine-switch.mjs';
 import { ROLE_LABELS } from '../src/shared/model-roles.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
 // A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
-const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Task 2's catalogue (GET /api/config `models`), Task 3's settings and steps.
@@ -56,33 +51,15 @@ const modelsBody = () => ({
   uses: { 'gpt-6.1-sol': [{ kind: 'helper', engine: 'codex', key: 'overview', label: 'Run overview' }] },
 });
 
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 const ok = (body) => ({ status: 200, body });
 
-/** `arms`: [method, path, body | (postBody) => ({ status, body })], tried in order before the defaults (a path matches
- *  by prefix). `settings`: the GET /api/settings body, or a function of the window (asked on every GET); every answer is
- *  a fresh copy. `level`: the server-rendered interface mode (Expert unless a case says otherwise). Every call is
- *  "<METHOD> <url>"; POST bodies are parsed into `posts`. */
-async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, level = 'expert', config = { models: CAT, steps: STEPS },
-  engines = { engines: ALL_READY }, projects = [] } = {}) {
-  const page = html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`);
-  const dom = trackDom(new JSDOM(page, { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message)));
-  const calls = [];
-  const posts = [];
-  const read = () => clone(typeof settings === 'function' ? settings(window) : settings);
+/** The server: `arms` first, [method, path, body | (postBody) => ({ status, body })] (a path matches by prefix), then the
+ *  defaults. `settings`: the GET /api/settings body, or a function of the window (asked on every GET); every answer is a
+ *  fresh copy. `calls` gets every "<METHOD> <url>", `posts` every parsed POST body. */
+function server({ arms = [], settings = SETTINGS, config = { models: CAT, steps: STEPS }, engines = { engines: ALL_READY }, projects = [], calls = [], posts = [] } = {}) {
+  const read = () => clone(typeof settings === 'function' ? settings(app.window) : settings);
   const all = [
     ...arms,
     ['GET', '/api/models', () => ok(modelsBody())],
@@ -94,8 +71,8 @@ async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, leve
     ['GET', '/api/engine-locks', ok({ engines: [] })],
     ['GET', '/api/projects', ok({ projects })],
   ];
-  window.fetch = (url, opts = {}) => {
-    const u = String(url).replace(/^https?:\/\/[^/]+/, '');
+  return (url, opts) => {
+    const u = url.replace(/^https?:\/\/[^/]+/, '');
     const method = opts.method || 'GET';
     calls.push(`${method} ${u}`);
     let body = null;
@@ -107,16 +84,47 @@ async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, leve
     }
     return answer(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }));
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+}
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  level: 'expert',
+  fetchHandler: server(),
+  setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
+});
+
+/** The Jobs tab keeps its draft, the rows an Override showed, each card's Show all and the harness it shows for the
+ *  session. Undo them through the tab's own controls, end on `engine`'s tile, and take the drawn tab away, so a test
+ *  sees only what its own read drew. */
+function tidyJobs(engine) {
+  const { document: doc } = app;
+  doc.querySelector('.mdl-pick-pop, .mdl-over-pop')?.remove();
+  doc.querySelector('#jobs-root .mdl-discard')?.click();
+  for (const section of ['steps', 'helpers']) {
+    const all = doc.querySelector(`#jobs-${section} .mdl-show-all`);
+    if (all?.textContent === 'Show less') all.click();
   }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
+  hx(doc, engine)?.click();
+  doc.getElementById('jobs-root').replaceChildren();
+}
+
+let projectsShown = [];
+/** The shared app as a test wants it, opened on `hash` with ONE route: the Jobs tab, on the settings' default harness,
+ *  with no draft. `level`: the interface mode (Expert unless a case says otherwise). The rest: see server(). */
+async function boot({ hash = 'models/jobs', level = null, projects = [], ...answers } = {}) {
+  const { window, document: doc } = app;
+  const settings = typeof answers.settings === 'function' ? answers.settings(window) : answers.settings;
+  tidyJobs(settings?.runEngine || 'claude');
+  const calls = [];
+  const posts = [];
+  await app.fresh({ level, fetchHandler: server({ ...answers, projects, calls, posts }) });
+  if (projects.length || projectsShown.length) {
+    projectsShown = projects;
+    app.recv({ type: 'projects-changed' });
+    await settle();
+  }
+  window.location.hash = hash;
   await settle();
-  return { window, doc: window.document, calls, posts };
+  return { window, doc, calls, posts };
 }
 
 async function go(window, hash) {
@@ -150,7 +158,7 @@ async function over(window, doc, label) {
   await settle(2);
 }
 const broadcast = async () => {
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  app.recv({ type: 'settings-changed' });
   await settle();
 };
 const count = (calls, call) => calls.filter((c) => c === call).length;
@@ -397,7 +405,7 @@ test('8b: an address naming its harness opens that harness, whatever the default
     assert.ok(doc.getElementById('jobs-helpers')?.classList.contains('is-found'), `default ${runEngine}: its Helper jobs card`);
   }
   const { window, doc } = await boot({ hash: 'models/jobs', settings: { ...SETTINGS, runEngine: 'codex' } });
-  assert.equal(pressed(doc), 'codex', 'the tab opens on the default');
+  assert.equal(pressed(doc), 'codex', 'precondition: another harness shows');
   await go(window, 'models/jobs/helpers/claude');
   assert.equal(pressed(doc), 'claude', 'a hop inside the page moves the harness too');
   assert.ok(doc.getElementById('jobs-helpers').classList.contains('is-found'));
@@ -496,14 +504,6 @@ test('13: the harness line says whether the picked harness can start runs (GET /
   await broadcast();
   assert.equal(line(), 'Codex can start runs: its CLI is installed and signed in. Note: could not check the codex sign-in.', 'a broadcast keeps the last readiness');
   assert.equal(hx(doc, 'gemini').disabled, true, "the read's broker lock greys the tile");
-  // The tab's own read brings the broker's locks, also when the Catalogue never drew (its read failed).
-  const noCatalogue = await boot({ engines, arms: [['GET', '/api/models', { status: 500, body: { error: 'boom' } }]] });
-  assert.equal(hx(noCatalogue.doc, 'gemini').disabled, true);
-  // A locked default harness gives way to Claude Code.
-  const locked = await boot({ engines, settings: { ...SETTINGS, runEngine: 'gemini' } });
-  assert.equal(pressed(locked.doc), 'claude');
-  assert.ok(tile(locked.doc, 'claude', 'deep'), 'the roles drawn are Claude Code\'s');
-  assert.equal(tile(locked.doc, 'gemini', 'deep'), null);
 });
 
 test('14: Command summaries sits under Helper jobs while its flag is on, with its default model', async () => {

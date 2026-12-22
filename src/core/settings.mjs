@@ -53,7 +53,6 @@
 // is deliberately no in-module cache: worcaHome() is read fresh per operation,
 // so a saved root takes effect for new runs/listing without a server restart.
 
-import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
 import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
 import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
@@ -4023,36 +4022,6 @@ export async function setChatHomePinsFor(person, list) {
   settings.chatHomePins = map;
   await persistSettings(settings);
   return chatHomePinsFor(person);
-}
-
-/** The answerer profile (the lead a person shapes as): per person, keyed like the Chat home pins. It describes the
- *  person, not a project, so it sits outside the user-to-project settings cascade. */
-function answererMap(settings) {
-  const m = settings.answererProfiles;
-  return Object.assign(Object.create(null), m && typeof m === 'object' && !Array.isArray(m) ? m : {});
-}
-
-/** The person's profile, `{ lead }` (null when never set or unknown; a stored lead that is no lead any more reads
- *  null). Never throws. */
-export function answererProfileFor(person) {
-  if (homeGuarded()) return { lead: null };
-  const lead = answererMap(readSettings())[pinsPersonKey(person)]?.lead;
-  return { lead: isAnswererLead(lead) ? lead : null };
-}
-
-/** Set the person's lead, keeping the record's other keys. Throws { code: 'BAD_LEAD' } before any write, naming the
- *  leads. */
-export async function setAnswererProfileFor(person, { lead } = {}) {
-  if (!isAnswererLead(lead)) throw Object.assign(new Error(`Pick one of: ${answererLeadKeys().join(', ')}`), { code: 'BAD_LEAD' });
-  const settings = readSettings();
-  const map = answererMap(settings);
-  const key = pinsPersonKey(person);
-  const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
-  record.lead = lead;
-  map[key] = record;
-  settings.answererProfiles = map;
-  await persistSettings(settings);
-  return answererProfileFor(person);
 }
 
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */

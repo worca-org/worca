@@ -311,55 +311,16 @@ test('pr client: a personal repository (~owner) is refused with a clear message,
   assert.equal(f.calls.length, 0, 'a personal repository never touches the server');
 });
 
-test('pr client: markReady PUT and closePr decline/comment request shapes; request() allowlists the host', async () => {
-  const draft = prJson({ draft: true, reviewers: [{ user: { name: 'ann' } }] });
-  const f = fakeFetch([
-    { match: /pull-requests\/7$/, method: 'GET', reply: res(200, draft) },
-    { match: /pull-requests\/7$/, method: 'PUT', reply: res(200, prJson()) },
-  ]);
-  serverPr._testing.setFetch(f);
-  assert.deepEqual(await serverPr.markReady({ prUrl: PR_URL, env: ENV }), { ok: true });
-  const put = f.calls.find((c) => c.method === 'PUT');
-  assert.equal(put.body.version, 1, 'the PUT carries the version so the update is not refused as out of date');
-  assert.equal(put.body.draft, false);
-  assert.deepEqual(put.body.reviewers, [{ user: { name: 'ann' } }]);
-
-  // closePr: a comment is POSTed first (like Cloud), the decline sends the version in the URL and the body.
-  const f2 = fakeFetch([
-    { match: /pull-requests\/7$/, reply: res(200, prJson()) },
-    { match: /pull-requests\/7\/comments$/, method: 'POST', reply: res(201, {}) },
-    { match: /pull-requests\/7\/decline/, method: 'POST', reply: res(200, {}) },
-  ]);
-  serverPr._testing.setFetch(f2);
-  assert.deepEqual(await serverPr.closePr({ prUrl: PR_URL, comment: 'superseded by #9', env: ENV }), { ok: true });
-  const decline = f2.calls.find((c) => /\/decline/.test(c.url));
-  assert.match(decline.url, /decline\?version=1$/, 'the decline names the version as a query parameter too');
-  assert.deepEqual(decline.body, { version: 1 });
-  const comment = f2.calls.find((c) => /\/comments$/.test(c.url));
-  assert.deepEqual(comment.body, { text: 'superseded by #9' });
-  // A comment that fails refuses the close instead of losing the reason: the PR GET answers, the comment POST is
-  // refused, and no decline is sent.
-  const f3 = fakeFetch([
-    { match: /pull-requests\/7$/, method: 'GET', reply: res(200, prJson()) },
-    { match: /pull-requests\/7\/comments$/, method: 'POST', reply: res(500, { errors: [{ message: 'nope' }] }) },
-    { match: /pull-requests\/7\/decline/, method: 'POST', reply: res(200, {}) },
-  ]);
-  serverPr._testing.setFetch(f3);
-  const refused = await serverPr.closePr({ prUrl: PR_URL, comment: 'why', env: ENV });
-  assert.equal(refused.ok, false);
-  assert.match(refused.error, /close comment/, 'the refusal names the comment, not an unrouted request');
-  assert.ok(f3.calls.some((c) => /\/comments$/.test(c.url)), 'the comment POST was attempted');
-  assert.equal(f3.calls.some((c) => /\/decline/.test(c.url)), false, 'no decline after a failed comment');
-
+test('pr client: request() makes no call to a host off the allowlist', async () => {
   // request() refuses a host outside the allowlist even when a URL is handed in directly (defense in depth).
-  const f4 = fakeFetch([{ match: /bbs-else\.example|bbs\.example/, reply: res(200, prJson()) }]);
-  serverPr._testing.setFetch(f4);
+  const f = fakeFetch([{ match: /bbs-else\.example|bbs\.example/, reply: res(200, prJson()) }]);
+  serverPr._testing.setFetch(f);
   const offList = await serverPr.viewPr({ prUrl: 'https://bbs-else.example.com/projects/PROJ/repos/api/pull-requests/7', env: ENV });
   assert.equal(offList, null, 'a non-allow-listed host answers like an auth failure: no request leaves');
-  assert.equal(f4.calls.length, 0, 'no network call to a host outside WORCA_BB_SERVER_HOSTS');
+  assert.equal(f.calls.length, 0, 'no network call to a host outside WORCA_BB_SERVER_HOSTS');
 });
 
-test('pr client: an open limit window holds lookups, never the reads inside a write (create, mark ready, close)', async () => {
+test('pr client: an open limit window holds lookups, never the reads inside a write (create)', async () => {
   const limits = await import('../src/core/host-rate-limit.mjs');
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -369,10 +330,7 @@ test('pr client: an open limit window holds lookups, never the reads inside a wr
     const f = fakeFetch([
       { match: /pull-requests\?state=OPEN&/, reply: res(200, { values: [], isLastPage: true }) },
       { match: /pull-requests$/, method: 'POST', reply: res(201, prJson({ id: 8 })) },
-      { match: /pull-requests\/7$/, method: 'GET', reply: res(200, prJson({ draft: true })) },
-      { match: /pull-requests\/7$/, method: 'PUT', reply: res(200, prJson()) },
-      { match: /pull-requests\/7\/comments$/, method: 'POST', reply: res(201, {}) },
-      { match: /pull-requests\/7\/decline/, method: 'POST', reply: res(200, {}) },
+      { match: /pull-requests\/7$/, method: 'GET', reply: res(200, prJson()) },
     ]);
     serverPr._testing.setFetch(f);
     limits._testing.useDir(dir);
@@ -384,10 +342,6 @@ test('pr client: an open limit window holds lookups, never the reads inside a wr
     const created = await serverPr.createPr({ base: 'main', head: 'feat/x', title: 'T', baseRepo: REPO, env: ENV });
     assert.equal(created.ok, true, `createPr is not held: ${created.error || ''}`);
     assert.ok(f.calls.some((c) => c.method === 'GET' && /state=OPEN&/.test(c.url)), 'the duplicate check still ran');
-    assert.deepEqual(await serverPr.markReady({ prUrl: PR_URL, env: ENV }), { ok: true });
-    assert.ok(f.calls.some((c) => c.method === 'PUT'), 'mark ready read the PR and sent the PUT');
-    assert.deepEqual(await serverPr.closePr({ prUrl: PR_URL, comment: 'why', env: ENV }), { ok: true });
-    assert.ok(f.calls.some((c) => /\/decline/.test(c.url)), 'close read the PR and declined it');
   } finally {
     limits._testing.reset();
     rmSync(dir, { recursive: true, force: true });

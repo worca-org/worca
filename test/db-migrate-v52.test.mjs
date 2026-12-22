@@ -6,14 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-test('fresh DB has pipeline_member_prs', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 52);
-  const cols = db.prepare('PRAGMA table_info(pipeline_member_prs)').all().map((c) => c.name);
-  assert.deepEqual(cols, ['pipeline_id', 'member_key', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at']);
-});
+import { FRESH, cols, shape } from './helpers/db-shape.mjs';
 
 test('the ladder from 43 backfills workspace rows only, idempotently', () => {
   const db = new DatabaseSync(':memory:');
@@ -24,6 +17,7 @@ test('the ladder from 43 backfills workspace rows only, idempotently', () => {
   db.prepare(`INSERT INTO pipelines (id, project_key, target, pr_url) VALUES ('p1', 'beta-00000002', 'project', 'https://github.com/o/b/pull/4')`).run();
   db.exec('PRAGMA user_version = 43');
   migrate(db);
+  assert.deepEqual(shape(db), FRESH);
   const rows = db.prepare('SELECT pipeline_id, member_key, pr_url, pr_number, pr_state FROM pipeline_member_prs').all();
   assert.deepEqual(rows.map((r) => ({ ...r })), [
     { pipeline_id: 'w1', member_key: 'alpha-00000001', pr_url: 'https://github.com/o/a/pull/3', pr_number: 3, pr_state: 'MERGED' },
@@ -42,8 +36,7 @@ test('a minimal hand-seeded pipelines(id) DB migrates past v52 without throwing'
   db.exec('PRAGMA user_version = 17');
   assert.doesNotThrow(() => migrate(db));
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-  const cols = db.prepare('PRAGMA table_info(pipeline_member_prs)').all().map((c) => c.name);
-  assert.ok(cols.includes('member_key'), 'the table still arrives through INCREMENTAL_TABLES');
+  assert.ok(cols(db, 'pipeline_member_prs').includes('member_key'), 'the table still arrives through INCREMENTAL_TABLES');
   db.close();
 });
 

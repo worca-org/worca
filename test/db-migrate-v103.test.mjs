@@ -13,7 +13,7 @@
 // design chats reset, pipelines.finished_at / credit_key: test/db-migrate-v96.test.mjs to test/db-migrate-v100.test.mjs) and
 // Part 1's revisions moved to 101, then v102 until dev took 101 (ask_messages.superseded_by, test/db-migrate-v101.test.mjs)
 // and Part 1's revisions moved to 102 (test/db-migrate-v102.test.mjs). No DB these branches stamped before 96 has dev's
-// Design tables, none they stamped before 100 has dev's 96–100, and none has dev's 101. A fresh DB, a DB at Part 1's 101,
+// Design tables, none they stamped before 100 has dev's 96–100, and none has dev's 101. A DB at Part 1's 101,
 // 90, 89, 87, 85, 84, 83 or 79, one at dev's 101, 100, 95, 89, 88, 87, 86, 85, 84 or 83, one at 77, one that branch already
 // stamped 102, 97, 91, 90, 88, 86, 85, 80 or 78 (revisions + wf_test_* tables, without dev's later rungs), or one at Part 1's
 // earlier 77 reaches the current version complete.
@@ -21,39 +21,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const stamp = (db) => db.prepare('PRAGMA user_version').get().user_version;
-const TABLES = {
-  wf_test_examples: ['id', 'workflow_id', 'name', 'request', 'answers', 'otherwise', 'basics', 'checks', 'tries', 'note',
-    'from_pipeline', 'from_use', 'from_verdict', 'created_by', 'created_at', 'updated_at',
-    'criteria', 'judge'],   // the last two are v105 (workflow tests Part 4)
-  wf_test_example_files: ['example_id', 'name', 'data', 'sha256', 'size'],
-  wf_test_runs: ['id', 'workflow_id', 'kind', 'a_use', 'b_use', 'a_fp', 'b_fp', 'example_ids', 'tries', 'quick', 'cap_usd',
-    'connectors', 'status', 'stop_reason', 'stop_detail', 'started_by', 'created_at', 'finished_at'],
-  wf_test_tries: ['id', 'run_id', 'workflow_id', 'example_id', 'use_ref', 'fp', 'example_fp', 'try_no', 'mock', 'connectors', 'status',
-    'run_key', 'pipeline_id', 'verdict', 'cost_usd', 'started_at', 'finished_at',
-    'start_commit', 'disk_bytes', 'setup', 'changes'],   // the last four are v104 (workflow tests 3a)
-  wf_test_run_tries: ['run_id', 'try_id', 'side'],
-};
+const TABLES = ['wf_test_examples', 'wf_test_example_files', 'wf_test_runs', 'wf_test_tries', 'wf_test_run_tries'];
 const CHAT = ['chat_conversations', 'chat_controls', 'chat_deliveries', 'chat_inbound_seen'];
 const DESIGN = ['designs', 'design_builds', 'design_agents', 'design_cost_ledger', 'design_pictures'];
 
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
-
 function assertComplete(db) {
-  assert.ok(stamp(db) >= 103);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  for (const [t, want] of Object.entries(TABLES)) assert.deepEqual(cols(db, t), want, t);
+  assert.ok(version(db) >= 103);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(cols(db, 'pipelines').includes('is_test'), 'pipelines.is_test');
   assert.ok(cols(db, 'workflow_revisions').length, 'workflow_revisions (v102)');
   assert.ok(cols(db, 'workflows').includes('live_version_no'), 'workflows.live_version_no (v102)');
@@ -84,7 +60,7 @@ function assertComplete(db) {
   assert.ok(cols(db, 'ask_messages').includes('superseded_by'), 'ask_messages.superseded_by (v101)');
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 }
-const WT = `ALTER TABLE pipelines DROP COLUMN is_test; ${Object.keys(TABLES).map((t) => `DROP TABLE ${t};`).join(' ')}`;
+const WT = `ALTER TABLE pipelines DROP COLUMN is_test; ${TABLES.map((t) => `DROP TABLE ${t};`).join(' ')}`;
 const WF = 'ALTER TABLE workflows DROP COLUMN live_version_no; DROP TABLE workflow_revisions;';
 const A3 = 'DROP TABLE req_helper_messages; ALTER TABLE req_cost_ledger DROP COLUMN helper_message_id;';
 const A8 = 'DROP TABLE req_attachments; ALTER TABLE req_cost_ledger DROP COLUMN attachment_id; ALTER TABLE req_starts DROP COLUMN files_json;';
@@ -147,13 +123,6 @@ const fromStamp = (sql, at) => {
   migrate(db);
   return db;
 };
-
-test('fresh DB: the workflow test tables exist and pipelines has is_test', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 103);
-  assertComplete(db);
-});
 
 test("a DB at dev's 101 (no workflow revisions, no workflow tests) gets them all and is stamped current", () => {
   assertComplete(fromStamp(`${PART4} DROP TABLE wf_test_example_projects; ${WT} ${WF}`, 101));
@@ -311,7 +280,7 @@ test("a DB at Part 1's earlier 77 (workflow revisions, no A8 / A3 / dev 79–88 
 
 test('a DB stamped past this version without the tables or the column is repaired', () => {
   const db = fromStamp(WT, SCHEMA_VERSION + 1);
-  for (const [t, want] of Object.entries(TABLES)) assert.deepEqual(cols(db, t), want, t);
+  assert.deepEqual(shape(db), FRESH);
   assert.ok(cols(db, 'pipelines').includes('is_test'));
 });
 

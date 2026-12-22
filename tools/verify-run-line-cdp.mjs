@@ -1,88 +1,40 @@
 #!/usr/bin/env node
-// tools/verify-run-line-cdp.mjs — headless-Chrome proof of the run page's one-line status bar (run page restyle plan 1,
-// slice 4, task 4.7): ui/public/run-line.mjs and runs/run-line.css as the app serves them, on the mock engine. jsdom
-// has no layout, so this is where the names' measure, the check's fold, the glide against the halo, the bubbles'
-// z-order, the hover slots and the observer's target are proved. The lines are built in node from the test helper's
-// fixtures (test/helpers/run-line-fixtures.mjs: the Pipeline sheet's moments, the tones, the last round, a step the ink
-// passed, a step running beside the bubble, the Nested sheet's 6 steps, Promo's 11, a 60-character name) and handed to
-// the page as runs; the page calls runLine, then paintRunLine with no options, in one run screen (`.rd`) per width:
-// 1150, 760, 350 and 270px (the last two narrow by the screen's own width). Each state is shot per width in light and
-// dark, and checked: names on at 4 and 6 steps on 1150 and off at 11; shown names 12px apart inside the zone; a done
-// name's check 12px wide, a to-go name's 0; every bubble inside the zone; a waiting bubble clear of the arrow's upright;
-// the zone 52 or 84px tall. Then: a host made at display: none and shown; a run screen resized 1150 → 700 → 1150; the
-// glide's distance (k × W / n); a glide that never replays when its run screen is shown again (nor one painted while it
-// was hidden); the still paint released two frames later with the halo running; nothing running under
-// reduced motion; every dot's hover slot and the bubble's own pill under the pointer; in dark, every colour under the
-// bar a neutral grey, transparent or a status base (the family discs and the round chip aside); the group and its list
-// in the accessibility tree; no page exceptions.
-// NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops after 30 minutes. The
-// last stdout line is `ok` (exit 0) or `FAIL <n>: <first failing check>` (exit 1); the cap exits 2. PNGs and
-// run-line-measure.json stay in SHOTS_DIR (a new temp folder when unset).
-// Run: npm run verify:run-line (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN).
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// tools/verify-run-line-cdp.mjs — proves in Chrome that the run page's one-line status bar is laid out, moves and answers the
+// pointer as designed, in run screens 1150, 760, 350 and 270 px wide, in light and dark.
+// The runs are built here from test/helpers/run-line-fixtures.mjs (every tone, the last round, a step the ink passed, a step
+// running beside the bubble, 6 and 11 steps, a 60-character name) and painted in the page by the app's own
+// runs/run-line module. What needs a real layout: which names show and where they are cut; the check's fold; every bubble
+// inside its zone and clear of the arrow's upright; the zone 52 or 84px tall; the glide's distance, and that it never replays
+// when its run screen is shown again; the still paint let go two frames later with the halo running; nothing running under
+// reduced motion; the hover slots; in dark, every colour under the bar a neutral grey, transparent or a status base; the group
+// and its list in the accessibility tree.
+// Run: npm run verify:run-line   (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN)
+//   SHOTS_DIR  where the PNGs and run-line-measure.json go (default: a new temp folder); its verdict reads "incomplete" until
+//              the proof ends.
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CAP_MS = 30 * 60 * 1000;
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 const THEMES = ['light', 'dark'];
 const WIDTHS = [1150, 760, 350, 270];
 const WIDE = 1150;
 const RESIZED = 700;
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let profile = null; let failed = 0; let firstFail = null; let closing = false;
-const results = { startedAt: new Date(T0).toISOString(), verdict: null, shots: [], measures: [], checks: [] };
-let logFile = null;
-const writeLog = (verdict) => { if (logFile) writeFileSync(logFile, JSON.stringify({ ...results, verdict }, null, 2) + '\n'); };
-/** Stops Chrome and the server, removes what it made (never SHOTS_DIR), then prints the verdict as the last line. */
-async function shutdown(code) {
-  if (closing) return;
-  closing = true;
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } } catch {}
-  // Chrome's helper processes can still be writing into the profile just after the kill: retry the removal.
-  for (const d of [home, profile]) { try { if (d) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
-  if (code === 0) console.log('ok');
-  else console.log(`FAIL ${failed || 1}: ${firstFail || 'the proof did not finish'}`);
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); firstFail ||= `stopped: ${e && e.message ? e.message : sig}`; shutdown(1); });
-}
-setTimeout(() => { firstFail ||= 'the 30-minute cap was reached'; log(`FAIL ${firstFail}`); writeLog('timeout'); shutdown(2); }, CAP_MS);
-if (!existsSync(CHROME)) { firstFail = `no Chrome at ${CHROME} - set CHROME_BIN`; await shutdown(1); }
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 20 * 60_000 });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (ok, what) => {
-  results.checks.push({ ok: !!ok, what });
-  if (ok) log(`ok   ${what}`);
-  else { failed += 1; firstFail ||= what; log(`FAIL ${what}`); }
-};
+const results = { startedAt: new Date().toISOString(), shots: [], measures: [], checks: [] };
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); proof.check(what, ok); };
 
-// ---- a sandboxed HOME and WORCA_HOME, the mock engine, the server in process on VERIFY_PORT (else a free port: never
-// the inherited one, which is the host app's).
-home = await mkdtemp(path.join(tmpdir(), 'worca-runline-home-'));
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, '.worca-cc');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
 const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-runline-shots-'));
 await mkdir(SHOTS, { recursive: true });
-logFile = path.join(SHOTS, 'run-line-measure.json');
+const writeLog = (verdict) => writeFileSync(path.join(SHOTS, 'run-line-measure.json'), `${JSON.stringify({ ...results, verdict }, null, 2)}\n`);
 writeLog('incomplete');
-const imp = (rel) => import(new URL(rel, import.meta.url).href);
-const { server } = await imp('../ui/server.mjs');
+const home = await proof.tempDir('worca-runline-home-');
+const { base, load } = await startProofServer({ home, env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' } });
 // The fixtures are node-only (/test is not served): the runs are built here and handed to the page as JSON.
-const { pipeline, at, moment, chain, ledger, shipped, fixerFirst } = await imp('../test/helpers/run-line-fixtures.mjs');
-srv = server;
-await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
-const base = `http://127.0.0.1:${srv.address().port}`;
+const { pipeline, at, moment, chain, ledger, shipped, fixerFirst } = await load('test/helpers/run-line-fixtures.mjs');
 const post = async (url, body) => {
   const r = await fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`POST ${url}: HTTP ${r.status} ${await r.text()}`);
@@ -96,7 +48,7 @@ const NESTED = ['Plan', 'Plan Review', 'Decompose', 'Implementation', 'Review Im
 // Promo's labels: the default "Step N" labels would fit at 1150px.
 const PROMO = ['Promo: setup', 'Promo: explore', 'Promo: voices', 'Promo: script', 'Promo: voice', 'Promo: narrate', 'Promo: capture',
   'Promo: mascot', 'Promo: scenes', 'Promo: review', 'Promo: render'];
-const LONG = 'Implement the bubble longest step name, cut with an ellipsis';   // 60 characters (I8, review focus 2)
+const LONG = 'Implement the bubble longest step name, cut with an ellipsis';   // 60 characters
 if (LONG.length !== 60) throw new Error(`the long name is ${LONG.length} characters`);
 const promo = { stepper: shipped('wf_promo_video'), status: 'running', steps: ledger([{ node: 'n_setup' },
   { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' }]), active: act('x:n_voice:1', 'x:n_explore:1') };
@@ -119,39 +71,11 @@ const STATES = [
 const INPUTS = Object.fromEntries(STATES.map(([name, , input]) => [name, input]));
 
 // ---- chrome + cdp
-profile = await mkdtemp(path.join(tmpdir(), 'worca-runline-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--window-size=1250,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'] });
-let wsUrl = null; let cdpPort = null;
-const deadline = Date.now() + 60_000;
-while (!wsUrl && Date.now() < deadline) {
-  try {
-    cdpPort ||= Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null;
-    if (!cdpPort) { await sleep(200); continue; }
-    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { firstFail = 'no devtools target after 60s'; await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = []; const loaded = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Page.loadEventFired') loaded.push(Date.now());
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-};
-function cdp(method, params = {}, ms = 30000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1250,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 30_000 });
+const errors = []; const loaded = [];
+on('Page.loadEventFired', () => loaded.push(Date.now()));
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 400)}`);
@@ -499,6 +423,6 @@ await sleep(100);
 await setMedia('light');
 
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
-writeLog(failed ? 'fail' : 'pass');
-log(`${failed ? `FAIL ${failed}` : 'PASS'} · ${results.shots.length} shots in ${SHOTS}`);
-await shutdown(failed ? 1 : 0);
+writeLog(results.checks.every((c) => c.ok) ? 'pass' : 'fail');
+console.log(`shots: ${SHOTS} (${results.shots.length} PNGs)`);
+await proof.shutdown();

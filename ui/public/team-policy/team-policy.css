@@ -53,7 +53,7 @@
 @media (max-width:720px){ .pd-ov-card.pd-ov-wide{grid-column:auto;} }
 .pd-ov-card[data-kind="rejected"] .pd-ov-sub,.pd-ov-card[data-kind="delegate-invalid"] .pd-ov-sub,.pd-ov-card[data-kind="unsupported"] .pd-ov-sub{color:var(--red-ink);}
 .tm-cell .tp-warn{color:var(--amber-ink);white-space:normal;line-height:1.4;}
-/* hidden-toggled flex/grid containers (style.css has no global [hidden] rule, see :324) */
+/* hidden-toggled flex/grid containers; the global [hidden] rule (shell/self-hosted.css) already hides them */
 #policyLine[hidden],#tp-sync[hidden],.ws-policy[hidden],.tp-json[hidden],.tp-onbreach[hidden],.tp-require[hidden]{display:none;}
 /* Team policy page: the published document (panel) above what this machine makes of it (cards). */
 .tp-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:18px;}
@@ -281,7 +281,6 @@
   width:18px;height:18px;border-radius:50%;background:var(--slate-bg);color:var(--slate-ink);
   border:1px solid var(--line);font:600 11px/1 var(--sans);letter-spacing:.02em;
   vertical-align:middle;}
-.rc-meta .sched-by .person-ini{margin-right:5px;}
 .person-chip{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;max-width:280px;
   padding:4px 11px 4px 5px;border-radius:var(--r-xs);background:var(--panel);border:1px solid var(--line);
   color:var(--ink-2);font-size:13px;font-weight:500;}

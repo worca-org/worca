@@ -237,7 +237,8 @@ export function pauseExitCode(reason, auto) {
   return auto ? 3 : pauseConsequences(reason).exitInteractive;
 }
 
-/** Human label for a reason code, or null for a manual pause / unknown code. */
+/** Human label for a reason code; null only for a manual pause. A code this build does not know reads as the
+ *  usage limit row (pauseConsequences), so every reason needs its own row there. */
 export function describePauseReason(reason) {
   return pauseConsequences(reason).label;
 }

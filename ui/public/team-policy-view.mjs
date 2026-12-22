@@ -13,7 +13,6 @@ import { normaliseDimension } from '../../src/shared/tag-dimensions.mjs';
 import { MODEL_ROLES, TEAM_ROLE_HARNESSES, ROLE_LABELS } from '../../src/shared/model-roles.mjs';
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const POLICY_PAUSE_REASONS = Object.freeze(['cost_pipeline_policy', 'cost_total_policy']);
-export const PROTECT_HINT = 'Protect worca-policy on your git host so only maintainers can push. Worca reads it for everyone and writes it only from the Team policy page.';
 
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
@@ -1817,10 +1816,4 @@ export async function handleTeamSkillClick(e, deps) {
       ['Turn on', 'btn btn-primary btn-sm', () => { if (sent) return; sent = true; void turnOn(body, c.data.hash); }],
     ]);
   } finally { delete t.dataset.busy; }
-}
-
-export function renderPolicyBadgeFor(origin, { doc = globalThis.document } = {}) {
-  const b = h(doc, 'span', 'badge slate tp-origin', 'policy');
-  if (origin) b.title = `from the team policy on ${origin}`;
-  return b;
 }

@@ -196,7 +196,7 @@ test('PATCH /api/config refuses an unsafe workflowId on every arm and still acce
 
 // C-3: a save named "Default" used to answer 201 with an invisible, unreadable,
 // undeletable wf_default row. 422 is the same code the shared validator's
-// refusal uses, and the body carries NO issues array so app.js's saveWorkflow
+// refusal uses, and the body carries NO issues array so app.js's gvApi.saveWorkflow
 // hands `error` straight to the save dialog's .sd-msg.
 test('POST /api/workflows refuses a name that slugs onto wf_default with a 422', async () => {
   const before = prepare('SELECT COUNT(*) AS n FROM workflows').get().n;

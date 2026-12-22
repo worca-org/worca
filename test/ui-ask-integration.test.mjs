@@ -5,7 +5,6 @@
 // __worcaTestHooks.askMarkdown hook set before the import.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -296,19 +295,29 @@ test('ui-ask-integration P4: an ask-scope frame delivered over the socket moves 
   assert.equal(label(), 'Demo');
 });
 
-test('ui-ask-integration P4: app.js registers the switch card before the chat mounts', async () => {
+test('ui-ask-integration: the app\'s chat draws the switch card and the question card', async () => {
   const { window, recv } = await boot();
   await openChat(window);
   await sendText(window, 'the room photo is tiny on tablets');
-  recv({ type: 'ask-message', threadId: TID, message: { id: 'askm_00000009', threadId: TID, seq: 3, role: 'assistant', text: '', status: 'done', createdAt: 't',
-    blocks: [{ kind: 'card', id: 'card_00000009', state: 'proposed', card: { type: 'scope-switch', candidates: [{ projectKey: 'demo-00000001', name: 'Demo', path: '/repos/demo', vcs: 'git' }], reason: '' } }] } });
-  await settle(window, 4);
-  const card = window.document.querySelector('.ask-msg-assistant section.chat-rc-q.chat-q');
-  assert.ok(card, 'the scope-switch type has a builder');
-  assert.equal(card.querySelector('.chat-rc-q-head').textContent, 'Your turn: pick a project');
-  const src = readFileSync(appPath, 'utf8');
-  const at = src.indexOf('\nregisterScopeSwitchCard();\n');
-  assert.ok(at > 0 && at < src.indexOf('\naskPanel = createAskPanel({'), 'CONTRACT §2: registered before createAskPanel runs');
+  const reply = async (id, seq, card) => {
+    recv({ type: 'ask-message', threadId: TID, message: { id: `askm_${id}`, threadId: TID, seq, role: 'assistant', text: '', status: 'done', createdAt: 't',
+      blocks: [{ kind: 'card', id: `card_${id}`, state: 'proposed', card }] } });
+    await settle(window, 4);
+  };
+  await checkRows([
+    { name: 'scope-switch', run: async () => {
+      await reply('00000009', 3, { type: 'scope-switch', candidates: [{ projectKey: 'demo-00000001', name: 'Demo', path: '/repos/demo', vcs: 'git' }], reason: '' });
+      const card = window.document.querySelector('.ask-msg-assistant section.chat-rc-q.chat-q');
+      assert.ok(card, 'the scope-switch type has a builder');
+      assert.equal(card.querySelector('.chat-rc-q-head').textContent, 'Your turn: pick a project');
+    } },
+    { name: 'question', run: async () => {
+      await reply('0000000b', 4, { type: 'question', answer: 'text', question: 'What should it focus on?' });
+      const card = window.document.querySelector('.ask-msg-assistant form.chat-rc-q.chat-q');
+      assert.ok(card, 'the question type has a builder');
+      assert.equal(card.querySelector('.chat-rc-q-head').textContent, 'What should it focus on?');
+    } },
+  ]);
 });
 
 // ---- the entry points write to the chat they open, never to the one being left (a draft is per chat) ------------

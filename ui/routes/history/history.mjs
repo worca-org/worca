@@ -138,8 +138,8 @@ app.get('/api/diff-comments/counts', (_req, res) => {
 // run() and resume()). A run stopped before its checkpoint has none, nor does one
 // that changed nothing (_buildResults writes neither artifact for an empty patch),
 // and neither does an archived one; all of those 404 and the UI shows its empty state.
-// Key validation mirrors the /log route (:1529); the artifact read follows the
-// recovery-patch route's readRunArtifactText pattern (:1408) — the log routes
+// Key validation mirrors the /log route; the artifact read follows the
+// recovery-patch route's readRunArtifactText pattern — the log routes
 // themselves use the specialized readRunLog. The relPath is the CONSTANT
 // DIFF_PATCH_FILE: readRunArtifactText does not guard traversal, so no route may
 // ever pass user input there.

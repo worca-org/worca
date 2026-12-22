@@ -10,7 +10,7 @@ import {
   limitsPath, limitBlocked, noteLimited, parseRetryAfter, isRateLimitText, probeGhReset, RateLimitedError,
   _testing as limits,
 } from '../src/core/host-rate-limit.mjs';
-import { ghApi, pushBranch, createPr, markPrReady, prLifecycleState, prChecks, _testing as gitInfo } from '../src/core/git-info.mjs';
+import { ghApi, pushBranch, createPr, prWatchComment, prLifecycleState, prChecks, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -178,11 +178,11 @@ test('the gh read gate', async () => {
       noteLimited({ host: 'github.com', resource: 'core' }, { resetAt: NOW + 20 * MIN });
       assert.equal((await pushBranch('/r', 'feat/x')).ok, true);
       assert.equal((await createPr({ projectDir: '/r', base: 'main', head: 'feat/x', title: 'T' })).ok, true);
-      assert.equal((await markPrReady({ prUrl: PR })).ok, true);
+      assert.equal((await prWatchComment({ projectDir: '/r', prUrl: PR, body: 'b' })).ok, true);
       assert.equal((await ghApi({ method: 'POST', path: 'repos/o/r/issues', body: { a: 1 } })).status ?? null, null, 'it ran (no HTTP head in the fake)');
       assert.equal(calls.filter((c) => c.startsWith('git push')).length, 1);
       assert.equal(calls.filter((c) => c.startsWith('gh pr create')).length, 1);
-      assert.equal(calls.filter((c) => c.startsWith('gh pr ready')).length, 1);
+      assert.equal(calls.filter((c) => c.startsWith('gh pr comment')).length, 1);
       assert.equal(calls.filter((c) => c.startsWith('gh api --include -X POST')).length, 1);
     } },
     { name: 'a ghApi GET is held, and its 429 records the window from the headers', run: async () => {

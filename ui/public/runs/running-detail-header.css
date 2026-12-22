@@ -1,7 +1,7 @@
 /* ---------- Running detail: header ---------- */
 /* No box: the title, its controls and the state line sit on the page, their edges on the tabs' and the body's.
    .run-screen-detail keeps padding:0 so the sticky tabs can pin, and this margin supplies the inset. The 41px top keeps
-   the title at the group page's title height (tools/verify-feature-page-cdp.mjs); .hd-header matches. */
+   the title at the group page's title height; .hd-header matches. */
 .rd-header{margin:41px 32px 0;padding:0;}
 .rd-body{padding:0 32px 40px;}
 .rd-row1{display:flex;align-items:center;gap:14px;}
@@ -37,7 +37,7 @@
 .rd-back:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 
 /* MUST sit after the rules above: @media contributes no specificity, so an
-   earlier placement would lose the source-order tie (see the note at :1927-1932). */
+   earlier placement would lose the source-order tie. */
 @media (prefers-reduced-motion: reduce){
   .rd-status .pdot,.rd-status.parked .pdot{animation:none;}
 }

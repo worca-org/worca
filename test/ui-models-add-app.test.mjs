@@ -1,34 +1,19 @@
 // test/ui-models-add-app.test.mjs — Add model wired into the booted app (models-menu P5, Task 6): one modal holds step 1
 // ("Where it runs"), step 2's list (the import inside it) and the model form; the guard, the late answers and the
-// provider rows' Import. Stubs route by METHOD and path (boot copied from test/ui-models-catalogue-app.test.mjs).
-import { test, afterEach } from 'node:test';
+// provider rows' Import. Stubs route by METHOD and path. One app per file (test/helpers/shared-app-boot.mjs).
+import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast, edit } from './helpers/feedback.mjs';
 import { pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
 // A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
-const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const ENGINE_NAMES = ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'];
-
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
@@ -41,19 +26,10 @@ function modelsBody(extra = {}) {
 
 const ok = (body) => ({ status: 200, body });
 
-/** `arms`: [method, path, body | (postBody) => ({ status, body }) | a Promise of one], tried in order before the
- *  defaults (a path matches by prefix, so the more specific arms come first). Every call is "<METHOD> <url>"; POST and
- *  PATCH bodies are parsed into `bodies`. */
-async function boot({ hash = '', arms = [] } = {}) {
-  const dom = trackDom(new JSDOM(html, { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message)));
-  const calls = [];
-  const bodies = [];
-  const heads = [];
+/** The server. `arms`: [method, path, body | (postBody) => ({ status, body }) | a Promise of one], tried in order before
+ *  the defaults (a path matches by prefix, so the more specific arms come first). `calls` gets every "<METHOD> <url>",
+ *  `heads` every request's headers, `bodies` every parsed POST and PATCH body. */
+function server({ arms = [], calls = [], bodies = [], heads = [] } = {}) {
   const all = [
     ...arms,
     ['GET', '/api/models', () => ok(modelsBody())],
@@ -62,8 +38,8 @@ async function boot({ hash = '', arms = [] } = {}) {
     ['GET', '/api/engines', ok({ engines: ENGINE_NAMES.map((name) => ({ name, label: name, ready: true })) })],
     ['GET', '/api/projects', ok({ projects: [] })],
   ];
-  window.fetch = (url, opts = {}) => {
-    const u = String(url).replace(/^https?:\/\/[^/]+/, '');
+  return (url, opts) => {
+    const u = url.replace(/^https?:\/\/[^/]+/, '');
     const method = opts.method || 'GET';
     calls.push(`${method} ${u}`);
     heads.push({ url: u, headers: opts.headers || {} });
@@ -76,16 +52,29 @@ async function boot({ hash = '', arms = [] } = {}) {
     }
     return Promise.resolve(answer(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] })));
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
-  await settle();
-  return { window, doc: window.document, calls, bodies, heads };
+}
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: server(),
+  setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
+});
+
+/** Leave no dialog up: the model dialog (its Close never asks) and the setup assistant a test left open. */
+function closeDialogs() {
+  const { document: doc } = app;
+  if (shown(doc)) screen(doc, '.mdl-close, .mv-cancel').click();
+  doc.querySelector('#setup-modal .sg-foot .btn')?.click();
+}
+
+/** The shared app as a test wants it, opened on `hash` with ONE route. `arms`: see server(). */
+async function boot({ hash = '', arms = [] } = {}) {
+  closeDialogs();
+  const calls = [];
+  const bodies = [];
+  const heads = [];
+  await app.fresh({ fetchHandler: server({ arms, calls, bodies, heads }) });
+  if (hash) { app.window.location.hash = hash; await settle(); }
+  return { window: app.window, doc: app.document, calls, bodies, heads };
 }
 
 const press = (window, node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -460,7 +449,6 @@ test('9. the import dialog and its button are gone', async () => {
   assert.equal(doc.getElementById('model-import-modal'), null);
   assert.equal(doc.getElementById('model-import-btn'), null);
   assert.equal(doc.getElementById('model-share-btn'), null, 'Share as plugin is in the More menu');
-  assert.equal(readFileSync(appPath, 'utf8').includes('openImportDialog('), false);
 });
 
 test('12. an OpenAI-compatible endpoint lists on Enter with its key in a header, imports with it, and a preset fills both', async () => {
@@ -1288,13 +1276,14 @@ test('19. Back from the form, then Next or "Enter an id instead": the same form,
   ]);
 });
 
-test('20. the broker on: step 1 greys out a locked harness, and a click on it leaves the sign-in on Claude Code', async () => {
+test('20. the broker on: step 1 greys out a locked harness, and a click on it leaves the sign-in on Claude Code', async (t) => {
   const row = (name) => ({ name, label: name, ready: name === 'claude', ...(name === 'claude' ? {} : { broker: true, reason: 'the credential broker is on' }) });
-  // GET /api/engine-locks (boot) and GET /api/engines (readyEngines) both feed setEngineLocks: both say "broker".
-  const { window, doc } = await boot({ hash: 'models', arms: [
-    ['GET', '/api/engine-locks', ok({ engines: ENGINE_NAMES.filter((n) => n !== 'claude').map(row) })],
-    ['GET', '/api/engines', ok({ engines: ENGINE_NAMES.map(row) })],
-  ] });
+  // The page keeps the locks for the session. The Jobs tab reads them on every visit, so a visit there brings this test's
+  // locks, and another one takes them back.
+  t.after(() => boot({ hash: 'models/jobs' }));
+  const { window, doc } = await boot({ hash: 'models/jobs', arms: [['GET', '/api/engines', ok({ engines: ENGINE_NAMES.map(row) })]] });
+  window.location.hash = 'models';
+  await settle();
   press(window, doc.getElementById('model-create-btn'));
   await settle();
   const tile = (name) => step1(doc).querySelector(`.mdl-hx-t[data-engine="${name}"]`);

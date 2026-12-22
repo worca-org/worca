@@ -419,5 +419,3 @@ export function importableModel(m) {
   if (m.toolCalls === false) return { ok: false, why: 'no tool calls, and a pipeline agent cannot run without them' };
   return { ok: true };
 }
-
-export { SERVERS as ENDPOINT_SERVERS };

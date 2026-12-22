@@ -42,8 +42,6 @@ export const DEFAULT_ALLOW = Object.freeze([
   'registry.npmjs.org',
 ]);
 
-export const EGRESS_MODES = Object.freeze(['open', 'block', 'allow']);
-
 /** A host as the policy compares it: lower case, no IPv6 brackets, no trailing dot. */
 export function normalizeHost(host) {
   let h = String(host ?? '').trim().toLowerCase();

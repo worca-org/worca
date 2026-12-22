@@ -79,8 +79,5 @@ export const routeRow = (root, place) => [...root.querySelectorAll('.gpage-card 
 /** A label row (Goal, Effort, Requirements) by its fact key. */
 export const labelRow = (root, key) => root.querySelector(`.gpage-card > .gpage-labels > .rd-kv-row[data-fact="${key}"]`);
 export const labelValue = (root, key) => labelRow(root, key)?.querySelector('.rd-kv-v').textContent ?? null;
-/** [value, label] of each tile at the foot of the card (slice 5: runs done, requirements built, cost, time). */
-export const tilesOf = (root) => [...root.querySelectorAll('.gpage-card > .gpage-tiles > .rd-stats > div')]
-  .map((t) => [t.querySelector('b').textContent, t.querySelector(':scope > span').textContent]);
 /** Every primary a reader can see under \`root\`: a \`.btn-primary\` with no \`[hidden]\` on itself or an ancestor. */
 export const visiblePrimaries = (root) => [...root.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));

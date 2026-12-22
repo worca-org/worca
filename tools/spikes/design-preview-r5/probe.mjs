@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright-core';
 import { findChrome } from '../../../assets/deck-preview/chrome.mjs';
 
-// src/core/index-html.mjs:18, byte for byte. ui/server.mjs sends it with X-Frame-Options: DENY.
+// SHELL_CSP in src/core/index-html.mjs, byte for byte. ui/server.mjs sends it with X-Frame-Options: DENY.
 const SHELL_CSP = "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'";
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PNG = Buffer.from(PNG_B64, 'base64');

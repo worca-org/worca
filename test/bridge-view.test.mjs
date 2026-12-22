@@ -7,7 +7,6 @@
 // provider's state and its side panel: catalogue-model.mjs) and renderModelEditor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   collectProviderRow, renderCopilotSignIn, renderImportSheet, renderOpencodeSheet, collectImportSheet,
@@ -19,6 +18,7 @@ import { renderModelEditor, collectModelEditor, applyConnectionModeIn, setModelE
 import { buildCatalogue, buildModelPanel } from '../ui/public/models/catalogue-model.mjs';
 import { PROVIDER_ROWS } from '../ui/public/models/page-tabs.mjs';
 import { renderProvidersTab } from '../ui/public/models/providers-tab.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const EFFORTS = ['medium', 'high', 'xhigh', 'max'];
@@ -181,10 +181,6 @@ test('the Copilot body: Account and the cap go with Save; Refresh usage, Import 
   // sign-in, says whose account it is.
   assert.equal(renderCopilotRow({ ...BROKER, copilot: { connected: false } }, { doc }).querySelector('.mv-cp-fetch-models').disabled, false);
   assert.equal(lines(renderCopilotRow(BROKER, { doc })).some((l) => /^Connected/.test(l)), false);
-  // Changing Account or the cap sends nothing: app.js's generic .mv-pv-save arm saves both.
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(app, /patchProviderFlow\('copilot', \{ (accountType|maxConcurrent)/);
-  assert.match(app, /t\.classList\.contains\('mv-pv-save'\)\) \{\s*const body = collectProviderRow\(providerRoot\(\), t\.dataset\.provider\);/);
 });
 
 test('info tips: the Copilot Account and cap and the endpoint API keys carry today\'s hint as a tip; the label still names its control', () => {
@@ -222,10 +218,9 @@ test('info tips: the Copilot Account and cap and the endpoint API keys carry tod
     doc.body.replaceChildren();
   }
   // A tipped label reads like an untipped one, and the 28px tip leaves the label's line as tall as it was.
-  const css = readFileSync(new URL('../ui/public/models/model-bridge.css', import.meta.url), 'utf8');
-  assert.match(css, /\.mv-pv-row \.label-row\{margin:0;\}/);
-  assert.match(css, /\.mv-pv-row \.label-row > \.mv-field-label\{font-size:12px;font-weight:600;\}/);
-  assert.match(css, /\.mv-pv-row \.label-row > \.info-tip\{margin-block:-6px;\}/);
+  const body = (sel) => styleRules().find((r) => r.sel === sel)?.body;
+  assert.deepEqual(['.mv-pv-row .label-row', '.mv-pv-row .label-row > .mv-field-label', '.mv-pv-row .label-row > .info-tip'].map(body),
+    ['margin:0;', 'font-size:12px;font-weight:600;', 'margin-block:-6px;']);
 });
 
 test('row bodies: no head, intro or row badge, no paragraph over 80 characters, the status line and the actions with Save the only primary', () => {

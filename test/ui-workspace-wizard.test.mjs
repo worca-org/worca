@@ -1,20 +1,12 @@
 // test/ui-workspace-wizard.test.mjs — jsdom boot tests for the one-step creation wizard:
 // gating, the scan POST, the hand-off to the run's row on Runs, error handling
 // (409 stays), leave-reset, JSON safety (.textContent only), and the retired steps.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { engineLabel } from '../src/shared/engine-switch.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const PROJECTS = [
   { name: 'svc-iam', path: '/a/svc-iam', exists: true },
@@ -23,41 +15,35 @@ const PROJECTS = [
   { name: 'gone', path: '/a/gone', exists: false },
 ];
 
-class WSStub {
-  constructor() { this.readyState = 1; this.sent = []; this._listeners = {}; WSStub.last = this; }
-  send(s) { this.sent.push(typeof s === 'string' ? JSON.parse(s) : s); }
-  close() {}
-  addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
-  _open() { (this._listeners.open || []).forEach((fn) => fn({})); }
-  deliver(obj) { (this._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(obj) })); }
-}
+// The server of the test that runs: its own handler first, then the plain answers.
+let handler = null;
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => {
+    const r = handler && handler(u, opts);
+    if (r) return r;
+    if (u.includes('/api/projects')) return answer({ projects: PROJECTS });
+    if (u.includes('/api/workspaces/metrics-scan')) return answer({ members: [] });
+    if (u.includes('/api/workspaces')) return answer({ workspaces: [] });
+    if (u.includes('/api/branches')) return answer({ branches: [], current: '' });
+    return answer({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+  },
+});
 
-async function boot({ fetchHandler } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.confirm = () => true;
-  const calls = [];
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    calls.push({ u, opts: opts || {} });
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
-    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
-    if (u.includes('/api/workspaces/metrics-scan')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ members: [] }) });
-    if (u.includes('/api/workspaces')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: [] }) });
-    if (u.includes('/api/branches')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ branches: [], current: '' }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  if (WSStub.last) WSStub.last._open();
-  return { window, ws: () => WSStub.last, calls };
+/** The app against the test's own server. Leaving the wizard clears it; the project and workspace lists, read as the
+ *  app loads, are read again. */
+async function boot({ fetchHandler = null } = {}) {
+  for (let i = 0; i < 6 && openDialog(app.document); i += 1) { pressEscape(app.window); await tick(); }
+  assert.equal(openDialog(app.document), undefined, 'the last test left a dialog open');
+  handler = fetchHandler;
+  await app.fresh();
+  app.recv({ type: 'projects-changed' });
+  app.recv({ type: 'workspaces-changed' });
+  await settle();
+  app.calls.length = 0;
+  return { window: app.window, recv: app.recv, calls: app.calls };
 }
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((m) => !m.closest('.hidden, [hidden]'));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const goCreate = (window) => { window.location.hash = 'workspace-create'; window.dispatchEvent(new window.Event('hashchange')); };
@@ -230,7 +216,7 @@ test('a refused scan (409) stays in the wizard with the error as TEXT and Scan r
       pick(window, ['/a/svc-iam', '/a/svc-ui']);
       click(window, doc.querySelector('#wiz-start-scan'));
       for (let i = 0; i < 6; i += 1) await tick();
-      assert.ok(calls.some((c) => c.u.endsWith('/api/workspaces/scan')), 'the scan request is out');
+      assert.ok(calls.some((c) => c.url.endsWith('/api/workspaces/scan')), 'the scan request is out');
       window.location.hash = 'new';
       window.dispatchEvent(new window.Event('hashchange'));
       await tick();
@@ -261,16 +247,16 @@ const withWorkspaces = (list) => (u) => {
 test('workspaces-changed and a background scan save rebuild the New Pipeline workspace picker on any view, keeping the selected workspace\'s branch picks', async () => {
   await checkRows([
     { name: 'workspaces-changed refreshes the workspace list cache (the New Pipeline picker)', run: async () => {
-      const { window, ws, calls } = await boot();
+      const { recv, calls } = await boot();
       await tick();
-      const before = calls.filter((c) => c.u.endsWith('/api/workspaces')).length;
-      ws().deliver({ type: 'workspaces-changed', action: 'scan-created' });
+      const before = calls.filter((c) => c.url.endsWith('/api/workspaces')).length;
+      recv({ type: 'workspaces-changed', action: 'scan-created' });
       await tick(); await tick();
-      assert.ok(calls.filter((c) => c.u.endsWith('/api/workspaces')).length > before, 'GET /api/workspaces refetched');
+      assert.ok(calls.filter((c) => c.url.endsWith('/api/workspaces')).length > before, 'GET /api/workspaces refetched');
     } },
     { name: 'a background scan save rebuilds the New Pipeline picker on any view; the selected workspace keeps its branch picks', run: async () => {
       const list = [ALPHA];
-      const { window, ws } = await boot({ fetchHandler: withWorkspaces(list) });
+      const { window, recv } = await boot({ fetchHandler: withWorkspaces(list) });
       const doc = window.document;
       window.location.hash = 'new'; window.dispatchEvent(new window.Event('hashchange'));
       await tick();
@@ -286,7 +272,7 @@ test('workspaces-changed and a background scan save rebuild the New Pipeline wor
       window.location.hash = 'running'; window.dispatchEvent(new window.Event('hashchange'));
       await tick();
       list.push(BETA);
-      ws().deliver({ type: 'workspaces-changed', action: 'scan-created' });
+      recv({ type: 'workspaces-changed', action: 'scan-created' });
       for (let i = 0; i < 4; i++) await tick();
       assert.deepEqual([...sel.options].map((o) => o.value).filter(Boolean), [ALPHA.id, BETA.id], 'the picker offers the new workspace');
       assert.equal(sel.value, ALPHA.id, 'the selection stays');
@@ -588,7 +574,7 @@ test('Scan registers the ticked new rows (POST /api/projects/bulk), then scans e
   await settle();
   assert.deepEqual(sent.bulk, [{ projects: [{ name: 'api', path: '/x/api' }] }]);
   assert.deepEqual(sent.scan.map((s) => s.projectPaths), [['/a/svc-iam', '/x/api']]);
-  const order = calls.map((c) => c.u).filter((u) => u.endsWith('/api/projects/bulk') || u.endsWith('/api/workspaces/scan'));
+  const order = calls.map((c) => c.url).filter((u) => u.endsWith('/api/projects/bulk') || u.endsWith('/api/workspaces/scan'));
   assert.deepEqual(order.map((u) => u.slice(u.indexOf('/api/'))), ['/api/projects/bulk', '/api/workspaces/scan']);
   assert.ok(viewShown(doc, 'runs'), 'the scan run took over');
 });
@@ -941,7 +927,7 @@ test('E10: a registered import row whose project has team memory available carri
   const mark = (path) => importBox(doc, path).closest('.wiz-import-row').querySelector('.team-mem-mark');
   assert.equal(mark('/a/svc-iam'), null, 'not checked yet');
   offer = true;
-  WSStub.last._listeners.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'projects-changed', action: 'updated' }) }));
+  app.recv({ type: 'projects-changed', action: 'updated' });
   await settle();
   assert.equal(mark('/a/svc-iam').textContent, 'team memory available');
   assert.equal(mark('/x/api'), null, 'a new row is not a project yet');

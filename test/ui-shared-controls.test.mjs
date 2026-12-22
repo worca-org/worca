@@ -1,7 +1,7 @@
 // test/ui-shared-controls.test.mjs
 // Run 1 of the shared-controls bundle: one switch, the on/off rule, one menu, colour meanings, one chip, card
 // padding, headings, fields and focus (docs/design-system.md › Foundations, › Components).
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { INDEX_HTML, readIndexHtml } from '../src/core/read-index-html.mjs';
 import { STYLE_CSS, readStyleCss } from '../src/core/read-style-css.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -484,7 +485,24 @@ test('buttons outside .btn: the info tip has a corner and a fill; rows a person 
   assert.match(bodyOf('.row-btn:focus-visible'), /outline-offset:-2px/);
   assert.match(code(read('ui/public/workflows/library.mjs')), /'wfl-folder row-btn'|'row-btn wfl-folder'/);
   assert.match(code(read('ui/public/memory-view.mjs')), /mem-row-main row-btn|row-btn mem-row-main/);
-  assert.match(code(read('ui/public/app.js')), /'btn btn-sm btn-quiet btn-icon proj-open/);
+});
+
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+// Only the test below uses the app, so nothing resets it between tests.
+const app = useSharedApp({ before, beforeEach: () => {}, after }, { fetchHandler: (url) => {
+  if (url.endsWith('/api/projects')) return answer({ projects: [{ key: 'alpha-00000001', name: 'alpha', path: '/dev/alpha', exists: true }] });
+  if (/\/api\/(?:team-metrics|policy)\/scopes$/.test(url)) return answer({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
+  if (url.endsWith('/api/workspaces')) return answer({ workspaces: [{ id: 'both', name: 'Both', projects: ['alpha'], projectPaths: ['/dev/alpha'] }] });
+  return null;
+} });
+
+test('the chevron that ends a project or workspace row is a quiet small icon button', async () => {
+  for (const [page, list] of [['projects', '#projects-list'], ['workspaces', '#ws-list']]) {
+    app.go(page);
+    await app.settle();
+    const ends = [...app.document.querySelectorAll(`${list} .proj-open`)].map((b) => b.className.split(' ').filter((c) => /^btn/.test(c)));
+    assert.deepEqual(ends, [['btn', 'btn-sm', 'btn-quiet', 'btn-icon']], page);
+  }
 });
 
 // The brief: "the design-debt ratchet must end with none of them".

@@ -4,8 +4,8 @@
 // Design tab act on it. The design start makes the chat untitled, with its scope taken from the design row
 // (L5.4): its first message titles it as any chat's does, and the design keeps the name from its brief (no model names
 // a design, L6.13). A chat that asked for a design (start_design) is that chat itself, and the new design becomes its
-// active one. Also the chat's share of a design's total (builds plus chat), the design's scope for a turn, and the
-// models a build of this design would spawn.
+// active one. Also the chat's share of a design's total (builds plus chat), and the models a build of this design
+// would spawn.
 
 import { getDb, tx } from '../db.mjs';
 import { createThread, getThread, updateThread, setActiveDesign } from '../ask/store.mjs';
@@ -102,12 +102,6 @@ export function designToolFolder(threadId) {
 /** What the design's chat has spent so far: 0 for no thread or a thread that is gone. */
 export function chatSpendUsd(threadId) {
   return threadId ? getThread(threadId)?.totals.costUsd ?? 0 : 0;
-}
-
-/** The chat's scope, from the design row: its project, else null (No project). */
-export function designScope(designId) {
-  const k = getDesign(designId)?.projectKey;
-  return k ? { projectKey: k } : null;
 }
 
 /** The distinct models a build of `design` spawns (lead and builder on the design's engine, its own picks first), as

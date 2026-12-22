@@ -25,8 +25,8 @@ export const SOURCE_TIMEOUT_MIN_MS = 5_000;
 export const SOURCE_TIMEOUT_MAX_MS = 120_000;
 /** The limit of a source op when neither the caller nor the source sets one. */
 export const DEFAULT_OP_TIMEOUT_MS = 30_000;
-/** Private copy of agent-registry.mjs:175 AGENT_KEY_RE (module-private there;
- *  agent-store.mjs:15 duplicates it the same way). */
+/** Private copy of agent-registry.mjs AGENT_KEY_RE (module-private there;
+ *  agent-store.mjs duplicates it the same way). */
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const SOURCE_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const FIELD_TYPES = new Set(['text', 'select']);

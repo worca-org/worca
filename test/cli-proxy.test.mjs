@@ -1,11 +1,12 @@
 // test/cli-proxy.test.mjs — `worca proxy status|login|logout|test` (src/cli/proxy.mjs), in process
-// against the fake NTLM upstream, plus two spawned checks of the worca-cc.mjs wiring.
+// against the fake NTLM upstream, plus spawned checks of the worca-cc.mjs wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { PassThrough, Writable } from 'node:stream';
-import { spawnSync } from 'node:child_process';
-import { rmSync, existsSync, readFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cmdProxy } from '../src/cli/proxy.mjs';
@@ -23,6 +24,19 @@ function echoOrigin() {
     const s = net.createServer((c) => { c.on('error', () => {}); c.on('data', (d) => c.write(`echo:${d}`)); });
     s.listen(0, '127.0.0.1', () => resolve({ server: s, port: s.address().port }));
   });
+}
+
+/** A temp home, its settings.json and the env of a spawned `worca` in it. */
+function cliHome(t) {
+  const home = tmpDir('worca-cli-proxy-spawn-');
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home };
+  delete env.WORCA_HOST_PID;
+  delete env.NODE_TEST_CONTEXT;
+  for (const k of Object.keys(env)) if (/^WORCA_EGRESS_|_proxy$/i.test(k)) delete env[k];   // a host's own proxy would be reused
+  const file = join(home, '.worca-cc', 'settings.json');
+  mkdirSync(join(home, '.worca-cc'), { recursive: true });
+  return { env, save: (settings) => writeFileSync(file, JSON.stringify(settings)), saved: () => JSON.parse(readFileSync(file, 'utf8')) };
 }
 
 function stdin(text) {
@@ -139,13 +153,50 @@ test('login and test work with the proxy off', async (t) => {
   assert.equal(await r.run(['test'], { settings: off }), 0);
 });
 
-test('AC-2.6 wiring: worca main() migrates the flag and starts the live egress before any command', () => {
-  const src = readFileSync(new URL('../src/cli/worca-cc.mjs', import.meta.url), 'utf8');
-  const main = src.slice(src.indexOf('async function main('));
-  const mig = main.indexOf('migrateCorporateProxyFlag()');
-  const live = main.indexOf('startLiveEgress(');
-  assert.ok(mig > 0 && live > mig, 'migration first, then startLiveEgress');
-  assert.equal(/startEgressPolicy\(/.test(main), false, 'no static start left in main()');
+// These two need the real command: the order of main()'s start-up, and a proxy that follows the settings file while a
+// command runs, exist only in its process.
+test('spawned: the old flag becomes the setting, then the proxy starts, both before the command runs', async (t) => {
+  const { env, save, saved } = cliHome(t);
+  const { server, port } = await echoOrigin();   // holds the fixed port, so the proxy cannot start
+  t.after(() => server.close());
+  save({ flags: { corporateProxy: true }, networkProxy: { upstream: 'http://127.0.0.1:9', fixedPort: port } });
+  const child = spawn(process.execPath, [CLI, 'help'], { env: { ...env, WORCA_EGRESS_MODE: 'allow' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = ''; let err = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { err += d; });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 78, err);
+  assert.match(err, /the policy proxy could not start/);
+  assert.equal(out, '', 'the command never ran');
+  assert.deepEqual(saved(), { networkProxy: { upstream: 'http://127.0.0.1:9', fixedPort: port, enabled: true } });
+});
+
+test('spawned: a running command follows a saved proxy change', async (t) => {
+  const { env, save } = cliHome(t);
+  const { server, port } = await echoOrigin();
+  await new Promise((done) => server.close(done));   // a free port, for the change
+  const networkProxy = { enabled: true, upstream: 'http://127.0.0.1:9' };
+  save({ networkProxy });
+  const child = spawn(process.execPath, [CLI, 'workflow', 'import', '-'], { env, stdio: ['pipe', 'ignore', 'pipe'] });   // runs until its stdin ends
+  const closed = once(child, 'close');
+  t.after(() => child.kill());
+  let err = '';
+  child.stderr.on('data', (d) => { err += d; });
+  const until = async (what, check) => {
+    for (const end = Date.now() + 15_000; !(await check()); await new Promise((r) => setTimeout(r, 50))) {
+      assert.ok(Date.now() < end && child.exitCode === null, `no ${what}: ${err}`);
+    }
+  };
+  const answers = () => new Promise((done) => {
+    const s = net.connect(port, '127.0.0.1', () => { s.destroy(); done(true); });
+    s.on('error', () => done(false));
+  });
+  await until('proxy line', () => /Corporate proxy: via/.test(err));
+  assert.equal(await answers(), false);
+  save({ networkProxy: { ...networkProxy, fixedPort: port } });
+  await until('proxy on the new port', answers);
+  child.stdin.end('not json');
+  assert.deepEqual(await closed, [2, null]);
 });
 
 test('login with auth basic exits 1; logout deletes the login', async (t) => {
@@ -185,11 +236,7 @@ test('a TTY login prompts for the user, then reads the password hidden', async (
 });
 
 test('spawned: `worca proxy help` is wired, and `worca proxy status` starts no local proxy', async (t) => {
-  const home = tmpDir('worca-cli-proxy-spawn-');
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home };
-  delete env.WORCA_HOST_PID;
-  delete env.NODE_TEST_CONTEXT;
+  const { env } = cliHome(t);
   const help = spawnSync(process.execPath, [CLI, 'proxy', 'help'], { env, encoding: 'utf8', timeout: 30_000 });
   assert.equal(help.status, 0, help.stderr);
   assert.ok(help.stdout.includes('worca proxy <command>'), help.stdout);

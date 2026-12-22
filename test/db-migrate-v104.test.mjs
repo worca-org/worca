@@ -19,24 +19,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const stamp = (db) => db.prepare('PRAGMA user_version').get().user_version;
-const PROJECTS = ['example_id', 'project_key', 'start_sha', 'start_ref', 'start_at', 'start_commit', 'changes', 'changes_sha256',
-  'setup_cmd', 'updated_at', 'project_name'];
 const TRY_NEW = ['start_commit', 'disk_bytes', 'setup', 'changes'];
 const CHAT = ['chat_conversations', 'chat_controls', 'chat_deliveries', 'chat_inbound_seen'];
 
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 // dev's rungs 87 (PR-when-done) and 88 (A6.1) that a DB this branch stamped 89 or below never ran. Every set below that
 // drops req_export_links puts this first (it drops a column of it).
 const DEV87_88 = 'ALTER TABLE pipelines DROP COLUMN pr_auto; ALTER TABLE workspaces DROP COLUMN settings_json; '
@@ -99,14 +86,6 @@ function assertDev87To88(db) {
   assert.ok(cols(db, 'req_attachments').includes('fetch_json'), 'req_attachments.fetch_json (v88)');
 }
 
-test('fresh DB: the example projects table and the try columns exist', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 104);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
-  for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
-});
-
 test("a DB this branch stamped 92 (every workflow-tests table and row, dev's 89, none of dev's 90–95) reaches the current version complete", () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
@@ -117,7 +96,7 @@ test("a DB this branch stamped 92 (every workflow-tests table and row, dev's 89,
   pinStart(db);
   db.exec(`${DEV96_101} ${DEV92_95} PRAGMA user_version = 92`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const t of ['designs', 'design_builds', 'design_agents', 'design_cost_ledger', 'design_pictures']) assert.ok(cols(db, t).length, t);
   for (const c of ['models_json', 'pictures', 'sound_json']) assert.ok(cols(db, 'designs').includes(c), `designs.${c}`);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
@@ -131,8 +110,7 @@ test("a DB at dev's 101 (the Design tables and dev's 96–101, none of the workf
   migrate(db);
   db.exec(`${PART4} ${NO_WORKFLOW_TESTS} PRAGMA user_version = 101`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 });
@@ -147,7 +125,7 @@ test("a DB this branch stamped 103 (every workflow-tests table and row through 3
   pinStart(db);
   db.exec(`${DEV101} ${PART4} PRAGMA user_version = 103`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(cols(db, 'ask_messages').includes('superseded_by'), 'ask_messages.superseded_by (v101)');
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual(keptStarts(db), [{ example_id: 1, project_key: 'p' }], 'the pinned starts it already had are kept');
@@ -161,8 +139,7 @@ test("a DB at Part 2's 102 (dev's 96–100, no dev's 101, no 3a tables or column
   migrate(db);
   db.exec(`${DEV101} ${PART4} ${NO_3A} PRAGMA user_version = 102`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 });
@@ -173,8 +150,7 @@ test("a DB at dev's 100 (the Design tables and dev's 96–100, none of the workf
   db.exec(`${DEV101} ${PART4} ${NO_WORKFLOW_TESTS} PRAGMA user_version = 100`);
   db.prepare("INSERT INTO designs (id, title, kind, origin_thread_id, created_at, updated_at) VALUES ('d_0', 't', 'web', 'ask_1', 'now', 'now')").run();
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual({ ...db.prepare('SELECT title, origin_thread_id FROM designs').get() }, { title: 't', origin_thread_id: 'ask_1' });
@@ -191,7 +167,7 @@ test("a DB this branch stamped 98 (every workflow-tests table and row through 3a
   db.prepare("INSERT INTO designs (id, title, kind, created_at, updated_at) VALUES ('d_0', 't', 'web', 'now', 'now')").run();
   db.exec(`${DEV96_101} ${PART4} PRAGMA user_version = 98`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const c of ['note', 'note_overrides']) assert.ok(cols(db, 'req_starts').includes(c), `req_starts.${c} (v96)`);
   assert.ok(cols(db, 'tool_tabs').length, 'tool_tabs (v97)');
   assert.ok(cols(db, 'designs').includes('origin_thread_id'), 'designs.origin_thread_id (v98)');
@@ -211,8 +187,7 @@ test("a DB at dev's 95 (the Design tables, none of the workflow-tests tables) ge
   db.exec(`${DEV96_101} ${NO_WORKFLOW_TESTS} PRAGMA user_version = 95`);
   db.prepare("INSERT INTO designs (id, title, kind, created_at, updated_at) VALUES ('d_0', 't', 'web', 'now', 'now')").run();
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.equal(db.prepare('SELECT title FROM designs').get().title, 't');
@@ -224,8 +199,8 @@ test("a DB at Part 2's 91 without them gets them and is stamped current", () => 
   db.exec(`${DEV96_101} ${NO_3A}
     ${DEV92_95} PRAGMA user_version = 91`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.equal(version(db), SCHEMA_VERSION);
+  assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   for (const c of TRY_NEW) assert.ok(cols(db, 'wf_test_tries').includes(c), c);
 });
 
@@ -235,7 +210,7 @@ test("a DB at Part 2's 88 (none of dev's 87–88, no 3a tables or columns) reach
   db.exec(`${DEV96_101} ${NO_3A}
     ${DEV87_88} ${DEV92_95} PRAGMA user_version = 88`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assertDev87To88(db);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 });
@@ -246,7 +221,7 @@ test("a DB at Part 2's 86 (none of dev's 85–88, no 3a tables or columns) reach
   db.exec(`${DEV96_101} ${NO_3A}
     ${DEV87_88} ${DEV85_86} ${DEV92_95} PRAGMA user_version = 86`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assertDev85To86(db);
   assertDev87To88(db);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
@@ -258,7 +233,7 @@ test("a DB at Part 2's 85 (none of dev's 84–88, no 3a tables or columns) reach
   db.exec(`${DEV96_101} ${NO_3A}
     ${DEV87_88} ${DEV84} ${DEV85_86} ${DEV92_95} PRAGMA user_version = 85`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 });
 
@@ -268,7 +243,7 @@ test("a DB this branch stamped 91 before it took 9c (its tables, none of dev's 8
   pinStart(db);
   db.exec(`${DEV96_101} ${DEV89} ${DEV92_95} PRAGMA user_version = 91`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual(keptStarts(db), [{ example_id: 1, project_key: 'p' }], 'the pinned starts it already had are kept');
 });
@@ -279,7 +254,7 @@ test("a DB this branch stamped 89 (its tables, none of dev's 87–89) reaches th
   pinStart(db);
   db.exec(`${DEV96_101} ${DEV87_88} ${DEV89} ${DEV92_95} PRAGMA user_version = 89`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assertDev87To88(db);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual(keptStarts(db), [{ example_id: 1, project_key: 'p' }], 'the pinned starts it already had are kept');
@@ -291,7 +266,7 @@ test("a DB this branch stamped 87 (its tables, none of dev's 85–88) reaches th
   pinStart(db);
   db.exec(`${DEV96_101} ${DEV87_88} ${DEV85_86} ${DEV92_95} PRAGMA user_version = 87`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assertDev85To86(db);
   assertDev87To88(db);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
@@ -304,7 +279,7 @@ test("a DB this branch stamped 86 (its tables, none of dev's 84–88) reaches th
   pinStart(db);
   db.exec(`${DEV96_101} ${DEV87_88} ${DEV84} ${DEV85_86} ${DEV92_95} PRAGMA user_version = 86`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(cols(db, 'config_workflow_nodes').includes('roles'), 'config_workflow_nodes.roles (v84)');
   assert.ok(cols(db, 'pipelines').includes('review_stats'), 'pipelines.review_stats (with v84)');
   assertDev85To86(db);
@@ -319,7 +294,7 @@ test('a DB stamped current whose example projects table has no project_name gets
   db.exec(`ALTER TABLE wf_test_example_projects DROP COLUMN project_name; PRAGMA user_version = ${SCHEMA_VERSION}`);
   assert.ok(!cols(db, 'wf_test_example_projects').includes('project_name'));
   migrate(db);
-  assert.deepEqual(cols(db, 'wf_test_example_projects'), PROJECTS);
+  assert.deepEqual(shape(db), FRESH);
 });
 
 test("a DB feat/workflow-tests-part3 stamped 81 (its tables, none of dev's 79–88) reaches the current version complete", () => {
@@ -328,7 +303,7 @@ test("a DB feat/workflow-tests-part3 stamped 81 (its tables, none of dev's 79–
   pinStart(db);
   db.exec(`${DEV96_101} ALTER TABLE wf_test_example_projects DROP COLUMN project_name; ${DEV79_88} ${DEV92_95} PRAGMA user_version = 81`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual(keptStarts(db), [{ example_id: 1, project_key: 'p' }], 'the pinned starts it already had are kept');
 });

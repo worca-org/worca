@@ -45,7 +45,7 @@
 /* The band is the padded outer strip (no border-top: the box is the separation);
    the box holds chips → textarea → msg → row, rounded and bordered, on the same
    cap as the transcript column. Panel background, not field: the textarea keeps
-   the contrast baseline (scripts/verify-theme-cdp.mjs) it has today. */
+   the contrast baseline (tools/verify-theme-cdp.mjs) it has today. */
 .ask-composer{position:relative;flex:0 0 auto;padding:10px 16px 14px;display:flex;flex-direction:column;}
 .ask-composer-box{width:100%;max-width:var(--ask-col-max);margin-inline:auto;padding:8px 10px;
   border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);

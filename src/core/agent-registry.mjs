@@ -1,13 +1,12 @@
 // src/core/agent-registry.mjs
 // Data-driven agent registry. Scans agents/*.meta.json into an in-memory map
-// keyed by agent key, sorted by `.order`. This replaces what used to be hardcoded
-// across AGENT_FILES (orchestrator.mjs) and AGENT_STEPS (config.mjs): adding an
-// agent is now "drop agents/<key>.md + agents/<key>.meta.json", no core edit.
+// keyed by agent key, sorted by `.order`. Adding an agent is "drop agents/<key>.md +
+// agents/<key>.meta.json", no core edit.
 //
-// Read synchronously so it can back a synchronous AGENT_STEPS constant in
-// config.mjs. Tolerant: a malformed sidecar, or one missing `key`, is skipped
-// rather than throwing (mirrors the tolerant readers elsewhere); an ABSENT
-// `order` is backfilled to DEFAULT_ORDER, matching normalizeAgentMeta.
+// Read synchronously, so config.mjs agentSteps() can be synchronous. Tolerant: a
+// malformed sidecar, or one missing `key`, is skipped rather than throwing (mirrors
+// the tolerant readers elsewhere); an ABSENT `order` is backfilled to DEFAULT_ORDER,
+// matching normalizeAgentMeta.
 
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, sep } from 'node:path';
@@ -48,9 +47,8 @@ function normalizeDomain(raw) {
 }
 
 /**
- * Legacy short labels for the original four roles, so the derived AGENT_STEPS is
- * byte-identical to the hardcoded one the UI/orchestrator have always used. New
- * agents fall back to their `displayName`.
+ * Short labels of the original four roles, the ones the UI has always shown. Every
+ * other agent uses its `displayName`.
  */
 const LEGACY_LABELS = {
   planner: 'Plan',
@@ -437,14 +435,12 @@ export function loadAgentRegistry(agentsDir = DEFAULT_AGENTS_DIR, opts = {}) {
 }
 
 /**
- * Derive the legacy `[{key,label}]` step list from a registry (replacement source
- * for the hardcoded AGENT_STEPS). The original four roles keep their short legacy
- * labels; any additional agent uses its `displayName`.
+ * Derive the step list (config.mjs agentSteps()) from a registry. The original four
+ * roles keep their short labels; any other agent uses its `displayName`.
  *
  * §6.6/C9: `scope:'workspace-only'` agents are EXCLUDED — they are not part of the
- * single-project UI stepper / per-step config keyspace that AGENT_STEPS drives, so
- * this returns the 9 built-in project-scope steps plus any user-layer project
- * agents (without the exclusion the two workspace sidecars would add 2 more).
+ * single-project UI stepper / per-step config keyspace that agentSteps() drives, so
+ * this returns the built-in project-scope steps plus any user-layer project agents.
  * @param {Record<string, object>} registry
  * @returns {Array<{key:string,label:string,fanOut:boolean,asksQuestions:boolean,questionsLocked:boolean,questionsDefault:boolean}>}
  */

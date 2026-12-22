@@ -114,7 +114,7 @@ export function fmtAgents(n) {
 /** When a chat was started: relative while it is recent, a short absolute date
  *  once it is older than a month. Mirrors plugins-view.mjs relTime's thresholds,
  *  but returns null — not the raw input — for a missing or unparsable stamp, so
- *  renderThreadRows skips the date element and the row shows nothing rather than
+ *  threadMeter skips the date element and the row shows nothing rather than
  *  "Invalid Date". Pure; callers pass the injected now() to stay jsdom-safe. */
 export function fmtStarted(iso, now = Date.now()) {
   const t = Date.parse(iso);
@@ -2597,7 +2597,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const mine = ++st.designMount;   // every remount or unmount: an older studio's late setComposer is ignored (A → B → A too)
     if (want) {
       el.headSlot.hidden = false;
-      // The dock sends through this composer (setComposer): its pins, Point and gear join it, and it takes the send.
+      // The dock sends through this composer (setComposer): its pins, Point and gear join it, and its payload rides each send.
       try { designChat.mount(el.designSlot, { threadId: want, designId: thread.designId, designs: st.designs, onSwitch: (designId) => switchTo(want, designId), headSlot: el.headSlot, setTitle: (text) => paintTitle(text), setComposer: (ext) => (st.designMount === mine ? setComposerExt(ext) : null) }); }
       catch (e) { console.warn('[worca] the design chat failed to open', e); }
     }
@@ -3289,7 +3289,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const entry = catalogEntry(st.picker.model);
     // A chat on an engine whose CLI is not installed here keeps its model, flagged: its next turn says why it cannot run.
     const notReady = engineNotReady(st.catalog, pickerEngine());
-    // Same '⚠' marker the run-graph node label uses (ui/public/app.js:998).
+    // A '⚠' after the label flags an unverified cost, a missing secret or an engine not installed here.
     const flagged = !!notReady || (!!entry && (entry.costUnreliable === true
       || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0)));
     el.modelBtnLabel.textContent = (entry ? entry.label : st.picker.model) + (flagged ? ' ⚠' : '');
@@ -3623,7 +3623,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // badge starved the label in a 292px panel. Where a model comes from is the
       // Models view's job; here the name is the thing being picked.
       item.appendChild(make('span', 'ask-model-name', m.label || m.id));
-      // The two STATUS badges stay (models-view.mjs:116,120-123) — they are warnings, not provenance.
+      // The STATUS badges stay — they are warnings, not provenance.
       if (m.costUnreliable) {
         item.appendChild(tag('⚠cost', 'is-warn',
           'This model reported no cost while consuming tokens. Chat spend may not count toward the budget.'));
@@ -4650,8 +4650,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.cardOptions = Promise.all([
       grab('/api/projects', 'projects'),
       grab('/api/workflows', 'workflows'),
-      // Verified against ui/server.mjs:2905-2913 — the envelope key is
-      // `guardrails`, NOT `sets` (app.js listGuardrailsApi:3090-3095). The
+      // Verified against the GET /api/guardrails route — the envelope key is
+      // `guardrails`, NOT `sets` (as app.js listGuardrailsApi reads it). The
       // wrong key renders an empty select, Start posts guardrailsId:'' and
       // /api/run silently coerces that to 'permissive'.
       grab('/api/guardrails', 'guardrails'),
@@ -7108,7 +7108,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function startElapsed(startedAtMs) {
     st.elapsedStart = Number.isFinite(startedAtMs) ? startedAtMs : now();
     if (st.elapsedTimer) clearInterval(st.elapsedTimer);
-    // Bare setInterval on purpose (app.js:14247-14253 precedent): in a browser
+    // Bare setInterval on purpose (app.js's _timerTick precedent): in a browser
     // it IS window.setInterval; under node:test this module resolves it to
     // Node's global, whose Timeout can be unref'd — jsdom's window.setInterval
     // returns a bare number with no unref(), and a leaked 1s tick would hold

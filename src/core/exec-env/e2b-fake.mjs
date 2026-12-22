@@ -19,7 +19,7 @@ export const SandboxError = named('SandboxError');
 
 const ALL_TRAFFIC = '0.0.0.0/0';
 const isAddress = (entry) => /^[0-9.]+(?:\/\d{1,2})?$/.test(entry) || entry.includes(':');
-/** What the self-hosted E2B 2.56.0 refuses in `network` at create (plans/2026-10-22-e2b-kill-egress-checks.md §2):
+/** What the self-hosted E2B 2.56.0 refuses in `network` at create, with its own 400 texts:
  *  a host name in denyOut, and a host name in allowOut without ALL_TRAFFIC in denyOut. null = accepted. */
 function networkRefusal(network) {
   if (!network) return null;

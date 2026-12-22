@@ -2,17 +2,15 @@
 // ⌘K opens the search and not Ask Worca, rows come from the live runs, History, projects and the lazy
 // workflow / schedule reads (fetched once per open), each row routes, the Ask Worca row hands over to
 // the chat, and the Escape that closes the search never steps a run's detail back.
-import { test, afterEach } from 'node:test';
+// One app per file (test/helpers/shared-app-boot.mjs), so boot() below also undoes what the row before it left.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const AGO = (ms) => new Date(Date.now() - ms).toISOString();
+const MY_GPT = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
 
 const ARMS = [
   ['/api/history', () => ({ pipelines: [{ id: 'p1', projectKey: 'proj-0000beef', projectName: 'proj', title: 'Login page polish', status: 'done',
@@ -20,60 +18,85 @@ const ARMS = [
   ['/api/projects', () => ({ projects: [{ key: 'proj-0000beef', name: 'proj', path: '/repos/proj', exists: true }] })],
   ['/api/workspaces', () => ({ workspaces: [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: ['proj-0000beef'], projectPaths: ['/repos/proj'] }] })],
   ['/api/workflows', () => ({ workflows: [{ id: 'wf_default', name: 'Default' }, { id: 'wf_nightly', name: 'Nightly login sweep' }] })],
+  ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MY_GPT, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
   ['/api/schedules', () => ({ schedules: [{ id: 'sch_1', title: 'Login smoke', sentence: 'Every day at 02:00', status: 'active' }], tickets: [], counts: {} })],
 ];
 
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const DEFAULT = { config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 };
+/** The server's answer to one request. The rows of the Add-ons group for your own models come from the config read at
+ *  boot, so every row's server knows one own model. `arms` win over the file's. */
+function answer(url, arms = [], threads = []) {
+  const path = url.split('?')[0];
+  const arm = [...arms, ...ARMS].find(([p]) => path === p);
+  if (arm) return json(arm[1]());
+  if (path.startsWith('/api/ask/threads')) return json({ threads: url.includes('q=') ? threads : [] });
+  return json(DEFAULT);
+}
+// What the search reads on an open, with nothing in it: the last answer is kept for the next open, so boot() opens the
+// search on this once and a row never lists what an earlier one read.
+const NOTHING = [
+  ['/api/workflows', () => ({ workflows: [] })],
+  ['/api/schedules', () => ({ schedules: [], tickets: [], counts: {} })],
+  ['/api/workspaces', () => ({ workspaces: [] })],
+  ['/api/plugins', () => ({ plugins: [], orphans: [] })],
+  ['/api/marketplaces', () => ({ marketplaces: [] })],
+  ['/api/mcp/servers', () => ({ newer: false, servers: [] })],
+];
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u) => answer(u),
+  // A series row routes to #schedules/s:<id>, and the Schedules page parses its icons with the global.
+  setup: (window) => { globalThis.DOMParser = window.DOMParser; },
+});
+after(() => { delete globalThis.DOMParser; });
+
+/** Undo what a row leaves on the page: the mode dialog, the open provider rows, a highlight, words in the composer. */
+function tidy() {
+  const { window, document: doc } = app;
+  if (modeOpen(doc)) doc.getElementById('mode-done').click();
+  for (const h of doc.querySelectorAll('#providers-list .mdl-fold[aria-expanded="true"]')) h.click();
+  for (const n of doc.querySelectorAll('.is-found')) n.classList.remove('is-found');
+  const composer = doc.querySelector('textarea.ask-input');
+  composer.value = '';
+  composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+
+// The shared app as a row wants it, with one live run (r1) and nothing read for the search yet.
 // `down`: path → 'reject' (the network fails) or an HTTP status (the server answers with an error).
-// `flags`: data-flags on the shell's html element, as the server renders it. `threads`: the /api/ask/threads?q= answer.
-// `holds`: path → a promise the answer waits for (a test may add one after boot, and lift `down` entries too).
-async function boot({ down = {}, flags = '', threads = [], arms = [], holds = {} } = {}) {
-  const raw = readIndexHtml();
-  const dom = trackDom(new JSDOM(flags ? raw.replace('<html lang="en"', `<html lang="en" data-flags="${flags}"`) : raw, { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  let lastWs = null;
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {}
-    close() {}
-    addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
-  };
+// `threads`: the /api/ask/threads?q= answer. `holds`: path → a promise the answer waits for (a test may add one after
+// boot, and lift `down` entries too).
+async function boot({ down = {}, threads = [], arms = [], holds = {} } = {}) {
+  const { window, document: doc } = app;
+  tidy();
+  let ready = false;
   const calls = [];
-  window.fetch = (u, opts) => {
-    const url = String(u);
+  await app.fresh({ fetchHandler: (url) => {
+    if (!ready) return answer(url, NOTHING);
     calls.push(url);
     const path = url.split('?')[0];
     if (down[path] === 'reject') return Promise.reject(new TypeError('Failed to fetch'));
     if (down[path]) return Promise.resolve({ ok: false, status: down[path], json: async () => ({ error: 'down' }) });
-    const arm = [...arms, ...ARMS].find(([p]) => path === p);
-    if (arm) {
-      const answer = { ok: true, status: 200, json: async () => arm[1]() };
-      return holds[path] ? holds[path].then(() => answer) : Promise.resolve(answer);
-    }
-    if (path.startsWith('/api/ask/threads')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ threads: url.includes('q=') ? threads : [] }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 }) });
-  };
-  // DOMParser: a series row routes to #schedules/s:<id>, and the Schedules page parses its icons with the global.
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
-  lastWs._l.open?.forEach((fn) => fn());
-  recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Fix login', projectDir: '/repos/proj', status: 'running', startedAt: AGO(6e4), kind: 'run',
-    pipelineId: null, pendingQuestion: null, pauseReason: null }], ask: [] });
-  await settle(window, 8);
-  const doc = window.document;
+    const held = holds[path];
+    return held ? held.then(() => answer(url, arms, threads)) : answer(url, arms, threads);
+  } });
   const input = doc.getElementById('tsearch-input');
   const key = (target, k, init = {}) => {
     const e = new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
     target.dispatchEvent(e);
     return e;
   };
+  key(input, 'Escape');                                 // a row may leave the search open: the next ⌘K would close it
+  input.value = '';
+  app.recv({ type: 'plugins-changed' });
+  key(doc.body, 'k', { metaKey: true });
+  await settle(window);
+  key(input, 'Escape');
+  app.recv({ type: 'plugins-changed' });
+  ready = true;
+  app.recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Fix login', projectDir: '/repos/proj', status: 'running', startedAt: AGO(6e4), kind: 'run',
+    pipelineId: null, pendingQuestion: null, pauseReason: null }], ask: [] });
+  await settle(window, 8);
   const type = (text) => { input.value = text; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
   const titles = () => [...doc.querySelectorAll('#tsearch-pop [role="option"] .tsearch-title')].map((n) => n.textContent);
   const click = (title) => {
@@ -82,7 +105,7 @@ async function boot({ down = {}, flags = '', threads = [], arms = [], holds = {}
     o.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   };
   const count = (path) => calls.filter((u) => u.split('?')[0] === path).length;
-  return { window, doc, input, key, type, titles, click, count, recv, calls };
+  return { window, doc, input, key, type, titles, click, count, recv: app.recv, calls };
 }
 
 async function settle(window, n = 4) {
@@ -200,6 +223,7 @@ test('⌘K from the Chat composer moves to the search; with a confirm open it is
       const esc = key(ok, 'Escape');
       assert.equal(esc.defaultPrevented, false, 'the search does not consume an Escape it does not hold');
       await settle(window);
+      modal.classList.add('hidden');
     } },
   ]);
 });
@@ -271,12 +295,15 @@ test('each row routes; the Ask in Chat row hands what was typed to the chat', as
   ]);
 });
 
-test('the Escape that closes the search never steps an open run back to the list', async () => {
+test('the Escape that closes the search never steps an open run back to the list', async (t) => {
   const { window, doc, input, key } = await boot();
   window.location.hash = 'running/r1';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle(window);
-  doc.getElementById('runs-shell').dataset.layout = 'slide';    // where a run's Escape does route back
+  const shell = doc.getElementById('runs-shell');
+  const { layout } = shell.dataset;
+  t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
+  shell.dataset.layout = 'slide';                       // where a run's Escape does route back
   key(doc.body, 'k', { metaKey: true });
   assert.equal(doc.activeElement, input);
   const e = key(input, 'Escape');
@@ -312,8 +339,7 @@ test('Settings and Add-ons rows route to their own address; a setting is scrolle
       await searchPick(ctx, 'dark mode', 'Appearance');
       assert.equal(ctx.window.location.hash, '#settings/general/appearance-card', 'the sub survives on General');
       assert.ok(found(ctx.doc, 'appearance-card'));
-      await new Promise((r) => setTimeout(r, 3100));
-      assert.ok(!found(ctx.doc, 'appearance-card'));
+      await waitFor(() => !found(ctx.doc, 'appearance-card'), { timeout: 4000 });
     } },
     { name: 'picking the setting already open replays the highlight (same hash, no hashchange)', run: async () => {
       const ctx = await boot();
@@ -543,10 +569,8 @@ test('Add-ons inner rows land on their row or card and flash it', async () => {
       assert.ok(isFound(ctx.doc.querySelector('.cx-row[data-server="manual:linear"]')));
     } },
     { name: 'your own model → #models/model/my-gpt: the catalogue search the user left is cleared and the row flashed', run: async () => {
-      const MODEL = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
       const ctx = await boot({ arms: [
-        ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MODEL, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
-        ['/api/models', () => ({ models: [MODEL], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
+        ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
         ['/api/providers', () => ({})],
       ] });
       ctx.window.location.hash = '#models';
@@ -564,9 +588,7 @@ test('Add-ons inner rows land on their row or card and flash it', async () => {
 });
 
 // A model pick clears every narrowing the catalogue keeps (search box, chip, Source, Just imported, a folded group).
-const MY_GPT = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
 const MODEL_ARMS = [
-  ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MY_GPT, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
   ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
   ['/api/providers', () => ({})],
 ];
@@ -670,7 +692,8 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
   assert.ok(ctx.titles().includes('confluence'), 'the page\'s answer is the search\'s list');
 });
 
-// A pick whose page loads slowly: the user moved on before the answer came, so nothing is flashed and no sheet opens.
+// A pick whose page loads slowly: the user moved on before the answer came, so nothing is flashed and no sheet opens. A
+// plugin pick needs a Marketplace page that never loaded: test/ui-topnav-search-app-first-load.test.mjs.
 const deferred = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 test('a landing that finishes after the user moved on flashes nothing and opens nothing', async () => {
   const moveOn = async (ctx, hold, hash) => {
@@ -691,6 +714,10 @@ test('a landing that finishes after the user moved on flashes nothing and opens 
   } });
   const providerRow = (to) => ({ name: `a provider pick, then ${to}`, run: async () => {
     const hold = deferred();
+    // The Models page draws the providers it already read at once: a read the server refuses makes it forget them.
+    const before = await boot({ down: { '/api/providers': 500 } });
+    before.window.location.hash = '#models/providers';
+    await settle(before.window, 8);
     const ctx = await boot({ arms: [['/api/providers', () => ({})]], holds: { '/api/providers': hold.promise } });
     await searchPick(ctx, 'openai key', 'OpenAI-compatible');
     assert.equal(ctx.window.location.hash, '#models/providers/openai');
@@ -720,24 +747,6 @@ test('a landing that finishes after the user moved on flashes nothing and opens 
     providerRow('#models/openai'),
     serverRow('#connectors/servers'),
     serverRow('#models/servers/manual%3Alinear'),
-    { name: 'a plugin pick, then another Marketplace tab: no manage sheet opens', run: async () => {
-      const hold = deferred();
-      const holds = {};
-      const ctx = await boot({ arms: MARKET_ARMS, holds });
-      ctx.key(ctx.doc.body, 'k', { metaKey: true });
-      await settle(ctx.window, 8);
-      ctx.type('jira');
-      holds['/api/plugins'] = hold.promise;
-      ctx.click('jira');
-      await settle(ctx.window, 8);
-      assert.equal(ctx.window.location.hash, '#marketplace/installed/jira');
-      ctx.window.location.hash = '#marketplace/installed';
-      await settle(ctx.window, 8);
-      hold.release();
-      await settle(ctx.window, 16);
-      const host = ctx.doc.getElementById('mk-sheet-host');
-      assert.ok(!host || host.classList.contains('hidden'), 'no sheet over the tab the user moved to');
-    } },
   ]);
 });
 

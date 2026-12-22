@@ -9,9 +9,9 @@
 .advanced[open] .adv-chev{transform:rotate(90deg);}
 .advanced-body{padding-top:12px;}
 .advanced-body .switch-row{margin-top:4px;}
-/* `.switch-row{display:flex}` (:537) beats the UA [hidden] rule (this file's own footgun), so the
-   Auto row and its hint need explicit rules. The .sw-input bridge (:3370) requires `.switch` to be
-   the input's NEXT sibling — the markup keeps them adjacent. */
+/* The global [hidden] rule (shell/self-hosted.css) hides the Auto row; its hint has no hidden attribute
+   of its own, so the sibling rule hides it with the row. The .sw-input bridge (settings/info-tooltips.css)
+   requires `.switch` to be the input's NEXT sibling — the markup keeps them adjacent. */
 #hitl-row[hidden]{display:none;}
 #hitl-row[hidden]+#hitlHint{display:none;}
 

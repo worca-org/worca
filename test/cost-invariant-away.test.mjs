@@ -24,6 +24,7 @@ import { prepare } from '../src/core/db.mjs';
 import { roundUsd, sumStepCosts } from '../src/core/run-harness.mjs';
 import { setNightMode } from '../src/core/settings.mjs';
 import { runCostBreakdown } from '../src/shared/cost/breakdown.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);                                   // sqlite (cost_ledger, sub_agents, night_decisions) under WORCA_HOME
@@ -76,12 +77,6 @@ const NODE_USD = { n_pl: 0.4, n_im: 1.25 };           // what each agent spawn r
 const REVIEW_USD = 0.05;
 const TITLE_USD = 0.0021;
 const CUT_USAGE = { input_tokens: 20000, output_tokens: 1000 };   // a turn the pause cuts before its result
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 /** The seams of one run. `cut` (optional) is called on each producer spawn first; when it returns a
  *  promise, that spawn streams nothing more and ends the way the promise does (a pause, say). */

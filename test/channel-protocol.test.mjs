@@ -85,7 +85,6 @@ test('redactMessengerTokens scrubs every platform credential shape', () => {
   assert.equal(redactMessengerTokens('plain message, no secrets'), 'plain message, no secrets');
 });
 import { isValidControls, isValidInteraction, isValidSendOptions, CONTROL_LIMITS, MAX_CHAT_ID } from '../src/core/chat/channel-protocol.mjs';
-import * as vendored from '../plugins/discord-chat/lib/message.mjs';
 
 const REF = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const CMSG = (controls) => ({ title: null, body: [{ kind: 'markdown', value: 'x' }], severity: 'info', controls });
@@ -99,17 +98,15 @@ test('controls: buttons, link, select, modal spec; limits refuse', () => {
     { kind: 'select', ref: REF.replace('A', 'C'), placeholder: 'Pick one', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', description: 'second' }] },
   ];
   assert.equal(isValidControls(ok), true);
-  for (const impl of [isValidMessage, vendored.isValidMessage]) {
-    assert.equal(impl(CMSG(ok)), true);
-    assert.equal(impl(CMSG(undefined)), true, 'controls are optional');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: 'short', label: 'x', style: 'primary' }])), false, 'ref shape');
-    assert.equal(impl(CMSG([{ kind: 'link', label: 'x', url: 'javascript:alert(1)' }])), false, 'link scheme');
-    assert.equal(impl(CMSG([{ kind: 'select', ref: REF, options: [] }])), false, 'empty select');
-    assert.equal(impl(CMSG([{ kind: 'select', ref: REF, options: Array.from({ length: 26 }, (_, i) => ({ value: `v${i}`, label: `L${i}` })) }])), false, '26 options');
-    assert.equal(impl(CMSG(Array.from({ length: CONTROL_LIMITS.controls + 1 }, (_, i) => ({ kind: 'link', label: `l${i}`, url: 'https://x.example' })))), false, 'too many');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'blurple' }])), false, 'style');
-    assert.equal(impl(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'primary', modal: { title: 'x'.repeat(46), fields: [] } }])), false, 'modal title');
-  }
+  assert.equal(isValidMessage(CMSG(ok)), true);
+  assert.equal(isValidMessage(CMSG(undefined)), true, 'controls are optional');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: 'short', label: 'x', style: 'primary' }])), false, 'ref shape');
+  assert.equal(isValidMessage(CMSG([{ kind: 'link', label: 'x', url: 'javascript:alert(1)' }])), false, 'link scheme');
+  assert.equal(isValidMessage(CMSG([{ kind: 'select', ref: REF, options: [] }])), false, 'empty select');
+  assert.equal(isValidMessage(CMSG([{ kind: 'select', ref: REF, options: Array.from({ length: 26 }, (_, i) => ({ value: `v${i}`, label: `L${i}` })) }])), false, '26 options');
+  assert.equal(isValidMessage(CMSG(Array.from({ length: CONTROL_LIMITS.controls + 1 }, (_, i) => ({ kind: 'link', label: `l${i}`, url: 'https://x.example' })))), false, 'too many');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'blurple' }])), false, 'style');
+  assert.equal(isValidMessage(CMSG([{ kind: 'button', ref: REF, label: 'x', style: 'primary', modal: { title: 'x'.repeat(46), fields: [] } }])), false, 'modal title');
 });
 
 test('send options and interaction frames', () => {

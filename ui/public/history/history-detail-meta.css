@@ -1,7 +1,6 @@
 /* ---------- History detail: meta line, branch row, actions, banners ---------- */
-/* .diff-add/.diff-del exist ONLY as `.hist-diff .diff-add|.diff-del` (837-838).
-   The detail meta uses those classes OUTSIDE that scope, so promote the colors to
-   bare rules (same values); Task 11 folds the now-redundant scoped pair away. */
+/* The added and removed counts in the detail's meta. The Diff tab gives the same
+   classes its own two colours (`.hd-diff .diff-add|.diff-del`, history-detail-diff-tab.css). */
 .diff-add{color:var(--green-ink);}
 .diff-del{color:var(--red-ink);}
 /* Project / run kind chips (Projects, any way): one look everywhere (runs list heads, run meta, Projects, scope).
@@ -131,7 +130,7 @@
    (measured in headless Chrome). The extra pixel per side matches .hd-pr, which
    is the same type size and already pays it. */
 .hd-archive[hidden]{display:none;}
-/* .hist-discard's existing rules (1661-1665) still style the worktree notice's own
+/* .hist-discard's own rules (runs/header-badges.css) style the worktree notice's own
    Discard worktree button, which lives inside the notice. */
 
 /* Destructive confirm (spec §5.2). The id keeps it out of .btn-primary's way with

@@ -498,6 +498,7 @@ test('CLI formatters + argv parser + `worca models providers/list` through injec
   assert.match(formatProviders({ ...base, openrouter: { keySet: false, keySource: null, keyRef: null, legacyKey: false, maxConcurrent: 8, order: [], sort: '', allowFallbacks: true } }).at(-1), /^openrouter\s+no key\s/);
   assert.deepEqual(modelsArgs(['import', 'copilot', '--pick=a,b', '--yes'], ['--pick'], ['--yes']), { _: ['import', 'copilot'], pick: 'a,b', yes: true });
   assert.throws(() => modelsArgs(['--bogus']), /Unknown flag/);
+  assert.deepEqual(modelsArgs(['--yes=x'], [], ['--yes']), { _: [], yes: true }, 'a switch counts whatever stands after its =');
 
   const out = [];
   const io = { out: (s) => out.push(s), c: (n, s) => s, fail: (m) => { throw new Error(m); } };

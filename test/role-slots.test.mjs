@@ -1,12 +1,16 @@
 // test/role-slots.test.mjs — the one model-pick module (src/shared/graph/role-slots.mjs): cleaning a pick, keeping it
 // only where the run's engine runs it, the layer order (run > project > template, an effort travels with its model) and
 // per-role resolution. Node picks (workflows.mjs ownedPair) and role picks share pickOnEngine.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { cleanPick, pickOnEngine, pickOrDrop, layerPick, resolveRolePicks, pickDropWarnings, pickEngine, overPick, autoPinWarnings } from '../src/shared/graph/role-slots.mjs';
 import { effortOn } from '../src/shared/connections.mjs';
 import { effortsForEngine } from '../src/core/model-env.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+
+useTempHome(after);
 
 const CLAUDE_ONLY = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5']);
 const CODEX_ONLY = new Set(['gpt-5.5']);
@@ -79,11 +83,33 @@ test('node and role picks share pickOrDrop', () => {
   const role = resolveRolePicks({ roles: [{ key: 'qa', label: 'QA', ...sel }], overlay: {}, project: {}, engine: 'codex', ...env('codex') });
   const { source: _s, ...pair } = role.qa;
   assert.deepEqual(pair, pickOnEngine(sel, 'codex', env('codex')));
-  // workflows.mjs ownedPair is a one-line wrapper over pickOrDrop, the function pickOnEngine reads.
-  const src = readFileSync(new URL('../src/core/workflows.mjs', import.meta.url), 'utf8');
-  const body = /function ownedPair\([^)]*\) \{([\s\S]*?)\n\}/.exec(src)[1];
-  assert.match(body, /return pickOrDrop\(sel, engine, \{/);
-  assert.equal(body.trim().split('\n').length, 1, 'ownedPair has no logic of its own');
+});
+
+test('a node pick resolves to exactly what pickOrDrop answers: the pick, and what was dropped as wanted', async () => {
+  await writeGraphWorkflow({ id: 'wf_pick', name: 'Pick', domain: 'coding',
+    nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, { id: 'n_plan', kind: 'agent', key: 'planner', x: 300, y: 0, config: {} }, { id: 'n_end', kind: 'end', x: 600, y: 0, config: {} }],
+    wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } }, { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] });
+  const registry = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
+  const rows = [
+    ['codex', { model: 'claude-opus-5-5', effort: 'max' }],
+    ['claude', { model: 'gpt-5.5', effort: 'high' }],
+    ['claude', { model: 'claude-opus-5-5', effort: 'max' }],
+    ['codex', { model: 'gpt-5.5', effort: 'none' }],
+    ['codex', { effort: 'none' }],
+    ['codex', { effort: 'low' }],
+    ['claude', { model: 'gpt-5.5', effort: 'none', engine: 'codex' }],
+    ['claude', { model: 'gpt-5.5', engine: 'codex' }, { dropPins: true }],
+  ];
+  for (const [engine, sel, auto] of rows) {
+    const label = `${engine} ${JSON.stringify(sel)}`;
+    // A run started with its own model fills no unset step, so what the node carries is this pick and nothing else.
+    const { nodes: { n_plan: node } } = await resolveGraph(null, 'wf_pick', registry, undefined,
+      { engine, runModel: 'a-run-model', overlay: { nodes: { n_plan: sel } }, ignoreProjectOverrides: !!auto });
+    const { pick, dropped } = pickOrDrop(sel, engine, { ...env(engine), ...(auto || { envOf }) });
+    assert.deepEqual([node.model, node.effort], [pick.model, pick.effort], label);
+    assert.equal(node.engine, pick.engine || engine, label);
+    assert.deepEqual(node.wanted, dropped ? { ...dropped, source: 'run' } : undefined, label);
+  }
 });
 
 test('pickOrDrop: a pick the engine cannot run comes back as dropped; a kept or mapped pick drops nothing', () => {

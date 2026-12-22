@@ -11,9 +11,9 @@ import { runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
 import { workModeOf } from './run-kind.mjs';
 
 export const PROGRESS_CARD_TYPE = 'progress';
-/** app.js isTerminalStatus's set, verbatim (app.js:4304-4306). */
+/** app.js isTerminalStatus's set, verbatim. */
 export const TERMINAL_RUN_STATUS = new Set(['done', 'error', 'stopped', 'aborted', 'failed', 'complete', 'completed', 'interrupted']);
-/** app.js isLive's status arm (app.js:14663-14666): a run that is scheduling work. A REST row carries no pendingQuestion. */
+/** app.js isLive's status arm: a run that is scheduling work. A REST row carries no pendingQuestion. */
 const LIVE_STATUS = new Set(['starting', 'running', 'pausing']);
 /** The six manifest colours the view's h-* / --c vocabulary knows (style.css .gv-world .h-*; app.js PILL_FAMILIES). */
 const NODE_COLORS = new Set(['violet', 'blue', 'green', 'red', 'peach', 'amber']);
@@ -54,7 +54,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
   const status = String(state.status || '').toLowerCase();
   const graph = isGraphManifest(state.stepper);
   // live derives from the status exactly as app.js isLive does for the Running list: a row that is still running
-  // marches its ants and paints unfinished executions active; a paused/finished row is resolved (run-decor.mjs:162).
+  // marches its ants and paints unfinished executions active; a paused/finished row is resolved (run-decor's decorFromState).
   const live = LIVE_STATUS.has(status);
   const decor = graph ? decorFromState(state, { live, now }) : null;
   const ws = state.target === 'workspace';

@@ -7,12 +7,13 @@ import { buildThreadOverview } from '../../src/core/ask/overview.mjs';
 // Static, so its afterEach (each test's jsdom window released, its timers stopped) is a file-level hook.
 import { bootChat, ok } from './chat-panel-boot.mjs';
 import { tmpDir } from './tmp.mjs';
+import { sleep } from './wait.mjs';
 
 export const PK = 'app-0000aaaa';
 export const TID = 'ask_0000ab0e';
 export const NOPROJ = 'ask_0000ab0f';
 export const WSCHAT = 'ask_0000ab10';
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export const wait = sleep;
 export const until = async (fn, tries = 300) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await wait(5); } return false; };
 export const OVERVIEW = {
   environment: { followedRun: { pipelineId: 'aaaa0001', title: 'First run', branch: 'feat/first' } },

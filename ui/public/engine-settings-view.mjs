@@ -1,9 +1,9 @@
 import { icon } from './icons.mjs';
 import { jobRow } from '../../src/shared/model-jobs.mjs';
-import { renderInheritField, readDirtyFields, readInheritField, inheritText, formatPair } from './inherit-field.mjs';
+import { renderInheritField, readDirtyFields } from './inherit-field.mjs';
 import { engineLabel, engineChoiceLabel, isBetaEngine, ENGINE_NAMES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES, ENGINES } from '../../src/shared/engine-switch.mjs';
 import { applyEngineLocks, engineLock } from './engine-locks.mjs';
-import { MODEL_ROLES, ROLE_LABELS, ROLE_HINTS, ROLE_HARNESSES, roleOfSettingId, decidesLabel, toolDecidesText, isCliDecides } from '../../src/shared/model-roles.mjs';
+import { ROLE_LABELS, roleOfSettingId, toolDecidesText, isCliDecides } from '../../src/shared/model-roles.mjs';
 const roleLabelText = (role) => `From ${ROLE_LABELS[role]}`;
 // The own-sign-in engines have no effort flag, except Goose and OpenCode.
 export const ENGINE_EFFORTS = Object.freeze({ claude: Object.freeze(['medium', 'high', 'xhigh', 'max']), codex: Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
@@ -52,7 +52,7 @@ export const JOB_HINTS = Object.freeze({
  *  listing only the rows this level changes, and one summary line for the rest (level 5). "+ Override a …" reveals
  *  one row, Show all (Expert) every row. A row ends with Test (when it names a model and `onTest` is given) and ×,
  *  which clears it back to what it inherits. `what`: "step" | "helper job". `from`: where unset rows come from; a row
- *  marked data-role-set="1" follows its model role instead (read at paint time: a `roles-changed` event repaints). */
+ *  marked data-role-set="1" follows its model role instead. */
 function slotTable(doc, cls, title, rows, { what, from, onTest = null, always = false }) {
   const box = doc.createElement('section'); box.className = `engine-slots ${cls}`;
   const bar = doc.createElement('div'); bar.className = 'engine-slot-bar';
@@ -119,7 +119,6 @@ function slotTable(doc, cls, title, rows, { what, from, onTest = null, always = 
     paint();
   });
   // `always`: every row is listed (one per engine, as Ask Worca's chat models): nothing to override or show.
-  box.addEventListener('roles-changed', paint);
   if (always) { box.append(rest); paint(); add.hidden = true; all.hidden = true; return box; }
   bar.append(add, all); box.append(rest); paint();
   return box;
@@ -165,7 +164,7 @@ export function renderEngineSection(host, options) {
       const inherited = rolePick && rolePick.model && !ownInherited ? { value: rolePick, source: 'role', label: roleLabelText(role) } : value.inherited;
       const el = renderInheritField(doc, { id, label, kind: 'model', level: options.level, engine, catalog: options.catalog || [], efforts: ENGINE_EFFORTS[engine], own: value.own, inherited, defaultLabel, noEffort: noEffort.has(id) });
       // Only rows whose fallback is the role's to paint: a team or project layer keeps its own text.
-      if (role && !ownInherited) { el.dataset.role = role; el.dataset.defaultLabel = defaultLabel; el.dataset.roleSet = rolePick && rolePick.model ? '1' : ''; }
+      if (role && !ownInherited) { el.dataset.role = role; el.dataset.roleSet = rolePick && rolePick.model ? '1' : ''; }
       return { id, label, hint, set: value.own !== undefined && value.own !== null, el };
     };
     const steps = (options.roles || []).map((role) => row(`models.${engine}.steps.${role.key}`, role.label || role.key, options.defaultLabels?.steps || (SIGN_IN_ENGINE_NAMES.includes(engine) ? `${engineLabel(engine)}'s default model` : "the workflow's model"), options.stepHints?.[engine]?.[role.key] || null));
@@ -206,13 +205,11 @@ function bindStatusOnce(host, paint, events) {
   STATUS_HOST.set(host, paint);
   if (!bound) for (const ev of events) host.addEventListener(ev, () => STATUS_HOST.get(host)());
 }
-export const readEngineSection = (host) => readDirtyFields(host);
 
-/** The Claude / Codex / … engine switch (Expert unless `minLevel` says otherwise; null = every level). Used by the
- *  Engine & models card and the role picks. `onPick(engine)` is called on a click; returns { el, pick } where pick(engine)
- *  sets the pressed button. */
-export function engineSwitch(doc, engines, onPick, { minLevel = 'expert' } = {}) {
-  const sw = doc.createElement('div'); sw.className = 'seg engine-switch'; sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Engine'); if (minLevel) sw.dataset.minLevel = minLevel;
+/** The Engine & models card's Claude / Codex / … switch (Expert). `onPick(engine)` is called on a click; returns
+ *  { el, pick } where pick(engine) sets the pressed button. */
+function engineSwitch(doc, engines, onPick) {
+  const sw = doc.createElement('div'); sw.className = 'seg engine-switch'; sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Engine'); sw.dataset.minLevel = 'expert';
   for (const engine of engines) {
     const btn = doc.createElement('button'); btn.type = 'button'; btn.dataset.engine = engine; btn.textContent = engineLabel(engine);
     if (isBetaEngine(engine)) { const beta = doc.createElement('span'); beta.className = 'flag-chip flag-chip-beta beta-badge'; beta.textContent = 'Beta'; btn.append(beta); }
@@ -222,102 +219,29 @@ export function engineSwitch(doc, engines, onPick, { minLevel = 'expert' } = {})
   return { el: sw, pick };
 }
 
-const ROLES_HOST = new WeakMap();
-/** The role picks (the setup assistant): per harness, one model + effort row per role. Binds its
- *  listeners once per host. `engines`: the harnesses to show (every engine with roles by default; the setup assistant
- *  passes the ready ones); `switchLevel`: the engine switch's level (Expert by default; the setup assistant passes null, every level). */
 // The harnesses where an empty role runs Worca's default (src/core/role-defaults.mjs ROLE_DEFAULT_HARNESSES).
 const WORCA_DEFAULT_HARNESSES = Object.freeze(['claude', 'codex']);
-/** What an empty role on harness `h` means (the role picks here and the setup guide's Roles step). #1450: an empty role
+/** What an empty role on harness `h` means (the setup guide's Roles step). #1450: an empty role
  *  runs Worca's default on Claude Code (signed in or unknown) and Codex; elsewhere the tool decides. With no default
  *  there (Claude Code signed out, or the default not in the catalog) an empty role has no model, and its jobs refuse
  *  (model-roles.mjs roleUnsetMessage) until a model or "Let <tool> decide" is picked. `own` is the saved role.
- *  → { label, dflt, refuses, decide, tool }: `label` the empty choice's words, `dflt` Worca's default model id (or a
+ *  → { label, dflt, refuses, decide }: `label` the empty choice's words, `dflt` Worca's default model id (or a
  *  falsy value), `refuses` whether an empty role's jobs stop, `decide` whether "Let <tool> decide" is offered (over
- *  Worca's default, over a role whose jobs would refuse, and whenever it is saved), `tool` the name it decides by. */
+ *  Worca's default, over a role whose jobs would refuse, and whenever it is saved). */
 export function roleEmptyLabel(h, role, { roleDefaults = null, claudeAuth = 'unknown', catalog = [], own } = {}) {
   const dflt = roleDefaults && !(h === 'claude' && claudeAuth === 'signed-out') ? roleDefaults?.[h]?.[role]?.model : null;
-  const tool = h === 'codex' ? 'Codex' : engineLabel(h);
   const refuses = !!roleDefaults && !dflt && WORCA_DEFAULT_HARNESSES.includes(h);
   const label = !roleDefaults ? "each job's own default"
     : dflt ? `Worca's default (${catalog.find((m) => m?.id === dflt)?.label || dflt})`
       : refuses ? (h === 'claude' && claudeAuth === 'signed-out' ? 'None: its jobs stop until you sign in or pick one' : 'None: its jobs stop until you pick one')
         : toolDecidesText(engineLabel(h));
-  return { label, dflt, refuses, decide: !!(dflt || refuses || isCliDecides(own)), tool };
-}
-export function renderRolesSection(host, { roles = {}, catalog = [], engine = 'claude', engines = ROLE_HARNESSES, switchLevel = 'expert', status = null, onChange = null, roleDefaults = null, claudeAuth = 'unknown' } = {}) {
-  const doc = host.ownerDocument; host.replaceChildren();
-  const shown = ROLE_HARNESSES.filter((h) => engines.includes(h));
-  if (!shown.length) shown.push('claude');
-  const first = shown.includes(engine) ? engine : shown[0];
-  const panels = {};
-  const show = (h) => { for (const [e, p] of Object.entries(panels)) p.hidden = e !== h; sw.pick(h); };
-  const sw = engineSwitch(doc, shown, show, { minLevel: switchLevel });
-  if (shown.length > 1) host.append(sw.el);
-  for (const h of shown) {
-    const panel = doc.createElement('section'); // Not .engine-card: that class names the Engine & models card's own panels.
-    panel.className = 'roles-engine'; panel.dataset.engine = h;
-    panel.append(Object.assign(doc.createElement('h3'), { className: 'engine-card-name', textContent: engineLabel(h) }));
-    for (const r of MODEL_ROLES) {
-      const empty = roleEmptyLabel(h, r, { roleDefaults, claudeAuth, catalog, own: roles?.[h]?.[r] });
-      const el = renderInheritField(doc, { id: `models.${h}.roles.${r}`, label: ROLE_LABELS[r], hint: ROLE_HINTS[r], kind: 'model', level: 'user', engine: h,
-        catalog, efforts: ENGINE_EFFORTS[h], own: roles?.[h]?.[r], inherited: { value: undefined, source: 'default' }, defaultLabel: empty.label,
-        effortNeedsModel: true,
-        // "Let <tool> decide" is offered over Worca's default, over a role whose jobs would refuse, and whenever it is saved
-        // (without it the select would read empty and the next change would clear the stored choice).
-        ...(empty.decide ? { decideLabel: decidesLabel(empty.tool) } : {}) });
-      const clear = el.querySelector('.inherit-clear');
-      if (clear) { clear.replaceChildren(icon(doc, 'x', 14)); clear.setAttribute('aria-label', `Clear ${ROLE_LABELS[r]}`); clear.title = 'Clear: each job uses its own default'; }
-      panel.append(el);
-    }
-    host.append(panel); panels[h] = panel;
-  }
-  show(first);
-  // Counts dirty rows on both harness panels, the hidden one included: a Save posts them all.
-  // Writing the count resets the tone, so an earlier error colour never sticks to it.
-  const paintStatus = () => { if (!status) return; const n = host.querySelectorAll('.inherit-field[data-dirty="1"]').length; status.className = 'hint'; status.textContent = n ? `${n} unsaved change${n === 1 ? '' : 's'}` : ''; };
-  // A clean card's repaint (the save's own settings-changed broadcast) keeps a result line such as "Saved.";
-  // only a count left over from before the repaint is stale.
-  const paintFresh = () => { if (!status) return; if (host.querySelector('.inherit-field[data-dirty="1"]') || /unsaved change/.test(status.textContent)) paintStatus(); };
-  // The host outlives repaints: bind once, and read the latest callbacks from the host's state.
-  ROLES_HOST.set(host, { paintStatus, onChange });
-  if (!host.dataset.rolesBound) {
-    host.dataset.rolesBound = '1';
-    const changed = () => { const s = ROLES_HOST.get(host); s?.paintStatus(); s?.onChange?.(readRolesValues(host)); };
-    host.addEventListener('change', changed); host.addEventListener('click', changed);
-  }
-  paintFresh();
-}
-/** Every role row's current value (saved or pending): { claude: { deep: {model, effort}|null, … }, codex: { … } }. */
-export function readRolesValues(host) {
-  const out = {};
-  for (const el of host.querySelectorAll('.inherit-field[data-setting^="models."]')) {
-    const [, h, , r] = el.dataset.setting.split('.');
-    (out[h] ||= {})[r] = readInheritField(el);
-  }
-  return out;
+  return { label, dflt, refuses, decide: !!(dflt || refuses || isCliDecides(own)) };
 }
 /** The dirty role rows as a POST /api/settings body ({ modelRoles: { claude: { quick: null } } } clears). */
 export function rolesPatchToSettingsBody(dirty) {
   const body = {};
   for (const [id, value] of Object.entries(dirty || {})) { const [, h, , r] = id.split('.'); ((body.modelRoles ||= {})[h] ||= {})[r] = value; }
   return body;
-}
-/** AC-1.5: repaint every role-tagged row's empty options from the role picks' current values, then tell
- *  each table to repaint its folded summary. */
-export function paintRoleFallbacks(engineHost, roles, catalog = []) {
-  for (const el of engineHost.querySelectorAll('.inherit-field[data-role]')) {
-    const engine = el.closest('.engine-card')?.dataset.engine; const pick = roles?.[engine]?.[el.dataset.role];
-    el.dataset.roleSet = pick && pick.model ? '1' : '';
-    const model = el.querySelector('.inherit-model'); const effort = el.querySelector('.inherit-effort');
-    const empty = model?.querySelector('option[value=""]'); if (!empty) continue;
-    const label = roleLabelText(el.dataset.role);
-    if (pick && pick.model) empty.textContent = inheritText('role', formatPair({ model: pick.model }, catalog), label);
-    else { const d = el.dataset.defaultLabel || ''; empty.textContent = d.charAt(0).toUpperCase() + d.slice(1); }
-    const effortEmpty = !model.value && effort && !effort.disabled ? effort.querySelector('option[value=""]') : null;
-    if (effortEmpty) effortEmpty.textContent = pick?.model && pick.effort ? inheritText('role', pick.effort, label) : 'Model default';
-  }
-  for (const box of engineHost.querySelectorAll('.engine-slots')) box.dispatchEvent(new (engineHost.ownerDocument.defaultView.Event)('roles-changed'));
 }
 const CLAUDE_HELPER_KEYS = Object.freeze({ title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel', memoryDefrag: 'memoryDefrag', agentGen: 'agentGenModel', naming: 'namingModel', commandSummary: 'commandSummaryModel', secondOpinion: 'secondOpinionModel' });
 const CLAUDE_PAIR_KEYS = new Set(['memoryDefrag', 'agentGenModel', 'namingModel', 'commandSummaryModel', 'secondOpinionModel']);

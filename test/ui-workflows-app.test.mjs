@@ -1,19 +1,10 @@
 // test/ui-workflows-app.test.mjs — the Workflows view's app.js integration.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
-import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', domain: 'coding', color: 'violet', order: 1, metaVersion: 2, fanOut: true, asksQuestions: true,
@@ -44,7 +35,8 @@ const GITDIFF = SCRIPTS.find((s) => s.key === 'gitDiff');
 const tick = async (n = 1) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 async function go(w, h) { w.location.hash = h; w.dispatchEvent(new w.Event('hashchange')); for (let i = 0; i < 6; i += 1) await tick(); }
 
-async function boot({ agentsFail = false, workflows = null, del = null, onboarding = null, workspaces = null, fetchHandler = null } = {}) {
+/** One made-up server: its rows, its registry and what it was asked. `handle(url, init)` answers a request. */
+function makeServer({ agentsFail = false, workflows = null, del = null, onboarding = null, workspaces = null, fetchHandler = null } = {}) {
   const rows = workflows || [DEFAULT_ROW, V2_ROW, V1_ROW];
   const deletes = [];
   const importBodies = [];
@@ -52,23 +44,17 @@ async function boot({ agentsFail = false, workflows = null, del = null, onboardi
   let agentList = AGENTS;
   let agentsDown = agentsFail;
   let agentFetches = 0;
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  let lastWs = null;
-  window.WebSocket = class { constructor() { this.readyState = 1; this._l = {}; lastWs = this; } send() {} close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
   const json = (v, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => v });
-  window.fetch = (u, init) => {
-    if (fetchHandler) { const r = fetchHandler(String(u), init || {}); if (r) return r; }
-    const url = String(u);
-    const method = (init && init.method) || 'GET';
-    requests.push({ method, url, body: init && init.body });
+  const handle = (url, init) => {
+    if (fetchHandler) { const r = fetchHandler(url, init); if (r) return r; }
+    const method = init.method || 'GET';
+    requests.push({ method, url, body: init.body });
     const path = url.split('?')[0];
     if (path.endsWith('/api/agents/docsWriter') && method === 'GET') return json({ meta: DOCS, markdown: '# Docs' });
     if (path.endsWith('/api/agents/docsWriter') && method === 'PUT') return json({ meta: DOCS, markdown: '# Docs', warnings: [], updatedVariants: [] });
     if (path.endsWith('/api/agents/docsWriter') && method === 'DELETE') return json({ ok: true });
-    if (path.endsWith('/api/scripts/runtimes')) return json({ node: { ok: true }, shell: { ok: true }, python: { ok: true } });
+    // Off: the page keeps an ok answer for its life, so only the test of that memo lets one through.
+    if (path.endsWith('/api/scripts/runtimes')) return json({ error: 'no probe' }, 500);
     if (path.endsWith('/api/scripts/gitDiff/duplicate') && method === 'POST') return json({ meta: { ...GITDIFF, key: 'gitDiffCopy', origin: 'user' } }, 201);
     const sk = path.match(/\/api\/scripts\/([^/]+)(\/.*)?$/);
     if (sk && method === 'GET' && sk[1] !== 'bench') {
@@ -96,7 +82,7 @@ async function boot({ agentsFail = false, workflows = null, del = null, onboardi
       rows.push(row);
       return json({ workflow: row, renamed: false, requestedName: src.name, warnings: [], scriptNodes }, 201);
     }
-    if (init && init.method === 'DELETE') {
+    if (method === 'DELETE') {
       deletes.push(url);
       if (del) return json(del.body, del.status);
       const id = decodeURIComponent(url.replace(/^.*\/api\/workflows\//, ''));
@@ -119,22 +105,84 @@ async function boot({ agentsFail = false, workflows = null, del = null, onboardi
     if (url.includes('/api/config')) return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
     return json({ projects: [], runs: [] });
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+  const seams = {
+    __deletes: deletes,
+    __rows: rows,
+    __importBodies: importBodies,
+    __setAgents: (list) => { agentList = list; },
+    __failAgents: (v) => { agentsDown = v; },
+    __agentFetches: () => agentFetches,
+    __resetAgentFetches: () => { agentFetches = 0; },
+  };
+  return { handle, requests, seams };
+}
+
+// The app asks the server of the test that runs; what it asks for as it loads is answered by a plain one.
+let server = makeServer();
+const downloads = [];
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (url, init) => server.handle(url, init),
+  setup: (window) => {
+    window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    // jsdom cannot follow a link: a click on a download link only notes its address.
+    const click = window.HTMLElement.prototype.click;
+    window.HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) downloads.push(this.getAttribute('href')); else click.call(this); };
+  },
+});
+
+/** Escape out of every dialog the last test left open: the canvas takes no key while one is shown. */
+async function closeDialogs(w) {
+  const open = () => [...w.document.querySelectorAll('[aria-modal="true"]')].filter((m) => !m.closest('.hidden, [hidden]'));
+  let left = open();
+  for (let i = 0; i < 6 && left.length; i += 1) {
+    pressEscape(w);
+    if (discardPrompt(w.document)) discardChanges(w.document);
+    await tick();
+    left = open();
   }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  lastWs?._l.open?.forEach((fn) => fn());
-  for (let i = 0; i < 6; i += 1) await tick();
-  const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
-  window.__deletes = deletes;
-  window.__rows = rows;
-  window.__importBodies = importBodies;
-  window.__setAgents = (list) => { agentList = list; };
-  window.__failAgents = (v) => { agentsDown = v; };
-  window.__agentFetches = () => agentFetches;
-  window.__resetAgentFetches = () => { agentFetches = 0; };
-  return { window, requests, recv };
+  assert.deepEqual(left.map((m) => m.id || m.className), [], 'the last test left a dialog open');
+}
+
+/** Put the Workflows view back to its first entry. The composer, the Library and the chat dock mount once and keep what
+ *  the last test left, so each is put back through its own controls; the registry is marked stale, so the next entry
+ *  asks the new test's server for agents and scripts. */
+async function resetWorkflowsView(w) {
+  await closeDialogs(w);
+  if (!w.__gv()) return;   // never entered yet
+  if (w.location.hash.startsWith('#workflows')) app.go('');   // a second boot inside one test
+  const doc = w.document;
+  w.__gv().c.loadTemplate(null);
+  const lib = w.__wfv.library();
+  const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  while (doc.getElementById('wfl-close').getAttribute('aria-label') === 'Close search') click(doc.getElementById('wfl-close'));
+  for (const top of ['agents', 'scripts', 'workflows']) {
+    lib.open(top);
+    for (const sel of ['.wfl-main[aria-expanded="true"]', '.wfl-folder[aria-expanded="true"]']) {
+      for (const key of [...doc.querySelectorAll(`#wfv-library ${sel}`)].map((el) => el.dataset.focusKey).reverse()) {
+        const el = [...doc.querySelectorAll(`#wfv-library ${sel}`)].find((x) => x.dataset.focusKey === key);
+        if (el) click(el);
+      }
+    }
+  }
+  lib.openFolder(['workflows', '_builtin']);
+  lib.openFolder(['workflows', '_yours']);
+  lib.setOpen(true);
+  click(doc.getElementById('wfc-new'));
+  doc.activeElement.blur();   // New chat and a folder click take the focus
+  app.recv({ type: 'scripts-changed' });
+}
+
+/** The app as the test's own server sees it: the one window reset, the Workflows view back to its first entry. */
+async function boot({ flags = null, ...opts } = {}) {
+  const { window } = app;
+  await resetWorkflowsView(window);   // before the new server listens: what the reset asks for is not the test's
+  await tick(2);
+  server = makeServer(opts);
+  await app.fresh(flags ? { flags } : {});
+  app.recv({ type: 'projects-changed' });
+  await tick(2);
+  Object.assign(window, server.seams);
+  return { window, requests: server.requests, recv: app.recv };
 }
 
 // -------------------------------------------------------------------- MAJ-16
@@ -1442,10 +1490,13 @@ test('a chat draft saved through Edit… is not POSTed again: Apply finds its ke
   assert.ok(c.template().nodes.some((n) => n.key === 'docsWriter'), 'the build opened');
 });
 
-test('the dock is wired to the stage, the "+" and the bottom-right bars', async () => {
+test('the dock is wired to the stage, the "+" and the bottom-right bars', async (t) => {
   const { window: w } = await boot();
   await go(w, 'workflows');
   const doc = w.document;
+  restoreAfter(t, doc.getElementById('wfv-stage'), 'clientWidth');
+  restoreAfter(t, doc.getElementById('wfv-add'), 'offsetWidth');
+  for (const id of ['wfv-br', 'wfc']) restoreAfter(t, doc.getElementById(id), 'getBoundingClientRect');
   Object.defineProperty(doc.getElementById('wfv-stage'), 'clientWidth', { configurable: true, value: 956 });
   Object.defineProperty(doc.getElementById('wfv-add'), 'offsetWidth', { configurable: true, value: 40 });
   const rect = (left, width) => () => ({ left, right: left + width, width, top: 0, bottom: 40, height: 40, x: left, y: 0 });
@@ -1736,6 +1787,7 @@ test('review m4: a failed runtimes probe is not cached — the next registry loa
       probes += 1;
       requests.push({ method: 'GET', url: String(u) });
       if (probes === 1) return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ node: { ok: true }, shell: { ok: true }, python: { ok: true } }) });
     }
     return real(u, init);
   };
@@ -1791,10 +1843,11 @@ test('review m3: a chat-saved draft is highlighted once its Library row exists (
   } finally { globalThis.fetch = real; lib.highlight = orig; }
 });
 
-test('Workflows chat through app.js: a picked file rides the message as base64, its chip clears, and the sent message shows it', async () => {
+test('Workflows chat through app.js: a picked file rides the message as base64, its chip clears, and the sent message shows it', async (t) => {
   const { window: w, requests } = await boot();
   await go(w, 'workflows');
   const fileInput = w.document.querySelector('#wfc input[type="file"]');
+  restoreAfter(t, fileInput, 'files');
   Object.defineProperty(fileInput, 'files', { value: [new w.File(['# Spec'], 'spec.md', { type: 'text/markdown' })], configurable: true });
   fileInput.dispatchEvent(new w.Event('change', { bubbles: true }));
   await tick(8);
@@ -1823,11 +1876,13 @@ test('closing a sheet to its tab address (#workflows/agents) keeps the Library\'
   assert.equal(doc.activeElement.dataset.focusKey, 'agent:planner:View', 'focus back on the opener, never the fallback or <body>');
 });
 
-test('the open Library overlay is kept clear of a fit only while a useful band stays beside it: at 390 px the graph fits the whole stage, never a 1 px band', async () => {
+test('the open Library overlay is kept clear of a fit only while a useful band stays beside it: at 390 px the graph fits the whole stage, never a 1 px band', async (t) => {
   const { window: w } = await boot();
   await go(w, 'workflows');
   const doc = w.document;
   const { c, v } = w.__gv();
+  restoreAfter(t, w, 'innerWidth');
+  restoreAfter(t, v.stage, 'getBoundingClientRect');
   // jsdom has no layout: the window width and the stage the view measures, at a phone and at the 760 px overlay edge.
   const size = (inner, stage) => {
     Object.defineProperty(w, 'innerWidth', { configurable: true, value: inner });
@@ -1851,7 +1906,7 @@ test('the open Library overlay is kept clear of a fit only while a useful band s
   assert.ok(left >= 0 && right <= 744 - 396 + 0.5, `it fits the band beside the overlay: ${left}..${right}`);
 });
 
-test('the Workflows tour on a Library that opens on Workflows (#1127): Default in its open Built-in folder; a folded Built-in is the hop; ✕ on an open search; Default itself when the query shows it', async () => {
+test('the Workflows tour on a Library that opens on Workflows (#1127): Default in its open Built-in folder; a folded Built-in is the hop; ✕ on an open search; Default itself when the query shows it', async (t) => {
   const STEPS = ['claude', 'project', 'run', 'ask', 'realRun', 'workflows', 'workspace', 'teamMetrics', 'teamPolicy'];
   const onboarding = { steps: Object.fromEntries(STEPS.map((id) => [id, id === 'claude'])), done: 1, total: 9, claude: { bin: 'claude', hint: null }, hidden: false, welcomeSeen: true };
   const MINE = { ...V2_ROW, id: 'wf_mine', name: 'Mine', domain: 'general' };
@@ -1859,6 +1914,7 @@ test('the Workflows tour on a Library that opens on Workflows (#1127): Default i
   const doc = w.document;
   const ZERO = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0 };
   const BOX = { left: 10, top: 10, width: 100, height: 30, right: 110, bottom: 40, x: 10, y: 10 };
+  restoreAfter(t, w.Element.prototype, 'getBoundingClientRect');
   w.Element.prototype.getBoundingClientRect = function () { return this.closest('[hidden], .hidden') ? ZERO : BOX; };
   const target = () => doc.querySelector('.guide-layer')?.dataset.target || '';
   const text = () => doc.querySelector('.guide-layer .guide-text')?.textContent || '';
@@ -1957,7 +2013,7 @@ test('Projects, any way U9: the composer dock\'s scope menu lists the workspaces
   assert.deepEqual([...w.document.querySelectorAll('.wfv-menu .wfv-menu-l')].map((x) => x.textContent), ['No project', 'Team']);
 });
 
-test('the top row never overlaps: on a stage too narrow for both groups the status bar folds into one "!" that opens the badge and the chip as a menu', async () => {
+test('the top row never overlaps: on a stage too narrow for both groups the status bar folds into one "!" that opens the badge and the chip as a menu', async (t) => {
   const { window: win } = await boot();
   await go(win, 'workflows');
   const doc = win.document;
@@ -1965,6 +2021,8 @@ test('the top row never overlaps: on a stage too narrow for both groups the stat
   const status = doc.getElementById('wfv-status');
   const more = doc.getElementById('wfv-status-more');
   let width = 796;                                           // jsdom has no layout: the widths a browser would report
+  restoreAfter(t, stage, 'clientWidth');
+  for (const sel of ['.wfv-tl', '.wfv-tr']) restoreAfter(t, stage.querySelector(sel), 'offsetWidth');
   Object.defineProperty(stage, 'clientWidth', { configurable: true, get: () => width });
   Object.defineProperty(stage.querySelector('.wfv-tl'), 'offsetWidth', { configurable: true, get: () => 328 });
   Object.defineProperty(stage.querySelector('.wfv-tr'), 'offsetWidth', { configurable: true, get: () => (status.dataset.compact === 'true' ? 200 : 360) });
@@ -2030,6 +2088,7 @@ const VERSIONS_OVERVIEW = {
 async function bootVersions({ versions = () => Promise.resolve({ ok: true, status: 200, json: async () => VERSIONS_OVERVIEW }), workflows, extra = null } = {}) {
   const calls = [];
   const booted = await boot({
+    flags: { workflowTests: true },
     ...(workflows ? { workflows } : {}),
     fetchHandler: (url, init) => {
       if (extra) { const r = extra(url, init); if (r) { calls.push({ url, method: init.method || 'GET' }); return r; } }
@@ -2038,7 +2097,6 @@ async function bootVersions({ versions = () => Promise.resolve({ ok: true, statu
       return versions(url, init);
     },
   });
-  booted.window.document.documentElement.dataset.flags = 'workflowTests';
   return { ...booted, calls };
 }
 const clickEl = (w, el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
@@ -2125,15 +2183,38 @@ test('Save version when the versions cannot be read: an error toast, no "Save ve
   assert.equal(t && t.title, 'Versions are not available');
 });
 
-test('source: wfvSaveVersion saves a dirty or unsaved canvas through openSaveDialog before any version, with a loop guard', () => {
-  const src = readFileSync(fileURLToPath(new URL('../ui/public/workflows/versions-app.mjs', import.meta.url)), 'utf8');   // moved out of app.js
-  const body = src.slice(src.indexOf('async function wfvSaveVersion('), src.indexOf('function wfvRenderVersionsPage('));
-  assert.ok(body.length > 0, 'wfvSaveVersion found');
-  const save = body.indexOf('composer().openSaveDialog(');
-  assert.ok(save > 0, 'routes through openSaveDialog');
-  assert.match(body, /composer\(\)\.isDirty\(\)/);
-  assert.ok(save < body.indexOf('openSaveVersionDialog('), 'the save comes before the version dialog');
-  assert.match(body, /afterSave/, 'a save that did not leave a versionable row does not reopen the dialog forever');
+test('Save version on an edited canvas saves it first; an edit made while that save runs stops there (no version dialog, no second Save dialog); the next press gets its version', async () => {
+  const held = [];
+  const { window: w, calls } = await bootVersions({
+    extra: (url, init) => (url.split('?')[0].endsWith('/api/workflows') && init.method === 'POST'
+      ? new Promise((done) => { held.push(() => done({ ok: true, status: 201, json: async () => ({ workflow: V2_ROW }) })); }) : null) });
+  await go(w, 'workflows/wf_g');
+  await tick(4);
+  const doc = w.document;
+  const gv = w.__gv().c;
+  const saveDialog = () => doc.querySelector('#wfv-dialog-host dialog[open]');
+  const readVersions = () => calls.filter((c) => c.method === 'GET').length;
+  const pressSaveVersion = async () => { clickEl(w, doc.getElementById('wfv-saveversion')); await tick(4); };
+  gv.spawn({ key: 'planner' });
+  const before = readVersions();
+  await pressSaveVersion();
+  assert.ok(saveDialog(), 'an edited canvas opens the Save dialog');
+  assert.equal(doc.getElementById('mk-dialog'), null, 'not the version dialog');
+  assert.equal(readVersions(), before, 'and asks for no versions yet');
+  saveDialog().querySelector('.sd-confirm').click();
+  await tick(4);
+  gv.spawn({ key: 'reviewer' });                           // the save carries the canvas from before this edit
+  held.shift()();
+  await tick(8);
+  assert.equal(lastToast(doc).title, 'Save version did not start');
+  assert.equal(saveDialog(), null, 'the Save dialog does not come back on its own');
+  assert.equal(doc.getElementById('mk-dialog'), null, 'an edited canvas gets no version');
+  await pressSaveVersion();
+  saveDialog().querySelector('.sd-confirm').click();
+  await tick(4);
+  held.shift()();
+  await tick(8);
+  assert.equal(doc.querySelector('#mk-dialog-title').textContent, 'Save version 3', 'saved whole: now the version dialog');
 });
 
 // ------------------------------------------------- The Versions page (plans/workflow-tests-plan.md Part 1, Task 8)
@@ -2422,16 +2503,14 @@ const EXPORT_OVERVIEW = {
  *  JSON download href is recorded. */
 async function openExportUse({ flag = true, versions = () => okJson(EXPORT_OVERVIEW) } = {}) {
   const posts = [];
-  const downloads = [];
   const versionReads = [];
-  const booted = await boot({ fetchHandler: (url, init) => {
+  downloads.length = 0;
+  const booted = await boot({ flags: { workflowTests: flag }, fetchHandler: (url, init) => {
     if (/\/api\/workflows\/wf_g\/versions$/.test(url) && (init.method || 'GET') === 'GET') { versionReads.push(url); return versions(versionReads.length); }
     if (url.endsWith('/export')) { posts.push(JSON.parse(init.body)); return exportReply(); }
     return null;
   } });
   const win = booted.window;
-  if (flag) win.document.documentElement.dataset.flags = 'workflowTests';
-  win.HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) downloads.push(this.getAttribute('href')); };
   await go(win, 'workflows');
   win.__wfv.library().open('workflows');
   const doc = win.document;
@@ -3227,7 +3306,7 @@ test('U-T14 (F35): a test page writes /run/<id>; a reload on it comes back to it
   assert.equal(lost.window.location.hash, '#workflows/wf_g/tests');
 });
 
-test('Fix round 1 (F35): an example that finishes loading, or a gone test that falls back, after the person left Workflows never rewrites the other view\'s address', async () => {
+test('Fix round 1 (F35): an example that finishes loading, or a gone test that falls back, after the person left Workflows never rewrites the other view\'s address', async (t) => {
   const holds = { projects: null, run: null };
   const held = (k, answer) => new Promise((done) => { holds[k] = () => done(answer); });
   const b = await bootVersions({ extra: (url) => {
@@ -3243,6 +3322,7 @@ test('Fix round 1 (F35): an example that finishes loading, or a gone test that f
   const doc = w.document;
   const replaced = [];
   const real = w.history.replaceState.bind(w.history);
+  restoreAfter(t, w.history, 'replaceState');
   w.history.replaceState = (s, t, url) => { replaced.push(String(url)); return real(s, t, url); };
   await go(w, 'workflows/wf_g');
   clickEl(w, doc.querySelector('#wfv-pages [data-page="tests"]'));

@@ -1,26 +1,23 @@
 // ui/public/design/chat.mjs — the Design chat (C-10, L5.11), in two halves. The thin client, with no DOM: the chat the
 // design is attached to (designs.thread_id, a plain Ask thread) over the Ask panel's ask-model.mjs reducer, the send path with the
 // design payload, the stop and card routes, the frames app.js fans out to it, the mid-build question state from C-5
-// frames, and the receipt row's fixed copy. Modelled on workflows/chat-client.mjs. The dock (`createDesignChat`): the
-// small chat in P4's `.dz-chat-slot`, with the Ask column's classes (the mockup's chat column), real ask cards, round
-// receipts, pins and Build fast. Modelled on workflows/chat-dock.mjs. `inline` (a chat with a design on the Chat page):
-// the Chat page draws the messages and the design's cards (paintCard), the dock only the plan, the build's questions and
-// its feed above the chat's composer. Nothing runs when this file loads.
+// frames, and the receipt row's fixed copy. Modelled on workflows/chat-client.mjs. The dock (`createDesignChat`): what a
+// design adds to its chat on the Chat page, in studio.mjs's `.dz-chat-slot`. The chat draws the messages and sends them; the dock
+// draws the design's cards into the chat's hosts (paintCard), shows the plan, the build's questions and its feed under the
+// newest round's card, and lends the chat's composer its pins, Point and gear. Nothing runs when this file loads.
 import { createThreadModel } from '../ask-model.mjs';
 import { chatEngineOf, engineOfEntry } from '../ask-engine.mjs';
 import { fmtElapsed } from './stage-model.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { buildChatQuestion, buildChatReceipt } from '../chat/question.mjs';
-import { createDotOrbs, turnPhase } from '../dot-orb.mjs';
-import { bytesToBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from '../attach-files.mjs';
+import { createDotOrbs } from '../dot-orb.mjs';
 import { DESIGN_FAST_LABEL, DESIGN_PICTURES_DEFAULT } from '../../../src/shared/design-names.mjs';
 import { createModelPills } from './model-pills.mjs';
 import { createComposerSettings, createPicturesRow, createSoundRow } from './composer-settings.mjs';
-import { createBuildNarration, nameList } from './narration.mjs';
-import { createPictureStrip, openPictureViewer, madeWords, failedWords } from './pictures.mjs';
+import { createBuildNarration } from './narration.mjs';
+import { createPictureStrip, openPictureViewer } from './pictures.mjs';
 import { buildSoundCard } from './sound-card.mjs';
-import { currentLevel, levelShows } from '../ui-level.mjs';
 import { renderAskForm } from '../ask/form-renderer.mjs';
 
 const enc = encodeURIComponent;
@@ -130,17 +127,16 @@ export function createDesignChatClient({ designId, threadId: initial = null, fet
       const entry = catalog && Array.isArray(catalog.models) ? catalog.models.find((x) => x && x.id === pick.model) || null : null;
       return chatEngineOf(model ? model.messages() : [], pick.model, catalog, t && t.engine) || engineOfEntry(entry);
     },
-    /** Every message says the design, an empty pin list included. `attachments`: the dock's pending files
+    /** Every message says the design, an empty pin list included. `attachments`: the files the design start took
      *  ({name, dataBase64, bytes, attKind, mime}); only name and base64 go up. */
-    async send(text, { pins = [], attachments = [], pick: chosen = null } = {}) {
+    async send(text, { pins = [], attachments = [] } = {}) {
       if (sending) return { ok: false, error: 'A message is already on its way.' };
       sending = true;
       onChange('sending');
       try {
         const refused = await ensureThread();
         if (refused) return { ok: false, error: refused };
-        // The chat composer's model pick when it sends one (a design chat in Chat), else the thread's engine default.
-        const pick = chosen && typeof chosen.model === 'string' && typeof chosen.effort === 'string' ? chosen : await defaultPick();
+        const pick = await defaultPick();
         if (!pick) return { ok: false, error: 'No model is available for the chat.' };
         const tid = threadId;
         const m = model;
@@ -302,8 +298,6 @@ export function canGoBack(block, { buildLive } = {}) {
 const MAX_PINS = 6;
 // The build statuses with a round open, `paused` included (P4's LIVE_BUILD leaves it out): no going back meanwhile.
 const BUILD_LIVE = Object.freeze(['planning', 'building', 'integrating', 'paused']);
-const EMPTY_HINT = 'Describe what to build…';
-const CHANGE_HINT = 'Ask for a change';
 // M6: the crew Build fast allows, shown off too (board BuildCalm). P8: the server's caps (`GET /api/design/limits`,
 // `limits`) once it has answered, else DESIGN_FAST_LABEL on and `up to 3` off.
 const LIMITS_URL = '/api/design/limits';
@@ -314,74 +308,33 @@ const answerLabel = (qs) => (qs.length > 1 ? 'Send answers' : 'Send answer');
 /** A chip's words: P4's `pinLabel` (never sent), else the pin's id and tag. */
 const pinText = (p) => (typeof p.label === 'string' && p.label ? p.label : `${p.id} · ${p.tag}`);
 const activityLabel = (label) => { const l = String(label || 'Thinking'); return l.endsWith('…') ? l : `${l}…`; };
-// The design tools whose result the thread already shows as a receipt row, a question card or a notice: the mockup's
-// chat column draws no tool line for them (boards BuildCalm, Done, Change, Question). A failed call keeps its line.
-const QUIET_TOOLS = Object.freeze(['start_design_build', 'change_design', 'design_questions']);
-const shortTool = (b) => String(b.name || '').replace(/^mcp__worca__/, '');
-/** The tool blocks a reply folds into its one steps row: every call but the design tools a receipt, a card or a notice
- *  already stands for (a failed one of those stays: it says why nothing happened). */
-const stepBlocks = (blocks) => blocks.filter((b) => b.kind === 'tool' && (b.status === 'error' || !QUIET_TOOLS.includes(shortTool(b))));
-const FILE_TOOLS = Object.freeze(['Read', 'Grep', 'Glob', 'read_file', 'grep', 'glob']);
-const WEB_TOOLS = Object.freeze(['WebSearch', 'WebFetch', 'web_search', 'web_fetch']);
-const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
-/**
- * What a reply's tool calls did, as one sentence (the folded row's words): `Looked at the design, 4 attachments and
- * 5 files`, `Looking at…` while one still runs, the failures counted after it. Its rounds' pictures are the last item
- * of the same list (`Looked at your projects, 3 files and made 1 picture`; past four the looked-at items fold, the
- * pictures stay), `Made 1 picture` with no tool, and the failed ones close the line (`· 1 picture failed`).
- * @param {object[]} tools the reply's step blocks
- * @param {{made?: number, failed?: number}} [pics] the finished asks of the reply's rounds
- */
-export function stepsSentence(tools, { made = 0, failed = 0 } = {}) {
-  const names = tools.map(shortTool);
-  const n = (list) => names.filter((x) => list.includes(x)).length;
-  const parts = [];
-  if (names.includes('get_design')) parts.push('the design');
-  if (names.includes('list_projects')) parts.push('your projects');
-  const atts = n(['read_attachment']);
-  if (atts) parts.push(plural(atts, 'an attachment', 'attachments'));
-  const files = n(FILE_TOOLS);
-  if (files) parts.push(plural(files, 'a file', 'files'));
-  if (n(WEB_TOOLS)) parts.push('the web');
-  const known = ['get_design', 'list_projects', 'read_attachment', ...FILE_TOOLS, ...WEB_TOOLS];
-  const other = names.filter((x) => !known.includes(x)).length;
-  if (other) parts.push(plural(other, parts.length ? 'one more thing' : 'one thing', parts.length ? 'more things' : 'things'));
-  const running = tools.some((b) => (b.status || 'running') === 'running');
-  const broke = tools.filter((b) => b.status === 'error').length;
-  // nameList's fold, kept as items so the pictures join the same list with its one `and`.
-  const looked = parts.length > 4 ? [...parts.slice(0, 4), `${parts.length - 4} more`] : parts;
-  const items = made > 0 ? [...looked, madeWords(made)] : looked;
-  const list = nameList(items, items.length);
-  const lead = parts.length ? `${running ? 'Looking at' : 'Looked at'} ${list}` : list.replace(/^m/, 'M');
-  return [lead, broke ? `${broke} failed` : '', failed > 0 ? failedWords(failed) : ''].filter(Boolean).join(SEP);
-}
 /** How many of a build's milestone lines the thread shows before `Show all`. */
 const LINES_SHOWN = 4;
 const errorOf = (body, fallback) => (body && typeof body.error === 'string' && body.error ? body.error : fallback);
-const blocksOf = (msg) => (Array.isArray(msg.blocks) ? msg.blocks.filter((b) => b && typeof b === 'object') : []);
 // The mockup's pin glyph (icons.mjs has none).
 const PIN_PATH = 'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z';
 
 /**
- * The Design chat's dock in P4's `.dz-chat-slot` (`view.mjs` createChat seam): the thread (`.dsc-scroll.ask-transcript >
- * .dsc-thread.ask-transcript-col`) with the Plan list after the first user row, clarifying cards and round receipts in
- * the ask-card grammar, mid-build questions after the messages, and the composer (`.ask-composer > .ask-composer-box`)
- * with pin chips, attachments, Point, Build fast, Stop and Send. Every string reaches the DOM through `textContent`.
+ * The Design chat's dock (studio.mjs `createChat`): the thread (`.dsc-scroll.ask-transcript > .dsc-thread.ask-transcript-col`)
+ * with the Plan list, the mid-build questions and the build's feed, then the build's live line and the note. Every string reaches the DOM through `textContent`.
  * @param {{doc: Document, host: HTMLElement, design: object, fetch: Function, sendWs?: Function,
- *   renderMarkdown?: Function|null, confirm?: Function|null, setPick?: (on: boolean) => void,
+ *   confirm?: Function|null, setPick?: (on: boolean) => void,
  *   onRestored?: (r: {version: number, restoredFrom: number}) => void, planList?: {el: HTMLElement}|null,
  *   unpin?: (id: string, path: string) => void, initial?: {text: string, files: object[]}|null,
- *   pictures?: object|null}} o  `confirm` is app.js's
- *   confirmModal (absent = go ahead, a throw = no). `initial` is the design start's first message (P6 takeStart): once the
- *   thread has loaded it goes through the dock's own send, files included, so a refusal stays in the input with its note.
- *   `pictures` is the design's picture log (pictures.mjs `createPictureLog`; the view feeds it): a live round's
- *   pictures sit after the feed's lines, a finished or paused round's under its reply's step line.
- * @returns {{client: object, pushAskFrame: Function, pushDesignFrame: Function, addPin: Function, onHello: Function,
- *   repaint: Function, destroy: Function}}
+ *   onBusy?: (on: boolean) => void, pictures?: object|null, onCards?: () => void, onComposerChange?: () => void,
+ *   restore?: (text: string) => void}} o  `confirm` is app.js's
+ *   confirmModal (absent = go ahead, a throw = no). `initial` is the design start's first message (library.mjs takeStart): once the
+ *   thread has loaded the dock sends it, files included; a refusal hands its words to `restore` (the chat's composer) and
+ *   says why in the note.
+ *   `pictures` is the design's picture log (pictures.mjs `createPictureLog`; the studio feeds it): a live round's
+ *   pictures sit after the feed's lines, a finished or paused round's under its receipt row. `onCards`: the dock painted,
+ *   so the chat paints its design cards again; `onComposerChange`: that first message went out or came back.
+ * @returns {{client: object, composer: object, paintCard: Function, dropCard: Function, pushAskFrame: Function,
+ *   pushDesignFrame: Function, addPin: Function, onHello: Function, destroy: Function}}
  */
-export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = () => {}, renderMarkdown = null, confirm: confirmFn = null,
+export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = () => {}, confirm: confirmFn = null,
   setPick = () => {}, onRestored = () => {}, planList = null, unpin = () => {}, initial = null, onBusy = () => {}, pictures = null,
-  external = false, inline = false, onCards = () => {}, onComposerChange = () => {}, restore = () => {} }) {
+  onCards = () => {}, onComposerChange = () => {}, restore = () => {} }) {
   const win = doc.defaultView || globalThis;
   const row0 = design && typeof design === 'object' ? design : {};
   const designId = typeof row0.id === 'string' ? row0.id : '';
@@ -397,7 +350,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const planEl = planList && planList.el && planList.el.nodeType === 1 ? planList.el : null;
 
   let destroyed = false;
-  let pending = false;          // a send is on its way (the POST, and the files it waits for)
   let pins = [];                // the next message's pins, as P4 hands them over (label included)
   let pointing = false;
   let fast = row0.fast === true;
@@ -405,20 +357,13 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   let buildLive = BUILD_LIVE.includes(row0.status);
   // The build the stage's round belongs to: `design.currentBuild` stays set after a round ends (store.mjs).
   let roundBuild = typeof row0.currentBuild === 'string' && row0.currentBuild ? row0.currentBuild : null;
-  let pendingFiles = [];        // {name, bytes, dataBase64, attKind, mime}
-  let adding = Promise.resolve();
   let queued = false;
-  let queuedFull = false;
   let wasLive = false;
   let liveId = null;
-  let liveAnswerEl = null;
-  const roundHosts = new Map();   // inline: round card id -> {host, round}, the chat's round cards (placeRoot)
-  let sentOut = [];             // inline: the pins the chat's last message carried (composer.payload)
-  const sentPins = new Map();   // user message id -> the chip words it was sent with (no server field: this tab only)
+  const roundHosts = new Map();   // round card id -> {host, round}, the chat's round cards (placeRoot)
+  let sentOut = [];             // the pins the chat's last message carried (composer.payload)
   const cardEls = new Map();    // card id -> {sig, el}: a frame never swaps a tile under the pointer
-  const replyEls = new Map();   // finished reply id -> {sig, el}: a repaint keeps its node, its markdown, a selection in it
   const askEls = new Map();     // mid-build askId -> {sig, el}
-  const userAtts = new Map();   // user message id -> {sig, el}
   const restoring = new Set();  // round card ids whose restore is out
   const restoreErr = new Map(); // round card id -> the refusal shown in its row
   const questions = createQuestionState({ designId });
@@ -426,21 +371,21 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   // A frame or a row that changes what the log shows repaints the thread (its tiles), whatever reached the dock.
   const unsubscribe = pictures ? pictures.subscribe(() => schedule()) : () => {};
   let viewer = null;            // the open picture viewer
-  const openSteps = new Set();  // reply ids whose folded tool rows are open
   let allLines = false;         // the build's milestone lines: every one, or the last few
   let buildEl = null;
   let buildSig = '';
   let busyTold = null;
-  const client = createDesignChatClient({ designId, threadId: row0.threadId, fetch: fetchFn, sendWs, onChange: (kind) => schedule(kind) });
+  const client = createDesignChatClient({ designId, threadId: row0.threadId, fetch: fetchFn, sendWs, onChange: () => schedule() });
   const orbs = createDotOrbs({ doc, win });
 
-  const root = h('div', inline ? 'dsc-root dsc-inline' : 'dsc-root');
+  const root = h('div', 'dsc-root dsc-inline');
   const scroller = h('div', 'dsc-scroll ask-transcript');
   const thread = h('div', 'dsc-thread ask-transcript-col');
   thread.setAttribute('role', 'log');
-  // role=log implies polite, and a frame rebuilds the thread: `sr` says one line per finished reply or question.
+  // role=log implies polite, and a frame repaints the thread: `sr` says one line per finished reply or question.
   thread.setAttribute('aria-live', 'off');
   thread.setAttribute('aria-label', 'Design chat');
+  thread.tabIndex = -1;         // takes the focus of a part that went away
   scroller.append(thread);
   const sr = h('div', 'sr-only dsc-sr');
   sr.setAttribute('aria-live', 'polite');
@@ -454,42 +399,24 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const pinRow = h('div', 'chat-composer-lead dsc-pins');
   pinRow.setAttribute('role', 'group');
   pinRow.setAttribute('aria-label', 'Pinned parts of the page');
-  const fileRow = h('div', 'ask-chips dsc-files');
-  fileRow.setAttribute('role', 'group');
-  fileRow.setAttribute('aria-label', 'Attachments for the next message');
-  fileRow.hidden = true;
-  const input = h('textarea', 'dsc-input dz-input');
-  input.rows = 1;
-  input.placeholder = EMPTY_HINT;
-  input.setAttribute('aria-label', 'Message the design chat');
-  const attachBtn = iconBtn('btn btn-quiet btn-icon dsc-attach', 'Attach files', 'plus');
-  const fileInput = h('input', 'dsc-file-input');
-  fileInput.type = 'file';
-  fileInput.multiple = true;
-  fileInput.hidden = true;
   const pointBtn = iconBtn('btn btn-quiet btn-icon dsc-point', 'Point at the page', 'cursor');
   const sw = makeSwitch(doc, { label: 'Build fast', checked: fast, rowClass: 'dsc-fast dz-fast', inputClass: 'dsc-fast-input' });
   const capEl = h('span', 'dsc-fast-cap dz-fast-n');
   sw.row.append(capEl);
-  const stopBtn = iconBtn('btn btn-icon ask-stop dsc-stop', 'Stop', 'stop-square');
-  stopBtn.hidden = true;
-  const sendBtn = iconBtn('btn btn-primary btn-icon ask-send dsc-send', 'Send', 'arrow-up');
-  const row = h('div', 'ask-composer-row dsc-row');
   // Pictures under Build fast, read from the design row; the image service's state is asked for when the dock is made
   // and at each open of the gear. The popup opens upward, so a row that appears while it is open places it again.
   const pics = createPicturesRow({ doc, fetch: fetchFn, checked: typeof row0.pictures === 'boolean' ? row0.pictures : DESIGN_PICTURES_DEFAULT });
   const loadPics = () => pics.load().then((c) => { if (c) settings.reposition(); });
   // A video's Sound row under Pictures (SPEC U6), asked for at the same times: Change puts the sound card in this chat
-  // and closes the popup, or says in the composer's note why it did not.
+  // and closes the popup, or says in the dock's note why it did not.
   const sound = createSoundRow({ doc, fetch: fetchFn, designId, kind: row0.kind, onResult: ({ close, note }) => {
     if (destroyed) return;
     if (close) settings.close();
     setNote(note);
   } });
   const loadSound = () => sound.load().then((c) => { if (c) settings.reposition(); });
-  // The models and Build fast sit in one popup behind a gear, so the row keeps to Attach, Point, the gear and Send.
-  const settings = createComposerSettings({ doc, win, mode: (external || inline) ? 'up-end' : 'up', onOpen: () => { void loadPics(); void loadSound(); } });
-  row.append(attachBtn, fileInput, pointBtn, settings.el, h('span', 'dz-spacer'), stopBtn, sendBtn);
+  // The models and Build fast sit in one popup behind a gear: the chat's composer takes Point and the gear, no more.
+  const settings = createComposerSettings({ doc, win, mode: 'up-end', onOpen: () => { void loadPics(); void loadSound(); } });
   // The lead's and the builders' models, remembered on the design (PATCH): a change applies from the next round.
   const pills = createModelPills({ doc, win, fetch: fetchFn, mode: 'beside', parent: settings.panel, url: () => (designId ? `/api/design/${enc(designId)}/models` : null),
     save: async (role, pick) => {
@@ -506,43 +433,16 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       }
     } });
   settings.fill(pills.el, settings.divider(), sw.row, pics.el, sound.divider, sound.el);
-  const box = h('div', 'ask-composer-box');
-  box.append(pinRow, fileRow, input, row);
-  const composer = h('div', 'ask-composer dsc-composer');
-  // `external` (a design chat on the Chat page): the chat's own composer sends; the dock keeps its live line and note
-  // above it and lends it the pin chips, Point and the gear (`composer` below).
-  if (external || inline) composer.append(liveEl, noteEl);
-  else composer.append(liveEl, noteEl, box);
-  const dropEl = h('div', 'dsc-drop');
-  dropEl.setAttribute('aria-hidden', 'true');
-  dropEl.hidden = true;
-  dropEl.append(h('span', null, 'Drop files to attach'));
-  root.append(scroller, composer, dropEl, sr);
+  const foot = h('div', 'ask-composer dsc-composer');
+  foot.append(liveEl, noteEl);
+  root.append(scroller, foot, sr);
   host.replaceChildren(root);
-
-  // The thread follows its end only while the reader is at it: a build sends frames twice a second, and a repaint follows.
-  let stick = true;
-  scroller.addEventListener('scroll', () => { stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24; }, { passive: true });
-  /** After a repaint, or when the composer changed height (a chip, a file, a longer draft, a note): a thread read at its
-   *  end stays there (board Done); a reader scrolled up is left where they are. */
-  function followEnd() { if (stick) scroller.scrollTop = scroller.scrollHeight; }
 
   /** Why something did not happen ('' clears it), said once through the live region. */
   function setNote(text) {
     noteEl.textContent = text || '';
     noteEl.hidden = !text;
     if (text) sr.replaceChildren(h('div', null, text));
-    followEnd();
-  }
-  function autosize() {
-    input.style.height = '';
-    if (input.value) {
-      input.style.height = 'auto';
-      const sh = input.scrollHeight;
-      input.style.height = sh ? `${Math.min(160, sh)}px` : '';
-    }
-    sendBtn.setAttribute('aria-disabled', input.value.trim() && !pending && !client.busy() ? 'false' : 'true');
-    followEnd();
   }
 
   // ── pins (C-6 `picked` plus P4's `label`) ───────────────────────────────────────────────────────────────────
@@ -557,17 +457,13 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     s.append(path);
     return s;
   }
-  function chip(cls, words) {
-    const el = h('span', `${cls} dz-pin-chip`);
-    el.title = words;
-    el.append(pinIcon(), h('span', null, words));
-    return el;
-  }
   function paintPins() {
     const at = [...pinRow.querySelectorAll('.dsc-pin-x')].indexOf(doc.activeElement);
     pinRow.replaceChildren(...pins.map((p) => {
       const words = pinText(p);
-      const el = chip('dsc-pin', words);
+      const el = h('span', 'dsc-pin dz-pin-chip');
+      el.title = words;
+      el.append(pinIcon(), h('span', null, words));
       const x = h('button', 'dz-pin-x dsc-pin-x');
       x.type = 'button';
       x.title = 'Remove';
@@ -579,9 +475,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }));
     if (at >= 0) {
       const xs = [...pinRow.querySelectorAll('.dsc-pin-x')];
-      (xs[Math.min(at, xs.length - 1)] || input).focus({ preventScroll: true });
+      (xs[Math.min(at, xs.length - 1)] || thread).focus({ preventScroll: true });
     }
-    followEnd();
   }
   /** A chip's × also takes its box off the stage. */
   function removePin(p) {
@@ -627,13 +522,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       buildLive = BUILD_LIVE.includes(f.build.status);
     }
   }
-  /** What a C-5 frame can change in the thread (M5): the mid-build questions (their cards, the `sr` line) and whether a
-   *  build is open (each receipt row's Back). A new round's chips and Point repaint in onBuildFrame. */
-  const frameShown = () => {
-    const v = narration.view();
-    return JSON.stringify([buildLive, questions.list().map((q) => [q.askId, q.state, q.buildId, q.heading, q.questions]),
-      feedShown(v), liveDone(v)]);
-  };
+  /** What a design frame can change on screen: the mid-build questions (their cards, the `sr` line), the build's feed and
+   *  whether a build is open (each receipt row's Back). A new round's chips and Point repaint in onBuildFrame. */
+  const frameShown = () => JSON.stringify([buildLive, questions.list().map((q) => [q.askId, q.state, q.buildId, q.heading, q.questions]), feedShown()]);
   /** The live round's tiles (a quiet one per picture in the making, else the last made one of its name). */
   const livePics = (v) => (v.live && pictures && Number.isSafeInteger(v.round) ? pictures.shown(v.round, { live: true }) : []);
   /** The build's milestone lines and live tiles the thread shows now: none while no build runs, or it has neither. */
@@ -641,19 +532,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     const pics = livePics(v);
     return v.live && (v.lines.length || pics.length) ? [v.lines, pics.map((p) => [p.name, p.state, p.id])] : null;
   }
-  /** The live round while it has finished asks: a round that pauses or ends moves them into its reply (a failed one
-   *  too, which shows no tile), so a frame that only ends the round still repaints. Never the round alone: a round
-   *  going live with nothing to show must not touch the thread (M5). */
-  const liveDone = (v) => (pictures && v.live && Number.isSafeInteger(v.round) && pictures.ofRound(v.round).length ? v.round : null);
-  /** A reply's round receipts, and the rounds they name (each once). */
-  const roundCards = (msg) => blocksOf(msg).filter((b) => b.kind === 'card' && typeof b.id === 'string' && b.card && b.card.type === 'design-round');
-  const roundNos = (msg) => [...new Set(roundCards(msg).map((b) => b.card.round).filter(Number.isSafeInteger))];
-  /** A round that is not live now: its pictures sit under its reply's step line (a live one's are in the feed, a paused
-   *  one is not live). */
+  /** A round that is not live now: its pictures sit under its receipt row (a live one's are in the feed, a paused one is
+   *  not live). */
   const settled = (r) => { const v = narration.view(); return !(v.live && v.round === r); };
-  /** A reply's pictures: every finished ask of its settled rounds, and the tiles they show (the last made one per name). */
-  const picsOf = (msg) => (pictures ? roundNos(msg).filter((r) => settled(r)).flatMap((r) => pictures.ofRound(r)) : []);
-  const tilesOf = (msg) => (pictures ? roundNos(msg).filter((r) => settled(r)).flatMap((r) => pictures.shown(r, { live: false })) : []);
 
   // ── Build fast (L5.10): remembered on the design ─────────────────────────────────────────────────────────────
   function paintFast() {
@@ -703,30 +584,14 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
   });
 
-  // ── send ─────────────────────────────────────────────────────────────────────────────────────────────────────
-  async function send() {
-    const text = input.value.trim();
-    if (destroyed || !text || pending || client.busy()) return;
-    await adding;                                       // a file still being read rides this message
-    const files = pendingFiles.slice();
-    const r = await sendNow(text, files);
-    if (r && r.ok) {
-      if (input.value.trim() === text) input.value = '';
-      dropFiles(files);
-    }
-  }
-  /** One message with the pins on screen: the dock's own Send, and the chat composer's (`composer.send`). Pins clear
-   *  only once the message is in: a refused send keeps them for the retry, and says why in the note. */
-  async function sendNow(text, files, pick = null) {
-    if (destroyed || pending || client.busy()) return { ok: false, error: 'A message is already on its way.' };
-    pending = true;
-    stick = true;                                       // the person's own message comes into view
+  // ── the first message (the chat's own send carries every other: `composer.payload`) ───────────────────────────
+  /** The design start's message, with the pins on screen. Pins clear only once it is in; a refusal says why in the note. */
+  async function sendNow(text, files) {
+    if (destroyed || client.busy()) return { ok: false, error: 'A message is already on its way.' };
     setNote('');
-    schedule();
     onComposerChange();
     const out = pins.slice();
-    const r = await client.send(text, { pins: out, attachments: files, pick });
-    pending = false;
+    const r = await client.send(text, { pins: out, attachments: files });
     onComposerChange();
     if (destroyed) return r;
     if (r && r.ok) {
@@ -735,9 +600,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
         pins = pins.filter((p) => !out.includes(p));
         for (const p of out) unpin(p.id, p.path);
         paintPins();
-        const m = client.model();
-        const sentRow = m ? [...m.messages()].reverse().find((x) => x && x.role === 'user' && x.text === text) : null;
-        if (sentRow) sentPins.set(sentRow.id, out.map(pinText));
       }
     } else {
       setNote((r && r.error) || 'Not sent.');
@@ -745,120 +607,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     schedule();
     return r;
   }
-  input.addEventListener('input', autosize);
-  input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void send(); }
-  });
-  sendBtn.addEventListener('click', () => { void send(); });
-  stopBtn.addEventListener('click', () => { void client.stop(); });
-
-  // ── attachments (Ask's types, caps and messages: attach-files.mjs) ─────────────────────────────────────────────
-  const namePasted = createPasteNamer((parts, name, opts) => new win.File(parts, name, opts));
-  let shownFiles = [];
-  function renderFiles() {
-    // A rebuild under a focused × keeps the keyboard on that file's ×, else the one now in its place, else the input.
-    const at = [...fileRow.querySelectorAll('.ask-chip-x')].indexOf(doc.activeElement);
-    const was = at >= 0 ? shownFiles[at] : null;
-    fileRow.replaceChildren(...pendingFiles.map((f) => {
-      const el = h('span', 'ask-chip');
-      el.title = f.name;
-      if (f.attKind === 'image' && f.dataBase64) {
-        const img = h('img', 'ask-chip-thumb');
-        img.alt = '';
-        img.src = `data:${f.mime};base64,${f.dataBase64}`;
-        el.append(img);
-      }
-      const x = h('button', 'ask-chip-x');
-      x.type = 'button';
-      x.setAttribute('aria-label', `Remove ${f.name}`);
-      x.append(icon(doc, 'x', 12));
-      x.addEventListener('click', () => removeFile(f));
-      el.append(h('span', 'ask-chip-name', f.name), x);
-      return el;
-    }));
-    shownFiles = pendingFiles.slice();
-    fileRow.hidden = !pendingFiles.length;
-    attachBtn.title = pendingFiles.length ? `Attach files (${pendingFiles.length} attached)` : 'Attach files';
-    if (at >= 0) {
-      const xs = [...fileRow.querySelectorAll('.ask-chip-x')];
-      const i = pendingFiles.indexOf(was);
-      (xs[i >= 0 ? i : Math.min(at, xs.length - 1)] || input).focus({ preventScroll: true });
-    }
-    followEnd();
-  }
-  function removeFile(f) {
-    const at = pendingFiles.indexOf(f);
-    pendingFiles = pendingFiles.filter((p) => p !== f);
-    renderFiles();
-    const xs = [...fileRow.querySelectorAll('.ask-chip-x')];
-    (xs[Math.min(at, xs.length - 1)] || input).focus({ preventScroll: true });
-  }
-  function dropFiles(sent) {
-    if (!sent.length) return;
-    pendingFiles = pendingFiles.filter((p) => !sent.includes(p));
-    renderFiles();
-  }
-  /** The picker, a drop and a paste land here, one batch at a time: a batch reads its files before the next one checks
-   *  the caps. The PDF refusal reads the chat's engine. */
-  function addFiles(list) {
-    const batch = [...(list || [])];
-    if (!batch.length) return adding;
-    adding = adding.then(() => addBatch(batch)).catch(() => {});
-    return adding;
-  }
-  async function addBatch(batch) {
-    setNote('');
-    let engine = null;
-    try { engine = await client.engine(); } catch { engine = null; }
-    for (const f of batch) {
-      const v = checkAttachment(f, { pending: pendingFiles, engine });
-      if (!v.ok) { setNote(v.error); continue; }
-      let dataBase64 = '';
-      try { dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()), (s) => win.btoa(s)); }
-      catch { setNote(`could not read ${v.name}`); continue; }
-      pendingFiles = [...pendingFiles.filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
-    }
-    if (!destroyed) renderFiles();
-  }
-  attachBtn.addEventListener('click', () => { fileInput.click(); });
-  fileInput.addEventListener('change', () => { void addFiles(fileInput.files); fileInput.value = ''; });
-  input.addEventListener('paste', (ev) => {
-    const list = pastedFiles(ev.clipboardData);
-    if (!list) return;                                  // a text paste goes ahead natively
-    ev.preventDefault();
-    void addFiles(namePasted(list));
-  });
-  // dragenter/dragleave fire on every child crossed: a depth counter decides when the files really left.
-  let dragDepth = 0;
-  const endDrag = () => { dragDepth = 0; dropEl.hidden = true; };
-  // The chat composer's page takes a drop itself (ask-panel buildDropTarget): an external dock leaves it alone.
-  if (!external) root.addEventListener('dragenter', (ev) => {
-    if (!carriesFiles(ev.dataTransfer)) return;
-    ev.preventDefault();
-    dragDepth += 1;
-    dropEl.hidden = false;
-  });
-  if (!external) root.addEventListener('dragover', (ev) => {
-    if (!carriesFiles(ev.dataTransfer)) return;
-    ev.preventDefault();
-    try { ev.dataTransfer.dropEffect = 'copy'; } catch { /* read-only in some engines */ }
-  });
-  if (!external) root.addEventListener('dragleave', (ev) => {
-    if (!carriesFiles(ev.dataTransfer)) return;
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (!dragDepth) dropEl.hidden = true;
-  });
-  if (!external) root.addEventListener('drop', (ev) => {
-    if (!carriesFiles(ev.dataTransfer)) return;
-    ev.preventDefault();
-    endDrag();
-    input.focus({ preventScroll: true });
-    void addFiles(ev.dataTransfer.files);
-  });
-  root.addEventListener('dragend', endDrag);
 
   // ── round receipts: `Back to before this` (M2, L5.7) ────────────────────────────────────────────────────────
-  async function restore(b) {
+  async function goBack(b) {
     const c = b.card;
     if (restoring.has(b.id) || !canGoBack(b, { buildLive })) return;
     // Marked before the question: a second press while it is open asks nothing and posts nothing, and the row's
@@ -903,7 +654,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       const back = h('button', 'btn btn-sm btn-quiet dsc-back', 'Back to before this');
       back.type = 'button';
       back.disabled = restoring.has(b.id);
-      back.addEventListener('click', () => { void restore(b); });
+      back.addEventListener('click', () => { void goBack(b); });
       el.append(back);
     }
     const err = h('span', 'dsc-round-err', restoreErr.get(b.id) || '');
@@ -1024,11 +775,11 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       map.delete(k);
     }
   }
-  // buildLive in the signature: a `building` frame must not reuse a row whose Back is still enabled. A reply holding the
-  // row reads the same signature.
+  // buildLive in the signature: a `building` frame must not reuse a row whose Back is still enabled.
   const roundSig = (b) => JSON.stringify([b.state, b.card, buildLive, restoring.has(b.id), restoreErr.get(b.id) || '']);
-  /** Inline: a design card of the Chat page's transcript (`host` is the card's own element there), drawn and kept as the
-   *  dock keeps its own: a round's receipt with its Back and, once the round ended, its pictures. */
+  /** A design card of the Chat page's transcript (`host` is the card's own element there), drawn once and kept while
+   *  nothing it shows changed: a question, a sound card, or a round's receipt with its Back and, once the round ended, its
+   *  pictures. */
   function paintCard(host, b) {
     if (destroyed || !host || !b || typeof b.id !== 'string' || !b.card || typeof b.card !== 'object') return;
     // Another design's card (several designs per chat): never this design's pictures or a Back that restores this
@@ -1037,6 +788,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     const t = b.card.type;
     const r = b.card.round;
     const tiles = t === 'design-round' && pictures && Number.isSafeInteger(r) && settled(r) ? pictures.shown(r, { live: false }) : [];
+    // A sound card by its state and step only: a saved key's refusal flips `keyNeeded` before its 422 lands, and a new
+    // element would lose the pick, the error line and the focus.
     const sig = t === 'design-round' ? JSON.stringify([roundSig(b), tiles.length ? pictures.sig(r) : ''])
       : t === 'design-sound' ? `${b.state}|${b.card.step}` : JSON.stringify([b.state, b.card]);
     const make = () => {
@@ -1053,10 +806,10 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     if (t === 'design-round') roundHosts.set(b.id, { host, round: Number.isSafeInteger(r) ? r : 0 });
     placeRoot();
   }
-  /** Inline: the plan, the build's questions and its feed belong to the newest round, so they sit under that round's
+  /** The plan, the build's questions and its feed belong to the newest round, so they sit under that round's
    *  card in the chat (later messages follow them); with no round card on screen yet, in the dock's own slot. */
   function placeRoot() {
-    if (!inline || destroyed) return;
+    if (destroyed) return;
     let best = null;
     // A card's host is built before the chat puts it in place: not on screen yet still counts. The chat drops a card
     // it took away (dropCard), which leaves this list.
@@ -1066,60 +819,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   }
 
   // ── render ─────────────────────────────────────────────────────────────────────────────────────────────────
-  function toolLine(b) {
-    const short = String(b.name || '').replace(/^mcp__worca__/, '');
-    const i = b.input && typeof b.input === 'object' ? b.input : {};
-    const target = [i.summary, i.name, i.title].find((v) => typeof v === 'string' && v) || '';
-    const status = b.status === 'done' || b.status === 'error' ? b.status : 'running';
-    const el = h('div', `dsc-tool dz-reply-meta is-${status}`, `${short.replace(/_/g, ' ')}${target ? ` ${target.slice(0, 80)}` : ''}`);
-    el.dataset.minLevel = 'advanced';                    // what the chat ran, as Ask's tool rows (ask-panel.mjs)
-    if (status === 'error' && typeof b.error === 'string' && b.error) el.title = b.error;
-    return el;
-  }
-  /** One finished ask in an opened step line (board Failed): what it made and what it cost when known, or why it
-   *  failed in the feed's words. */
-  function picLine(p) {
-    const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
-    const words = p.state === 'made'
-      ? `Made ${p.name}${SEP}${p.shape}${p.costUsd != null ? `${SEP}$${p.costUsd.toFixed(2)}` : ''}`
-      : (reason ? `${p.name}: ${reason}` : `${p.name} failed.`);
-    const el = h('div', `dsc-tool dsc-pic-line dz-reply-meta${p.state === 'made' ? '' : ' is-error'}`, words);
-    el.dataset.minLevel = 'advanced';                    // as the tool lines beside it
-    return el;
-  }
-  /** A reply's tool calls as ONE row: a sentence saying what they looked at, and the pictures its rounds made, closed
-   *  until asked. Its rows show from Advanced on (as Ask's): a Simple dock gets the sentence alone, with nothing to
-   *  open. Opened, the tool lines come first, then each finished ask in its round's order. */
-  function stepsRow(msgId, tools, pics = []) {
-    const canOpen = levelShows(currentLevel(doc), 'advanced');
-    const open = canOpen && openSteps.has(msgId);
-    const wrap = h('div', 'dsc-steps dz-reply-meta');
-    const head = h(canOpen ? 'button' : 'div', 'dsc-steps-head');
-    const made = pics.filter((p) => p.state === 'made').length;
-    const failed = pics.filter((p) => p.state === 'failed').length;
-    head.append(h('span', 'dsc-steps-text', stepsSentence(tools, { made, failed })));
-    if (canOpen) {
-      head.type = 'button';
-      head.setAttribute('aria-expanded', String(open));
-      const chev = h('span', 'dsc-steps-chev', '›');
-      chev.setAttribute('aria-hidden', 'true');
-      head.append(chev);
-      head.addEventListener('click', () => {
-        if (openSteps.has(msgId)) openSteps.delete(msgId); else openSteps.add(msgId);
-        schedule();
-      });
-    }
-    wrap.append(head);
-    if (open) {
-      const body = h('div', 'dsc-steps-body');
-      for (const b of tools) body.append(toolLine(b));
-      for (const p of pics) body.append(picLine(p));
-      wrap.append(body);
-    }
-    return wrap;
-  }
   /** The running build in sentences (narration.mjs): its milestones so far, the last few unless asked for all, then
-   *  the round's pictures so far (boards BuildMaking, DeckDone). What it does right now is the composer's live line.
+   *  the round's pictures so far (boards BuildMaking, DeckDone). What it does right now is the live line under it.
    *  Null when no build runs, or it has neither a line nor a picture to show. */
   function buildFeed() {
     const v = narration.view();
@@ -1143,7 +844,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     return el;
   }
   /** A made picture's viewer (one at a time). Its close hands the focus back to the tile, or to the tile painted in
-   *  its place (found by its round and name, never by a selector built from the name), else to the input. */
+   *  its place (found by its round and name, never by a selector built from the name), else to the thread. */
   function openViewer(p, tile) {
     if (viewer) viewer.close({ restore: false });
     const key = `${p.round}|${p.name}`;
@@ -1151,158 +852,23 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       for (const b of thread.querySelectorAll('button.dsc-pic')) {
         if (b.dataset.pic === key) { b.focus(); return; }
       }
-      input.focus();
+      thread.focus();
     };
     viewer = openPictureViewer({ doc, designId, picture: p, opener: tile, refocus });
   }
-  function answer(text) {
-    const div = h('div', 'dsc-text dz-reply');
-    if (typeof renderMarkdown === 'function') renderMarkdown(text, div); else div.textContent = text;
-    return div;
-  }
-  /** A sent message's attachments under its bubble (ask-panel's pills), reused while it shows the same files. */
-  function userAttachments(msg) {
-    const atts = blocksOf(msg).filter((b) => b.kind === 'attachment');
-    if (!atts.length) return null;
-    const tid = client.threadId();
-    const sig = JSON.stringify([tid, atts.map((b) => [b.id || null, b.name, b.attKind || 'text'])]);
-    const hit = userAtts.get(msg.id);
-    if (hit && hit.sig === sig) return hit.el;
-    const box2 = h('div', 'extras-pills ask-user-pills');
-    for (const b of atts) {
-      const name = typeof b.name === 'string' && b.name ? b.name : (b.attKind === 'image' ? '(image)' : '(attachment)');
-      if (b.attKind === 'image' && b.id && tid) {
-        const url = `/api/ask/threads/${enc(tid)}/attachments/${enc(b.id)}`;
-        const link = h('a', 'ask-attachment-thumb-link');
-        link.setAttribute('href', url);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.title = name;
-        const img = h('img', 'ask-attachment-thumb');
-        img.alt = name;
-        img.setAttribute('loading', 'lazy');
-        img.setAttribute('src', url);
-        link.append(img);
-        box2.append(link);
-      } else {
-        const pill = h('span', 'extra-pill ask-attachment-pill');
-        pill.title = name;
-        pill.append(h('span', 'extra-pill-name', name));
-        box2.append(pill);
-      }
-    }
-    userAtts.set(msg.id, { sig, el: box2 });
-    return box2;
-  }
-  /** A user row: the chips it was sent with above its bubble (board Change), then its attachments. */
-  function userRow(msg) {
-    const el = h('div', 'ask-msg dsc-user');
-    const words = sentPins.get(msg.id);
-    if (words && words.length) {
-      const sent = h('div', 'dsc-sent-pins');
-      for (const w of words) sent.append(chip('dsc-sent-pin', w));
-      el.append(sent);
-    }
-    el.append(h('div', 'ask-user-bubble', typeof msg.text === 'string' ? msg.text : ''));
-    const atts = userAttachments(msg);
-    if (atts) el.append(atts);
-    return el;
-  }
-  /** A reply's element. A finished one is reused while nothing it draws changed (M5): a repaint must not drop a reader's
-   *  selection or a focused link, nor redo every reply's markdown. The live reply is drawn each time: render()'s
-   *  text-only path writes into it. */
-  function assistantRow(msg, live, seen, seenReplies) {
-    if ((live && live.messageId === msg.id) || typeof msg.id !== 'string') return replyRow(msg, live, seen);
-    const blocks = blocksOf(msg);
-    const rounds = roundCards(msg);
-    // Its fields and blocks, and each receipt row's own signature (its Back reads more than the block). With a picture
-    // log, each round's pictures once it is no longer live: the reply draws again when its round ends or a row lands.
-    const pics = pictures ? roundNos(msg).map((r) => [r, settled(r), settled(r) ? pictures.sig(r) : '']) : null;
-    const sig = JSON.stringify([msg.role, msg.status, msg.text, msg.costUsd, msg.errorMessage, msg.reason, blocks, rounds.map(roundSig),
-      openSteps.has(msg.id), currentLevel(doc), pics]);
-    for (const b of blocks) if (b.kind === 'card' && typeof b.id === 'string') seen.add(b.id);   // a reused row keeps its cards
-    return cached(replyEls, msg.id, sig, () => replyRow(msg, null, seen), seenReplies);
-  }
-  function replyRow(msg, live, seen) {
-    const isLive = Boolean(live && live.messageId === msg.id);
-    const wrap = h('div', 'ask-msg dsc-reply');
-    const steps = stepBlocks(blocksOf(msg));
-    const pics = picsOf(msg);
-    let stepsPlaced = false;
-    // The folded row, then its rounds' pictures as tiles (after its opened body).
-    const placeSteps = () => {
-      stepsPlaced = true;
-      wrap.append(stepsRow(msg.id, steps, pics));
-      const tiles = tilesOf(msg);
-      if (tiles.length) wrap.append(createPictureStrip({ doc, designId, pictures: tiles, onOpen: openViewer }));
-    };
-    for (const b of blocksOf(msg)) {
-      if (b.kind === 'tool') {
-        // Every call of the reply sits in one folded row, where the first one happened.
-        if (!stepsPlaced && steps.includes(b)) placeSteps();
-      }
-      else if (b.kind === 'notice' && typeof b.text === 'string' && b.text) wrap.append(h('p', 'dsc-notice dz-reply dz-reply-meta', b.text));
-      else if (b.kind === 'card' && typeof b.id === 'string' && b.card && typeof b.card === 'object') {
-        if (b.card.type === 'design-questions') {
-          wrap.append(cached(cardEls, b.id, JSON.stringify([b.state, b.card]), () => clarifyCard(b), seen));
-        } else if (b.card.type === 'design-round') {
-          // A reply with pictures and no step of its own gets the row by itself, just before its first round.
-          if (!stepsPlaced && !steps.length && pics.length) placeSteps();
-          wrap.append(cached(cardEls, b.id, roundSig(b), () => roundRow(b), seen));
-        } else if (b.card.type === 'design-sound') {
-          // Its state and step only: a saved key's refusal flips `keyNeeded` before its 422 lands, and a new element
-          // would lose the pick, the error line and the focus.
-          wrap.append(cached(cardEls, b.id, `${b.state}|${b.card.step}`, () => soundCard(b), seen));
-        }
-      }
-    }
-    // A system row worca posted (the notice after Back to before this) is its blocks: its text only when it has no notice
-    // (ask-panel's rule). The server stores the words twice, as text and as a notice block.
-    if (msg.role === 'system') {
-      if (!blocksOf(msg).some((b) => b.kind === 'notice') && typeof msg.text === 'string' && msg.text) {
-        wrap.append(h('p', 'dsc-notice dz-reply dz-reply-meta', msg.text));
-      }
-      return wrap;
-    }
-    const text = isLive ? live.text : msg.text;
-    if (text || isLive) {
-      const a = answer(typeof text === 'string' ? text : '');
-      if (isLive) { a.dataset.messageId = msg.id; liveAnswerEl = a; }
-      wrap.append(a);
-    }
-    if (msg.status === 'error') wrap.append(h('p', 'dsc-err dz-reply', String(msg.errorMessage || msg.reason || 'The reply failed.')));
-    // Chat spend shows on its messages (ask-model sets a row's cost at ask-done); an unknown cost shows none.
-    if (Number.isFinite(msg.costUsd) && msg.costUsd > 0) wrap.append(h('span', 'dsc-cost dz-reply-meta', `$${msg.costUsd.toFixed(2)}`));
-    return wrap;
-  }
-  function paintLive(label, on) {
-    const text = on ? activityLabel(label) : '';
+  /** The live line and its orb: the running build in one sentence (`3 agents are working on Hero, Pricing and Footer · 2 of
+   *  12 done…`), else nothing. The chat's own turn is the chat's to show. */
+  function paintPhase() {
+    const { phase } = narration.view();
+    const text = phase ? activityLabel(phase) : '';
     if (liveLabelEl.textContent !== text) liveLabelEl.textContent = text;
-    liveEl.hidden = !on;
+    liveEl.hidden = !phase;
+    orbs.set(orb, phase ? 'tool' : 'rest');
   }
-  /** The composer's live line and its orb: the chat's own turn first (`Reading the design…`), else the running build in
-   *  one sentence (`3 agents are working on Hero, Pricing and Footer · 2 of 12 done…`), else nothing. Tells the stage
-   *  whether the chat is at work, so an empty stage can say so. */
-  function paintActivity(liveTurn, liveRow, waitingTurn) {
-    // Inline: the chat shows its own turn (its thinking line); this line says only what the build does.
-    const live = inline ? null : liveTurn;
-    const waiting = inline ? false : waitingTurn;
-    const phase = !live && !waiting ? narration.view().phase : '';
-    paintLive(live ? live.label : phase || null, Boolean(live) || waiting || Boolean(phase));
-    orbs.set(orb, live ? turnPhase(live, liveRow ? blocksOf(liveRow) : []) : waiting ? 'think' : phase ? 'tool' : 'rest');
-    const busy = Boolean(liveTurn) || waitingTurn;
+  /** Tells the stage whether the chat is at work, so an empty stage can say so. */
+  function tellBusy() {
+    const busy = client.busy();
     if (busy !== busyTold) { busyTold = busy; try { onBusy(busy); } catch { /* the stage's line is cosmetic */ } }
-  }
-  function paintChrome(live) {
-    // Hiding the focused Send or Stop would drop the keyboard to <body>: hand it to the one taking its place.
-    const a = doc.activeElement;
-    if (live && a === sendBtn) { stopBtn.hidden = false; stopBtn.focus({ preventScroll: true }); }
-    else if (!live && a === stopBtn) { sendBtn.hidden = false; sendBtn.focus({ preventScroll: true }); }
-    stopBtn.hidden = !live;
-    sendBtn.hidden = Boolean(live);
-    const m = client.model();
-    input.placeholder = m && m.messages().length ? CHANGE_HINT : EMPTY_HINT;
-    autosize();
   }
   const announced = new Set();   // mid-build askIds already said
   function announce(msgs, finishedId) {
@@ -1316,8 +882,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
     if (lines.length) sr.replaceChildren(...lines.map((line) => h('div', null, line)));
   }
-  /** The rows in order, moving only what is out of place: a reused row is never taken out and put back, so a selection
-   *  or the focus inside it survives the repaint. */
+  /** The thread's parts in order, moving only what is out of place: a reused part is never taken out and put back, so a
+   *  selection or the focus inside it survives the repaint. */
   function placeKids(kids) {
     const keep = new Set(kids);
     for (const n of [...thread.childNodes]) if (!keep.has(n)) n.remove();
@@ -1327,72 +893,37 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       thread.insertBefore(k, at);
     }
   }
-  /** `full` false = an Ask frame: when it changed only the streaming text, rewrite that node alone. Anything else
-   *  rebuilds the thread, reusing each finished reply's element, each card's and the Plan list (P4 paints it through
-   *  onPlan). */
-  function render(full = true) {
+  /** The thread again: the Plan list (plan-list.mjs paints it), the build's questions and its feed, each reused while
+   *  it shows the same; then the live line, and the chat's own design cards (`onCards`). */
+  function render() {
     if (destroyed) return;
     const m = client.model();
-    const d = m && typeof m.takeDirty === 'function' ? m.takeDirty() : null;
     const live = m ? m.live() : null;
     const finishedId = wasLive && !live ? liveId : null;
     wasLive = Boolean(live);
     liveId = live ? live.messageId : null;
-    paintChrome(live);
-    const msgs = m ? m.messages() : [];
-    const textOnly = !full && d && !d.structure && !d.messages.size && !d.blocks.size && live
-      && liveAnswerEl && liveAnswerEl.isConnected && liveAnswerEl.dataset.messageId === live.messageId;
-    if (textOnly) {
-      if (d.answer.size) { if (typeof renderMarkdown === 'function') renderMarkdown(live.text || '', liveAnswerEl); else liveAnswerEl.textContent = live.text || ''; }
-      paintActivity(live, msgs.find((x) => x && x.id === live.messageId), false);
-      followEnd();
-      return;
-    }
-    liveAnswerEl = null;
     const focused = thread.contains(doc.activeElement) ? doc.activeElement : null;
-    const seenCards = new Set();
     const seenAsks = new Set();
-    const seenReplies = new Set();
-    const kids = [];
-    let planPlaced = !planEl;
-    // Inline: the Chat page draws every message and card; here only the plan, the build's questions and its feed.
-    for (const msg of inline ? [] : msgs) {
-      if (!msg || typeof msg !== 'object') continue;
-      if (msg.role === 'system' && blocksOf(msg).some((b) => b.kind === 'divider')) continue;
-      if (msg.role === 'user') {
-        if (blocksOf(msg).some((b) => b.synthetic)) continue;
-        kids.push(userRow(msg));
-        if (!planPlaced) { kids.push(planEl); planPlaced = true; }
-        continue;
-      }
-      kids.push(assistantRow(msg, live, seenCards, seenReplies));
-    }
-    if (!planPlaced) kids.unshift(planEl);             // no user row (a chat recreated after Delete all): first
+    const kids = planEl ? [planEl] : [];
     for (const q of questions.list()) {
       kids.push(cached(askEls, q.askId, JSON.stringify([q.state, q.buildId, q.heading, q.questions]), () => buildQuestion(q), seenAsks));
     }
-    if (!inline) prune(cardEls, seenCards);
     prune(askEls, seenAsks);
-    prune(replyEls, seenReplies);
     const feed = buildFeed();
     if (feed) kids.push(feed);
-    const waiting = !live && (pending || client.busy());
     placeKids(kids);
-    const liveRow = live ? msgs.find((x) => x && x.id === live.messageId) : null;
-    paintActivity(live, liveRow, waiting);
+    paintPhase();
+    tellBusy();
     if (focused && focused.isConnected) { if (doc.activeElement !== focused) focused.focus({ preventScroll: true }); }
-    else if (focused) input.focus({ preventScroll: true });
-    followEnd();
-    announce(msgs, finishedId);
-    if (inline) { try { onCards(); } catch { /* the Chat page's own trouble */ } }   // a Back's state, a build going live
+    else if (focused) thread.focus({ preventScroll: true });
+    announce(m ? m.messages() : [], finishedId);
+    try { onCards(); } catch { /* the Chat page's own trouble */ }   // a Back's state, a build going live
   }
-  /** kind 'frame' (an Ask frame) may take render()'s text-only path; anything else repaints the thread. */
-  function schedule(kind = 'structure') {
-    if (destroyed) return;
-    if (kind !== 'frame') queuedFull = true;
-    if (queued) return;
+  /** One repaint for everything that changed in this tick. */
+  function schedule() {
+    if (destroyed || queued) return;
     queued = true;
-    Promise.resolve().then(() => { queued = false; const full = queuedFull; queuedFull = false; render(full); });
+    Promise.resolve().then(() => { queued = false; render(); });
   }
 
   paintPoint();
@@ -1417,28 +948,19 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   })();
   client.open().then(async () => {
     if (destroyed || !initial || typeof initial.text !== 'string' || !initial.text.trim()) return;
-    const files = Array.isArray(initial.files) ? initial.files : [];
-    if (external || inline) {
-      // A refusal gives the words back to the chat composer, with the note saying why.
-      const r = await sendNow(initial.text, files.filter((f) => f && typeof f.name === 'string' && typeof f.dataBase64 === 'string'));
-      if (!(r && r.ok) && !destroyed) restore(initial.text);
-      return;
-    }
-    input.value = initial.text;
-    pendingFiles = [...pendingFiles, ...files.filter((f) => f && typeof f.name === 'string' && typeof f.dataBase64 === 'string')];
-    renderFiles();
-    autosize();
-    void send();
+    const files = (Array.isArray(initial.files) ? initial.files : []).filter((f) => f && typeof f.name === 'string' && typeof f.dataBase64 === 'string');
+    const r = await sendNow(initial.text, files);
+    if (!(r && r.ok) && !destroyed) restore(initial.text);
   }).catch(() => {});
   return {
     client,
-    /** `external`: what the chat composer shows and calls (ask-panel setComposerExt): the pin chips in its lead row,
-     *  Point and the gear in its row, and the send with this dock's pins. */
-    composer: inline ? {
+    /** What the chat's composer shows and calls (ask-panel setComposerExt): the pin chips in its lead row, Point and the
+     *  gear in its row, and this design with its pins on the chat's own message. */
+    composer: {
       lead: pinRow,
       nodes: [pointBtn],
       endNodes: [settings.el],
-      // The chat's own send carries the design and the pins on screen; they clear once the message is in.
+      // The pins on screen ride the message; they clear once it is in.
       payload: () => { sentOut = pins.slice(); return { design: { designId, pins: trimPins(sentOut) } }; },
       sent: () => {
         const out = sentOut;
@@ -1448,13 +970,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
         for (const p of out) unpin(p.id, p.path);
         paintPins();
       },
-    } : external ? {
-      lead: pinRow,
-      nodes: [pointBtn],
-      endNodes: [settings.el],
-      send: ({ text, files = [], pick = null }) => sendNow(text, files, pick),
-      busy: () => pending || client.busy(),
-    } : null,
+    },
     paintCard,
     /** The Chat page dropped a design card: its element goes (a sound card's sample stops). */
     dropCard(id) {
@@ -1477,13 +993,11 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       else if (f.type === 'design-snapshot') onSnapshotFrame(f);
       // Most of a build's frames (design-agent, -file, -section, -plan, a design-build's stats) change nothing drawn here.
       if (frameShown() !== was) schedule();
-      // What the build does right now changes with most agent frames: only the composer's line, never the thread.
-      else if (narration.view().phase !== phaseWas) { const m = client.model(); if (!(m && m.live()) && !pending && !client.busy()) paintActivity(null, null, false); }
+      // What the build does right now changes with most agent frames: only the live line, never the thread.
+      else if (narration.view().phase !== phaseWas) paintPhase();
     },
     addPin,
     onHello() { if (!destroyed) client.onHello(); },
-    /** app.js: marked finished loading, so every reply draws its markdown again. */
-    repaint: () => { replyEls.clear(); schedule(); },
     destroy() {
       if (destroyed) return;
       destroyed = true;

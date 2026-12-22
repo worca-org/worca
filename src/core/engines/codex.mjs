@@ -505,11 +505,6 @@ export function codexMcpProblems(servers) {
   return out;
 }
 
-/** The names of the servers codexMcpProblems finds. */
-export function codexUnattachableMcp(servers) {
-  return codexMcpProblems(servers).map((p) => p.name);
-}
-
 /** The MCP registry's secret references: their values ride the spawn env only, never argv. */
 const MCP_SECRET_REF = /^MCPSECRET_/;
 

@@ -1,92 +1,15 @@
 #!/usr/bin/env node
-// tools/verify-composer-cdp.mjs — headless-Chrome proof of the composer's
-// pointer pipeline (spec §7.11 (1)-(9)). NOT part of `npm test`: it needs Chrome
-// and a live server. Run: node tools/verify-composer-cdp.mjs
-//
-// -- CI COVERAGE (MAJ-30) ----------------------------------------------------
-// .github/workflows/ci.yml job `cdp` runs this script on every push and every
-// pull request, so every check below gates a merge. What still has NO test/
-// equivalent -- and therefore dies with the runner's Chrome -- is every
-// assertion that is a MEASUREMENT or a COMPUTED style: jsdom has no layout
-// engine (every getBoundingClientRect there is 0x0) and no style cascade.
-//   STILL CDP-ONLY
-//     (2)       the real getBoundingClientRect count during the move burst
-//     (3a)(3b)  getComputedStyle(ghost).fill, at rest and mid-drag
-//     (4)       real pointer-capture RETARGETING (the port below MODELS it; it
-//               cannot reproduce it)
-//     (6)       stage-box stability across the wheel sequence
-//     (7)       measured post-fit containment of every node box
-//     (10)      the 380px Library card right of the stage, open on Agents: the selector's
-//               three tabs, the section's folders collapsed
-//     (11)      the top bar's rendered controls; the app chrome computes display:none
-//     (12)      frosted cards: a backdrop blur and a 0.4–0.6 alpha in both themes
-//     (13)      the PAINTED wires are orthogonal lane routes; a loop's pill sits under its cards
-//     (14)      the zoom menu's items and a real Zoom in (100% -> 120%); the zoom and
-//               "+" menus open flush with their trigger's right / left edge
-//     (15)      a script placed from the Library: its runtime in the label row,
-//               the Params popover's command commit, both themes
-//     (16)      the chat dock never covers the bottom-right bars; its input stays
-//               inside the pill and grows (≤ 104px) with typed lines
-//     (17)      the More popover stays inside the stage, clear of the dock
-//     (18)      the stage keeps its room beside the 380px Library at 1440 and 1024 px
-//     (19)      the Workflows tour walks the Library's selector and folders at 1440, 760 and 390 px:
-//               every ringed control takes the real click (never the scrim)
-//     (console) the no-page-error gate
-//   NOW ALSO IN test/ (green with no browser at all)
-//     (1), (2) counters, (5), (6) zoom/pan math, (7) fit math, (8) undo + the
-//               blur revert, (11) tab swap   -> test/ui-composer-editor.test.mjs
-//     (4) set/release pairing + a modelled retarget
-//                                            -> test/ui-composer-pointer-capture.test.mjs
-//     (6) wheel preventDefault, (9) middle-button and space+drag pan
-//                                            -> test/ui-graph-interactions.test.mjs
-//     (8) incident-wires-only repaint        -> test/ui-graph-view.test.mjs
-//     (3a)(10)(12) as CSS TEXT only          -> test/ui-graph-css.test.mjs,
-//                                               test/ui-composer-shell.test.mjs
-import { spawn } from 'node:child_process';
-import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+// tools/verify-composer-cdp.mjs — proves in Chrome that the Workflows composer's canvas takes the pointer right (drag,
+// pointer capture, wheel and pan, fit, undo) and draws its Library card, top bar, frosted cards, lane wires, menus, a
+// placed script, the chat dock, the tour and the Save button where they belong.
+// Run: npm run verify:composer [-- --report-only]   (PROBE_AGENT=<agent key> picks the agent node, planner by default)
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-// Chrome is overridable so this proof also runs on a Linux CI runner: CHROME_BIN
-// picks the binary, and headless Chrome refuses to start as root (containers)
-// without --no-sandbox, which CHROME_NO_SANDBOX=1 forces.
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0
-  ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const PORT = Number(process.env.CDP_PORT || 9333);
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 
-let chrome = null; let srv = null; let home = null; let profile = null; let failed = 0;
-async function shutdown(code) {
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}          // kill Chrome on EVERY exit path
-  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
-  try { if (home) await rm(home, { recursive: true, force: true }); } catch {}
-  try { if (profile) await rm(profile, { recursive: true, force: true }); } catch {}
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
-
-// ---- app server on an ephemeral port (the house pattern: env BEFORE the import)
-home = await mkdtemp(path.join(tmpdir(), 'worca-cdp-'));
-// settings.json lives under HOME/USERPROFILE, which WORCA_HOME does not cover: without these lines the proof reads
-// (and its POST /api/settings writes) the developer's real ~/.worca-cc/settings.json. Chrome gets REAL_ENV back below.
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.env.WORCA_HOME = home;
-process.env.WORCA_MOCK = '1';
-const { app } = await import(new URL('../ui/server.mjs', import.meta.url).href);
-srv = http.createServer(app);
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+// ---- app server on an ephemeral port, on a home of its own
+const { base } = await startProofServer({ home: await proof.tempDir('worca-cdp-') });
 // These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
 // a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
@@ -98,64 +21,17 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 log(`server ${base}`);
 
 // ---- chrome + cdp
-profile = await mkdtemp(path.join(tmpdir(), 'worca-cdp-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-  '--window-size=1280,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain',
-  '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...REAL_ENV } });
-// Keep Chrome's last stderr lines: when no DevTools target ever appears, its own
-// words (a sandbox refusal, a profile lock, a crash) are the diagnosis.
-const chromeErr = [];
-chrome.stderr.on('data', (d) => { chromeErr.push(String(d)); if (chromeErr.length > 40) chromeErr.shift(); });
-let chromeExit = null;
-chrome.on('exit', (code, signal) => { chromeExit = { code, signal }; });
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding'] }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let wsUrl = null;
-// Deadline-based, not iteration-based: a cold CI runner can take well over the
-// old ~15s (60 × 250ms) to bring the first page target up, and that budget was
-// the difference between a green and a red proofs job on the same commit.
-const targetDeadline = Date.now() + 60_000;
-while (!wsUrl && Date.now() < targetDeadline && !chromeExit) {
-  try {
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) {
-  console.error(chromeExit
-    ? `no devtools target: chrome exited (code ${chromeExit.code}, signal ${chromeExit.signal})`
-    : 'no devtools target after 60s');
-  if (chromeErr.length) console.error(chromeErr.join('').trim().split('\n').slice(-15).join('\n'));
-  await shutdown(1);
-}
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const listeners = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  for (const l of [...listeners]) l(m);
-};
-function cdp(method, params = {}, ms = 15000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
 const waitEvent = (name, ms = 15000) => new Promise((res, rej) => {
   const to = setTimeout(() => { off(); rej(new Error(`timeout ${name}`)); }, ms);
-  const l = (m) => { if (m.method === name) { clearTimeout(to); off(); res(m.params); } };
-  const off = () => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); };
-  listeners.push(l);
+  const off = on(name, (params) => { clearTimeout(to); off(); res(params); });
 });
 const errors = [];
-listeners.push((m) => {
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push((m.params.args || []).map((a) => a.value || a.description).join(' '));
-});
+on('Runtime.exceptionThrown', (p) => { errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); });
+on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') errors.push((p.args || []).map((a) => a.value || a.description).join(' ')); });
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Log.enable');
 
 async function ev(expr) {
@@ -233,10 +109,7 @@ async function wheel(x, y, dx, dy, modifiers = 0) {
 }
 const wheelRaw = (x, y, dx, dy, modifiers = 0) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers, button: 'none' }));
 const keyEv = (type, k, code, vk) => cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...(k === ' ' ? { text: ' ' } : {}) });
-function check(n, what, ok, detail) {
-  if (!ok) failed += 1;
-  console.log(`${ok ? 'PASS' : 'FAIL'} (${n}) ${what}${ok ? '' : `\n      ${JSON.stringify(detail)}`}`);
-}
+const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 
 async function load(first = false) {
   if (first) await cdp('Page.navigate', { url: `${base}/#workflows` }); else await cdp('Page.reload', {});
@@ -663,8 +536,6 @@ try {
 
   check('console', 'no page errors or exceptions', errors.length === 0, errors.slice(0, 5));
 } catch (e) {
-  failed += 1;
-  console.log(`FAIL (fatal) ${e && e.stack ? e.stack : e}`);
+  proof.check('fatal', false, e?.stack || String(e));
 }
-console.log(`\n${failed === 0 ? 'ALL CHECKS PASSED' : `${failed} CHECK(S) FAILED`} — ${((Date.now() - T0) / 1000).toFixed(1)}s`);
-await shutdown(failed === 0 ? 0 : 1);
+await proof.shutdown();

@@ -8,9 +8,7 @@
 
 export const PROJECT = '/tmp/proj';
 
-export async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
-}
+export { settle } from './wait.mjs';
 
 export function go(window, hash) {
   window.location.hash = hash;

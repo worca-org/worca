@@ -469,7 +469,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
           if (n < 1 || n > opts.length) return reply(`Q${i + 1} has options 1–${opts.length}; got ${n}.`, 'warning');
           answers.push({ id: q.id, choice: opts[n - 1] });
         } else if (q.allowFreeText !== false && part) {
-          answers.push({ id: q.id, choice: part });   // free text is a choice string (app.js:3717)
+          answers.push({ id: q.id, choice: part });   // free text is a choice string (the clarify renderer's `collect` in app.js)
         } else if (!opts.length) {
           return reply(`Q${i + 1} needs a written answer; got nothing.`, 'warning');
         } else {

@@ -83,7 +83,7 @@ test('made pictures: tiles of their shape on one baseline, a still dashed tile, 
     assert.match(body(`.dsc-pic.is-${s}`), new RegExp(`width:${w}px`), s);
     assert.match(body(`.dsc-pic.is-${s} .dsc-pic-box`), new RegExp(`height:${h}px`), s);
   }
-  assert.match(body('.dsc-pic.is-making .dsc-pic-box'), /border-style:dashed;border-color:var\(--line-2\)/, 'board BuildMaking: the dashed edge in --line-2, as the chat\'s own drop box (.dsc-drop)');
+  assert.match(body('.dsc-pic.is-making .dsc-pic-box'), /border-style:dashed;border-color:var\(--line-2\)/, 'board BuildMaking: the dashed edge in --line-2, as the chat\'s attachment drop box');
   assert.match(body('.dz-pics-off .dz-pics-setup'), /text-decoration:none/, 'board GearPicturesNotSetUp: Set up is not underlined');
   assert.match(body('.dz-pic-modal .dz-pic-card'), /width:min\(770px,100%\)/, 'board PictureViewer: a 720 px picture inside the 1 px border and 24 px padding');
   assert.match(body('.dz-pic-full'), /max-width:100%;max-height:60vh;margin:0 auto 16px/, 'the gap above What it shows sits on the picture');

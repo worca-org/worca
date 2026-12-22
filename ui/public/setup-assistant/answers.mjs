@@ -76,7 +76,7 @@ function typedLogin(n) {
 /** The one line the guide shows once Continue on Network saved it (the network group applies on Continue). */
 export function networkSavedLine(n) { return n.mode === 'proxy' ? 'The corporate proxy is saved and on.' : 'Direct connection saved.'; }
 
-/** Order-blind deep equality (the server's sameValue, src/core/setup/apply.mjs:61, for plain JSON); null == undefined. */
+/** Order-blind deep equality (the server's sameValue in src/core/setup/apply.mjs, for plain JSON); null == undefined. */
 function same(a, b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return (a ?? null) === (b ?? null);
@@ -389,7 +389,7 @@ const chatFallback = (engine) => (ROLE_HARNESSES.includes(engine) ? 'same as Eve
 
 /**
  * The modelRoles patch (A10): every harness/role whose answer differs from the saved one, with the answer,
- * or null when the answer cleared a saved role. nextModelRoles (src/core/settings.mjs:1448) merges it.
+ * or null when the answer cleared a saved role. nextModelRoles (src/core/settings.mjs) merges it.
  */
 export function rolePatch(saved = {}, now = {}) {
   const patch = {};

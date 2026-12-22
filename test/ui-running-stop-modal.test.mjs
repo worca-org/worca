@@ -4,93 +4,27 @@
 // pipeline POSTs /api/stop, a failure renders inline, Escape + backdrop close it, and
 // Escape while it is open must NOT also navigate the detail screen back to the list.
 //
-// boot()/dispatch()/showRunning() are a deliberate verbatim copy of
-// test/ui-question.test.mjs:19-82 (plus the `scrollIntoView` stub the detail
-// screen needs) — the suites do not import each other.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state (stopModalClose, runDetailState) can't leak between cases.
-import { test, afterEach } from 'node:test';
+// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs). boot() resets it and names a new run:
+// the app remembers which runs stopped, so no two pages share one.
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { runPageOn } from './helpers/run-page-boot.mjs';
 import { cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, dragOut } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
+const app = useSharedApp({ before, beforeEach: () => {}, after });
+const openPage = runPageOn(app);
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-
-async function boot({ fetchHandler } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-
-  // jsdom doesn't implement scrollIntoView; the detail screen calls it on open.
-  window.Element.prototype.scrollIntoView = function () {};
-
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() {
-      this.readyState = 1; // OPEN — app.js gates backfill subscribes on wsReady
-      this._listeners = {};
-      wsBox.ws = this;
-    }
-    send() {}
-    close() {}
-    addEventListener(type, fn) {
-      (this._listeners[type] ||= []).push(fn);
-    }
-    dispatch(type, evt) {
-      (this._listeners[type] || []).forEach((fn) => fn(evt));
-    }
-  };
-
-  const calls = [];
-  window.fetch = (url, opts) => {
-    calls.push({ url: String(url), opts: opts || {} });
-    if (fetchHandler) {
-      const r = fetchHandler(String(url), opts || {});
-      if (r) return r;
-    }
-    return Promise.resolve({
-      ok: true,
-      status: 200,
-      json: async () => ({ projects: [], config: { steps: {}, customModels: [] }, models: [], efforts: [] }),
-    });
-  };
-
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try {
-      Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-
-  function dispatch(msg) {
-    wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
-  }
-  // The bare Runs list with nothing open: forget the remembered run first, or a bare
-  // route would reopen it side by side.
-  function showRunning() {
-    window.localStorage.removeItem('worca-cc.runs.last');
-    window.location.hash = 'running';
-    window.dispatchEvent(new window.Event('hashchange'));
-  }
-
-  return { window, dispatch, showRunning, calls, wsBox };
+let runId = null;       // the run of the page boot() opened last
+let pipelineId = null;
+async function boot(options) {
+  runId = app.uid('run-stop-');
+  pipelineId = app.uid('p');
+  return openPage(options);
 }
 
-const RUN_ID = 'run-stop-1';
 const BRANCH = 'worca-cc/chat-connectivity-followups-9c21ae44';
 
 // Open the WS, seed one running pipeline, land on Running, then give it a branch
@@ -100,12 +34,12 @@ function seed(ctx) {
   ctx.dispatch({
     type: 'hello',
     runs: [{
-      runId: RUN_ID, title: 'Implement Chat Connectivity Follow-ups', projectDir: '/tmp/p',
-      status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: 'p1',
+      runId, title: 'Implement Chat Connectivity Follow-ups', projectDir: '/tmp/p',
+      status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId,
     }],
   });
   ctx.showRunning();
-  ctx.dispatch({ type: 'state', runId: RUN_ID, status: 'running', branch: { feature: BRANCH } });
+  ctx.dispatch({ type: 'state', runId, status: 'running', branch: { feature: BRANCH } });
 }
 
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
@@ -114,7 +48,7 @@ const esc = (window) =>
 const stopPosts = (ctx) => ctx.calls.filter((c) => c.url.includes('/api/stop'));
 
 function openDetail(ctx) {
-  ctx.window.location.hash = `running/${RUN_ID}`;
+  ctx.window.location.hash = `running/${runId}`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
 }
 // Open the run page and press its header Stop pill (the list row has no Stop).
@@ -138,7 +72,7 @@ test('the run page Stop pill opens #stop-modal with the run identity and POSTs n
   await openStop(ctx);
 
   assert.equal(modal.classList.contains('hidden'), false, 'Stop opens the modal');
-  assert.equal(modal.dataset.runId, RUN_ID, 'the opener stamps the target runId');
+  assert.equal(modal.dataset.runId, runId, 'the opener stamps the target runId');
   assert.equal(modal.querySelector('.stop-title').textContent, 'Stop this run?');
   assert.equal(
     modal.querySelector('.stop-body').textContent,
@@ -153,7 +87,7 @@ test('the run page Stop pill opens #stop-modal with the run identity and POSTs n
   assert.equal(stopPosts(ctx).length, 0, 'opening the modal must not stop anything');
 });
 
-// One boot: each row opens the modal from the run page again.
+// One page: each row opens the modal from the run page again.
 test('"Keep running" and a backdrop click close the modal without POSTing /api/stop; a click inside the card does not close it', async () => {
   const ctx = await boot();
   seed(ctx);
@@ -198,7 +132,7 @@ test('"Stop run" POSTs /api/stop {runId} and closes the modal', async () => {
   const posts = stopPosts(ctx);
   assert.equal(posts.length, 1, 'exactly one POST /api/stop');
   assert.equal(posts[0].opts.method, 'POST');
-  assert.deepEqual(JSON.parse(posts[0].opts.body), { runId: RUN_ID });
+  assert.deepEqual(JSON.parse(posts[0].opts.body), { runId });
   assert.ok(modal.classList.contains('hidden'), 'a successful stop closes the modal');
 });
 
@@ -270,12 +204,15 @@ test('cancel, Escape and backdrop are inert while the stop POST is in flight', a
 // bubble-phase. Capture therefore runs FIRST: without an explicit `#stop-modal`
 // guard in that handler, one Escape would close the modal AND navigate the detail
 // screen back to the list. The next case locks the guard down.
-test('Escape closes the modal and does NOT also navigate the detail back', async () => {
+test('Escape closes the modal and does NOT also navigate the detail back', async (t) => {
   const ctx = await boot();
   seed(ctx);
   // The narrow (slide) layout, where Escape on the glance DOES go back to the list: side by
   // side it does nothing, so "the hash did not change" would prove nothing (rule 4).
-  ctx.window.document.getElementById('runs-shell').dataset.layout = 'slide';
+  const shell = ctx.window.document.getElementById('runs-shell');
+  const layout = shell.dataset.layout;
+  t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
+  shell.dataset.layout = 'slide';
   openDetail(ctx);
   await new Promise((r) => setTimeout(r, 0));
   click(ctx.window, ctx.window.document.querySelector('#run-detail .rd-stop'));
@@ -284,7 +221,7 @@ test('Escape closes the modal and does NOT also navigate the detail back', async
   esc(ctx.window);
 
   assert.ok(modal.classList.contains('hidden'), 'Escape closes the modal');
-  assert.equal(ctx.window.location.hash.replace(/^#/, ''), `running/${RUN_ID}`,
+  assert.equal(ctx.window.location.hash.replace(/^#/, ''), `running/${runId}`,
     'the modal owns Escape — the detail screen stays open');
 
   // A second Escape, with no modal open, belongs to the detail screen again.
@@ -297,7 +234,7 @@ test('Escape closes the modal and does NOT also navigate the detail back', async
 // early return, and the same early return is on the leave-guard path, so leaving
 // the view used to strand a `position:fixed;inset:0` overlay and a live document
 // keydown listener over the next view. The modal now only opens from the run page.
-// Each row boots its own page.
+// Each row opens a page of its own.
 test('leaving the run page or the Runs view while the modal is open tears the overlay down', async () => {
   await checkRows([
     { name: 'leaving the detail while the modal is open tears the overlay down', run: async () => {
@@ -347,19 +284,19 @@ function seedPaused(ctx, { status = 'paused' } = {}) {
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({
     type: 'hello',
-    runs: [{ runId: RUN_ID, title: 'Parked work', projectDir: '/tmp/p', status,
-      startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: 'p1' }],
+    runs: [{ runId, title: 'Parked work', projectDir: '/tmp/p', status,
+      startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId }],
   });
   // What a tab really holds for a paused run: it went through done(paused) — finishRun marked
   // it _finished — like every paused run a tab learns of (a live frame or the backfill replay).
-  if (status === 'paused') ctx.dispatch({ type: 'done', runId: RUN_ID, status: 'paused' });
+  if (status === 'paused') ctx.dispatch({ type: 'done', runId, status: 'paused' });
   ctx.showRunning();
 }
 
 test('a PAUSED run: Stop reads "Keep paused" and POSTs its pipeline id with the runId', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/stop')
-      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, pipelineId: 'p1', runId: RUN_ID, status: 'stopped' }) })
+      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, pipelineId, runId, status: 'stopped' }) })
       : null),
   });
   seedPaused(ctx);
@@ -370,14 +307,14 @@ test('a PAUSED run: Stop reads "Keep paused" and POSTs its pipeline id with the 
   click(ctx.window, modal.querySelector('.stop-confirm'));
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(stopPosts(ctx).map((c) => JSON.parse(c.opts.body)), [{ runId: RUN_ID, pipelineId: 'p1' }]);
+  assert.deepEqual(stopPosts(ctx).map((c) => JSON.parse(c.opts.body)), [{ runId, pipelineId }]);
   assert.ok(modal.classList.contains('hidden'), 'closed on success');
 });
 
 test('a paused run the server no longer holds (runId: null back): the page settles it locally', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/stop')
-      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, pipelineId: 'p1', runId: null, status: 'stopped' }) })
+      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, pipelineId, runId: null, status: 'stopped' }) })
       : null),
   });
   seedPaused(ctx);
@@ -391,29 +328,29 @@ test('a paused run the server no longer holds (runId: null back): the page settl
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test('a paused run stopped on the same runId finishes like a live stop: Needs you drops it at once', async () => {
-  const rows = [{ id: 'p1', projectKey: 'proj-alpha-abcd1234', projectDir: '/tmp/p', title: 'Parked work',
+  const rows = () => [{ id: pipelineId, projectKey: 'proj-alpha-abcd1234', projectDir: '/tmp/p', title: 'Parked work',
     status: 'paused', startedAt: '2026-01-01T00:00:00Z', mtime: 1 }];
   const okj = (b) => Promise.resolve({ ok: true, status: 200, json: async () => b });
   const ctx = await boot({ fetchHandler: (url) => (url.endsWith('/api/history/pr') ? okj({ ok: true })
-    : url.endsWith('/api/history') ? okj({ pipelines: rows, ghAvailable: false }) : null) });
+    : url.endsWith('/api/history') ? okj({ pipelines: rows(), ghAvailable: false }) : null) });
   seedPaused(ctx);
   openDetail(ctx);
   for (let i = 0; i < 6; i++) await tick();
   const needs = ctx.window.document.getElementById('nav-needs-count');
   assert.equal(needs.hidden, false, 'paused: it needs you');
   // The frames the server sends on the run's own runId: no POST answer will finish it here.
-  ctx.dispatch({ type: 'state', runId: RUN_ID, status: 'stopped', id: 'p1' });
-  ctx.dispatch({ type: 'done', runId: RUN_ID, status: 'stopped' });
+  ctx.dispatch({ type: 'state', runId, status: 'stopped', id: pipelineId });
+  ctx.dispatch({ type: 'done', runId, status: 'stopped' });
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(needs.hidden, true, 'stopped: nothing needs you (not the stale paused History row)');
-  assert.ok(JSON.parse(ctx.window.localStorage.getItem('worca-cc.lingerRuns') || '[]').includes(RUN_ID),
+  assert.ok(JSON.parse(ctx.window.localStorage.getItem('worca-cc.lingerRuns') || '[]').includes(runId),
     'it lingers like a pipeline stopped live');
 });
 
 test('a stray error frame after a pause leaves the run paused', async () => {
   const ctx = await boot();
   seedPaused(ctx);
-  ctx.dispatch({ type: 'error', runId: RUN_ID, message: 'late' });
+  ctx.dispatch({ type: 'error', runId, message: 'late' });
   openDetail(ctx);
   await tick();
   const scr = ctx.window.document.querySelector('#run-detail');

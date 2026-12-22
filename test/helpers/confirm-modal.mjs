@@ -10,8 +10,9 @@
 //   await confirmDialog(window, { name: 'My Flow' });  // promptModal fields
 //   await cancelDialog(window);                        // -> Cancel
 import assert from 'node:assert/strict';
+import { sleep } from './wait.mjs';
 
-const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const tick = () => sleep(10);
 
 // Values are keyed by field id, matching promptModal's `fields[].id` (the input
 // carries id="confirm-f-<id>"). The synthetic 'input' event is what re-runs the
@@ -53,7 +54,7 @@ export function dialogChoices(window) {
 
 // Pick one choice, then OK (confirmDialog's own wait, open-check and OK click).
 export async function confirmChoice(window, value, values = {}) {
-  await tick(10);
+  await tick();
   const input = window.document.querySelector(`#confirm-fields .confirm-choices input[type="radio"][value="${value}"]`);
   assert.ok(input, `the dialog has no choice "${value}"`);
   input.checked = true;

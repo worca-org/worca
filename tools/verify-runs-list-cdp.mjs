@@ -1,61 +1,39 @@
 #!/usr/bin/env node
-// tools/verify-runs-list-cdp.mjs — headless-Chrome proof of the Runs list layout (runs redesign §3.3a, Known bugs 5, 8, 9;
-// D27). At 290px, 375px and 1440px, in light and dark, it runs the pure layout audit (tools/runs-layout-audit.mjs) over the
-// list, checks the section order (Needs you, Running, Waiting, Recent) and that the one-off ticket waits, then again with the View menu open, with a row's ⋯ menu open and with the Add to group picker open, and the
-// one-button-style audit (tools/button-audit.mjs). At 1440px it also drives the list's resize handle (QA 2). It prints every problem and exits 1 on any. NOT part of `npm test`:
-// it needs Chrome (test/verify-runs-list-cdp.test.mjs keeps its coverage from shrinking).
-// Run: node tools/verify-runs-list-cdp.mjs   (or: npm run verify:runs-list)
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+// tools/verify-runs-list-cdp.mjs — proves in Chrome that the Runs list keeps its layout, its section order and its one
+// button style at 290, 375 and 1440 px, in light and dark.
+// At each width and theme it runs the pure layout audit (tools/runs-layout-audit.mjs) over the list, checks the section
+// order (Needs you, Running, Waiting, Recent) and that the one-off ticket waits, then again with the View menu open, with
+// a row's ⋯ menu open and with the Add to group picker open, and the one-button-style audit (tools/button-audit.mjs). At
+// 1440px it also drives the list's resize handle.
+// Run: npm run verify:runs-list [-- --report-only]
+import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { auditButtons, auditType, BUTTON_SPEC, TYPE_SPEC } from './button-audit.mjs';
 import { auditRunsLayout } from './runs-layout-audit.mjs';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0
-  ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const PORT = Number(process.env.CDP_PORT || 9337);
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let proj = null; let profile = null; let failed = 0;
-async function shutdown(code) {
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
-  for (const d of [home, proj, profile]) { try { if (d) await rm(d, { recursive: true, force: true }); } catch {} }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (ok, what, detail = '') => { if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}${detail ? ` — ${detail}` : ''}`); } };
+const check = (ok, what, detail = '') => proof.check(what, ok, detail);
 
-// ---- a sandboxed HOME (settings live there) and WORCA_HOME (the DB), mock engine, then the server in process.
-home = await mkdtemp(path.join(tmpdir(), 'worca-rl-home-'));
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, '.worca-cc');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
-proj = await mkdtemp(path.join(tmpdir(), 'worca-rl-proj-'));
-for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
-await writeFile(path.join(proj, 'README.md'), '# runs list proof\n');
-execFileSync('git', ['add', '-A'], { cwd: proj });
-execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
-const { server, runs } = await import(new URL('../ui/server.mjs', import.meta.url).href);
-const { getDb } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
-const { projectKey } = await import(new URL('../src/core/store.mjs', import.meta.url).href);
-const { writeStoreMeta } = await import(new URL('../src/core/artifacts.mjs', import.meta.url).href);
-const { createTicket } = await import(new URL('../src/core/scheduler.mjs', import.meta.url).href);
-const { createRunGroup, addToGroup } = await import(new URL('../src/core/run-groups.mjs', import.meta.url).href);
-srv = server;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+// ---- a home of the proof's own (settings there, the DB in its .worca-cc), the mock engine, the server in process.
+const home = await proof.tempDir('worca-rl-home-');
+const proj = await proof.tempDir('worca-rl-proj-');
+const { mod: { runs }, base, load } = await startProofServer({ home,
+  env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  async seed() {   // once HOME has moved: git then reads no setting of this machine
+    for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
+    await writeFile(path.join(proj, 'README.md'), '# runs list proof\n');
+    execFileSync('git', ['add', '-A'], { cwd: proj });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+  } });
+const { getDb } = await load('src/core/db.mjs');
+const { projectKey } = await load('src/core/store.mjs');
+const { writeStoreMeta } = await load('src/core/artifacts.mjs');
+const { createTicket } = await load('src/core/scheduler.mjs');
+const { createRunGroup, addToGroup } = await load('src/core/run-groups.mjs');
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 
@@ -95,36 +73,10 @@ addToGroup({ groupId: liveGrp.id, pipelineId: 'rl000013' });
 log(`server ${base}`);
 
 // ---- chrome + cdp
-profile = await mkdtemp(path.join(tmpdir(), 'worca-rl-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-  '--window-size=1280,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'] });
-let wsUrl = null;
-const deadline = Date.now() + 60_000;
-while (!wsUrl && Date.now() < deadline) {
-  try {
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-};
-function cdp(method, params = {}, ms = 15000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }));
+const errors = [];
+on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text));
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
@@ -141,11 +93,11 @@ async function audit(where) {
   check(problems.length === 0, `${where}: 0 layout problems`, JSON.stringify(problems.slice(0, 8)));
 }
 const BUTTON_AUDIT = `(${auditButtons})(document.body, ${JSON.stringify(BUTTON_SPEC)}, null)`;
-// D23: every visible text on the type scale (docs/design-system.md › Type).
+// Every visible text on the type scale (docs/design-system.md › Type).
 const TYPE_AUDIT = `(${auditType})(document.body, ${JSON.stringify(TYPE_SPEC)}, null)`;
 const closeMenus = () => ev("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));document.querySelector('.group-picker')?.remove();0");
 
-// QA 2: the list's resize handle: → x4 widens by 64px, Home resets the default, a drag reaches 600px and survives a reload.
+// The list's resize handle: → x4 widens by 64px, Home resets the default, a drag reaches 600px and survives a reload.
 const listW = () => ev("Math.round(document.querySelector('#runs-shell .runs-list-pane').getBoundingClientRect().width)");
 const valueNow = () => ev("Number(document.querySelector('#runs-shell .runs-resize').getAttribute('aria-valuenow'))");
 async function press(key, code) {
@@ -188,7 +140,7 @@ for (const width of [290, 375, 1440]) {
     await ev(`document.documentElement.dataset.theme=${JSON.stringify(theme)};0`);
     await sleep(400);
     await audit(`the list, ${at}`);
-    // Honest status (D13): the sections read Needs you, Running, Waiting, Recent; the one-off ticket three hours out sits
+    // Honest status: the sections read Needs you, Running, Waiting, Recent; the one-off ticket three hours out sits
     // in Waiting and says when it starts; nothing scrolls sideways (only a sub-line may ellipsise; data-line keeps it whole).
     const w = await ev(`(() => {
       const list = document.getElementById('runs-list');
@@ -228,7 +180,7 @@ for (const width of [290, 375, 1440]) {
       check(gap === 16, `${at}: the Add to group picker is the full width minus 16px`, `innerWidth - width = ${gap}`);
     }
     await closeMenus();
-    // Decided corner (D11): a highlighted row takes the sidebar nav item's radius (--r-sm) and hides its own divider.
+    // The decided corner: a highlighted row takes the sidebar nav item's radius (--r-sm) and hides its own divider.
     // Probe rows carry the real classes, appended and removed in one evaluation (no repaint in between).
     const corners = await ev(`(() => {
       const row = document.querySelector('#runs-list .runs-item');
@@ -274,5 +226,4 @@ for (const width of [290, 375, 1440]) {
   }
 }
 check(errors.length === 0, 'no page exceptions', errors.slice(0, 4).join(' | '));
-log(failed ? `${failed} check(s) failed` : 'all checks passed');
-await shutdown(failed ? 1 : 0);
+await proof.shutdown();

@@ -2,7 +2,7 @@
 // Named project registry: a small persistent list of { name, path } entries the
 // web UI uses to populate its project dropdown.
 //
-// node:sqlite migration: now persisted in the `projects` table; path helpers vestigial.
+// Persisted in the `projects` table.
 //
 // Reads never throw: a fresh/empty DB yields an empty list. Writes validate then
 // persist inside a single db.mjs tx(). Each row is keyed by projectKey(path)
@@ -46,17 +46,6 @@ export function worcaHome() {
   }
   const base = env && env.trim() ? env : (getWorcaRoot() || defaultRoot());
   return join(resolve(base), '.worca-cc');
-}
-
-/**
- * Absolute path to the (legacy) registry file.
- *
- * VESTIGIAL (node:sqlite migration §0.6): the registry now lives in the `projects`
- * table, not this JSON file. This export is retained only for backward
- * import-compatibility (test imports); it no longer describes where data lives.
- */
-export function projectsFile() {
-  return join(worcaHome(), 'projects.json');
 }
 
 /**
@@ -142,7 +131,7 @@ export function runOnboarded(row) {
 /**
  * Number of registered projects (missing-on-disk rows included, matching the
  * Projects list + its sidebar count). Cheap COUNT(*); never throws.
- * Uses the bare `prepare` already imported at projects.mjs:14.
+ * Uses the bare `prepare` already imported from db.mjs.
  * @returns {number}
  */
 export function countProjects() {

@@ -25,7 +25,7 @@ const STATE_WORDS = Object.freeze({
 /** The codes of POST /api/design's 409 that open the engine gate's dialog; any other 409 is the line under the box. */
 const GATE_CODES = Object.freeze(['engine-gated', 'engine-refused']);
 
-// The kind icons (canvas build.mjs:346-349, and a document's page with a folded corner and three lines), drawn with
+// The kind icons (the mockup's, and a document's page with a folded corner and three lines), drawn with
 // the mockup's 1.75 stroke: a tile with no picture.
 const SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
 export const KIND_ICONS = Object.freeze({

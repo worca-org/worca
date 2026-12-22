@@ -12,6 +12,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { assertRunIcon } from './helpers/run-icon.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -26,12 +27,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** The body of the FIRST rule written exactly as `selector {…}` (house rule: no comment inside a rule body). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 /** Only max-width / min-width queries can match; colour-scheme and reduced-motion stay false. */
 function mediaStub(width) {

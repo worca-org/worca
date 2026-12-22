@@ -27,7 +27,6 @@
 .tag-dim-key-small{font-family:var(--mono);font-size:var(--fs-caption);color:var(--ink-2);border-color:transparent;background:transparent;padding:0 2px;height:auto;}
 .tag-value-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;}
 .tag-value-chips .tag-value-input{flex:1;min-width:80px;}
-.tag-rule-pickers{display:inline-flex;gap:6px;align-items:center;flex:none;}
 /* Cost tags (s2): the missing required-key slot, the run page's facts tile. */
 .tag-chip.tag-missing{background:transparent;border:1px dashed var(--amber);color:var(--amber-ink);}
 /* Run labels (slice 1): the outlined chip; colour only on the dot (labelHue → .hue-*). */

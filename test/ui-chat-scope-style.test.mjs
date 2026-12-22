@@ -3,13 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 function block() {
   const a = css.indexOf('/* ===== Chat scope (Projects, any way) ===== */');
   // The block ends at the next section heading (the chat's run panel, Chat P4, left in chat flow plan D17).

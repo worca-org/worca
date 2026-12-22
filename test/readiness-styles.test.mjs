@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -20,11 +21,7 @@ const blockFrom = (text, first) => {
 };
 const readinessBlocks = [blockFrom(listPart, '.pl-rd{'), blockFrom(settingsPart, '.rs-set-head{')];
 
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = bare.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1] : null;
-}
+const ruleBody = (selector) => ruleBodyIn(bare, selector);
 
 describe('readiness CSS', () => {
   it('the chips are the shared chip: no size, shape or font of their own', () => {

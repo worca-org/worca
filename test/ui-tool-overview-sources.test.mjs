@@ -4,6 +4,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { sleep as wait } from './helpers/wait.mjs';
 import { createOverview } from '../ui/public/tool-overview.mjs';
 import { overviewSourceFor, chatOverviewSections } from '../ui/public/tool-overview-sources.mjs';
 import { registerBuiltinFileRenderers } from '../ui/public/chat/files-card.mjs';
@@ -15,7 +17,6 @@ const CHAT_VIEW = { project: 'app-0000aaaa', side: { type: 'chat', id: TID, proj
 const opened = [];
 afterEach(() => { for (const o of opened.splice(0)) { o.ov.unmount(); o.win.close(); } });
 const tick = (n = 4) => new Promise((r) => { let i = 0; const step = () => (++i >= n ? r() : setTimeout(step, 0)); setTimeout(step, 0); });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 
 const OVERVIEW = () => ({
@@ -493,17 +494,18 @@ test('background: the time column ticks every second, in a chat and in a run', a
   assert.deepEqual(x.rows('background'), [['Tests', '1m 15s']]);
 });
 
-test('a refetch pending at unmount never fires: nothing is fetched afterwards', async () => {
+test('a refetch pending at unmount never fires: nothing is fetched afterwards', async (t) => {
   const { deps, calls } = makeDeps();
   const o = mount(CHAT_VIEW, deps);
   await tick();
   const fetches = () => calls.fetch.filter((u) => u.endsWith('/overview')).length;
   assert.equal(fetches(), 1);
+  const timers = useAppTimers(t);
   deps.askPanel.emit('links');       // schedules the 400 ms refetch
   deps.runStore.poke('r-1', 'done'); // and restarts it
-  await wait(100);
+  await timers.advance(100);
   o.ov.unmount();
-  await wait(500);
+  await timers.advance(400);
   assert.equal(fetches(), 1, 'the pending refetch died with the mount');
 });
 

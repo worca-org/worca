@@ -1,6 +1,6 @@
 // ui/public/artifacts/common.mjs — pure helpers the artifact browser and the popup viewer share (Chat P5): what a row
 // is called, how big it is, which preview it gets, and a small CSV reader. No DOM, nothing runs at import.
-import { viewerKindFor } from '../artifact-view-c4.mjs';
+import { viewerKindFor } from './render.mjs';
 import { langForPath } from '../syntax-highlight.mjs';
 
 /** Text previews are fetched whole (GET …/artifact?rel=, decoded JSON); past this a file opens on the info view. */
@@ -11,7 +11,7 @@ export const CSV_MAX_ROWS = 500;
 export const CSV_MAX_COLS = 50;
 /** Preview kinds whose bytes the viewer frames from the raw route (probed with HEAD first). */
 export const RAW_PREVIEW_KINDS = Object.freeze(new Set(['image', 'pdf', 'html', 'audio', 'video']));
-/** Byte formats no kind table names (the chain reads an unknown extension as text): media the raw route does not
+/** Byte formats no kind table names (viewerKindFor reads an unknown extension as text): media the raw route does not
  *  serve, archives, executables, databases. They open on the info view, never as a page of decoded bytes. */
 export const NO_PREVIEW_EXT = /\.(mov|m4v|mkv|avi|ogv|oga|opus|flac|aac|wma|gz|tgz|bz2|xz|7z|rar|jar|exe|dll|so|dylib|wasm|class|sqlite|db)$/i;
 
@@ -59,10 +59,10 @@ export function midTruncate(name, max = 44) {
 }
 
 /**
- * Which preview the viewer gives a file: the existing chain's answer (artifact-view-c4 → -media → base: the extension
- * first, a plan/review/result the extension says nothing about by its kind), widened with `code` (a text file hljs
- * knows), `csv` (.csv/.tsv) and `none` (opaque documents, archives, fonts — no preview). An extension that names a
- * table, a language or a byte format wins over the kind: a `result` that is `data.csv` is a table, not a diff.
+ * Which preview the viewer gives a file: viewerKindFor's answer (render.mjs: the extension first, a plan/review/result
+ * the extension says nothing about by its kind), widened with `code` (a text file hljs knows), `csv` (.csv/.tsv) and
+ * `none` (opaque documents, archives, fonts — no preview). An extension that names a table, a language or a byte format
+ * wins over the kind: a `result` that is `data.csv` is a table, not a diff.
  * @returns {'markdown'|'json'|'diff'|'text'|'code'|'csv'|'image'|'pdf'|'html'|'c4'|'audio'|'video'|'office'|'none'}
  */
 export function previewKindFor(kind, relPath = '') {

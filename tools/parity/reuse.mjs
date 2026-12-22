@@ -20,7 +20,7 @@ export async function servedFingerprint(dir, { list = listRoutes } = {}) {
   const own = async (file, name, fallback) => (existsSync(join(core, file)) ? (await import(pathToFileURL(join(core, file)).href))[name] : fallback);
   const css = (await own('read-style-css.mjs', 'readStyleCss', readStyleCss))(pub);
   const html = (await own('read-index-html.mjs', 'readIndexHtml', readIndexHtml))(pub);
-  const routes = list({ kind: 'tree', root: dir });   // listRoutes: sorted METHOD path rows (tools/parity/routes.mjs:45)
+  const routes = list({ kind: 'tree', root: dir });   // listRoutes: sorted METHOD path rows (routesFromStack in tools/parity/routes.mjs)
   return { css: sha256(css), html: sha256(html), routes: sha256(JSON.stringify(routes)), routeCount: routes.length };
 }
 

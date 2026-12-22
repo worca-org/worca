@@ -183,7 +183,7 @@ function fromPath(line) {
  * whose path cannot be read, are `path: null` sections — get_run_diff drops those
  * rather than emitting them, because a section with no path cannot be checked
  * against the protected-path filter.
- * `oldPath` is the section's SOURCE file. diffPatch passes `-M` (git-info.mjs:127),
+ * `oldPath` is the section's SOURCE file. diffPatch passes `-M` (git-info.mjs),
  * so a rename+edit is ONE section: `path` is the new name — harmless for
  * `config/.env` → `config/env.sample` — while its `-`/context lines are the old
  * file's content, which get_run_diff has to filter on the old name. Sources, most
@@ -247,7 +247,7 @@ export function splitUnifiedDiff(text) {
     if (cur.hasHeader && !cur.inHunks && !cur.fromPlus && line.startsWith('+++ ')) {
       // The `+++ ` line WINS over the `diff --git ` header: git tab-terminates a
       // name that needs it, so this line is unambiguous where the header is a
-      // guess (a path containing ` b/`). ui/public/diff-view.mjs:66-69,85 has the
+      // guess (a path containing ` b/`). ui/public/diff-view.mjs `splitPatchSections` has the
       // same precedence.
       const p = labelPath(line, 'b/');
       if (p && p !== '/dev/null') { cur.path = p; cur.fromPlus = true; }
@@ -2286,7 +2286,7 @@ export function createAskTools(deps) {
       // against the guardrail patterns, so it is dropped rather than emitted
       // verbatim. Member headers carry no path by design and are what scopes the
       // sections after them, so they are the one path-less shape that is kept.
-      // BOTH sides are checked: `-M` (git-info.mjs:127) makes a rename+edit one
+      // BOTH sides are checked: `-M` (diffPatch in git-info.mjs) makes a rename+edit one
       // section under its NEW name, so `config/.env` → `config/env.sample` would
       // otherwise ship the old file's credentials as `-`/context lines.
       const protectedSide = (p) => !!p && isProtectedBasename(p, deps.protectedPaths);
@@ -2497,7 +2497,7 @@ export function createAskTools(deps) {
       // else is propose-only or read-only — and the model reads untrusted text
       // (diffs, run prompts, attachments) whose ids are enumerable from
       // list_diff_comments. So it may retract its OWN notes and nothing else; the
-      // user deletes theirs from the Diff tab, behind a confirm (app.js:11323).
+      // user deletes theirs from the Diff tab, behind a confirm ('Delete this comment?' in app.js).
       if (before.author !== 'ask') {
         throw new AskToolError('delete_diff_comment: only comments Ask wrote can be deleted — the user deletes their own from the Diff tab');
       }

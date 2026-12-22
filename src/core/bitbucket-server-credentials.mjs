@@ -73,9 +73,3 @@ export function bitbucketServerEnv(role, host, base = process.env) {
   const env = stripAzureCredentials(stripGithubCredentials(stripBitbucketCredentials(base)));
   return withBitbucketServerToken(env, tokenOf(c, role), host);
 }
-
-/** Headers for one REST call to a Bitbucket Server host: Bearer. null without a token. */
-export function bitbucketServerAuthHeader(role, env = process.env) {
-  const t = tokenOf(readBitbucketServerCredentials(env), role);
-  return t ? { authorization: `Bearer ${t}` } : null;
-}

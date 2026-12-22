@@ -215,7 +215,7 @@ function bundlerSafe(html) {
   throw bundleError('a reference in the page could not be made safe');
 }
 
-/** The bundler embeds the first link whose href starts with this, once its fetch succeeds (build-standalone.mjs:345). */
+/** The bundler embeds the first link whose href starts with this, once its fetch succeeds (build-standalone.mjs `embedFonts`). */
 const FONT_CSS = 'https://fonts.googleapis.com/css2';
 
 /**
@@ -241,7 +241,7 @@ function lostRemotes(raw, problems, html) {
 /** How often `text` holds `part`. */
 const countOf = (text, part) => text.split(part).length - 1;
 
-/** The page's HTML comments, as the bundler finds them (build-standalone.mjs:178): a tag in one is never inlined. */
+/** The page's HTML comments, as the bundler finds them (build-standalone.mjs `commentRanges`): a tag in one is never inlined. */
 const commentsOf = (html) => htmlComments(html).map((c) => html.slice(c.index, c.end)).join('\n');
 
 function abortError() {

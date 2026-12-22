@@ -1,5 +1,5 @@
 // ui/public/chat-group-dialog.mjs — the Chats column's group dialog: the shared group dialog (group-dialog.mjs) with the
-// chat-group api. Kept so its callers stay as they are; folded away by the later cleanup PR.
+// chat-group api. Kept so its callers stay as they are.
 import { openGroupDialog, GROUP_NAME_MAX } from './group-dialog.mjs';
 
 export { GROUP_NAME_MAX };

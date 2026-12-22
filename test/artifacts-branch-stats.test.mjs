@@ -230,7 +230,7 @@ test('history rows carry the review count and the files changed from results.jso
   assert.equal(m.files, 0);
   const b = rows.find((x) => x.id === bare.id);
   assert.equal(b.checks, 0, 'a results file without the list counts 0 (the glance says Ready to ship)');
-  assert.equal(b.files, 5, 'new + changed + deleted, the glance headline’s own sum (rdFilesChanged)');
+  assert.equal(b.files, 5, 'new + changed + deleted, the sum the Runs list shows');
   const p = rows.find((x) => x.id === pending.id);
   assert.equal(p.checks, null, 'no results.json: unknown, not zero');
   assert.equal(p.files, null);

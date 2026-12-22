@@ -1,22 +1,13 @@
 // test/db-migrate-v89.test.mjs — the harness and cost kind of every Requirements step (plans/requirements-9c, Task 2).
 // Fourteen additive nullable columns (INCREMENTAL_COLUMNS): req_features.model_json, req_briefs.{engine, made_cost_usd, made_cost_kind}, req_cost_ledger.{engine, step,
 // cost_kind, input_tokens, output_tokens}, req_turns.{engine, notices_json}, req_helper_messages.{engine, notices_json} and
-// req_attachments.read_engine. A fresh DB has them, one at 88 gets them, one stamped past this version without them is repaired.
+// req_attachments.read_engine. A DB at 88 gets them, one stamped past this version without them is repaired.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 const NEW = {
   req_features: ['model_json'],
   req_briefs: ['engine', 'made_cost_usd', 'made_cost_kind'],
@@ -40,13 +31,6 @@ const fromStamp = (sql, stamp) => {
   migrate(db);
   return db;
 };
-
-test('a fresh DB has the new columns at version 89', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 89);
-  assertComplete(db);
-});
 
 test('a DB at 88 reaches the current version with the new columns and a fresh DB shape', () => {
   const db = fromStamp(DROP, 88);

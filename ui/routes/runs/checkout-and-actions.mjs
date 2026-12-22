@@ -439,7 +439,8 @@ function sendBaseError(res, e) {
     ...(e?.runId ? { runId: e.runId } : {}) });
 }
 const bodyMember = (req) => (typeof req.body?.member === 'string' && req.body.member ? req.body.member : null);
-const publicMember = ({ tree, ...m }) => m;const mockOfRow = (row) => { try { return JSON.parse(row.resume_point || 'null')?.mock === true; } catch { return false; } };
+const publicMember = ({ tree, ...m }) => m;   // the merge-tree tree id never leaves the server
+const mockOfRow = (row) => { try { return JSON.parse(row.resume_point || 'null')?.mock === true; } catch { return false; } };
 /** D18: a resolve run (its LIVE run UUID, as POST /api/run answered) has not settled yet. A restart forgets it. */
 const resolveRunActive = (runId) => { const e = runs.get(runId); return !!e && !e.settled; };
 /** A member's open pull request (a project run's own), else null. */

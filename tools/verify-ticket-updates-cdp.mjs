@@ -1,171 +1,79 @@
 #!/usr/bin/env node
-// tools/verify-ticket-updates-cdp.mjs — headless-Chrome proof of Ticket updates (plans/ticket-updates-design.md §12 Browser):
-// mock mode (WORCA_MOCK=1), the ticketUpdates flag on, jira-source linked with one profile. Pick projects (a click and the
-// keys: the focus stays in the popover's search box, Enter toggles the active row), add a project rule, pick a status, Save,
-// reopen; New run's project select (source-pane.mjs's remote select, over POST /api/sources/call) holds only the picked ones;
-// a mock write-back carries the move; contrast of the section, the open listbox and the open popover in light and dark;
-// 390 px. After every open of the move listbox and the projects popover (desktop and 390 px) the popup must not cover its
-// button and must stay inside the viewport. Screenshots of boards 1, 3, 4 and 6, light and dark, go to TU_SHOTS (else a new temp folder), kept and printed at
-// the end. NOT part of `npm test`.
-// Run: node tools/verify-ticket-updates-cdp.mjs   (or: npm run verify:ticket-updates; set CHROME_BIN to a Chrome/Chromium
-// binary if it is not auto-found; CDP_PORT pins Chrome's debugging port, else a free one is taken)
-//
-// -- CI COVERAGE -------------------------------------------------------------
-// .github/workflows/ci.yml job `cdp` runs this in its second group, after verify:requirements. What stays CDP-only: the real
-// CSS (the 390 px layout, 44 px targets, AA contrast in both themes), the live server's routes in mock mode and the page-error
-// gate. The modules' DOM shapes and behaviour are pinned in the jsdom tests of move-select, projects-popover and the section.
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { existsSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+// tools/verify-ticket-updates-cdp.mjs — proves in Chrome that the Ticket updates of a linked jira-source can be set by mouse and
+// by keyboard, are kept, and are used by a run's write-back, at desktop width and at 390 px.
+// The mock engine, the ticketUpdates flag on, jira-source linked with one profile. Pick projects (a click and the keys: the
+// focus stays in the popover's search box, Enter toggles the active row), add a project rule, pick a status, Save, reopen;
+// New run's project select then lists only the picked ones; a mock write-back carries the move. Read with the app's real
+// stylesheet: the contrast of the section, the open listbox and the open popover in light and dark, the 44 px targets at
+// 390 px, and that an open popup neither covers its button nor leaves the viewport.
+// Run: npm run verify:ticket-updates   (env: CHROME_BIN, CDP_PORT, TU_SHOTS, TU_WATCHDOG_MS)
+//   TU_SHOTS        where the screenshots go (default: a new temp folder); they stay, for a person to look at
+//   TU_WATCHDOG_MS  how long the proof may take (default 6 min)
+import { mkdtemp, mkdir } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-// A free port unless CDP_PORT pins one: a fixed default (it was 9351) can be held by another Chrome on the machine, and the
-// proof then waits on an endpoint that never answers (the "no CDP endpoint" flake).
-const freePort = () => new Promise((r, j) => { const s = createServer(); s.once('error', j);
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
-let PORT = Number(process.env.CDP_PORT || 0);
-// The whole proof is bounded: a CDP call that never answers (Chrome gone) ends in a named failure and a cleanup, not a hang.
 // 6 min: the clock starts before the server's imports, which a loaded machine has stretched to nearly 3 min on its own
-// (a run takes ~35 s on an idle one), Chrome's launch may wait up to 3 x 60 s and the page's load up to 120 s.
-const WATCHDOG_MS = Number(process.env.TU_WATCHDOG_MS || 6 * 60_000);
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let profile = null; let failed = 0; let SHOTS = ''; let closing = false;
-const sockets = [];
-/** Ends a Chrome and the processes it started. On Windows a kill of the browser process alone left it (and its renderers)
- *  running, so every run leaked a headless Chrome and the next runs slowed down: taskkill /T /F ends the whole tree. */
-function killChrome(proc) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-  if (process.platform === 'win32') {
-    try { spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', timeout: 20_000, windowsHide: true }); } catch {}
-  }
-  try { proc.kill('SIGKILL'); } catch {}
-}
-async function shutdown(code) {
-  if (closing) return;
-  closing = true;
-  for (const s of sockets) { try { s.close(); } catch {} }
-  killChrome(chrome);
-  try { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } } catch {}
-  // The open SQLite file would block removing the temp home on Windows (verify-requirements-cdp.mjs does the same)
-  try { (await import(new URL('../src/core/db.mjs', import.meta.url).href))._resetForTests(); } catch {}
-  for (const dir of [home, profile]) { try { if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
-  if (SHOTS) log(`screenshots: ${SHOTS}`);
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
-setTimeout(() => { log(`FAIL the proof did not finish within ${WATCHDOG_MS / 1000} s`); shutdown(1); }, WATCHDOG_MS).unref();
+// (a run takes ~35 s on an idle one), and the page's load may take up to 120 s.
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: Number(process.env.TU_WATCHDOG_MS || 6 * 60_000), capCode: 1 });
+const { check, log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (name, ok, detail = '') => {
-  if (ok) log(`ok   ${name}`);
-  else { failed += 1; log(`FAIL ${name}${detail ? ` - ${detail}` : ''}`); }
-};
 
-// Screenshots for a human look against the approved canvas: always written, never removed by shutdown
-SHOTS = process.env.TU_SHOTS || await mkdtemp(path.join(tmpdir(), 'worca-tu-shots-'));
+const SHOTS = process.env.TU_SHOTS || await mkdtemp(path.join(tmpdir(), 'worca-tu-shots-'));
 
-// ---- an isolated home + the app server (env BEFORE the import, the house pattern) ----
-home = await mkdtemp(path.join(tmpdir(), 'worca-tu-home-'));
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.WORCA_HOME = home;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.env.WORCA_MOCK = '1';
-process.env.WORCA_FLAGS = 'ticketUpdates';
-const mod = (p) => import(new URL(p, import.meta.url).href);
-const { linkPlugin } = await mod('../src/core/plugin-store.mjs');
-const { createProfile, writePluginConfig, readTicketUpdates, readPluginState } = await mod('../src/core/plugin-config.mjs');
-const { setUiLevel, setSecretVaultEnabled } = await mod('../src/core/settings.mjs');
-const { createPipeline } = await mod('../src/core/artifacts.mjs');
-const { retryWriteback } = await mod('../src/core/sources.mjs');
-const { getDb } = await mod('../src/core/db.mjs');
-await setUiLevel('advanced');   // the Marketplace page is Advanced
-await setSecretVaultEnabled(false);   // the seeded token stays in the temp home, never the OS key store
-await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
-createProfile('jira-source', 'acme', 'Acme');
-await writePluginConfig('jira-source', [{ key: 'baseUrl', type: 'text' }, { key: 'token', type: 'text', secret: true }],
-  { baseUrl: 'https://acme.atlassian.net', token: 'tok-proof' }, 'acme');
-const { server } = await mod('../ui/server.mjs');
-srv = server;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+// ---- a home of the proof's own, seeded before the app server starts ----
+const home = await proof.tempDir('worca-tu-home-');
+const { base, load } = await startProofServer({ home, env: { WORCA_FLAGS: 'ticketUpdates' },
+  async seed(load) {
+    const { linkPlugin } = await load('src/core/plugin-store.mjs');
+    const { createProfile, writePluginConfig } = await load('src/core/plugin-config.mjs');
+    const { setUiLevel, setSecretVaultEnabled } = await load('src/core/settings.mjs');
+    await setUiLevel('advanced');   // the Marketplace page is Advanced
+    await setSecretVaultEnabled(false);   // the seeded token stays in the temp home, never the OS key store
+    await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
+    createProfile('jira-source', 'acme', 'Acme');
+    await writePluginConfig('jira-source', [{ key: 'baseUrl', type: 'text' }, { key: 'token', type: 'text', secret: true }],
+      { baseUrl: 'https://acme.atlassian.net', token: 'tok-proof' }, 'acme');
+  } });
+const { readTicketUpdates, readPluginState } = await load('src/core/plugin-config.mjs');
+const { createPipeline } = await load('src/core/artifacts.mjs');
+const { retryWriteback } = await load('src/core/sources.mjs');
+const { getDb } = await load('src/core/db.mjs');
 log(`server on ${base}`);
 
-// ---- Chrome, with the REAL home back for its caches ----
-// Up to 3 launches, each waiting up to 60 s for its endpoint (a cold Chrome on a busy CI runner can take well over 10 s).
-// A Chrome that exits before its endpoint answers is launched again on a fresh port and profile; its last stderr lines
-// are printed when every launch failed, so the failure names its cause.
-let up = false;
-const chromeErr = [];
-for (let attempt = 1; attempt <= 3 && !up; attempt += 1) {
-  if (chrome) { killChrome(chrome); chrome = null; }
-  if (profile) { try { await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
-  if (!process.env.CDP_PORT) PORT = await freePort();
-  profile = await mkdtemp(path.join(tmpdir(), 'worca-tu-profile-'));
-  const proc = spawn(CHROME, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-    '--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check',
-    '--window-size=1400,1000', ...SANDBOX, 'about:blank'],
-  { env: { ...process.env, ...REAL_ENV }, stdio: ['ignore', 'ignore', 'pipe'] });
-  chrome = proc;
-  let exited = null;
-  proc.on('exit', (code, signal) => { exited = { code, signal }; });
-  proc.stderr.on('data', (d) => { chromeErr.push(String(d)); if (chromeErr.length > 40) chromeErr.shift(); });
-  const deadline = Date.now() + 60_000;
-  while (!up && !exited && Date.now() < deadline) {
-    try { up = (await fetch(`http://127.0.0.1:${PORT}/json/version`)).ok; } catch { /* not listening yet */ }
-    if (!up) await sleep(250);
+// ---- Chrome ----
+/** Up to 3 launches: a Chrome on a busy CI runner has ended before it opened its page. */
+async function startChrome(attempt = 1) {
+  try {
+    return await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--window-size=1400,1000'] });
+  } catch (e) {
+    if (attempt === 3) throw e;
+    log(`launch ${attempt}: ${e.message}`);
+    return startChrome(attempt + 1);
   }
-  if (!up) log(`launch ${attempt}: no CDP endpoint on ${PORT}${exited ? ` (Chrome exited: code ${exited.code}, signal ${exited.signal})` : ' after 60 s'}`);
 }
-if (!up) {
-  log('no CDP endpoint');
-  if (chromeErr.length) process.stderr.write(`${chromeErr.join('').trim().split('\n').slice(-15).join('\n')}\n`);
-  await shutdown(1);
-}
-log(`Chrome's endpoint on ${PORT}`);
-const { WebSocket } = await import('ws');
-
-async function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  sockets.push(ws);
-  await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
-  let msgId = 0;
-  const pending = new Map();
+async function openPage(url) {
+  // No limit on a call: on a busy machine the first ones wait for the page's load.
+  const { send, on } = await (await connectCdp(await startChrome(), { timeoutMs: 0 })).newTab(url);
   const pageErrors = [];
+  on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => pageErrors.push(d?.exception?.description || 'exception'));
   // The page's plugin and marketplace requests, from the Network domain (enabled below, before the app's modules load): which are
   // in flight, when the last one started or ended, and whether a marketplaces refresh has answered. openSheet waits on these.
   const net = { inflight: new Map(), changedAt: Date.now(), refreshed: false };
   const watched = (url) => /\/api\/(plugins|marketplaces)\b/.test(url || '');
-  ws.on('message', (raw) => {
-    const m = JSON.parse(raw.toString());
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-    if (m.method === 'Runtime.exceptionThrown') pageErrors.push(m.params.exceptionDetails?.exception?.description || 'exception');
-    if (m.method === 'Network.requestWillBeSent' && watched(m.params.request?.url)) {
-      net.inflight.set(m.params.requestId, m.params.request.url);
-      net.changedAt = Date.now();
-    }
-    if ((m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed') && net.inflight.has(m.params.requestId)) {
-      if (net.inflight.get(m.params.requestId).includes('/api/marketplaces/refresh')) net.refreshed = true;
-      net.inflight.delete(m.params.requestId);
-      net.changedAt = Date.now();
-    }
+  on('Network.requestWillBeSent', ({ requestId, request }) => {
+    if (!watched(request?.url)) return;
+    net.inflight.set(requestId, request.url);
+    net.changedAt = Date.now();
   });
-  const send = (method, params = {}) => new Promise((res, rej) => {
-    const id = (msgId += 1);
-    pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
-    ws.send(JSON.stringify({ id, method, params }));
+  for (const end of ['Network.loadingFinished', 'Network.loadingFailed']) on(end, ({ requestId }) => {
+    if (!net.inflight.has(requestId)) return;
+    if (net.inflight.get(requestId).includes('/api/marketplaces/refresh')) net.refreshed = true;
+    net.inflight.delete(requestId);
+    net.changedAt = Date.now();
   });
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
@@ -185,11 +93,6 @@ async function connect(wsUrl) {
   check('the page loaded', loaded);
   log('page loaded');
   return { send, evalJs, pageErrors, net };
-}
-async function openPage(url) {
-  const r = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
-  if (!r.ok) throw new Error(`could not open a tab: HTTP ${r.status}`);
-  return connect((await r.json()).webSocketDebuggerUrl);
 }
 
 const A = await openPage(`${base}/#marketplace/installed`);
@@ -292,8 +195,8 @@ const aa = (name, r) => {
 };
 const SHOP_MOVE = '#mk-sheet .mk-tu-rule[data-project="SHOP"] .mk-tu-move';
 const resolvedShown = () => js(`return [...document.querySelectorAll('.mk-tu-movepop [role="option"] .mk-tu-opt-t')].some((o) => o.textContent === 'Resolved');`);
-/** An open popup never covers its button and stays inside the viewport (the Task 18 review: the move list slid up over its
- *  select). Two named checks; a missing popup or button fails both with its selector. */
+/** An open popup never covers its button and stays inside the viewport: the move list once slid up over its
+ *  select. Two named checks; a missing popup or button fails both with its selector. */
 const geometry = async (where, popSel, btnSel) => {
   const g = await js(`const p = document.querySelector(${JSON.stringify(popSel)}); const b = document.querySelector(${JSON.stringify(btnSel)});
     if (!p || !b) return { missing: !p ? ${JSON.stringify(popSel)} : ${JSON.stringify(btnSel)} };
@@ -453,5 +356,5 @@ check('a finished run reports with the SHOP rule\'s move', JSON.stringify(last.m
 check('and hears what happened', out.note === 'Moved to Resolved.', JSON.stringify(out));
 
 check('no page errors', A.pageErrors.length === 0, A.pageErrors.join(' | '));
-log(failed ? `${failed} check(s) failed` : 'all checks passed');
-await shutdown(failed ? 1 : 0);
+console.log(`shots: ${SHOTS}`);
+await proof.shutdown();

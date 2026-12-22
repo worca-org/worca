@@ -16,6 +16,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { validatePluginDir } from '../src/core/plugin-manifest.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -499,15 +500,15 @@ test('plugin validate --run-cases streams the script\'s lines, WHOLE, to a reade
   let stderr = '';
   child.stdout.on('data', (b) => (stdout += b.toString()));
   const exited = new Promise((res) => child.on('close', (code) => res(code)));
-  // ~210 KB of lines against a 64 KiB pipe: nothing is read until the run is long
-  // over, so whatever the CLI had not flushed when it called process.exit is lost.
+  // ~210 KB of lines against a 64 KiB pipe: nothing is read until the CLI has printed
+  // its last line (the summary, on stdout), so whatever the CLI had not flushed when it called process.exit is lost.
   // The lag is a PAUSED stream with its listener already on, never a listener added
   // late: when the CLI exits first (Linux's pipe plus this side's read buffer can
   // hold it all), child_process resumes every stdio stream nobody reads, and with no
   // listener yet that drops the whole output here: "0 of 3000" with nothing cut.
   child.stderr.on('data', (b) => (stderr += b.toString()));
   child.stderr.pause();
-  await new Promise((r) => setTimeout(r, 1500));
+  await waitFor(() => /^1 passed/m.test(stdout) || child.exitCode !== null, { timeout: 30_000 });
   child.stderr.resume();
   assert.equal(await exited, 0, stdout);
   const got = stderr.split('\n').filter((l) => /^\[chatty\/sample\] chat \d+ x+$/.test(l)).length;

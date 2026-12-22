@@ -4,13 +4,14 @@
 // you card, and the Runs list's upcoming() carries waiting after-tickets although their runAt is the sentinel.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { assertRunIcon } from './helpers/run-icon.mjs';
+import { bootDetail, openDetail, deliverRows, ROW, DETAIL, ok, click, settle } from './helpers/history-detail-boot.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { buildRunsModel } from '../ui/public/runs-list.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -37,7 +38,7 @@ const MISSED_I_T = { ...MISSED_T, id: 'eeeeeeee-0000-4000-8000-000000000005', fa
 const missedNotice = (t, id) => ({ id, scope: 'schedule', kind: 'missed', severity: 'problem', scheduleId: null, ticketId: t.id, pipelineId: null,
   projectDir: t.projectDir, title: t.title, message: 'did not start.', createdAt: new Date(Date.now() - 60_000).toISOString(), readAt: null, resolvedAt: null, unread: true });
 
-async function boot(tickets = [AFTER_T], feed = []) {
+async function boot(tickets = [AFTER_T], feed = [], schedules = []) {
   const dom = trackDom(new JSDOM('<!doctype html><body><h1 id="headline"></h1><div id="page"></div><p id="msg"></p></body>', { url: 'http://localhost/#schedules' }));
   const { window } = dom;
   for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'DOMParser', 'location']) {
@@ -48,7 +49,7 @@ async function boot(tickets = [AFTER_T], feed = []) {
     const u = String(url);
     calls.push({ url: u, method: (opts && opts.method) || 'GET' });
     const key = u.split('?')[0];
-    const body = key === '/api/schedules' ? { schedules: [], tickets, counts: { scheduled: 1, missed: 0, recurring: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 } }
+    const body = key === '/api/schedules' ? { schedules, tickets, counts: { scheduled: 1, missed: 0, recurring: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 } }
       : key === '/api/schedules/history' ? { starts: [] }
         : key === '/api/schedules/dependents' ? { dependents: [] }
           : key === '/api/notifications' ? { notifications: u.includes('problems=1') ? feed.filter((n) => !n.resolvedAt) : feed, unread: feed.filter((n) => n.unread).length }
@@ -113,6 +114,12 @@ test('an after-ticket row names the run it waits for (no countdown) and offers A
       assert.equal(card.querySelector('.sx-need-why').textContent, 'The run before it ended with an error.');
       assert.deepEqual([...card.querySelectorAll('button')].map((b) => b.dataset.act), ['run', 'cancel', 'reschedule']);
       assert.equal(host.querySelector('[data-act="after"]'), null, 'a dead link: resolveAfterRef refuses a missed ticket');
+    } },
+    { name: 'a repeating schedule whose turn was missed is a Needs you card whose Run now leads with the run icon', run: async () => {
+      const nightly = { id: 'sch_1', kind: 'recurring', title: 'Nightly', projectDir: '/a/svc-iam', status: 'active', summary: AFTER_T.summary,
+        rule: { freq: 'daily', interval: 1, time: '02:00', tz: 'UTC', anchor: '2026-01-01', end: { type: 'never' } } };
+      const { host } = await boot([], [{ ...missedNotice(AFTER_T, 9), scheduleId: nightly.id, ticketId: null }], [nightly]);
+      assertRunIcon(cardOf(host, 'n:9')?.querySelector('[data-act="run-series"]'), 'Run now');
     } },
   ]);
 });
@@ -224,17 +231,8 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
 // Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯ (run
 // page restyle 09, D4), and ⋯ does not repeat it.
 test('Run after sits on the bar, not in ⋯: no rule hides it on any bar, and the run page\'s ⋯ leaves it out', async () => {
-  const css = readStyleCss();
-  const { document: cssDoc } = new JSDOM(`<style>${css}</style>`).window;
-  const folds = [];
-  (function walk(list) {
-    for (const rule of list) {
-      if (typeof rule.selectorText === 'string' && rule.style.display === 'none' && /\.(rd|hd)-after\b/.test(rule.selectorText)
-        && !/\[hidden\]/.test(rule.selectorText)) folds.push(rule.selectorText);
-      if (rule.cssRules?.length) walk(rule.cssRules);
-    }
-  })(cssDoc.styleSheets[0].cssRules);
-  assert.deepEqual(folds, [], 'Run after is never folded off a bar');
+  const folds = styleRules().filter((r) => /\.(rd|hd)-after\b/.test(r.sel) && !/\[hidden\]/.test(r.sel) && /(?:^|[;\s])display:\s*none\b/.test(r.body));
+  assert.deepEqual(folds.map((r) => r.sel), [], 'Run after is never folded off a bar');
 
   const { window } = await bootLive();
   window.document.documentElement.dataset.level = 'advanced';
@@ -272,8 +270,40 @@ test('History detail: paintHdAfter shows the button for a record and deep-links;
   assert.equal(window.location.hash, '#new/after/h0000001');
   assert.equal(await afterDependentsNote('pipelineId=h0000001'), '\n\n“Tests”, “Docs” wait for this run and will be marked missed.');
   assert.ok(calls.some((u) => u.includes('/api/schedules/dependents?pipelineId=h0000001')));
-  // The Archive confirmation appends that note to its pinned copy, and every History paint site paints the button.
-  const app = readFileSync(appPath, 'utf8');
-  assert.match(app, /stay untouched\.\$\{chainNote\}`/, 'the note rides at the end of the pinned Archive message');
-  assert.equal((app.match(/^\s*paintHdAfter\(/gm) || []).length, 5, 'one paintHdAfter per paintHdPr call site');
+});
+
+test('Run after on a saved run follows the list: a finished run it now says is running again is waited for', async () => {
+  const ended = { ...DETAIL, state: { ...DETAIL.state, status: 'error' } };
+  const ctx = await bootDetail({ rows: [{ ...ROW, status: 'error' }], detail: ended });
+  await openDetail(ctx, '');
+  const btn = () => ctx.window.document.querySelector('#hist-detail .hd-after');
+  assert.deepEqual([btn().hidden, btn().title], [false, 'Start a follow-up run'], 'the first paint');
+  await deliverRows(ctx, [{ ...ROW, status: 'running' }]);
+  assert.equal(btn().title, 'Schedule a run after this', 'the list row changed under the open page');
+});
+
+test('Archive names the runs that wait for this one, after its own copy', async () => {
+  const waiting = (url) => (url.includes('/api/schedules/dependents?pipelineId=') ? ok({ dependents: [{ title: 'Tests' }, { title: 'Docs' }] }) : null);
+  const none = { workMode: 'none', branch: null, sourceBranch: null };
+  const archiveSays = async (opts) => {
+    const ctx = await bootDetail({ ...opts, arms: waiting });
+    const { document: d } = ctx.window;
+    await openDetail(ctx, '');
+    click(ctx.window, d.querySelector('#hist-detail .hd-archive'));
+    await settle(ctx.window, 4);
+    const said = d.querySelector('#confirm-message').textContent;
+    d.querySelector('#confirm-cancel').click();
+    await settle(ctx.window);
+    return said;
+  };
+  await checkRows([
+    { name: 'a run on a branch', run: async () => {
+      const said = await archiveSays({});
+      assert.ok(said.endsWith('The remote branch and any open PR stay untouched.\n\n“Tests”, “Docs” wait for this run and will be marked missed.'), said);
+    } },
+    { name: 'a run without a project', run: async () => {
+      const said = await archiveSays({ rows: [{ ...ROW, ...none }], detail: { ...DETAIL, state: { ...DETAIL.state, ...none, branch: { workMode: 'none' } } } });
+      assert.ok(said.endsWith('its run artifacts (logs, results) are removed.\n\n“Tests”, “Docs” wait for this run and will be marked missed.'), said);
+    } },
+  ]);
 });

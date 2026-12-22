@@ -11,6 +11,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -25,7 +26,6 @@ after(() => {
 });
 
 const FABLE = 'claude-fable-5-2';
-const outsOf = (ctx) => Object.fromEntries((ctx.ports.outputs || []).map((p) => [p.id, { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type }]));
 const done = (ctx, verdict = null) => ({ outputs: outsOf(ctx), verdict, summary: '' });
 
 /** The default workflow, --yes; the planner's runner is `producer`. `patch(nodes)` edits the resolved graph. */

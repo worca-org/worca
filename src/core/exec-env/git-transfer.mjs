@@ -26,7 +26,7 @@ export async function createSourceBundle({ worktreeDir, outFile }) {
   return { branch, head, file: outFile };
 }
 
-/** Every regular file under `p`. `p` itself may be a symlink (a skill dir worca linked in, run-context.mjs:547); a
+/** Every regular file under `p`. `p` itself may be a symlink (a skill dir worca linked in, run-context.mjs `mountSkills`); a
  *  link found below it is followed only while its real path stays inside p's real path, so a link planted in a mount
  *  never pulls a file from elsewhere on the host into an upload. `onSkip(path)` hears about each link it refused. */
 export async function walkFiles(p, { onSkip = () => {} } = {}) {

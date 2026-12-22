@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, shape } from './helpers/db-shape.mjs';
 
 test('v68 adds run_labels to a v67 DB; one row per (run, label)', () => {
   const db = new DatabaseSync(':memory:');
@@ -10,7 +11,7 @@ test('v68 adds run_labels to a v67 DB; one row per (run, label)', () => {
   db.exec('DROP TABLE run_labels; PRAGMA user_version = 67');
   migrate(db);
   assert.ok(SCHEMA_VERSION >= 68);
-  assert.deepEqual(db.prepare('PRAGMA table_info(run_labels)').all().map((c) => c.name), ['pipeline_id', 'label', 'added_at']);
+  assert.deepEqual(shape(db), FRESH);
   db.exec("INSERT INTO pipelines (id, project_key, target, status, phase, cycle) VALUES ('aaaa0001', 'p', 'project', 'done', 'done', 0)");
   const ins = db.prepare("INSERT INTO run_labels (pipeline_id, label, added_at) VALUES ('aaaa0001', ?, 'x')");
   ins.run('hotfix');

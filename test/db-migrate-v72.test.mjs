@@ -4,32 +4,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const TABLES = ['req_features', 'req_turns', 'req_contexts', 'req_cost_ledger'];
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-
-test('fresh DB has the requirements tables', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 72);
-  assert.deepEqual(cols(db, 'req_features'), [
-    'seq', 'scope_type', 'scope_key', 'epic_seq', 'title', 'description', 'status', 'spec_json',
-    'orientation_json', 'criteria_seq', 'assumption_seq', 'rounds', 'cost_usd', 'saved_path',
-    'created_by', 'created_at', 'updated_by', 'updated_at', 'early_start_reason', 'model_json',   // early_start_reason: v85, model_json: v89
-  ]);
-  assert.deepEqual(cols(db, 'req_turns'), ['id', 'feature_seq', 'kind', 'payload_json', 'model', 'cost_usd', 'created_by', 'created_at', 'engine', 'notices_json']);   // engine, notices_json: v89
-  assert.deepEqual(cols(db, 'req_contexts'), ['scope_type', 'scope_key', 'body', 'look_at_code', 'updated_by', 'updated_at']);
-  assert.deepEqual(cols(db, 'req_cost_ledger'), ['id', 'feature_seq', 'turn_id', 'amount_usd', 'model', 'ts', 'brief_id', 'attachment_id', 'helper_message_id', 'engine', 'step', 'cost_kind', 'input_tokens', 'output_tokens']);   // brief_id: v74, attachment_id: v77, helper_message_id: v78, the rest v89
-});
 
 test('a v71 DB (upstream dev) gets them at v72', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   db.exec(`${TABLES.map((t) => `DROP TABLE ${t};`).join(' ')} DROP TABLE req_starts; DROP TABLE req_briefs; PRAGMA user_version = 71`);
   migrate(db);
-  for (const t of [...TABLES, 'req_starts', 'req_briefs', 'utility_cost_ledger']) assert.ok(cols(db, t).length, `${t} exists`);
-  assert.ok(cols(db, 'req_cost_ledger').includes('brief_id'));
+  assert.deepEqual(shape(db), FRESH);
   assert.equal(version(db), SCHEMA_VERSION);
 });
 

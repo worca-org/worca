@@ -124,6 +124,12 @@ test('resume: the per-run cap refuses without the flag; --ignore-cost-cap sets t
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
   assert.match(r.stderr, /pipeline cost limit reached: \$2\.00 spent >= \$1\.00 cap/);
   assert.match(r.stderr, /--ignore-cost-cap/);
+  for (const word of ['--ignore-cost-cap=false', '--ignore-cost-cap=0', '--ignore-cost-cap=']) {
+    r = await runCli(['resume', id, word, '--mock', '--yes']);
+    assert.equal(r.code, 1, `${word}\nstderr: ${r.stderr}\nstdout: ${r.stdout}`);
+    assert.match(r.stderr, /pipeline cost limit reached/, word);
+    assert.equal(readOverride(id), 0, word);
+  }
   // Refused later (the project is not onboarded from this cwd): nothing is armed.
   r = await runCli(['resume', id, '--ignore-cost-cap', '--mock', '--yes']);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);

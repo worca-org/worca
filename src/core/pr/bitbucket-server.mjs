@@ -266,45 +266,6 @@ export async function findPrForBranch({ head, baseRepo, includeClosed = false, w
   } catch (e) { return lookupFailure(e, strict); }
 }
 
-/** D24: mark a draft PR ready. PUT re-sends title/description/refs/version so the update cannot clear them. */
-export async function markReady({ prUrl, env = process.env } = {}) {
-  const p = parseBitbucketServerPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket Server pull request URL' };
-  const token = readBitbucketServerCredentials(env).write;
-  try {
-    const { json } = await request(`${apiRepo(p, `/pull-requests/${p.number}`)}`, { token, env, gate: false });   // part of a write: never held
-    if (json?.draft !== true) return { ok: true };
-    const body = {
-      title: json.title, description: json.description || '', version: json.version || 0,
-      fromRef: json.fromRef, toRef: json.toRef,
-      reviewers: Array.isArray(json.reviewers) ? json.reviewers.map((r) => r.user?.name).filter(Boolean).map((name) => ({ user: { name } })) : [],
-      draft: false,
-    };
-    await request(`${apiRepo(p, `/pull-requests/${p.number}`)}`, { method: 'PUT', body, token, env });
-    return { ok: true };
-  } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
-}
-
-/** D24: decline a PR. REST 1.0 takes the version both as a query parameter (default −1, so a body-only decline can be
- *  refused as out of date) and in the body; a `comment` is POSTed as a PR comment first, like the Cloud decline. */
-export async function closePr({ prUrl, comment = '', env = process.env } = {}) {
-  const p = parseBitbucketServerPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket Server pull request URL' };
-  const token = readBitbucketServerCredentials(env).write;
-  try {
-    const { json } = await request(`${apiRepo(p, `/pull-requests/${p.number}`)}`, { token, env, gate: false });   // part of a write: never held
-    const version = json?.version || 0;
-    if (comment) {
-      const c = await request(`${apiRepo(p, `/pull-requests/${p.number}/comments`)}`,
-        { method: 'POST', body: { text: comment }, token, env }).catch(() => null);
-      if (!c) return { ok: false, error: 'Bitbucket Server refused to post the close comment; the pull request was not closed' };
-    }
-    await request(`${apiRepo(p, `/pull-requests/${p.number}/decline?version=${version}`)}`,
-      { method: 'POST', body: { version }, token, env });
-    return { ok: true };
-  } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
-}
-
 // ── PR Watch + checks (#1792) ────────────────────────────────────────────────
 // The snapshot shape pr-watch.mjs's collectTriggers reads, in the gh field names, so the watcher stays forge-blind.
 // REST 1.0 sources: the PR detail (state, fromRef/toRef with their latestCommit, author, reviewers), the per-commit

@@ -192,7 +192,7 @@ function onContent(port) {
       if (m.id === 'tab') toSidebar(windowId, { type: 'tab', tabId, readable: !!m.data, title: m.data && m.data.title, url: m.data && m.data.url });
       else toSidebar(windowId, { type: 'context', id: m.id, data: m.data });
     } else if (m.type === 'send-to-chat' && windowId != null && m.quote && typeof m.quote.text === 'string') {
-      // Pinpoint's draft(quote, text) (pinpoint.mjs:165/:271/:351/:403/:424): the quote → the chip; `text` (Use this /
+      // Pinpoint's draft(quote, text) (ui/public/pinpoint.mjs sendVia): the quote → the chip; `text` (Use this /
       // Discuss / Go deeper wording) → appended to the draft (D24). src comes from the sender, never from the page.
       const text = typeof m.text === 'string' ? m.text.trim().slice(0, DRAFT_TEXT_MAX) : '';
       toSidebar(windowId, { type: 'quote', quote: { text: clipQuote(m.quote.text), src: hostOf(port.sender.url) }, text });

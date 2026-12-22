@@ -487,7 +487,7 @@ export function createLibrary({ doc, host, actions }) {
     const chips = [{ text: s.runtime || 'script', mono: true }];
     if (user) chips.push({ text: 'user' });
     if (pluginOf(s)) chips.push({ text: pluginOf(s), mono: true });
-    const cases = Number(s.caseCount) || 0;                         // the old Scripts list's chips (scripts-view.mjs:91–104)
+    const cases = Number(s.caseCount) || 0;                         // the old Scripts list's chips (scripts-view.mjs buildScriptCard)
     if (cases > 0) chips.push({ text: `${cases} case${cases === 1 ? '' : 's'}` });
     const probe = st.data.runtimes && st.data.runtimes[s.runtime];
     if (s.runtime === 'python' && probe && probe.ok === false) chips.push({ text: 'python not found' });   // a notice, never a block

@@ -6,7 +6,7 @@
 
 import { BOARD_CANVAS, RAIL_W } from './kind-view.mjs';
 
-// `_railRect` (engine.js:1674-1678): 12 px padding in the rail, 8 px between thumbnails, which are at most 72 px
+// The mockup's `_railRect`: 12 px padding in the rail, 8 px between thumbnails, which are at most 72 px
 // tall. The 40 px floor is this stage's: past about 20 slides the rail scrolls instead of shrinking them further.
 const PAD = 12;
 const GAP = 8;

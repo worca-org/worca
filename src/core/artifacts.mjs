@@ -1517,7 +1517,7 @@ function rememberDir(dir, id) { if (dir && id) _dirIdCache.set(resolve(dir), id)
  * legitimately mutate during a run. It deliberately does NOT touch the
  * creation-immutable identity columns (project_key, prompt, target, title,
  * workspace_key, started_at, source_type, source_ref, guardrails_id) — the
- * orchestrator's this.state omits several of them (orchestrator.mjs:174-191), so
+ * orchestrator's this.state omits several of them (the RunHarness constructor in run-harness.mjs), so
  * a blanket "SET <every column>=excluded.<column>" would null them on the first
  * post-create persist (and _persist's catch{} would hide the loss). The INSERT
  * arm still writes every column; only the UPDATE arm is curated.
@@ -1525,7 +1525,7 @@ function rememberDir(dir, id) { if (dir && id) _dirIdCache.set(resolve(dir), id)
  * 3.5 fix: base_name/date_prefix are the one exception that must still be in the
  * UPDATE arm — createPipeline's INSERT leaves them NULL (state has neither field,
  * §0.2) and the orchestrator sets this.state.baseName/datePrefix only at
- * orchestrator.mjs:351-352, just before the first _persist(). If they were
+ * run-harness.mjs `_run()`, just before the first _persist(). If they were
  * EXCLUDED from UPDATE (as the literal A11a list said) they would persist as
  * permanent NULL and Task 3.7's reader + the Task 3.13 delete (keyed on
  * <datePrefix>-<base>) would fail to find the shared plans/reviews markdown. So
@@ -1826,10 +1826,10 @@ const RECONCILE_NON_TERMINAL = ['created', 'starting', 'running', 'pausing'];
 /**
  * Staleness window (ms). A non-terminal row older than this AND not live is dead.
  * 30 min is deliberately generous: _persist() advances updated_at only on phase
- * boundaries (orchestrator.mjs:1846) and on an agent's terminal `result` event
- * (_recordCost :1888-1901) — a single long agent call can be silent for minutes.
+ * boundaries and on an agent's terminal `result` event (_recordCost) — a single
+ * long agent call can be silent for minutes.
  * A window shorter than that risks relabeling a genuinely-live run owned by a
- * CONCURRENT process (CLI+UI share one DB, db.mjs:44). The user's stuck record is
+ * CONCURRENT process (CLI+UI share one DB, db.mjs BUSY_TIMEOUT_MS). The user's stuck record is
  * hours/days old, so it is swept immediately regardless. Override via env for tests/ops.
  */
 const DEFAULT_STALE_RUN_MS = 30 * 60 * 1000;
@@ -2118,7 +2118,7 @@ export function listUsageLimitPauses() {
  * are stringified here; the workspace superset collapses into workspace_meta.
  *
  * C1: the orchestrator's this.state carries projectDir but NOT projectKey
- * (orchestrator.mjs:174-191), and _persist() writes this.state verbatim. Reading
+ * (the RunHarness constructor in run-harness.mjs), and _persist() writes this.state verbatim. Reading
  * o.projectKey alone would write NULL on every post-creation persist → project_key
  * NOT NULL violation (swallowed by _persist's catch) → the run would freeze at its
  * 'created' snapshot. Derive from the always-present projectDir when the key is
@@ -2492,7 +2492,7 @@ export async function memberChangeEvidence(m, { summary = null, counts = null, l
 export async function memberChangeFacts(row, members, results, { live = true } = {}) {
   const workspace = row.target === 'workspace';
   const wm = workspace ? j(row.workspace_meta, null) || {} : {};
-  // Same detection the Ask card already uses (ui/server.mjs:11800).
+  // Same detection the Ask card already uses (askPrCardFacts in ui/server.mjs).
   const folderKeys = new Set((wm.projects || []).filter((p) => p && p.workMode === 'folder').map((p) => p.projectKey));
   const perProject = results && results.perProject && typeof results.perProject === 'object' ? results.perProject : null;
   const runSummary = results && results.summary && typeof results.summary === 'object' ? results.summary : null;
@@ -2543,7 +2543,7 @@ async function workspaceMemberFacts(row, results, opts = {}) {
     // spawning a doomed rev-list per dead branch would be a regression on big History pages.
     const ev = await memberChangeEvidence(m, { summary: sum, counts: ch ? ch.counts : null, live: out.survived && !!m.source });
     out.diffFrozen = ev.frozen;
-    out.affected = ev.affected === true;   // History's contract stays a plain boolean (app.js:36334 reads `!== false`)
+    out.affected = ev.affected === true;   // History's contract stays a plain boolean (app.js headFactsOf reads `!== false`)
     out.added = ev.added | 0;
     out.removed = ev.removed | 0;
     if (opts.withPr) {
@@ -2587,8 +2587,7 @@ export function resultsChecksCount(res) {
   return Array.isArray(res.keyThingsToCheck) ? res.keyThingsToCheck.length : 0;
 }
 
-/** Files the run changed per its results summary (new + changed + deleted, the glance
- *  headline's sum — app.js rdFilesChanged / paintHdGlance); null without one. */
+/** Files the run changed per its results summary (new + changed + deleted); null without one. */
 export function resultsFilesCount(res) {
   const s = res?.summary;
   if (!s || typeof s !== 'object') return null;
@@ -3177,7 +3176,7 @@ function stepRowToStep(r) {
 
 /**
  * The bare `wks-…` id of a workspace row, else null. Live rows store it bare. Rows from the legacy fs→DB migration can
- * hold the composite `workspaces/<dir>` and even `target = 'project'` (migrate-fs-to-db.mjs:360-374), so any row with a
+ * hold the composite `workspaces/<dir>` and even `target = 'project'` (collectPipeline in migrate-fs-to-db.mjs), so any row with a
  * workspace_key counts.
  */
 export const bareWorkspaceKey = (row) => (row.workspace_key ? String(row.workspace_key).replace(/^workspaces\//, '') : null);
@@ -3907,13 +3906,6 @@ export async function readRunArtifactText(key, id, relPath) {
   if (!row) return null;
   const dir = await runDirForRow(row);
   try { return await readRegularText(join(dir, relPath), { root: realpathSync.native(dir) }); } catch { return null; }
-}
-
-/** Read + JSON-parse a pipeline-local artifact, or null. */
-export async function readRunArtifactJson(key, id, relPath) {
-  const txt = await readRunArtifactText(key, id, relPath);
-  if (txt == null) return null;
-  try { return JSON.parse(txt); } catch { return null; }
 }
 
 /**

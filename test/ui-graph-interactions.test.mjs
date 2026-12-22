@@ -1,7 +1,7 @@
 // test/ui-graph-interactions.test.mjs — MAJ-30.
 // jsdom ports of the MECHANICAL half of the behaviours that were asserted only
 // inside tools/verify-composer-cdp.mjs and tools/verify-run-monitor-cdp.mjs
-// — two scripts no automation runs (see the CI-COVERAGE header block in each).
+// — two browser proofs only CI's cdp job runs (tools/proofs.json), never npm test.
 //
 // Ported here: the wheel preventDefault policy on BOTH canvases and the two pan
 // gestures that had no automated guard anywhere (middle-button and space+drag).

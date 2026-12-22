@@ -33,14 +33,14 @@
   border-radius:var(--r-sm);font-size:12px;font-weight:700;}
 .hd-cl-chip.ask{background:var(--field);color:var(--ink-2);}
 .hd-cl-chip.ans{background:var(--green-bg);color:var(--green-ink);}
-/* `.hint` (:283) ships `margin-top:7px`; the shorthand replaces it outright so the
+/* `.hint` ships `margin-top:7px`; the shorthand replaces it outright so the
    caption hugs the block it introduces instead of floating mid-gap. */
 .hd-cl-caption{margin:4px 0 -6px;}
 
 /* ---------- History detail: Logs tab ---------- */
 /* History-scoped ONLY: the shared `.log` / `.log-filters` markup is the Running
    view's, and `.run-log .log` keeps its own sizes there (D7 — the Running view is
-   untouched). Neither rule sets `display`, so `.hd-sec[hidden]` (:1703) still hides
+   untouched). Neither rule sets `display`, so `.hd-sec[hidden]` still hides
    the whole panel and no `[hidden]` twin is needed. */
 .hd-sec-logs .log{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);
   min-height:260px;max-height:520px;overflow-y:auto;padding:18px 20px;}

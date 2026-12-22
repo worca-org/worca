@@ -12,18 +12,18 @@ import { icon } from '../icons.mjs';
 import { guideSpan } from './kind-view.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-// The mock's `_arrow` (engine.js:1584-1591), drawn 16 by 17 by `.dz-cursor > svg` (scale 1.14).
+// The mock's `_arrow`, drawn 16 by 17 by `.dz-cursor > svg` (scale 1.14).
 const ARROW = 'M0 0L4.4 14.6L7.2 8.6L13.8 6.2Z';
 
-// Glide (engine.js:1005, in document px): a hop up to 48 px takes 120 ms, else 320 ms plus 1 s per 1800 px, 340-950 ms.
+// Glide (as the mock times it, in document px): a hop up to 48 px takes 120 ms, else 320 ms plus 1 s per 1800 px, 340-950 ms.
 const HOP_PX = 48;
 const HOP_MS = 120;
 const GLIDE_MIN_MS = 340;
 const GLIDE_MAX_MS = 950;
-// A trail only past 26 screen px (engine.js:1594-1596); a tag only on a mark wider than 30 screen px (engine.js:1511).
+// As in the mock: a trail only past 26 screen px; a tag only on a mark wider than 30 screen px.
 const TRAIL_MIN_PX = 26;
 const TAG_MIN_PX = 30;
-// Where a cursor enters (a builder 4 screen px in, a lead 6, both 6 px below its place: engine.js:909,1196) and leaves
+// Where a cursor enters (a builder 4 screen px in, a lead 6, both 6 px below its place, as in the mock) and leaves
 // (24 screen px past the edge, a row of 24 px chosen by its colour, L4.8).
 const ENTER_IN_PX = 4;
 const LEAD_IN_PX = 6;
@@ -67,7 +67,7 @@ const edgeOf = (layout) => (num(layout.stageW) - num(layout.ox)) / layout.s;
 const crewVar = (crew) => `var(${crew})`;
 const isRect = (r) => Array.isArray(r) && r.length === 4;
 /**
- * A rect mark cut at its tile (engine.js:1640-1650): `inset()` from the mark's own box, negative where the tile is
+ * A rect mark cut at its tile, as the mock clips it: `inset()` from the mark's own box, negative where the tile is
  * larger, rounded as the tile. Its tag and handles are its children, so they are cut too.
  */
 function tileClip([x, y, w, h], [cx, cy, cw, ch]) {

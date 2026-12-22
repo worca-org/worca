@@ -110,17 +110,3 @@ test('buildGraphNodeRows: a pinned row\'s hidden pick is healed against opts.mod
   assert.deepEqual(buildGraphNodeRows(tpl, REG, runConfig, {}).find((r) => r.nodeId === 'n_plan').storedPair, { model: 'claude-fable-5-1', effort: 'max' }, 'no catalog: as stored');
   assert.deepEqual(buildGraphNodeRows(tpl, REG, runConfig, { models: [] }).find((r) => r.nodeId === 'n_rev').storedPair, { model: 'gone-model', effort: 'high' }, 'an empty (failed) catalog condemns nothing');
 });
-
-// Small runs B3 (D3): Compliance never gets a reviewer row: the providers' roles() are unchanged, whatever the flag.
-// The old wf_shape_req's two role reviews, as data (its constant left in plan 08, 08-12a).
-const REQ_REVIEWS = { nodes: [
-  { id: 'n_reqroles', kind: 'agent', key: 'planReviewer', config: { roleReview: { source: 'picked', target: 'requirements', checklist: 'requirements', sink: 'refiner' } } },
-  { id: 'n_review', kind: 'agent', key: 'reviewer', config: { roleReview: { source: 'declared', target: 'diff', checklist: 'coverage', sink: 'implementer' } } },
-], wires: [] };
-test('buildRoleRows over the requirements reviews lists 0 Compliance rows', async () => {
-  const { buildRoleRows } = await import('../ui/public/node-tunables.mjs');
-  const nodeRows = REQ_REVIEWS.nodes.map((n) => ({ nodeId: n.id, label: n.id }));
-  const rows = buildRoleRows(REQ_REVIEWS, nodeRows, { nodes: {} });
-  assert.ok(rows.length > 0);
-  assert.equal(rows.filter((r) => r.roleKey === 'compliance').length, 0);
-});

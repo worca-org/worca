@@ -226,7 +226,7 @@ model {
     }
     c4View = client 'C4 viewer' {
       description 'The <worca-c4> web component: its own parser for a LikeC4 subset, dagre layout for element views and a band/frame/tile sheet for deployment views. The same module draws .c4 artifacts in the Web UI, backs docs/architecture/viewer.html, and is imported headless by the c4 scripts, so a file that passes the check is a file the viewer draws.'
-      technology 'ui/public/c4/c4-view.mjs, artifact-view-c4.mjs, vendored dagre.min.js'
+      technology 'ui/public/c4/c4-view.mjs, ui/public/artifacts/render.mjs, vendored dagre.min.js'
     }
     skill = client '/worca skill' {
       description 'Shells out to the CLI from inside Claude Code; it never calls the HTTP API.'

@@ -20,11 +20,11 @@
 
 /* WIDTH GOES ON `#shipit-modal .card`, NOT `.shipit-card`. The markup is
    `<div class="card shipit-card">` inside `.viewer-modal`, and
-   `.viewer-modal .card{width:min(860px,100%);…}` (:782) is (0,2,0): a bare
+   `.viewer-modal .card{width:min(860px,100%);…}` is (0,2,0): a bare
    `.shipit-card{width:…}` (0,1,0) loses no matter where it is appended, and the
    dialog would ship ~1.5x the design width. Precedents: `.folder-modal .card`
-   (:786) and `.confirm-modal .card` (:1306). Everything else below only ties with
-   `.card` (:263) and wins on source order, so it stays bare. */
+   and `.confirm-modal .card`. Everything else below only ties with
+   `.card` and wins on source order, so it stays bare. */
 #shipit-modal .card{width:min(560px,100%);}
 .shipit-card{text-align:left;animation:shipit-rise .34s cubic-bezier(.2,.7,.3,1) both;}
 @keyframes shipit-rise{0%{transform:translateY(10px);opacity:0}100%{transform:translateY(0);opacity:1}}
@@ -171,9 +171,9 @@
 
 /* Reduced motion for the Create PR dialog's animations. This block MUST sit AFTER the
    rules that declare them: `@media` contributes no specificity, so naming
-   `.shipit-card` in the kill list at :763 would tie at (0,1,0) and LOSE on source
-   order — the animation would still play. (The four names already at :763 work
-   only because each is declared before it, and the run-graph block at :1246
+   `.shipit-card` in the shared kill list (shell/scrollbars.css) would tie at (0,1,0) and LOSE on source
+   order — the animation would still play. (The names already in that list work
+   only because each is declared before it, and the run-graph's block in runs/agent-pills.css
    likewise follows its animations.) */
 @media (prefers-reduced-motion: reduce){
   .shipit-card{animation:none;}

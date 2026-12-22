@@ -164,8 +164,6 @@ export function runsOnText(connection) {
     : `Runs on Claude Code, through worca's bridge. ${engineLabel('codex')} reaches only an OpenAI-compatible Responses endpoint without OpenRouter routing.`;
 }
 
-/** Engines that own catalog models, for pickers that group by harness. */
-export const CONNECTION_ENGINES = MODEL_ENGINE_NAMES;
 export { ENGINES };
 
 /** Every model dropdown groups its models by connection — what a model signs in or spends with, the one grouping all

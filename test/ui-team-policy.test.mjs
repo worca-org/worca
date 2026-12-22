@@ -1,22 +1,15 @@
 // test/ui-team-policy.test.mjs — the team-policy surfaces wired through the REAL index.html +
 // app.js in jsdom (team-policy design §11): the page (table / empty state / editor / Plugins tab),
 // the project page's set-up dialog, the New pipeline MCP servers and policy notes, the team-cap
-// pause banner with its "continue past" flow, and the MCP strip / checklist. Harness: the ui-cost-paused idiom
-// (dispatchable WebSocket stub, recorded fetch calls).
-import { test, afterEach } from 'node:test';
+// pause banner with its "continue past" flow, and the MCP strip / checklist. One app for the file.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/Users/me/dev/gateway';
 const DAY = 86400000;
 
@@ -56,22 +49,12 @@ const NOTES = { scope: { kind: 'project', id: 'gateway-00000001' }, policy: { ho
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 
-async function boot({ fetchHandler, scopes = SCOPES, policy = POLICY } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; wsBox.ws = this; }
-    send() {} close() {}
-    addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
-    dispatch(type, evt) { (this._listeners[type] || []).forEach((fn) => fn(evt)); }
-  };
-  const fetchCalls = [];
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    fetchCalls.push({ url: u, opts: opts || {} });
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
+let server = { fetchHandler: null, scopes: SCOPES, policy: POLICY };
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => {
+    const { fetchHandler, scopes, policy } = server;
+    const own = fetchHandler && fetchHandler(u, opts);
+    if (own) return own;
     if (u.includes('/api/policy/scopes') || u.includes('/api/policy/discover')) return json(scopes);
     if (u.includes('/api/policy/notes')) return json(NOTES);
     if (u.includes('/api/policy/validate')) return json({ ok: true, warnings: [] });
@@ -84,21 +67,38 @@ async function boot({ fetchHandler, scopes = SCOPES, policy = POLICY } = {}) {
     if (u.includes('/api/history')) return json({ pipelines: [], live: [], ghAvailable: false });
     if (u.includes('/api/guardrails')) return json({ sets: [{ id: 'permissive', name: 'Permissive', origin: 'builtin', settings: {} }, { id: 'normal', name: 'Normal', origin: 'builtin', settings: {} }] });
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [], plugins: [], marketplaces: [] });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
-  const recv = (obj) => wsBox.ws.dispatch('message', { data: JSON.stringify(obj) });
-  const go = async (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); await settle(); };
-  await tick();
-  return { window, doc: window.document, fetchCalls, tick, settle, recv, go };
+  },
+});
+
+// The page as its first visit shows it: boot() below puts it back on the Policy tab before every other test.
+let firstVisit;
+before(async () => {
+  app.go('team-policy');
+  await app.settle(8);
+  firstVisit = Object.fromEntries(['policy', 'plugins'].map((tab) => [tab, !app.document.getElementById(`tp-sec-${tab}`)?.hidden]));
+});
+
+// The app on its home page with this test's answers: no dialog open, the Team policy page back on its Policy tab (it
+// remembers the last one), and the policy scopes the app keeps for a while marked old, so the first page that needs
+// them asks again.
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((d) => !d.closest('.hidden, [hidden]'));
+async function boot({ fetchHandler = null, scopes = SCOPES, policy = POLICY } = {}) {
+  server = { fetchHandler, scopes, policy };
+  await app.fresh();
+  const { window, document: doc } = app;
+  for (let i = 0; i < 6 && openDialog(doc); i += 1) { pressEscape(window); await app.settle(1); }
+  assert.equal(openDialog(doc), undefined, 'no dialog is left open');
+  doc.getElementById('tp-tab-policy')?.click();
+  app.recv({ type: 'team-policy-changed', action: 'updated' });
+  await app.settle(4);
+  app.calls.length = 0;
+  const settle = (n = 4) => app.settle(n);
+  return { window, doc, fetchCalls: app.calls, settle, recv: app.recv, go: async (hash) => { app.go(hash); await settle(); } };
 }
+
+test('Team policy page: the first visit opens on the Policy tab', () => {
+  assert.deepEqual(firstVisit, { policy: true, plugins: false });
+});
 
 test('Team policy page: the Plugins tab lists what the policy expects and installs through the consent flow', async () => {
   const { doc, go, settle } = await boot();
@@ -383,7 +383,7 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   // The preview paints behind a debounce that every late load restarts: wait for the refetch, not a fixed time.
   const previews = () => fetchCalls.filter((c) => c.url === '/api/mcp/preview').length;
   const nextPreview = async (n) => {
-    for (let i = 0; i < 250 && previews() === n; i++) await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => previews() > n);
     await settle();
   };
   await go('new');
@@ -429,9 +429,7 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   wf.append(Object.assign(doc.createElement('option'), { value: 'wf_memory_defrag', textContent: 'Memory defragment' }));
   wf.value = 'wf_memory_defrag';
   wf.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 200));
-  await settle();
-  assert.equal(doc.getElementById('mcpRunsField').hidden, true);
+  await waitFor(() => doc.getElementById('mcpRunsField').hidden);
   doc.getElementById('run-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
   await settle();
   const defrag = fetchCalls.filter((c) => c.url === '/api/run');

@@ -15,7 +15,9 @@
 //   3. a hello from a "restarted server" (a new bootId) that lists every run id the file's frames named as paused,
 //      then the archive frame that evicts parked copies: the earlier tests' runs leave the app's run list; then the
 //      History reload window that frame (or an earlier test) opened is dropped;
-//   4. close open dialogs and remove menus, toasts and card alerts (never the app's host elements);
+//   4. close open pop-ups with Escape, as a person does, so the app forgets them too (one that stays open fails the
+//      reset: the page's own keys stand down under it, and a test would pass for that reason), then remove other open
+//      dialogs, menus, toasts and card alerts (never the app's host elements);
 //   5. storage cleared, then the file seed, then the test's;
 //   6. the boot flags and level back, through the app's own channels (applyFlags, applyLevel), then the test's;
 //   7. window.__worcaTestHooks = { ...file hooks, ...test hooks };
@@ -32,14 +34,17 @@
 //     each test gives its runs their own ids (app.uid()).
 //   - step 2 clears every interval started after the boot, including one the app keeps in a guard variable
 //     (`if (!timer) timer = setInterval(…)`); such an interval does not restart in a later test.
-//   - the WS stub and the default body mirror test/helpers/run-page-boot.mjs (slice 16 keeps one of the two).
+//   - the default body mirrors test/helpers/run-page-boot.mjs.
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { installAppDom } from './app-dom.mjs';
 import { useDomRelease } from './jsdom-release.mjs';
+import { settle } from './wait.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 import { applyFlags, currentFlags } from '../../ui/public/flags.mjs';
 import { applyLevel } from '../../ui/public/ui-level.mjs';
+import { dialogOpen } from '../../ui/public/modal-guard.mjs';
 
 const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -96,7 +101,6 @@ export function useSharedApp(hooks, options = {}) {
   } = options;
 
   const calls = [];
-  const wsBox = { ws: null };
   const runIds = new Set();   // every run id a server frame of this file named (reset step 3 drops their parked copies)
   const noteRunIds = (data) => {
     let msg;
@@ -125,21 +129,19 @@ export function useSharedApp(hooks, options = {}) {
     window: null,
     document: null,
     calls,
-    wsBox,
+    wsBox: null,
     // A test's list change stands for one that comes after the History reload window an earlier frame opened, so it
     // reloads at once as the test expects; a test of the window itself sends on wsBox.ws directly.
     recv(msg) {
       if (msg?.type === 'pipelines-changed') app.window?.__np?.resetHistoryReload?.();
-      wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+      app.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
     },
     dispatch(msg) { app.recv(msg); },
     go(hash) {
       app.window.location.hash = hash;
       app.window.dispatchEvent(new app.window.Event('hashchange'));
     },
-    async settle(n = 3) {
-      for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
-    },
+    settle: (n) => settle(app.window, n),
     uid(prefix = 'r') { return `${prefix}${++ids}`; },
     importCount() { return appLoads.size; },
     fresh: (perTest) => fresh(perTest),
@@ -183,11 +185,19 @@ export function useSharedApp(hooks, options = {}) {
     await app.settle(3);
     // the History reload window that frame (or the previous test's) opened ends here, so it never reloads into this test
     window.__np?.resetHistoryReload?.();
-    // 4. overlays
+    // 4. overlays: Escape closes the pop-up on top; a changed form asks first, and its changes are discarded
+    for (let i = 0; i < 8 && dialogOpen(document); i += 1) {
+      document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await app.settle(1);
+      document.querySelector('dialog.discard-modal[open] .discard-go')?.click();
+      await app.settle(1);
+    }
     for (const d of document.querySelectorAll('dialog[open]')) {
       try { d.close(); } catch { /* not a dialog jsdom can close */ }
       d.removeAttribute('open');
     }
+    const stuck = document.querySelector('.viewer-modal:not(.hidden)');
+    if (stuck) throw new Error(`useSharedApp: Escape does not close the open pop-up ${stuck.id || stuck.className}; close it at the end of its test`);
     for (const el of document.querySelectorAll(OVERLAYS)) el.remove();
     // 5. storage
     window.localStorage.clear();
@@ -220,21 +230,7 @@ export function useSharedApp(hooks, options = {}) {
     const { window } = dom;
     app.window = window;
     app.document = window.document;
-    window.Element.prototype.scrollIntoView = function () {};
-    window.WebSocket = class {
-      constructor() {
-        this.readyState = 1; // OPEN: app.js gates backfill subscribes on wsReady
-        this._listeners = {};
-        wsBox.ws = this;
-      }
-      send() {}
-      close() {}
-      addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
-      dispatch(type, evt) {
-        if (type === 'message') noteRunIds(evt?.data);
-        (this._listeners[type] || []).forEach((fn) => fn(evt));
-      }
-    };
+    app.wsBox = installAppDom(window, { onSocketMessage: noteRunIds }).wsBox;
     if (matchMedia) window.matchMedia = matchMedia;
     if (innerWidth != null) Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true, writable: true });
     if (level != null) window.document.documentElement.dataset.level = level;
@@ -249,8 +245,8 @@ export function useSharedApp(hooks, options = {}) {
     // hooks together, without awaiting one before the next, so a test file's own before() sees the app as the import
     // left it only if the import is done before this hook's first await. One load per process, so no cache-busting.
     require(appPath);
-    await new Promise((r) => setTimeout(r, 0));
-    wsBox.ws?.dispatch('open', {});
+    await settle(app.window, 1);
+    app.wsBox.ws?.dispatch('open', {});
 
     bootFlags = currentFlags(window.document);
     bootLevel = window.document.documentElement.dataset.level;

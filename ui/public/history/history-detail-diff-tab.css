@@ -8,7 +8,7 @@
   padding:15px 18px;border-bottom:1px solid var(--line);font-size:var(--fs-body);}
 .hd-diff-rows{padding:6px;max-height:860px;overflow-y:auto;}
 .hd-diff-counts{font-size:var(--fs-caption);white-space:nowrap;}
-/* Binary count chips carry `.hint`, and `.hint` (style.css:283) is
+/* Binary count chips carry `.hint`, and `.hint` is
    `display:block;margin-top:7px` — inside these flex rows it would sit visibly
    low. Same reset for the pane head. */
 .hd-diff-counts .hint,.hd-diff-pane-head .hint{display:inline;margin-top:0;}

@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { renderArtifact, rawArtifactUrl, groupArtifactsByKind } from '../ui/public/artifact-view-media.mjs';
+import { renderArtifact, rawArtifactUrl, groupArtifactsByKind, renderAudio, renderVideo } from '../ui/public/artifacts/render.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 // The real mount shape: app.js's showViewerHost() puts a <div class="artifact-view">
@@ -54,6 +54,23 @@ test('byte kinds: image <img> (zoom toggle), pdf <embed>, binary download link o
       assert.equal(bin.querySelector('a').getAttribute('download'), 'deck.pptx');
     } },
   ]);
+});
+
+test('a second render into the same host leaves neither the last kind nor its zoom behind; the C4 viewer keeps the zoom', async () => {
+  const mount = mountIn();
+  const kinds = () => [...mount.classList].filter((c) => c.startsWith('kind-'));
+  await renderArtifact({ kind: 'extra', relPath: 'shots/s01.png', url: '/x/s01.png' }, mount);
+  mount.querySelector('img').click();
+  await renderArtifact({ kind: 'extra', relPath: 'notes.txt', text: 'x' }, mount);
+  assert.deepEqual(kinds(), ['kind-text']);
+  assert.equal(mount.classList.contains('zoomed'), false);
+  await renderArtifact({ kind: 'extra', relPath: 'shots/s01.png', url: '/x/s01.png' }, mount);
+  mount.querySelector('img').click();
+  // Only what it does at once: <worca-c4> itself needs a browser, and jsdom never loads its layout script.
+  void renderArtifact({ kind: 'c4', relPath: 'model', text: '' }, mount);
+  assert.deepEqual(kinds(), ['kind-c4']);
+  assert.ok(mount.classList.contains('zoomed'));
+  assert.equal(mount.querySelector('img'), null);
 });
 
 test('text kinds render a <pre> with textContent (never innerHTML)', async () => {
@@ -158,7 +175,6 @@ test('a video player is named by the file alone on a Windows path; a path with n
   const w = mountIn();
   await renderArtifact({ kind: 'clip', relPath: 'C:\\Users\\me\\run\\media\\c.webm', url: '/x/c.webm' }, w);
   assert.equal(w.querySelector('video').getAttribute('aria-label'), 'c.webm');
-  const { renderAudio, renderVideo } = await import('../ui/public/artifact-view-media.mjs');
   const a = mountIn();
   assert.equal(renderAudio('/x/a', '', a).getAttribute('aria-label'), 'audio');
   const v = mountIn();

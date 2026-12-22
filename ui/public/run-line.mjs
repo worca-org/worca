@@ -36,7 +36,7 @@ export function layoutRunLine({ n, W, narrow, nameW, nmW, cur, parked, arrow, ta
     else if (i > 0 && b.l - box(i - 1).r < 12) names = false;
   }
 
-  // Waiting bubbles: the canvas's rule (StatusLinePipeline.dc.html:234-248). Each pass takes every span from the flags
+  // Waiting bubbles: the canvas's rule (the StatusLinePipeline board). Each pass takes every span from the flags
   // at its start, then flips.
   const waits = (Array.isArray(parked) ? parked : []).map((p) => ({ j: p.j, t: p.t, compact: false }));
   const span = (f) => {

@@ -10,6 +10,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -212,10 +213,14 @@ test('boot applies the saved screensaver setting to the screensaver', async () =
   Date.now = () => realNow() + skew;
   try {
     for (const enabled of [true, false]) {
-      const { $, tick } = await boot({ initialScreensaver: { enabled, idleMinutes: 5 } });
+      const { window, $, tick } = await boot({ initialScreensaver: { enabled, idleMinutes: 5 } });
       await tick(); await tick();
+      window.__np.timerTick();
+      assert.equal($('.ss'), null, `enabled ${enabled}: not before the idle time`);
       skew += 5 * 60_000;
-      await new Promise((r) => setTimeout(r, 1100));   // the app's 1 s timer ticks the screensaver
+      // On: the app's own 1 s timer has to start it. Off: a tick by hand, as there is nothing to wait for.
+      if (enabled) await waitFor(() => $('.ss'), { timeout: 3000 });
+      else window.__np.timerTick();
       assert.equal($('.ss') !== null, enabled, `enabled ${enabled}`);
     }
   } finally { Date.now = realNow; }

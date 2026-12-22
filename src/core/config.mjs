@@ -1,8 +1,7 @@
 // src/core/config.mjs
 // Per-project model + effort selection for each AGENT step of the pipeline.
 //
-// node:sqlite migration: now persisted in the `project_config`/`config_workflow_*`
-// tables; path helpers vestigial.
+// Persisted in the `project_config`/`config_workflow_*` tables.
 //
 // Agent steps are keyed by their orchestrator role name:
 //   planner | refiner | implementer | reviewer
@@ -42,20 +41,13 @@ import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelL
 
 /**
  * Recompute the agent step list FRESH from the layered registry (repo agents/ +
- * ~/.worca-cc/agents). Use this instead of AGENT_STEPS anywhere a user-added agent
- * must appear without a process restart (the registry re-scans per call).
+ * ~/.worca-cc/agents): the registry re-scans per call, so a user-added agent appears
+ * without a process restart.
  * @returns {Array<{key:string,label:string,fanOut:boolean}>}
  */
 export function agentSteps() {
   return registryToSteps(loadAgentRegistry());
 }
-
-/**
- * Boot-time snapshot of agentSteps(), kept for import-compat (UI boot payloads,
- * tests). PREFER agentSteps(): this constant goes stale when a user agent is
- * added/removed at runtime.
- */
-export const AGENT_STEPS = agentSteps();
 
 /** Live key set (recomputed per call so runtime-added user agents validate). */
 const stepKeys = () => new Set(agentSteps().map((s) => s.key));
@@ -145,11 +137,6 @@ const engineTag = (m) => (m && MODEL_ENGINES.includes(m.engine) ? m.engine : 'cl
 // Effort-suffixed Antigravity 3P slugs (`claude-opus-5-5-high`, `claude-sonnet-5-5-low`) are also not Claude Code built-ins.
 const CLAUDE_ID_RE = /^(claude-|opus|sonnet|haiku|fable)[^/]*$/i;
 const isBareClaudeId = (id) => CLAUDE_ID_RE.test(id) && !/-(?:none|low|medium|high|xhigh|max)$/i.test(id);
-
-/** @deprecated config moved to the DB (project_config). Kept for import-compat only. */
-export function configDir(projectDir) { return String(projectDir ?? ''); }
-/** @deprecated config moved to the DB (project_config). Kept for import-compat only. */
-export function configFile(projectDir) { return String(projectDir ?? ''); }
 
 function defaultConfig() {
   return { steps: {}, customModels: [] };
@@ -619,7 +606,7 @@ export function resolveModelCost(modelId, cliCostUsd, usage, costCfg = undefined
 // is not modelled). cacheWrite = 1.25× input (5-minute TTL), cacheWrite1h = 2×
 // input, cacheRead = 0.1× input except Fable 5.1 (0.025×) and Opus 5.5 (0.05×). Refresh by hand when
 // Anthropic moves a price. PREDEFINED_MODELS itself stays untouched — its entry
-// shape is pinned (test/config-models-global.test.mjs:205). The table itself lives
+// shape is pinned (test/config-models-global.test.mjs, "the built-in catalog" test). The table itself lives
 // in the zero-import leaf list-prices.mjs (the credential broker prices budgets from
 // it too) and is re-exported here for existing importers.
 // A second display-only reader: the "≥$x" LOWER BOUND (floorUsd) of a run's AI call cut off before its result.

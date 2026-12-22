@@ -1,7 +1,7 @@
 // Persistence for the Ask Worca chat (ask-worca-design.md §7): ask_threads,
 // ask_messages, ask_attachments, ask_run_links over db.mjs. Everything here is
 // SYNCHRONOUS (node:sqlite) and goes through getDb()/prepare()/tx() — never
-// node:sqlite directly. tx() is NOT re-entrant (db.mjs:897): the server must never
+// node:sqlite directly. tx() is NOT re-entrant (db.mjs): the server must never
 // call a writer from inside its own tx(). Attachment bodies live on disk under
 // <worcaHome>/ask/<threadId>/att/<attachmentId><ext> — the path is built from the
 // ROW ID plus the row's kind/mime (attachment-kind.mjs), never from the

@@ -14,6 +14,9 @@ import { dirname, join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
 import { paintProgressBar } from '../ui/public/run-progress-bar.mjs';
 import { backdropClick, dragOut } from './helpers/popups.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { ROW, KEY, TABS_DETAIL, historyArms, okBudget, ok } from './helpers/history-detail-boot.mjs';
 
 import {
   UI_LEVELS, LEVEL_INFO, normalizeLevel, levelShows, levelAtLeast, currentLevel, tagLevel, keepVisible,
@@ -21,24 +24,20 @@ import {
 } from '../ui/public/ui-level.mjs';
 import { renderIndexHtml } from '../src/core/index-html.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import {
   settingsFile, uiLevel, setUiLevel, assertUiLevelInput, defaultUiLevel, SETTINGS_POST_KEYS,
 } from '../src/core/settings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
-const pub = join(__dir, '..', 'ui', 'public');
 const html = readIndexHtml();
-const css = readStyleCss();
-const app = readFileSync(join(pub, 'app.js'), 'utf8');
 
 const shell = () => new JSDOM(html).window.document;
 const LEVEL_RE = /^(simple|advanced|expert)$/;
 
 // ── (1) the guard ─────────────────────────────────────────────────────────────
 
-test('every nav item, Settings tab and card, and detail tab declares an explicit, valid level', async () => {
+test('every nav item, Settings tab and card declares an explicit, valid level', async () => {
   await checkRows([
     { name: 'every sidebar item (the account corner and its menu rows included) carries an explicit level', run: () => {
       const doc = shell();
@@ -80,31 +79,86 @@ test('every nav item, Settings tab and card, and detail tab declares an explicit
         assert.equal(n.closest('[data-min-level="advanced"], [data-min-level="expert"]'), null, 'Save as preset is Simple');
       }
     } },
-    { name: 'every detail tab (Running, History, project page, workspace page) declares a level', run: () => {
-      for (const table of ['RD_TABS', 'HD_TABS', 'PD_TABS', 'WD_TABS']) {
-        const start = app.indexOf(`const ${table} = [`);
-        assert.ok(start > 0, `${table} exists`);
-        const body = app.slice(start, app.indexOf('\n];', start));
-        const keys = [...body.matchAll(/key: '([a-z-]+)'/g)].map((m) => m[1]);
-        const levels = [...body.matchAll(/level: '([a-z]+)'/g)].map((m) => m[1]);
-        assert.ok(keys.length > 0);
-        assert.equal(levels.length, keys.length, `${table}: every tab (${keys.join(', ')}) needs a level:`);
-        for (const l of levels) assert.match(l, LEVEL_RE);
-      }
-    } },
-    { name: 'the project page Settings tab is Simple; its house brief, Away mode and readiness cards stay Advanced', run: () => {
-      const tabs = app.slice(app.indexOf('const PD_TABS = ['), app.indexOf('\n];', app.indexOf('const PD_TABS = [')));
-      assert.match(tabs, /key: 'settings', label: 'Settings', level: 'simple'/);
-      const start = app.indexOf('function buildPdSettings(');
-      const build = app.slice(start, app.indexOf('\n}', start));
-      assert.match(build, /const brief = tagLevel\(document\.createElement\('div'\), 'advanced'\)/);
-      assert.match(build, /sec\.appendChild\(tagLevel\(buildPdNightCard\(p\), 'advanced'\)\)/);
-      assert.match(build, /sec\.appendChild\(tagLevel\(buildReadinessSettingsCard\(p\.key\), 'advanced'\)\)/);
-    } },
     { name: 'every data-min-level / data-max-level value in the shell is a real level', run: () => {
       for (const m of html.matchAll(/data-(?:min|max)-level="([^"]*)"/g)) assert.match(m[1], LEVEL_RE, m[0]);
     } },
   ]);
+});
+
+// The detail pages draw their tabs from tables in app.js, so these read the tabs a page really shows.
+const WORKSPACE = { id: 'ws_pair', name: 'Pair', projects: [{ projectKey: KEY, name: 'alpha', path: '/a' }] };
+const MEMORY = { changes: [{ at: '2026-10-12T10:00:00.000Z', executionId: null, cause: 'run', nodeName: 'Plan',
+  added: [{ scope: 'global', name: 'a' }], updated: [], removed: [], conflicts: [], held: [], errors: [], pendingConflicts: false }] };
+// A saved run with something for every tab a git run can show, and a Folder run's page (Changes in place of Diff and Actions).
+const SAVED = { ...TABS_DETAIL, memory: MEMORY, state: { ...TABS_DETAIL.state, sessionHosts: { s1: {} } },
+  artifacts: [...TABS_DETAIL.artifacts, { kind: 'plan', relPath: 'plan.md' }] };
+const FOLDER = { workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/copy' } };
+const box = { rows: [ROW], detail: SAVED, budget: okBudget() };
+const history = historyArms(box);
+const NO_SCOPES = { projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false };
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => {
+  const path = url.split('?')[0];
+  if (path === '/api/projects') return ok({ projects: [{ key: KEY, name: 'alpha', path: '/a', exists: true }] });
+  if (path === '/api/workspaces') return ok({ workspaces: [WORKSPACE] });
+  if (path === '/api/team-metrics/scopes' || path === '/api/policy/scopes') return ok(NO_SCOPES);
+  return history(url);
+} });
+/** The tabs a detail screen shows, as { key: its data-min-level }. */
+const tabLevels = (screen) => Object.fromEntries([...app.document.querySelectorAll(`${screen} [role="tab"][data-sec]`)].map((b) => [b.dataset.sec, b.dataset.minLevel]));
+const show = async (hash) => { app.go(hash); await app.settle(12); };
+
+test('every detail tab (Running, History, project page, workspace page) declares a level', async () => {
+  const liveRun = async (over = {}) => {
+    const runId = app.uid();
+    app.recv({ type: 'hello', runs: [{ runId, title: 'Demo run', status: 'running', projectDir: '/a', kind: 'run', ...over }] });
+    app.recv({ type: 'state', runId, id: `p-${runId}`, status: 'running', steps: [], subAgents: [], sessionHosts: { s1: {} }, memory: MEMORY,
+      branch: { source: 'main', feature: 'worca-cc/x', worktreeDir: '/tmp/wt' }, ...over });
+    await show(`running/${runId}`);
+    return tabLevels('#run-detail');
+  };
+  const savedRun = async (detail, row = ROW) => {
+    Object.assign(box, { rows: [row], detail });
+    app.recv({ type: 'pipelines-changed' });
+    await show('new');
+    await show(`history/${KEY}/${ROW.id}/details`);
+    return tabLevels('#hist-detail');
+  };
+  const RUN = { overview: 'simple', task: 'simple', diff: 'simple', artifacts: 'advanced', memory: 'advanced', actions: 'advanced', workflow: 'simple' };
+  const { diff: _, actions: __, ...NO_GIT } = RUN;
+  const LIVE = { qa: 'simple', logs: 'advanced', sessions: 'advanced', agents: 'expert' };
+  const DONE = { clarify: 'simple', logs: 'expert', sessions: 'advanced', agents: 'expert' };
+  assert.deepEqual(await liveRun(), { ...RUN, ...LIVE });
+  assert.deepEqual(await liveRun(FOLDER), { ...NO_GIT, changes: 'simple', ...LIVE });
+  assert.deepEqual(await savedRun(SAVED), { ...RUN, ...DONE });
+  assert.deepEqual(await savedRun({ ...SAVED, results: null, state: { ...SAVED.state, ...FOLDER } }, { ...ROW, workMode: 'folder', branch: null }),
+    { ...NO_GIT, changes: 'simple', ...DONE });
+  Object.assign(box, { rows: [ROW], detail: SAVED });
+  await show(`projects/${KEY}`);
+  assert.deepEqual(tabLevels('#proj-detail'), { overview: 'simple', team: 'expert', memory: 'advanced', settings: 'simple', mcp: 'advanced', actions: 'advanced', automations: 'advanced' });
+  await show(`workspaces/${WORKSPACE.id}`);
+  assert.deepEqual(tabLevels('#ws-detail'), { overview: 'simple', map: 'advanced', team: 'expert', actions: 'advanced', automations: 'advanced' });
+});
+
+test('the project page Settings tab opens at Simple; its house brief, Away mode and readiness cards stay Advanced', async () => {
+  await app.fresh({ level: 'simple' });
+  await show(`projects/${KEY}/settings`);
+  const sec = app.document.querySelector('#proj-detail .pd-sec[data-sec="settings"]');
+  assert.equal(sec.hidden, false);
+  assert.deepEqual([...sec.children].map((n) => [n.classList[n.classList.length - 1], n.dataset.minLevel]),
+    [['pd-settings', undefined], ['pd-house-brief', 'advanced'], ['pd-night-card', 'advanced'], ['readiness-settings-card', 'advanced']]);
+});
+
+test('a page above the mode still opens from a link, under a banner naming its mode', async () => {
+  await app.fresh({ level: 'simple' });
+  const text = () => app.document.getElementById('level-banner-text').textContent;
+  const banner = () => app.document.getElementById('level-banner');
+  for (const [hash, name] of [['team-metrics', 'Team metrics'], ['team-policy', 'Team policy']]) {
+    await show(hash);
+    assert.equal(banner().hidden, false, hash);
+    assert.equal(text(), `${name} is part of Expert mode, so it is not in your menu.`);
+  }
+  await show('new');
+  assert.equal(banner().hidden, true, 'New run is Simple');
 });
 
 // ── (2) helpers ───────────────────────────────────────────────────────────────
@@ -178,12 +232,9 @@ test('run progress bars are Simple (no data-min-level); only the hover breakdown
 // ── the CSS gate ──────────────────────────────────────────────────────────────
 
 test('the stylesheet gates exactly the three cumulative cases, and honours data-level-keep', () => {
-  const rule = (lvl, min) => new RegExp(`:root\\[data-level="${lvl}"\\] \\[data-min-level="${min}"\\]:not\\(\\[data-level-keep\\]\\)`);
-  assert.match(css, rule('simple', 'advanced'));
-  assert.match(css, rule('simple', 'expert'));
-  assert.match(css, rule('advanced', 'expert'));
-  assert.doesNotMatch(css, /:root\[data-level="expert"\] \[data-min-level/, 'expert hides nothing');
-  assert.doesNotMatch(css, /\[data-min-level="simple"\][^{]*\{[^}]*display:none/, 'simple elements are never gated');
+  const gates = styleRules().filter((r) => r.sel.includes('[data-min-level="') && /display:\s*none/.test(r.body)).flatMap((r) => r.sel.split(/,\s*/));
+  assert.deepEqual(gates.sort(), [['advanced', 'expert'], ['simple', 'advanced'], ['simple', 'expert']]
+    .map(([mode, min]) => `:root[data-level="${mode}"] [data-min-level="${min}"]:not([data-level-keep])`), 'expert hides nothing, and nothing Simple is hidden');
 });
 
 // ── the switch ────────────────────────────────────────────────────────────────
@@ -284,9 +335,16 @@ test('the run status line shows at every level on both run screens (its host is 
 });
 
 test('a detail screen never opens on a tab the mode hides', () => {
-  const init = app.slice(app.indexOf('function initDetailTabs'), app.indexOf('function reselectHiddenDetailTabs'));
-  assert.match(init, /tagLevel\(btn, t\.level\)/);
-  assert.match(init, /showsTab\(want\)/);
+  const open = (level) => {
+    app.document.documentElement.dataset.level = level;
+    const screen = app.document.createElement('div');
+    screen.innerHTML = '<div class="bar"></div><div class="secs"></div>';
+    const tab = (key, lvl) => ({ key, label: key, level: lvl, badge: () => null, visible: () => true, build: () => {} });
+    app.window.__np.initDetailTabs(screen, [tab('a', 'simple'), tab('b', 'advanced')], {},
+      { tabsSel: '.bar', secsSel: '.secs', tabClass: 't', secClass: 's', badgeClass: 'n', idPrefix: 'x', initial: () => 'b' });
+    return [...screen.querySelectorAll('[role="tab"][aria-selected="true"]')].map((b) => b.dataset.sec);
+  };
+  assert.deepEqual([open('simple'), open('advanced')], [['a'], ['b']]);
 });
 
 // ── the shell render ──────────────────────────────────────────────────────────

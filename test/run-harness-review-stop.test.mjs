@@ -7,16 +7,11 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume, readPipelineStateById } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
 const REASON = 'The base check failed; the plan says stop.';
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 const stoppingWith = (reason) => async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '', stopped: { reason } }, summary: '' });
 const stoppingVerifier = stoppingWith(REASON);
 

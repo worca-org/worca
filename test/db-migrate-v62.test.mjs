@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+import { cols } from './helpers/db-shape.mjs';
 
 test('v62 adds pipelines.run_setup to a v61 DB; an existing run keeps NULL (no backfill)', () => {
   const db = new DatabaseSync(':memory:');

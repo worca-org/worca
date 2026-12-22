@@ -9,23 +9,13 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { getDb, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedOldShaperWork } from './helpers/old-shaper-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 after(() => _resetForTests());
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const stamp = (db) => db.prepare('PRAGMA user_version').get().user_version;
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 
 // Dev's v111 DDL at ab80944a6 (src/core/db.mjs SLICE_FEATURE_INDEX_DDL / VERIFY_FEATURE_INDEX_DDL), literal.
 const DEV_V111_INDEXES = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_slice_feature ON scheduled_runs (json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.slice.feature'));
@@ -43,7 +33,7 @@ const NOW = '2026-12-05T10:00:00.000Z';
 test('fresh: neither old-Shaper run-group index', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   for (const name of OLD_INDEXES) assert.ok(!indexNames(db).includes(name), name);
   assert.ok(cols(db, 'ask_run_links').includes('origin'));
   assert.ok(cols(db, 'ask_threads').includes('widgets'));
@@ -68,7 +58,7 @@ test("a database dev stamped 112 reaches 116 with the branch's schema", () => {
   db.exec('PRAGMA user_version = 112');
   for (const name of OLD_INDEXES) assert.ok(indexNames(db).includes(name), `set up: ${name}`);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has, and no other');
   assert.deepEqual(seedIds(db), ['wf_build_plan', 'wf_plans'], 'the seed rows are back');
   assert.equal(db.prepare("SELECT status FROM scheduled_runs WHERE id = 't_slice'").get().status, 'canceled');
@@ -93,11 +83,11 @@ test('a dev-112 file database with old work gets a .pre-v116.bak stamped 112', (
   first.exec('PRAGMA user_version = 112');
   _resetForTests();
   const db = getDb();
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(existsSync(`${file}.pre-v116.bak`));
   const bak = new DatabaseSync(`${file}.pre-v116.bak`, { readOnly: true });
   try {
-    assert.equal(stamp(bak), 112);
+    assert.equal(version(bak), 112);
     assert.equal(bak.prepare("SELECT status FROM pipelines WHERE id = 'r_paused'").get().status, 'paused');
   } finally { bak.close(); }
   assert.equal(db.prepare("SELECT status FROM pipelines WHERE id = 'r_paused'").get().status, 'stopped');
@@ -112,9 +102,9 @@ test("a database the branch stamped 116 gains dev's automation columns and table
     ALTER TABLE automation_events DROP COLUMN comment_attempts; ALTER TABLE automation_events DROP COLUMN comment_retry_at;
     ALTER TABLE automation_events DROP COLUMN comment_stopped;
     DROP TABLE automation_posted_comments; DELETE FROM workflows WHERE id = 'wf_plans'`);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   migrate(db);
-  assert.equal(stamp(db), SCHEMA_VERSION);
+  assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
   assert.deepEqual(seedIds(db), ['wf_build_plan'], 'no seed re-run: wf_plans stays absent');
   assert.equal(closedRow(db), undefined, 'no old-shaper-closed row');

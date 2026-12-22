@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
+import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home; let srv; let base; let prev; let projKey; let projDir; let mod;
@@ -46,16 +47,12 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  for (const r of mod?.runs?.values?.() || []) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  if (mod) await stopAndSettle(mod.runs);   // a stopped run still tears down and flushes its live log
   srv?.closeAllConnections?.();
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   (await import('../src/core/db.mjs'))._resetForTests();   // release the sqlite handle (Windows cannot unlink an open file)
-  // A stopped orchestrator still flushes its live log for a few ticks: reap, wait, reap again.
-  const reap = () => rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
-  await reap();
-  await new Promise((r) => setTimeout(r, 500));
-  await reap();
+  await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
 });
 
 const call = async (method, path, body) => {

@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -80,10 +82,6 @@ async function boot({ url = 'http://localhost:4317/', storage = {}, route = null
   const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
   open();
   return { window, calls, recv };
-}
-
-async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
 function go(window, hash) {
@@ -173,7 +171,7 @@ test('slice 2: split layout: Back shows the list itself; a second settle does no
   assert.equal(shell.classList.contains('detail-open'), false, 'a return from Chat does not reopen the run');
 });
 
-test('slide layout: Back returns to #runs, the closing detail stays mounted + inert until the guarded transitionend, and focus returns to the originating row', async () => {
+test('slide layout: Back returns to #runs, the closing detail stays mounted + inert until the guarded transitionend, and focus returns to the originating row', async (t) => {
   await checkRows([
     { name: 'slide layout: the Back button returns to #runs and closes the screen', run: async () => {
       const { window } = await bootWithRuns();
@@ -253,20 +251,20 @@ test('slide layout: Back returns to #runs, the closing detail stays mounted + in
       const { window } = await bootWithRuns();
       const doc = window.document;
       slide(window);
-      go(window, `running/${ID}`);
-      await settle(window, 6);
-      go(window, 'runs');                               // the slide-out: #run-detail empties after transitionend or 600 ms
-      await settle(window);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.equal(doc.querySelector('#run-detail').children.length, 0, 'no stale screen left in the page host');
-      go(window, `running/${ID}`);
-      await settle(window, 6);
-      go(window, 'runs');
-      await settle(window);
-      go(window, `running/${ID}`);                     // re-opened before the slide-out's clear runs
-      await settle(window, 6);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.ok(doc.querySelector('#run-detail .rd'), 'the re-opened screen survives the earlier clear');
+      const timers = useAppTimers(t);
+      const hop = async (hash) => { go(window, hash); await timers.settle(); };
+      try {
+        await hop(`running/${ID}`);
+        await hop('runs');                              // the slide-out: #run-detail empties after transitionend or 600 ms
+        assert.ok(doc.querySelector('#run-detail .rd'), 'the screen stays while it slides out');
+        await timers.advance(600);
+        assert.equal(doc.querySelector('#run-detail').children.length, 0, 'no stale screen left in the page host');
+        await hop(`running/${ID}`);
+        await hop('runs');
+        await hop(`running/${ID}`);                    // re-opened before the slide-out's clear runs
+        await timers.advance(600);
+        assert.ok(doc.querySelector('#run-detail .rd'), 'the re-opened screen survives the earlier clear');
+      } finally { t.mock.timers.reset(); }
     } },
   ]);
 });

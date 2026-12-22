@@ -452,7 +452,7 @@ export function fillCtxPopover(doc, p, s) {
   if (s.cost) p.appendChild(make(doc, 'div', 'ask-ctx-hint', `This chat so far: ${s.cost}`));
 }
 
-/** The messages route echoes {id,name,bytes,kind,mime}; ask-model reads attKind (ask-panel.mjs:975). */
+/** The messages route echoes {id,name,bytes,kind,mime}; ask-model reads attKind (as ask-panel.mjs sendMessage maps it). */
 export function echoAttachments(stored) {
   return (Array.isArray(stored) ? stored : []).map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, attKind: a.kind ?? 'text', mime: a.mime ?? null }));
 }
@@ -650,7 +650,7 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
     }
   }
   if (row.status === 'error') {
-    // ask-panel.mjs:5085-5093 (minus the signed-out "Sign in…" link, which needs the app): a CLASSIFIED notice is the
+    // As ask-panel.mjs buildMessage's error tail (minus the signed-out "Sign in…" link, which needs the app): a CLASSIFIED notice is the
     // explanation and suppresses the raw line; otherwise errorMessage, else the generic line only when no notice exists.
     const classified = (row.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || b.codexSetup));
     if (!classified) {
@@ -660,13 +660,6 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
     }
   }
   return { el: wrap, answer };
-}
-
-/** Offline / unpaired / pairing / denied / expired / remote states. */
-export function buildState(doc, kind, props = {}) {
-  const box = make(doc, 'div', `wx-state wx-${kind}`);
-  box.append(...stateNodes(doc, kind, props));
-  return box;
 }
 
 /** A state screen's title, text and (pairing) code. sidebar.mjs patches these into ONE screen, so the Settings below

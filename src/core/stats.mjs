@@ -131,8 +131,6 @@ export function spendOfPipelines(ids) {
   return { usd: roundUsd(rows.reduce((a, r) => a + Number(r.usd || 0), 0)), byPipeline };
 }
 
-export const RUN_SIZES = Object.freeze(['small', 'medium', 'large']);
-
 // Review quality (#990 s6): the per-role review counts of finished runs started in the window, newest first.
 // Workflow test tries (is_test, D21/D22) are left out, like every other Statistics reader.
 const REVIEW_QUALITY_SELECT = `

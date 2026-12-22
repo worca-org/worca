@@ -13,6 +13,7 @@ import {
   SoundError, soundState, soundReady, listVoices, voiceSample, speak, compose, testSound, audioInfo, silentWav,
 } from '../src/core/sound.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; delete process.env.WORCA_PROMO_ELEVENLABS_BASE;
 
@@ -327,7 +328,7 @@ test('8 a timeout: did not answer in time, 504, after one call (never retried)',
     let settled = null;
     const p = speak({ text: 'Hi.', voiceId: 'voice0xxxxxxx', key: KEY, timeoutMs: 20, fetch: withSignal, signal: new AbortController().signal })
       .then(() => { settled = 'resolved'; }, (e) => { settled = e; });
-    await new Promise((r) => setTimeout(r, 500));
+    await waitFor(() => settled, { timeout: 2000 });   // under hangStub's own 3 s bound: ended by that is not ended by the deadline
     assert.ok(settled instanceof SoundError && settled.message === 'ElevenLabs did not answer in time' && settled.status === 504, `the deadline ends the call when a signal is passed too (${settled?.message ?? settled})`);
     assert.equal(withSignal.calls.length, 1);
     await p;

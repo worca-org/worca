@@ -5,7 +5,7 @@
 // Surface-agnostic ON PURPOSE. It takes a run id + options and returns an object;
 // it knows nothing about express or the DOM. Today the only caller is
 // POST /api/pipelines/:id/report; a follow-up run adds a second caller from the Ask
-// chat (which reaches a pipeline id through findRunLinksByPipeline, ask/store.mjs:438).
+// chat (which reaches a pipeline id through findRunLinksByPipeline in ask/store.mjs).
 // One builder, two callers — keep it that way.
 //
 // ── The redaction contract ───────────────────────────────────────────────────
@@ -19,7 +19,7 @@
 // Three specific leaks this module exists to prevent:
 //   1. A review issue's `location` IS a file path -> counts by default, issue
 //      titles/locations only behind `paths`.
-//   2. manifest.mjs:133 stores `config: {...node.config}` — the AUTHORED config,
+//   2. buildGraphManifest (manifest.mjs) stores `config: {...node.config}` — the AUTHORED config,
 //      verbatim and complete, unknown keys included. The node shape here is a
 //      WHITELIST so a future manifest key cannot leak by default.
 //   3. outcome.tokens[*].path and branch.worktreeDir are absolute filesystem paths
@@ -29,7 +29,7 @@
 //      seed row is renameable, so a user's typed name would ride a "builtin" field.
 //      See templateShape below.
 //
-// NOT used: readRunContextBundle (results.mjs:179). Its line 183 is
+// NOT used: readRunContextBundle (results.mjs). It holds
 // `diffPatch: await read(DIFF_PATCH_FILE)` — it eagerly loads the diff, which is
 // exactly what must never enter this payload.
 
@@ -73,12 +73,12 @@ const NODE_BOOLS = ['fanOut', 'askQuestions', 'awaitAll'];
 
 // Every workflow id worca itself ships: wf_default, wf_auto and the seven V17 seed
 // recipes, mapped to the name worca ships it under. FIXED vocabulary, zero user text.
-// Every other id is `wf_<slug of a name>` (workflows.mjs:303, auto/proposal.mjs:127)
+// Every other id is `wf_<slug of a name>` (workflows.mjs writeGraphWorkflow, auto/proposal.mjs mintAutoWorkflowId)
 // and reports as non-builtin. Read from the constants, not copied, so a new shipped
 // recipe classifies itself.
 //
 // The NAME must come from here too, never from the manifest. writeGraphWorkflow
-// reserves only wf_default and wf_auto (workflows.mjs:295-345) — the seven seed ids are
+// reserves only wf_default and wf_auto (workflows.mjs) — the seven seed ids are
 // ordinary rows whose upsert does `ON CONFLICT(id) DO UPDATE SET name = excluded.name`,
 // so an ordinary composer Save over `wf_full` keeps the stock id and replaces its name
 // with user text. Keying off the id is what keeps the builtin arm free of user text.
@@ -102,7 +102,7 @@ export function countIssues(reviews) {
 
 /**
  * max(step.cycle) per node id. On v2 rows pipeline_steps.cycle holds the execution
- * ORDINAL (orchestrator.mjs:1107), so this reads as "how many times this node ran" —
+ * ORDINAL (orchestrator.mjs `_execStep`), so this reads as "how many times this node ran" —
  * which is the signal a cost/quality report wants (D22).
  */
 export function cyclesByNode(steps) {
@@ -146,8 +146,8 @@ function pickWire(wire) {
  *
  * D2 ships node keys and labels verbatim as workflow design, but it does NOT cover
  * this field. On an Auto run the classifier WRITES the template name from the task
- * text (auto/classify.mjs:156 -> orchestrator.mjs:361) and the id is a slug of that
- * same name (auto/proposal.mjs:127) — a paraphrase of the prompt, and it ships, on
+ * text (auto/classify.mjs buildClassifierSystemPrompt -> orchestrator.mjs _autoAdopt) and the id is a slug of that
+ * same name (auto/proposal.mjs mintAutoWorkflowId) — a paraphrase of the prompt, and it ships, on
  * the same footing as the run title, which is prompt-derived in exactly that way.
  * `builtin` is still computed rather than inferred from the string, because it is
  * the fact a maintainer needs: did this run use a recipe worca ships?
@@ -159,7 +159,7 @@ function pickWire(wire) {
  *
  * `auto.via === 'created'` overrides the id test: mintAutoWorkflowId avoids the two
  * reserved ids but not a seed id, and on a fresh home no seed row exists at all
- * (db.mjs:1311 seeds pre-existing DBs only), so a minted id CAN slug onto a stock
+ * (db.mjs reconcileV1Workflows seeds pre-existing DBs only), so a minted id CAN slug onto a stock
  * one. What the run did is authoritative over what the string looks like.
  */
 function templateShape(template, auto) {
@@ -178,7 +178,7 @@ function templateShape(template, auto) {
  * The workflow shape, whitelisted. Handles BOTH manifest generations: v2 carries
  * `graph.nodes`/`graph.wires`; the legacy v1 (73 of 146 persisted steppers) carries
  * only `{version, steps, feedbacks}`. The v2 guard mirrors
- * ui/public/graph/run-decor.mjs:58.
+ * isGraphManifest in ui/public/graph/run-decor.mjs.
  */
 export function workflowShape(stepper, cyclesUsed = {}) {
   if (!stepper || typeof stepper !== 'object') return null;
@@ -224,12 +224,12 @@ function stepFacts(steps) {
   // No `key`: on v2 rows it is the executionId, which can embed a decomposed task
   // id. nodeId + cycle identifies a step just as well and carries nothing free-text.
   // stepRowToStep OMITS nodeId/agentKey/kind/endedAt when the column is NULL
-  // (artifacts.mjs:1730-1747), hence `?? null` on every one.
+  // (artifacts.mjs), hence `?? null` on every one.
   //
   // `agentKey ?? phase` is deliberate: agent_key is the strict field but is a later
   // column, so older v2 rows carry the key only in `phase`. Caveat for a reader — on a
   // FLOW node (and/or/combine) `agentKey` is null and `phase` holds the node KIND
-  // (orchestrator.mjs:1109), so this field can read 'and'. Not a leak (both are
+  // (orchestrator.mjs `_execStep`), so this field can read 'and'. Not a leak (both are
   // workflow vocabulary, D2), just not always an agent name.
   return (steps || []).map((s) => ({
     nodeId: s.nodeId ?? null,
@@ -284,7 +284,7 @@ function fileFacts(results) {
     const n = Number(summary[k]);
     if (Number.isFinite(n)) out[k] = n;
   }
-  // A WORKSPACE run's results.json is { summary, perProject } (run-harness.mjs:2810)
+  // A WORKSPACE run's results.json is { summary, perProject } (run-harness.mjs `_buildResults`)
   // and perProject is keyed BY PROJECT KEY. Ship the COUNT, never the keys (D9).
   if (results.perProject && typeof results.perProject === 'object') {
     out.projectCount = Object.keys(results.perProject).length;
@@ -312,14 +312,14 @@ function toolFacts(tools) {
  * Guardrails as COUNTS, not contents: protectedPaths are user globs and envAllowlist
  * are env var names, and neither ever ships. The set's own id and name do — they are
  * names, and the contents stay behind either way. readGuardrailSet is async and never
- * throws for a bad id — it returns null (guardrail-store.mjs:66).
+ * throws for a bad id — it returns null (readRaw in guardrail-store.mjs).
  */
 async function guardrailFacts(guardrailsId) {
   if (!guardrailsId) return { legacy: true, id: null, builtin: null, origin: null };
   const builtin = isBuiltinGuardrailSetId(guardrailsId);
   const set = await readGuardrailSet(guardrailsId);
   const s = set && set.settings ? set.settings : null;
-  // origin is 'builtin' | 'plugin:<name>' | null (guardrail-store.mjs:61) — reduce
+  // origin is 'builtin' | 'plugin:<name>' | null (rowToSet in guardrail-store.mjs) — reduce
   // it to a class so a plugin's name never rides along.
   const origin = set
     ? (set.origin === 'builtin' ? 'builtin'
@@ -414,24 +414,24 @@ function failureEvidence({ row, state, steps }) {
     terminal: TERMINAL_STATUSES.has(status),
     interrupted: status === 'interrupted',
     // rowToState sets endReached/warnings ONLY inside the outcome branch
-    // (artifacts.mjs:1798-1801), so probe with `in`, not for truthiness.
+    // (artifacts.mjs), so probe with `in`, not for truthiness.
     endReached: state && 'endReached' in state ? !!state.endReached : null,
     warningCount: Array.isArray(state?.warnings) ? state.warnings.length : null,
     failedSteps: failed.map((s) => ({ nodeId: s.nodeId, agentKey: s.agentKey,
                                       cycle: s.cycle, status: s.status })),
     lastStepStatus: last ? last.status : null,
-    // pauseDetail is a clipped RAW ERROR MESSAGE (errorDetail, run-harness.mjs:514)
+    // pauseDetail is a clipped RAW ERROR MESSAGE (errorDetail in run-harness.mjs)
     // and routinely embeds absolute paths — only the code and its fixed label ever
     // ship (D10).
     //
-    // `done` (run-harness.mjs:1133) and `stopped` (:1166) NULL out resume_point, so
+    // `done` and `stopped` (run-harness.mjs) NULL out resume_point, so
     // pauseReason is null there and failedSteps + status carry the signal. The `error`
-    // branch does NOT clear it (its own comment at :1196 says so), so a failed run —
+    // branch does NOT clear it (its own comment says so), so a failed run —
     // exactly the run this evidence block exists for — often DOES carry a reason code.
     pauseReason,
     // describePauseReason returns null ONLY for null/'' (a manual pause). An UNKNOWN
-    // code falls through to the usage-limit row (failure-policy.mjs:187) and returns
-    // 'session/usage limit reached', NOT null — its own JSDoc at :198 is wrong about
+    // code falls through to the usage-limit row (pauseConsequences in failure-policy.mjs) and returns
+    // 'session/usage limit reached', NOT null — its own JSDoc is wrong about
     // this. Never write `describePauseReason(x) ?? fallback`: an unrecognised legacy
     // code would be silently mislabelled as a usage limit rather than falling back.
     pauseReasonLabel: pauseReason ? describePauseReason(pauseReason) : null,
@@ -475,7 +475,7 @@ function parseJson(value) {
  * @returns {Promise<object|null>} the payload, or null when the id is unknown
  */
 export async function buildRunReport(pipelineId, opts = {}) {
-  // findPipelineRowById is SYNC and returns the RAW snake_case row (artifacts.mjs:1882).
+  // findPipelineRowById is SYNC and returns the RAW snake_case row (artifacts.mjs).
   const row = findPipelineRowById(pipelineId);
   if (!row) return null;
 
@@ -846,9 +846,6 @@ export function repoSlugFromBugsUrl(bugsUrl) {
     .exec(String(bugsUrl || '').trim());
   return m ? `${m[1]}/${m[2]}` : '';
 }
-
-/** The repo `gh issue create` targets, derived once from package.json bugs.url. */
-export const BUGS_REPO = repoSlugFromBugsUrl(BUGS_URL);
 
 /**
  * The prefilled issues/new URL, capped.

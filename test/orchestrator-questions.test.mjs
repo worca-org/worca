@@ -24,6 +24,7 @@ import { readStepQuestions } from '../src/core/artifacts.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { getDb } from '../src/core/db.mjs';
 // A namespace read, so a missing export fails only the test that needs it.
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -44,13 +45,6 @@ after(async () => {
   }
   await rm(sandboxHome, { recursive: true, force: true });
 });
-
-/** The v2 executor ABI for an injected runner: one entry per declared output. */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 // `askQuestions` is a per-NODE control (workflows.mjs:542-546 resolves
 // `config.askQuestions` for any sidecar with asksQuestions && !questionsLocked),

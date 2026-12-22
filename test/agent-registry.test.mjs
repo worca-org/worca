@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadAgentRegistry, registryToSteps, normalizeMeta, collectDomains, vetIconImage, _iconImageDecodeCount } from '../src/core/agent-registry.mjs';
-import { AGENT_STEPS } from '../src/core/config.mjs';
+import { agentSteps } from '../src/core/config.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { imageDataUrl, ICON_IMAGE_MAX_BYTES } from '../src/shared/graph/agent-icon.mjs';
 
@@ -83,10 +83,10 @@ test('registry insertion order follows .order ascending', () => {
   ]);
 });
 
-test('registryToSteps: 32 project steps with labels, fanOut and questions flags, equal to AGENT_STEPS', async () => {
+test('registryToSteps: 32 project steps with labels, fanOut and questions flags, equal to agentSteps()', async () => {
   const steps = registryToSteps(loadAgentRegistry());
   await checkRows([
-    { name: 'registryToSteps matches the legacy AGENT_STEPS for the original 4', run: () => {
+    { name: 'registryToSteps keeps the short labels of the original 4', run: () => {
       // clarify is now steps[0]; the original four keep their labels, but the decomposer
       // (order 2.5) now sits at steps[3] between refiner and implementer. fanOut now
       // defaults ON for every agent role (planner/refiner/implementer/reviewer AND the
@@ -98,8 +98,8 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
         { key: 'implementer', label: 'Implement', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
         { key: 'reviewer', label: 'Review', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
       ]);
-      // And config.AGENT_STEPS (derived from the registry in Task 6) stays equal to it.
-      assert.deepEqual(steps, AGENT_STEPS);
+      // config.mjs agentSteps() is the same list.
+      assert.deepEqual(steps, agentSteps());
     } },
     { name: 'registryToSteps appends the new agents with their display names', run: () => {
       assert.equal(steps.length, 32);

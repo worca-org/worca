@@ -1,8 +1,6 @@
 // test/ui-marketplace-marketplaces.test.mjs — P7: the Marketplaces tab, the Add marketplace dialog and U5, on the booted app.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { releaseDom } from './helpers/jsdom-release.mjs';
@@ -12,7 +10,6 @@ import { OFFICIAL, EXAMPLE, LOCAL, NOTE0, row, POLICY, marketplaceApi } from './
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const html = readIndexHtml();   // the page markup the static checks read (the app itself boots once, below)
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
@@ -770,30 +767,39 @@ test('Marketplaces tab: Open repository never opens a credential; a clipboard th
 
 test('U5: Add marketplace, the Marketplaces tab, Health and Leftover data are not Expert-gated; the page stays Advanced (L8)', async (t) => {
   await checkRows([
-    { name: 'static: no Expert gate in the page markup or in ui/public/marketplace/*.mjs', run: () => {
+    { name: 'static: no Expert gate in the page markup', run: () => {
       const page = new JSDOM(html);
       t.after(() => releaseDom(page));
       const section = page.window.document.querySelector('section[data-view="marketplace"]');
       assert.deepEqual([...section.querySelectorAll('[data-min-level="expert"]')].map((n) => n.outerHTML.slice(0, 80)), []);
-      const dir = fileURLToPath(new URL('../ui/public/marketplace/', import.meta.url));
-      const hits = readdirSync(dir).filter((f) => f.endsWith('.mjs'))
-        .flatMap((f) => (readFileSync(dir + f, 'utf8').match(/\bexpert\b/gi) || []).map((m) => `${f}: ${m}`));
-      assert.deepEqual(hits, []);
-      assert.match(readFileSync(appPath, 'utf8'), /marketplace: 'advanced', connectors: 'advanced'/, 'VIEW_MIN_LEVEL keeps the page Advanced');
     } },
-    { name: 'at Advanced every U5 item is on screen', run: async () => {
+    { name: 'at Simple the page opens under a banner naming Advanced', run: async () => {
+      const { window, doc } = await boot({ level: 'simple' });
+      await go(window, 'marketplace');
+      assert.deepEqual([doc.getElementById('level-banner').hidden, doc.getElementById('level-banner-pill').dataset.lv], [false, 'advanced']);
+    } },
+    { name: 'at Advanced no tab, menu or dialog paints an Expert-gated control; Add marketplace, Leftover data and Check health are there', run: async () => {
       const gated = (n) => !!n.closest('[data-min-level="expert"]');
       const { window, doc } = await boot({ level: 'advanced', plugins: [row('acme')], orphans: [{ name: 'old-plugin', dataDir: '/x/old-plugin/data' }] });
+      const painted = () => [...doc.querySelectorAll('section[data-view="marketplace"] [data-min-level="expert"], #mk-dialog-host [data-min-level="expert"], .wfv-menu [data-min-level="expert"]')]
+        .map((n) => n.outerHTML.slice(0, 80));
+      await go(window, 'marketplace');
+      assert.ok(doc.querySelector('.mk-panel[data-tab="browse"] .mk-tile'), 'Browse is painted');
+      assert.deepEqual(painted(), [], 'Browse');
       await go(window, 'marketplace/marketplaces');
       for (const sel of ['a.mk-tab[data-tab="marketplaces"]', '#mk-root .mk-head-actions .mk-add-mkt', '#mk-root section.mk-mkt']) {
         const n = doc.querySelector(sel);
         assert.ok(n && !gated(n), sel);
       }
+      head(doc).querySelector('.mk-add-mkt').click(); await settle();
+      assert.ok(dialog(doc), 'Add marketplace opens');
+      assert.deepEqual(painted(), [], 'Marketplaces and the Add dialog');
       await go(window, 'marketplace/installed');
       const orphan = doc.querySelector('li.mk-orphan[data-name="old-plugin"]');
       assert.ok(orphan && !gated(orphan), 'Leftover data');
       doc.querySelector('button.mk-more[data-name="acme"]').click();
       assert.ok(menuLabels(doc).includes('Check health'), 'Check health');
+      assert.deepEqual(painted(), [], 'Installed and its menu');
     } },
   ]);
 });

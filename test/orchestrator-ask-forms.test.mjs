@@ -17,6 +17,7 @@ import { readStepQuestions } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { execSync } from 'node:child_process';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -61,12 +62,6 @@ const G = {
     { id: 'w2', from: { node: 'n_ask', port: 'done' }, to: { node: 'n_end', port: 'result' } },
   ],
 };
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 /** Build the orchestrator, then GRAFT the form onto the live registry entry the
  *  resolver handed the node — the cheapest way to give a builtin agent a form

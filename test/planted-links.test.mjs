@@ -232,7 +232,7 @@ const PLAIN_WRITES = {
     'src/core/engines/chat-selftest.mjs': 2, 'src/core/engines/claude.mjs': 1, 'src/core/engines/codex-files-mcp.mjs': 1, 'src/core/engines/codex.mjs': 4,
     'src/core/engines/copilot.mjs': 4, 'src/core/engines/cursor.mjs': 1, 'src/core/engines/gemini.mjs': 1, 'src/core/engines/goose.mjs': 1,
     'src/core/engines/opencode.mjs': 2, 'src/core/engines/qwen.mjs': 1, 'src/core/exec-env/git-transfer.mjs': 1, 'src/core/exec-env/remote-env.mjs': 2,
-    'src/core/git-info.mjs': 2, 'src/core/git-sync.mjs': 1, 'src/core/marketplace-publish.mjs': 1, 'src/core/office-preview.mjs': 1,
+    'src/core/git-info.mjs': 2, 'src/core/marketplace-publish.mjs': 1, 'src/core/office-preview.mjs': 1,
     'src/core/requirements/attachment-job.mjs': 3, 'src/core/run-inherit.mjs': 1, 'src/core/run-plan.mjs': 1, 'src/core/script-bench.mjs': 2,
     'src/core/skills-registry/import.mjs': 3, 'src/core/workflow-tests/project-copy.mjs': 3,
     'src/core/workflow-tests/result.mjs': 1, 'ui/routes/models/export-plugin.mjs': 2,

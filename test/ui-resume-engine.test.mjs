@@ -2,65 +2,50 @@
 // Resume menus of the run page and the saved run ("Resume on <saved>" / "Resume on <other>"
 // with the switch's note), the confirmation, a 409 engine-refused with New pipeline's
 // "Allow unguarded" consent and its re-send, the team-cap re-send keeping the engine, and the
-// run page's usage-limit banner button. Harness: the jsdom boot of test/ui-resume-at.test.mjs.
-import { test, afterEach } from 'node:test';
+// run page's usage-limit banner button. The app loads once for this file (test/helpers/shared-app-boot.mjs).
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { engineSwitchNote } from '../src/shared/engine-switch.mjs';
 
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj-resume-engine';
 const KEY = 'proj-resume-engine-abcd1234';
 const NOTE = "Starts the paused step fresh; a model Claude Code cannot run falls back to its default.";
 
-const live = [];
-afterEach(() => { while (live.length) { try { live.pop().close(); } catch {} } });
-
 const ok = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
+// boot() resets the app itself, once per page a test opens, so the reset before each test is off.
+const app = useSharedApp({ before, beforeEach: () => {}, after }, { fetchHandler: (url) => {
+  if (url.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: PROJECT, exists: true }] });
+  if (url.includes('/api/schedules')) return ok({ schedules: [], tickets: [], counts: {}, defaults: { ifMissed: 'run', graceMin: 360, maxFailures: 3 } });
+  return null;
+} });
+
+// The app keeps which engines are ready for a minute, by Date.now(): each page is opened two minutes after the last.
+const realNow = Date.now;
+let later = 0;
+before(() => { Date.now = () => realNow() + later; });
+after(() => { Date.now = realNow; });
+
+const started = new Set();   // the runs the resumes started: no frame of the test names them
 /** `resumeAnswers`: the /api/resume replies in order (the last one repeats); default 200. */
 async function boot({ level = 'advanced', resumeAnswers = [], fetchHandler } = {}) {
-  let html = readIndexHtml();
-  html = html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`);
-  const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
-  live.push(dom);
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  const sockets = [];
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; sockets.push(this); }
-    send() {} close() {}
-    addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
-    dispatch(type, evt) { for (const fn of this._listeners[type] || []) fn(evt); }
-  };
+  const { window, document: doc } = app;
+  if (!doc.getElementById('confirm-modal').classList.contains('hidden')) doc.getElementById('confirm-cancel').click();
+  for (const runId of started) app.recv({ type: 'state', runId, status: 'paused' });   // named, so the reset drops them
   const resumes = [];
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
-    if (u.includes('/api/resume')) {
-      resumes.push(JSON.parse(opts.body));
-      const a = resumeAnswers[Math.min(resumes.length - 1, resumeAnswers.length - 1)];
-      return a ? ok(a.body, a.status) : ok({ ok: true, runId: `r-new-${resumes.length}`, pipelineId: 'pl_1' });
-    }
-    if (u.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: PROJECT, exists: true }] });
-    if (u.includes('/api/schedules')) return ok({ schedules: [], tickets: [], counts: {}, defaults: { ifMissed: 'run', graceMin: 360, maxFailures: 3 } });
-    return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const recv = (msg) => { for (const s of sockets) s.dispatch('message', { data: JSON.stringify(msg) }); };
+  await app.fresh({ level, fetchHandler: (url, opts) => {
+    const r = fetchHandler?.(url, opts);
+    if (r) return r;
+    if (!url.includes('/api/resume')) return null;
+    resumes.push(JSON.parse(opts.body));
+    const a = resumeAnswers[Math.min(resumes.length - 1, resumeAnswers.length - 1)] || { body: { ok: true, runId: `r-new-${resumes.length}`, pipelineId: 'pl_1' } };
+    if (a.body.runId) started.add(a.body.runId);
+    return ok(a.body, a.status);
+  } });
+  later += 120_000;                                      // only now: a repaint in the reset must not ask for this page
   const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-  const go = (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); };
-  return { window, doc: window.document, recv, settle, go, resumes };
+  return { window, doc, recv: app.recv, settle, go: app.go, resumes };
 }
 
 /** A usage limit `engine` hit: the pause that offers the other engines (engine-switch.mjs usageLimitSwitches). */

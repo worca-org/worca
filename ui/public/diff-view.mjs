@@ -2,7 +2,7 @@
 // DOM-free on purpose (pattern: log-line.mjs / log-filter.mjs) so node:test can
 // exercise it without jsdom. Input is the persisted diff-patch.patch artifact;
 // workspace runs concatenate per-member patches, each prefixed with a
-// "# <projectKey>" comment line (orchestrator.mjs:3443).
+// "# <projectKey>" comment line (the run harness's _buildResults).
 
 // The ONLY cap here: it bounds parsing work and is the only point where rows
 // are lost (and said so via `truncated`). Bounding the DOM is the renderer's

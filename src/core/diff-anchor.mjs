@@ -58,12 +58,12 @@ function findSection(text, member, path) {
 /**
  * A section whose path this parser could NOT read. git C-quotes any name holding
  * '"', '\\', a tab or a control byte — and, in patches persisted before
- * core.quotePath=false was pinned (git-info.mjs:127), any non-ASCII name — as
+ * core.quotePath=false was pinned (diffPatch in git-info.mjs), any non-ASCII name — as
  * `"a/old\tsecret.pem"`. splitPatchSections keeps that literal, quotes and all
- * (its DESCOPED note, diff-view.mjs:187-191: graceful for RENDERING), so
+ * (its DESCOPED note in diff-view.mjs: graceful for RENDERING), so
  * isProtectedBasename tests the string `"a/old\tsecret.pem"` against `*.pem` and
  * answers FALSE. get_run_diff has no such hole — splitUnifiedDiff un-C-quotes
- * (ask/tools.mjs:23-41) — so this is the ONE place the two disagree, and it
+ * (unquoteDiffPath in ask/tools.mjs) — so this is the ONE place the two disagree, and it
  * disagrees in the unsafe direction.
  * It is reachable under an ordinary name: `rename from "old\tsecret.pem"` +
  * `rename to plain.txt` yields a section keyed on the plain, enumerable

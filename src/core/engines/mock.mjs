@@ -579,7 +579,7 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   // message containing `MOCK_ASK: /x.json` (or any MOCK_* line) must never reach
   // the MOCK_ASK file-write arm below, and the user text can never pick the role.
   // `dontAsk` is the ask recipe's permission mode and has no legacy caller
-  // (spawn.mjs:20), so it takes the ask arm markers or not: a P2 turn that forgot
+  // (ask/spawn.mjs `ASK_PERMISSION_MODE`), so it takes the ask arm markers or not: a turn that forgot
   // `turn.mock` must not fall through to parseMarkers(prompt)/inferRole, where the
   // chat text alone picks a role that writes to the scratch cwd.
   const sysMarkers = parseMarkers('', systemPrompt);

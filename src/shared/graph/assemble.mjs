@@ -19,7 +19,6 @@ export class ShapeError extends Error {
 }
 
 export const TASK_KINDS = Object.freeze(['prompt', 'plan-partial', 'plan-complete-detailed', 'plan-complete-small']);
-export const STAGE_TUNABLES = Object.freeze(['model', 'effort', 'fanOut', 'askQuestions']);
 export const SIZES = Object.freeze(['small', 'medium', 'large']);
 export const SHAPE_LIMITS = Object.freeze({ maxStages: 24, maxGroupMembers: 8, maxNameLen: 60, maxReasoningLen: 500, maxCycles: 20, maxSignals: 8, maxSignalLen: 60 });
 

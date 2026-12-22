@@ -100,7 +100,7 @@ const WORCA = Object.freeze({ worca: true });
  * says how many times the checker sent the work back (a hold stands in for delivery `deliveryNo`, so `deliveryNo - 1` were made).
  * U-T12 (F23): `onAsked({ question, answer, how })` fires per question the workflow asked (planAnswer's `asked`), in order.
  * `question` is emitted BEFORE the harness installs pendingQuestion (run-harness.mjs _ask), so the answer goes out on
- * the next turn (`defer` = setImmediate), the pattern of test/orchestrator-questions.test.mjs:173.
+ * the next turn (`defer` = setImmediate), the pattern of test/orchestrator-questions.test.mjs.
  * @returns {() => void} detach
  */
 export function attachAnswerer(orch, example, { answer, onHelp = () => {}, onFail = () => {}, onLoopLimit = () => {}, onAsked = () => {}, defer = setImmediate } = {}) {

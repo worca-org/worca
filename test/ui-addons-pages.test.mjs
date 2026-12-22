@@ -2,73 +2,66 @@
 // Each is a routed view with its own level and banner. An old address (#settings/<tab>[/x], #plugins,
 // #guardrails/<id>) lands on the page it means now, keeps its sub-path, and REPLACES the history entry:
 // Back never returns to the old address only to be bounced forward again.
-import { test, afterEach } from 'node:test';
+// One app per file (test/helpers/shared-app-boot.mjs); the rows that need a page that has just loaded are in
+// test/ui-addons-pages-first-load.test.mjs.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { lastToast, cardAlertOf } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { SERVER_MJS, readServerSource } from '../src/core/read-server-source.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
 const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const GSETS = [
   { id: 'gr_org', name: 'Org Policy', origin: null,
     settings: { honorProjectSettings: true, envScrub: true, envAllowlist: [], protectedPaths: [], deny: [] } },
 ];
 
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
-// `hash`: the address the page boots on. `level`: the server-rendered interface mode. `routes`: a body per
-// URL prefix, or a function returning the whole response (a failure).
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+/** The server's answer to one request. `routes`: a body per URL prefix, or a function returning the whole response (a failure). */
+function answer(s, routes = {}) {
+  for (const [prefix, body] of Object.entries(routes)) if (s.startsWith(prefix)) return typeof body === 'function' ? Promise.resolve(body()) : json(body);
+  if (s.startsWith('/api/providers')) return json({});
+  if (s.startsWith('/api/models')) return json({ models: [], predefined: [], efforts: [] });
+  if (s.startsWith('/api/plugins')) return json({ plugins: [], orphans: [] });
+  if (s.startsWith('/api/marketplaces')) return json({ marketplaces: [] });
+  if (s === '/api/mcp/sets') return json({ newer: false, sets: [] });
+  if (s.startsWith('/api/mcp/sets/')) return json({ set: { id: 'general', name: 'General', group: 'general', greyed: false, home: null, usedBy: [] }, members: [] });
+  if (s.startsWith('/api/guardrails')) return json({ guardrails: GSETS });
+  if (s.startsWith('/api/settings')) return json({ root: '/tmp/x', default: '/tmp/x' });
+  return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
+}
+
+const app = useSharedApp({ before, beforeEach, after }, { url: 'http://localhost:4319/', fetchHandler: (u) => answer(u) });
+
+/** The Models page keeps a sign-in, the open rows, what was typed and a Jobs draft for the session. Undo them through
+ *  the page's own controls, so a row never starts on what an earlier one left. */
+function tidyModels() {
+  const { document: doc } = app;
+  doc.querySelector('#providers-list .mv-cp-cancel')?.click();
+  for (const h of doc.querySelectorAll('#providers-list .mdl-fold[aria-expanded="true"]')) h.click();
+  doc.querySelector('#providers-list').replaceChildren();
+  doc.querySelector('#jobs-root .mdl-discard')?.click();
+  doc.querySelector('#jobs-root').replaceChildren();
+}
+
+// The shared app as a row wants it. `hash`: the address it opens. `level`: the interface mode. `routes`: see answer().
 async function boot({ hash = '', level = null, routes = {} } = {}) {
-  const page = level ? html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`) : html;
-  const dom = trackDom(new JSDOM(page, { url: `http://localhost:4319/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
+  const { window, document: doc } = app;
   const calls = [];
-  window.fetch = (u, opts = {}) => {
-    const s = String(u);
-    calls.push(`${opts.method || 'GET'} ${s}`);
-    const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-    for (const [prefix, body] of Object.entries(routes)) if (s.startsWith(prefix)) return typeof body === 'function' ? Promise.resolve(body()) : json(body);
-    if (s.startsWith('/api/providers')) return json({});
-    if (s.startsWith('/api/models')) return json({ models: [], predefined: [], efforts: [] });
-    if (s.startsWith('/api/plugins')) return json({ plugins: [], orphans: [] });
-    if (s.startsWith('/api/marketplaces')) return json({ marketplaces: [] });
-    if (s === '/api/mcp/sets') return json({ newer: false, sets: [] });
-    if (s.startsWith('/api/mcp/sets/')) return json({ set: { id: 'general', name: 'General', group: 'general', greyed: false, home: null, usedBy: [] }, members: [] });
-    if (s.startsWith('/api/guardrails')) return json({ guardrails: GSETS });
-    if (s.startsWith('/api/settings')) return json({ root: '/tmp/x', default: '/tmp/x' });
-    return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
-  await settle();
-  return { window, doc: window.document, calls };
+  await app.fresh({ level, fetchHandler: (u, opts) => { calls.push(`${opts.method || 'GET'} ${u}`); return answer(u, routes); } });
+  tidyModels();
+  if (hash) { window.location.hash = hash; await settle(); }
+  return { window, doc, calls };
 }
 
 // The assignment pushes one history entry, as a click on a link does. jsdom also delivers the hashchange of
@@ -116,12 +109,6 @@ test('old addresses land on the page they mean now, keep the sub-path and replac
       assert.deepEqual(shownView(doc), ['models']);
       assert.equal(doc.getElementById('models-tab-providers').hidden, false);
     } },
-    ...moves.map(([from, to, view]) => ({ name: `#${from} -> ${to} at boot, no entry added`, run: async () => {
-      const { window, doc } = await boot({ hash: from });
-      assert.equal(window.location.hash, to);
-      assert.deepEqual(shownView(doc), [view]);
-      assert.equal(window.history.length, 1);
-    } })),
     { name: '#models is a page now, not an old address: it stays as typed', run: async () => {
       const { window, doc } = await boot();
       const entries = window.history.length;
@@ -282,20 +269,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       assert.equal(doc.querySelector('#setup-modal h2#setup-title').textContent, 'Add models from your providers');
       assert.equal(window.location.hash, '#models');
     } },
-    { name: '#models loads the catalog and GET /api/settings into its own section, titled Models; Settings has no Models tab', run: async () => {
-      const { window, doc, calls } = await boot({ routes: { '/api/settings': { root: '/tmp/x', default: '/tmp/x', runEngine: 'codex' } } });
-      await go(window, 'models');
-      assert.deepEqual(shownView(doc), ['models']);
-      assert.ok(calls.includes('GET /api/models'));
-      assert.ok(calls.includes('GET /api/settings'));
-      assert.equal(doc.getElementById('topnav-title').textContent, 'Models');
-      assert.equal(doc.querySelector('#settings-tabs button[data-tab="models"]'), null);
-      assert.equal(doc.querySelector('[data-view="settings"] #models-list'), null);
-      // The Jobs tab opens on the default harness the settings name, its "Default for new runs" pressed.
-      await go(window, 'models/jobs');
-      assert.equal(doc.querySelector('#jobs-root .mdl-hx [aria-pressed="true"]')?.dataset.engine, 'codex');
-      assert.equal(doc.querySelector('#jobs-root .mdl-default-btn').getAttribute('aria-pressed'), 'true');
-    } },
     { name: 'a failed GET /api/settings says so on the Jobs tab (the tab reads it); a later load that works takes it back', run: async () => {
       let fail = true;
       const { window, doc } = await boot({ routes: { '/api/settings': () => (fail
@@ -307,7 +280,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       assert.equal(msg.textContent, 'Could not load settings: disk full');
       assert.equal(msg.className, 'form-msg err');
       // Another tab saved a setting: the page loads the settings again, and this time they come.
-      const changed = async () => { WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) })); await settle(); };
+      const changed = async () => { app.recv({ type: 'settings-changed' }); await settle(); };
       fail = false;
       await changed();
       assert.equal(msg.textContent, '', 'the load that worked takes the message back');
@@ -690,16 +663,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.ok(pvCard(doc, 'images').classList.contains('is-found'), 'the Image generation row is found');
       assert.deepEqual(errors, []);
     } },
-    { name: 'a reload on #providers/openai: #models/providers/openai, no entry added, Providers lit, the OpenAI row found once the card loads', run: async () => {
-      const { window, doc } = await boot({ hash: 'providers/openai' });
-      const errors = errorsOf(window);
-      assert.equal(window.location.hash, '#models/providers/openai');
-      assert.equal(window.history.length, 1);
-      assert.equal(lit(doc), 'providers');
-      await settle();
-      assert.ok(pvCard(doc, 'openai').classList.contains('is-found'));
-      assert.deepEqual(errors, []);
-    } },
     { name: '#models/engine-settings-card (the old Engines card address): the Jobs panel, its Steps block found and focused once the tab loads', run: async () => {
       const { window, doc } = await boot({ hash: 'models/engine-settings-card' });
       assert.deepEqual(shownPanels(doc), ['jobs']);
@@ -793,20 +756,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       await go(window, 'models/providers');
       assert.notEqual(doc.querySelector('#providers-list .mv-providers'), card, 'each entry draws the card once, the same content too');
     } },
-    { name: 'a network failure on the page\'s read says so on the Providers tab too', run: async () => {
-      const { doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': () => { throw new Error('offline'); } } });
-      assert.equal(doc.getElementById('providers-msg').textContent, 'offline');
-      assert.equal(doc.querySelector('#providers-list .mv-providers'), null);
-    } },
-    { name: 'a failed GET /api/models still draws the Providers card; the Catalogue says why', run: async () => {
-      const routes = { '/api/models': () => ({ ok: false, status: 500, json: async () => ({ error: 'down' }) }) };
-      const { window, doc, calls } = await boot({ hash: 'models/providers', routes });
-      assert.ok(doc.querySelector('#providers-list .mv-providers'), 'the providers payload is set before the catalogue\'s early return');
-      const reads = calls.filter((c) => c === 'GET /api/models').length;
-      await go(window, 'models');
-      assert.equal(doc.getElementById('models-msg').textContent, 'down');
-      assert.ok(calls.filter((c) => c === 'GET /api/models').length > reads, 'no catalogue yet: a tab switch reads it again');
-    } },
     { name: 'a tab switch hides an open info tip (the bubble lives on <body>)', run: async () => {
       const { window, doc } = await boot({ hash: 'models' });
       const tip = Object.assign(doc.createElement('button'), { type: 'button', className: 'info-tip', innerHTML: 'i<span class="tip-content hidden">A tip.</span>' });
@@ -844,14 +793,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(card.classList.contains('is-found'), false, 'no late flash on a block the address no longer names');
       assert.equal(card.contains(doc.activeElement), false, 'the focus stays where the user is');
     } })),
-    { name: 'a reload on #models/model/my-gpt finds the row once the catalogue loads (one hash write, no second route)', run: async () => {
-      const routes = { '/api/models': { models: [{ id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} }], predefined: [], efforts: ['high'] } };
-      const { doc } = await boot({ hash: 'models/model/my-gpt', routes });
-      await settle();
-      const row = doc.querySelector('#models-list .mdl-row[data-id="my-gpt"]');
-      assert.ok(row, 'the row is drawn');
-      assert.ok(row.classList.contains('is-found'), 'the post-load reveal found it');
-    } },
     { name: 'a providers load that lands after the user moved to the Catalogue with the same rest flashes nothing on the hidden row', run: async () => {
       const routes = {};
       const { window, doc } = await boot({ hash: 'models/providers', routes });
@@ -907,30 +848,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(pvCard(doc, 'openai').classList.contains('is-found'), false, 'the older entry revealed nothing');
       assert.deepEqual(errors, []);
     } })),
-    ...[['models/providers/openai', (doc) => pvCard(doc, 'openai')], ['models/model/my-gpt', (doc) => doc.querySelector('#models-list .mdl-row[data-id="my-gpt"]')]].map(([hash, target]) => ({ name: `with a broker on, a reload on #${hash} still draws and finds its row (the boot's credentials re-read overtakes the entry's read)`, run: async () => {
-      const routes = {
-        '/api/credentials': { enabled: true },
-        '/api/models': { models: [{ id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} }], predefined: [], efforts: ['high'] },
-      };
-      const { doc, calls } = await boot({ hash, routes });
-      await settle();
-      assert.ok(calls.filter((c) => c === 'GET /api/providers').length > 1, 'the re-read did run');
-      assert.ok(target(doc)?.classList.contains('is-found'), 'the entry revealed its row on the newest read');
-    } })),
-    { name: 'with a broker on, an entry read that throws while the boot\'s re-read is out waits for it, then draws and finds the row', run: async () => {
-      const first = heldRoute(new Error('offline'));
-      const second = heldRoute({});
-      let n = 0;
-      const routes = { '/api/credentials': { enabled: true }, '/api/providers': () => (++n === 1 ? first.route() : second.route()) };
-      const { doc } = await boot({ hash: 'models/providers/openai', routes });
-      assert.equal(n, 2, 'the entry\'s read and the boot\'s re-read are both out');
-      first.release();
-      await settle();
-      second.release();
-      await settle(12);
-      assert.ok(pvCard(doc, 'openai')?.classList.contains('is-found'), 'the entry revealed its row on the newest read');
-      assert.equal(doc.getElementById('providers-msg').textContent, '');
-    } },
     { name: 'a Save\'s follow-up read that lands after a newer entry drew the card draws nothing over it', run: async () => {
       const routes = { '/api/providers/openai': { openai: { baseUrl: 'http://localhost:11434/v1' } } };
       const { window, doc, calls } = await boot({ hash: 'models/providers', routes });
@@ -1185,12 +1102,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(doc.getElementById('jobs-roles').dataset.minLevel, 'simple');
       assert.equal(doc.getElementById('jobs-steps').dataset.minLevel, 'advanced');
     } })),
-    { name: 'app.js no longer routes to, checks or loads a Providers view', run: async () => {
-      const src = readFileSync(appPath, 'utf8');
-      assert.doesNotMatch(src, /showView\('providers'/);
-      assert.doesNotMatch(src, /currentView\(\) [!=]== 'providers'/);
-      assert.doesNotMatch(src, /loadProvidersView/);
-    } },
   ]);
 });
 
@@ -1232,7 +1143,7 @@ test('Marketplace is a page of its own: its loader and background refresh, its t
       await go(window, 'marketplace');
       const reads = () => calls.filter((c) => c === 'GET /api/policy/scopes').length;
       const before = reads();
-      WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'team-policy-changed', action: 'updated' }) }));
+      app.recv({ type: 'team-policy-changed', action: 'updated' });
       await settle();
       assert.ok(reads() > before, 'the strip reads the scopes again');
     } },
@@ -1562,18 +1473,6 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.match(bodies[0], /^\/api\/providers\/openrouter \{"apiKey":"sk-or-new",/);
       assert.equal(item(doc, 'openrouter').querySelector('.mv-pv-key').value, '••••••5678');
       assert.equal(item(doc, 'openrouter').querySelector('.mv-pv-save').dataset.fbState, 'done', 'the new Save reads Saved');
-    } },
-    { name: 'a fresh load on #models/providers/images (the tab not yet painted) unfolds the row, flashes it and focuses its key', run: async () => {
-      const { window, doc } = await boot({ hash: 'models/providers/images', routes: { '/api/providers': P } });
-      const errors = errorsOf(window);
-      await settle();
-      assert.equal(body(doc, 'images').hidden, false);
-      assert.ok(item(doc, 'images').classList.contains('is-found'));
-      assert.equal(doc.activeElement, item(doc, 'images').querySelector('.mv-pv-key'), 'the focus is inside the card, on its key');
-      assert.equal(body(doc, 'openai').hidden, true, 'the other rows stay folded');
-      window.__np.repaintProviders();
-      assert.equal(body(doc, 'images').hidden, false, 'the row is open in the state, not only on screen');
-      assert.deepEqual(errors, []);
     } },
     { name: 'a link to a row that is already open leaves it open', run: async () => {
       const { window, doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': P } });

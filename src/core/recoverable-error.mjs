@@ -7,7 +7,7 @@ import { isValidTimeZone, zonedParts, zonedToUtc } from '../shared/schedule/recu
 // means "fail as today". Classification reads the thrown message because the real
 // runner (src/core/claude-runner.mjs) folds the underlying headless cause — incl.
 // the 401 auth string captured from the terminal result(is_error:true) event —
-// into its reject text: `claude exited with code N: <cause>` (claude-runner.mjs:298).
+// into its reject text: `claude exited with code N: <cause>` (built in engines/spawn.mjs `superviseSpawn`).
 //
 // CAVEAT (accepted, see YAGNI): detection is message-based unless the producer
 // stamped `errorClass` (claude-runner does, on the non-zero-exit path only —

@@ -14,8 +14,7 @@ import { gitOn, onGitChange, GIT_MISSING_TEXT } from './git-gate.mjs';
 import { makeSwitch } from './switch.mjs';
 import { icon as sharedIcon, runIcon } from './icons.mjs';
 import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.mjs';
-import { STATE, READY_CHECKS, RUN_LIVE, liveStart, readyText } from './feature-pull/labels.mjs';
-import { START_AGAIN_TEXT } from './feature-pull/run-flow.mjs';
+import { STATE, READY_CHECKS, RUN_LIVE, START_AGAIN_TEXT, liveStart, readyText } from './feature-pull/labels.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { whoInterviews, recommendationNote, defaultLine, fallbackLine, harnessLine, otherHarnessPrivacy, modelButton, modelDialog, switchConfirm, choiceBox,
   briefRefreshDialog, stepMeta, stepNotices, costDialog, costWord, totalCostWord } from './requirements-model.mjs';

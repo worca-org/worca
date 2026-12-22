@@ -22,8 +22,6 @@ export const OPEN_BUILD_STATUSES = Object.freeze(['planning', 'building', 'integ
 export const CONTINUABLE_BUILD_STATUSES = Object.freeze(['paused', 'interrupted', 'stopped', 'error']);
 /** C-5 `design-agent.status`. */
 export const AGENT_STATUSES = Object.freeze(['starting', 'thinking', 'writing', 'reading', 'waiting', 'retrying', 'done', 'stopped', 'error', 'interrupted']);
-/** C-5 `design-section.status`. */
-export const SECTION_STATUSES = Object.freeze(['planned', 'writing', 'done', 'failed', 'stopped', 'removed']);
 /** `designs.status` is `empty` until a first build, then mirrors its current build (L1.20). */
 export const DESIGN_STATUSES = Object.freeze(['empty', ...BUILD_STATUSES]);
 export const BUILD_KINDS = Object.freeze(['first', 'change']);

@@ -1,17 +1,19 @@
 // test/ui-runs-list-model.test.mjs — the Runs list model (ui/public/runs-list.mjs, runs redesign §3.1): the state
 // words ⌘K and the Activity menu still read, times, Needs you, the sections (Needs you · Running · Recent), Show and
 // Group by, groups and their members, the one status line, cost, and the DOM the list is built from.
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { rowTime, whenLabel, liveRowState, histRowState, schedRowState, countNeedsYou, needsYouItems, buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, paintRings, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, groupCostUsd, costTitle, memberCostUsd, memberLine } from '../ui/public/runs-list.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
 import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+
+// One test here drives the app and resets it itself (app.fresh): the model's own tests skip the reset before each.
+const app = useSharedApp({ before, beforeEach: () => {}, after });
 
 const NOW = new Date(2026, 8, 30, 15, 0).getTime();           // Wed Sep 30 2026, 15:00 local
 const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
@@ -675,11 +677,12 @@ test('Needs you: a workspace run with a conflicting member PR is listed and coun
 });
 
 test('style.css: the chip colours #784’s states from tokens; the glyph rules are gone', () => {
-  const css = readStyleCss();
+  const rules = styleRules();
+  const said = (sel) => rules.filter((r) => r.sel === sel).map((r) => r.body.trim());
   const colours = { 'is-draft': '--ink-2', 'is-ready': '--green-ink', 'is-merged': '--slate-ink', 'is-closed': '--red-ink' };
-  for (const [cls, token] of Object.entries(colours)) assert.ok(css.includes(`.runs-pr.${cls}{color:var(${token});}`), cls);
-  assert.match(css, /\.runs-pr\.is-conflicts,\.runs-pr\.is-failing\{color:var\(--red-ink\);\}/);
-  for (const gone of ['.runs-pr-open{', '.runs-pr-cut{', '.runs-pr-count{', '.runs-pr{flex:none']) assert.equal(css.includes(gone), false, gone);
+  for (const [cls, token] of Object.entries(colours)) assert.ok(said(`.runs-pr.${cls}`).includes(`color:var(${token});`), cls);
+  assert.ok(said('.runs-pr.is-conflicts,.runs-pr.is-failing').includes('color:var(--red-ink);'));
+  assert.deepEqual(rules.filter((r) => /\.runs-pr-(?:open|cut|count)$/.test(r.sel) || (/\.runs-pr$/.test(r.sel) && r.body.startsWith('flex:none'))).map((r) => r.sel), []);
 });
 
 test('D5: a member\'s cost is the highest known of live, History and the group\'s byPipeline; null when none is known', () => {
@@ -1168,7 +1171,7 @@ test('groupCostParts: max(stored, live) per pipeline, live-only ids included; it
 
 test('s14 css: the check row has no background of its own, in either theme', () => {
   // `.status-dot.is-check` (the group page rail's bare check, Task 3 of the group card plan) is a status dot, not this row.
-  const rules = cssRules(readStyleCss()).filter((r) => (r.sel.includes('.is-check') || r.media.includes('.is-check')) && !r.sel.includes('.status-dot'));
+  const rules = styleRules().filter((r) => (r.sel.includes('.is-check') || r.media.includes('.is-check')) && !r.sel.includes('.status-dot'));
   const said = (list) => list.map((r) => `${r.media} ${r.sel} {${r.body.trim()}}`);
   assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*background(?:-color|-image)?\s*:/.test(r.body))), [], 'no ground');
   assert.deepEqual(said(rules.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`))), [], 'no theme rule');
@@ -1177,20 +1180,67 @@ test('s14 css: the check row has no background of its own, in either theme', () 
   assert.deepEqual(said(rules.filter((r) => /\.is-check:last-child/.test(r.sel))), [], 'no inset for a ground');
 });
 
-test('runsRowSig: a change to cost, costUsd or needs alone repaints the row', () => {
-  // A comment once swallowed the cost and needs fields, so a row kept its stale words. Evaluate app.js's signature itself.
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  const head = 'const runsRowSig = (r) => [';
-  const start = app.indexOf(head);
-  assert.ok(start > 0, 'app.js keeps runsRowSig as one array expression');
-  const src = `return ${app.slice(start + head.length - 1, app.indexOf('];\n', start) + 1)};`;
-  const sig = new Function('roundsSig', `return (r) => { ${src} };`)(() => 0);
-  const row = { key: 'live:r1', pipelineId: 'p1', href: '#r', title: 'T', kind: 'run', groupName: 'g', activityMs: 1, labels: [],
-    model: { state: 'running', line: 'x' }, cost: 1, costUsd: 1, needs: false };
-  const base = JSON.stringify(sig(row));
-  for (const [k, v] of [['cost', 2], ['costUsd', 2], ['needs', true]]) {
-    assert.notEqual(JSON.stringify(sig({ ...row, [k]: v })), base, k);
-  }
+test('a cost that changed alone repaints the run\'s row and its group\'s, although nothing else on them moved', async () => {
+  // A comment once swallowed the cost fields of the app's row signature, so a row kept its stale words.
+  const runId = app.uid(); const past = `h-${runId}`; const pipelineId = `p-${runId}`;
+  const saved = { id: past, projectKey: 'proj-0000abcd', projectName: 'proj', projectDir: '/tmp/proj', title: 'Merged thing', status: 'done',
+    startedAt: at(29, 9, 18), mtime: 3, pr: { number: 7, state: 'MERGED', url: 'https://example.test/7' }, totalCostUsd: 1.23 };
+  const group = { id: 'g_000000000001', kind: 'user', title: 'Run tags', projectKey: null, cost: { usd: 4.56, byPipeline: { [pipelineId]: 4.56 } }, members: [
+    { position: 1, title: 'Store tags', pipelineId, ticketId: null, status: 'running', pr: null, ticket: null, adhoc: false, after: null },
+    { position: 2, title: 'Run tags', pipelineId: null, ticketId: 't2', status: null, pr: null, ticket: { id: 't2', status: 'scheduled', runAt: null, after: true }, adhoc: false, after: 1 }] };
+  const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+  await app.fresh({
+    local: { 'worca-cc.runs.view': JSON.stringify({ show: 'all', groupBy: 'none', person: '' }) },
+    fetchHandler: (url) => (url.endsWith('/api/history') ? ok({ pipelines: [{ ...saved }], ghAvailable: true })
+      : url.endsWith('/api/run-groups') ? ok({ groups: [group] }) : null),
+  });
+  app.recv({ type: 'hello', runs: [{ runId, pipelineId, title: 'Store tags', projectDir: '/tmp/proj', status: 'running', kind: 'run', startedAt: at(29, 10, 0) }] });
+  app.recv({ type: 'run-groups-changed' });
+  app.go('runs'); await app.settle(8);
+  const runTitle = () => app.document.querySelector(`#runs-list a.runs-row[data-pipeline-id="${past}"]`).title;
+  const groupTitle = () => app.document.querySelector(`#runs-list .runs-item[data-row-key="chain:${group.id}"] > a.runs-row`).title;
+  const reload = async () => { app.recv({ type: 'pipelines-changed' }); await app.settle(8); };
+  assert.deepEqual([runTitle(), groupTitle()], ['Cost $1.23', 'Group total $4.56']);
+  saved.totalCostUsd = 2.5; await reload();
+  assert.equal(runTitle(), 'Cost $2.50');
+  // A fix round of a member spent: no listed run changed.
+  group.cost = { usd: 5.56, byPipeline: { [pipelineId]: 4.56, 'p-round': 1 } }; await reload();
+  assert.equal(groupTitle(), 'Group total $5.56');
+});
+
+test('a group loses its Needs you mark once its failed run was opened, although nothing else on its row moved', async () => {
+  // The group's time is its later run's, and its failed member keeps its link: only the mark says the failure was read.
+  const runId = app.uid(); const failed = `p-${runId}`; const later = `h-${runId}`;
+  const saved = (id, title, status, day) => ({ id, projectKey: 'proj-0000abcd', projectName: 'proj', projectDir: '/tmp/proj', title, status,
+    startedAt: at(day, 9, 18), mtime: Date.parse(at(day, 10, 0)), pr: null });
+  const member = (position, title, pipelineId, status) => ({ position, title, pipelineId, ticketId: null, status, pr: null, ticket: null, adhoc: false, after: null });
+  const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+  const group = { id: 'g_000000000002', kind: 'user', title: 'Two runs', projectKey: null, cost: null,
+    members: [member(1, 'It failed', failed, 'error'), member(2, 'It went on', later, 'done')] };
+  await app.fresh({
+    fetchHandler: (url) => (url.endsWith('/api/history') ? ok({ pipelines: [saved(later, 'It went on', 'done', 29), saved(failed, 'It failed', 'error', 28)], ghAvailable: true })
+      : url.endsWith('/api/run-groups') ? ok({ groups: [group] }) : null),
+  });
+  app.recv({ type: 'hello', runs: [{ runId, pipelineId: failed, title: 'It failed', projectDir: '/tmp/proj', status: 'running', kind: 'run', startedAt: at(28, 9, 18) }] });
+  app.recv({ type: 'done', runId, status: 'error' });   // it failed while the page was open, so nobody has read it
+  app.recv({ type: 'run-groups-changed' });
+  app.go('runs'); await app.settle(8);
+  // Show Finished: with All the row also moves from Needs you to Recent, which repaints it whatever the mark says.
+  const show = async (label) => {
+    app.document.getElementById('runs-view-btn').click();
+    [...app.document.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.querySelector('.wfv-menu-l')?.textContent === label).click();
+    await app.settle();
+  };
+  await show('Finished');
+  const row = () => app.document.querySelector(`#runs-list .runs-item[data-row-key="chain:${group.id}"]`);
+  const shown = () => [row().closest('.runs-sec').dataset.section, row().textContent, row().querySelector('a.runs-row').title];
+  assert.equal(row().classList.contains('is-needs'), true, 'precondition: an unread failure marks its group');
+  const before = shown();
+  app.go(`running/${runId}`); await app.settle(8);
+  app.go('runs'); await app.settle(8);
+  assert.equal(row().classList.contains('is-needs'), false);
+  assert.deepEqual(shown(), before, 'nothing else on the row moved, so the mark alone has to repaint it');
+  await show('All');
 });
 
 test('a single done run keeps its sub line, and its link has no name of its own', () => {

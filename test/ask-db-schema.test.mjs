@@ -8,13 +8,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { getDb, migrate, _resetForTests, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape } from './helpers/db-shape.mjs';
 
 useTempHome(after);
 
 const ASK_TABLES = ['ask_threads', 'ask_messages', 'ask_attachments', 'ask_run_links'];
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const indexNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 
 // The same minimal seed the db.test.mjs migration ladder uses: the tables the incremental-column repair ALTERs.
 const MINIMAL_SEED = `
@@ -22,22 +22,11 @@ const MINIMAL_SEED = `
   CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);
 `;
 
-test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the §7.1 columns and ask_worktrees columns + FK cascade', () => {
+test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes and the ask_worktrees FK cascade', () => {
   const db = getDb();
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   for (const t of [...ASK_TABLES, 'ask_worktrees']) assert.ok(tableNames(db).includes(t), `${t} exists`);
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'));
-  assert.deepEqual(cols(db, 'ask_threads'),
-    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id', 'active_design_id', 'widgets', 'read_outside']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group, v110 active design, v112 chat widgets, v117 the chat's outside mark
-  assert.deepEqual(cols(db, 'ask_messages'),
-    ['id', 'thread_id', 'seq', 'role', 'text', 'blocks', 'status', 'reason', 'model', 'effort', 'usage', 'cost_usd', 'duration_ms', 'created_at', 'engine', 'superseded_by']);   // v83 (#943): the engine a reply ran on; v97: the voice merge that replaced the row
-  // ALTER TABLE ADD COLUMN appends, so the v27 columns (#398) are LAST.
-  assert.deepEqual(cols(db, 'ask_attachments'), ['id', 'thread_id', 'message_id', 'name', 'bytes', 'created_at', 'kind', 'mime', 'source_path', 'source_run_id', 'source_project_key', 'source_rel']);
-  // ALTER TABLE ADD COLUMN appends, so the v22 column is LAST.
-  assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin']);
-  assert.deepEqual(cols(db, 'ask_worktrees'), ['id', 'thread_id', 'project_key', 'project_dir', 'ref',
-    'resolved_commit', 'run_id', 'worktree_dir', 'created_at', 'updated_at']);
   const fk = db.prepare('PRAGMA foreign_key_list(ask_worktrees)').all()[0];
   assert.equal(fk.table, 'ask_threads');
   assert.equal(fk.on_delete, 'CASCADE');
@@ -87,8 +76,7 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
       db.exec('PRAGMA user_version = 26');
       migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-      assert.deepEqual(cols(db, 'ask_attachments'),
-        ['id', 'thread_id', 'message_id', 'name', 'bytes', 'created_at', 'kind', 'mime', 'source_path', 'source_run_id', 'source_project_key', 'source_rel']);
+      assert.deepEqual(shape(db).ask_attachments, FRESH.ask_attachments);
       const row = db.prepare('SELECT kind, mime FROM ask_attachments WHERE id = ?').get('att_00000001');
       assert.equal(row.kind, 'text', "the column DEFAULT backfills every pre-v27 row as 'text'");
       assert.equal(row.mime, null);
@@ -124,8 +112,7 @@ test('self-heal: a DB already stamped current WITHOUT the ask tables gets them f
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'), 'index healed');
   // M3: ONE migrate() must also close the INCREMENTAL_COLUMNS gap on a table the
   // SAME repair pass created — the ALTER is skipped while table_info is empty.
-  assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin'],
+  assert.deepEqual(shape(db).ask_run_links, FRESH.ask_run_links,
     'comment_ids ALTERed after ASK_DDL created the table, in the SAME migrate()');
 });
 

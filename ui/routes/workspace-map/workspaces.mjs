@@ -95,8 +95,8 @@ function liveRescanOf(id) {
   const r = liveAutoRescan(id);
   if (!r) return null;
   const out = { runId: r.id, pipelineId: r.pipelineId || null, paused: String(r.status).toLowerCase() === 'paused' };
-  // A resumed run's harness reads 'wf_default' until _resume() restores its workflowId (orchestrator.mjs:89,
-  // run-harness.mjs:1797): for that moment a partial run lists as a full one — harmless, it self-corrects.
+  // A resumed run's harness reads 'wf_default' (the orchestrator constructor's default) until _resume() restores
+  // its workflowId: for that moment a partial run lists as a full one — harmless, it self-corrects.
   return r.orch?.workflowId === WORKSPACE_RESYNTH_WORKFLOW_ID ? { ...out, partial: true } : out;
 }
 const withRescan = (w) => { const rescan = w && liveRescanOf(w.id); return rescan ? { ...w, rescan } : w; };

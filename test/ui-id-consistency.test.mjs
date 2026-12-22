@@ -1,6 +1,7 @@
 // test/ui-id-consistency.test.mjs — every #id app.js looks up by a literal exists in index.html
 // or a <template> (or is created at runtime, listed below with its creator). Replaces
 // ui-workspace-selectors' per-feature drift guard (suite reduction 2026-10-04, lanes/L2.md).
+// Reads app.js on purpose: a renamed id behind `?.` fails with no error, and no test opens every dialog that looks one up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

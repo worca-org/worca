@@ -158,7 +158,7 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
     const id = blockIdOf(rec.sessionId, rec.seq);
     if (rec.status === 'running') {
       // The slot and the cap timer are taken HERE, not after runCommand resolves: the manager handles every mark
-      // of one data chunk synchronously (`_onData` loops `_onMark`, manager.mjs:198), so a fast command's start AND
+      // of one data chunk synchronously (`_onData` loops `_onMark` in manager.mjs), so a fast command's start AND
       // end can both be emitted before run()'s await continues. Registering in run() would then leak a never-ending
       // "active" entry (the chat locks at TOO_MANY) and a cap timer that interrupts a later command in that session.
       const { sessionId: sid, seq } = rec;

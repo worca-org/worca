@@ -11,8 +11,6 @@ import { isVaultRef } from './refs.mjs';
 import { settingsSecretSlots } from './settings-resolver.mjs';
 import { ownsSettingsHome } from './settings-vault.mjs';
 
-/** The four kinds, in the order every surface lists them. */
-export const SECRET_KINDS = Object.freeze(['settings', 'mcp', 'plugin', 'proxy']);
 const zero = () => ({ settings: 0, mcp: 0, plugin: 0, proxy: 0 });
 const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
 

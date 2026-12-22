@@ -17,6 +17,7 @@ import { readPipelineForResume, artifactPaths, readPipelineExtras } from '../src
 import { setPipelineCostLimitUsd, addGlobalModel } from '../src/core/settings.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../src/shared/graph/constants.mjs';
 import { formatGateHeader } from '../src/cli/render.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 // settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME (the
@@ -45,12 +46,6 @@ async function seedGraphs() {
   for (const t of SEED_TEMPLATES) {
     await writeGraphWorkflow({ id: t.id, name: t.name, domain: t.domain, nodes: t.nodes, wires: t.wires });
   }
-}
-/** The v2 executor ABI for injected runners: one entry per declared output port. */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
 }
 
 // ONE wf_default mock run carries the listeners and spies of three former tests (same options); each

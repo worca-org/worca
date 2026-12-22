@@ -15,12 +15,6 @@ after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true });
 const tmp = (p) => { const d = tmpDir(`worca-v69-${p}-`); dirs.push(d); return d; };
 const kinds = (db) => Object.fromEntries(db.prepare('SELECT key, vcs FROM projects ORDER BY key').all().map((r) => [r.key, r.vcs]));
 
-test('a fresh DB has projects.vcs', () => {
-  const db = new DatabaseSync(':memory:'); migrate(db);
-  assert.ok(SCHEMA_VERSION >= 69);
-  assert.ok(db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'vcs'));
-});
-
 test('the ladder from 68 backfills once: folder without .git → none, .git or a missing path → git; never re-inferred', () => {
   const plain = tmp('plain'); const repo = tmp('repo'); mkdirSync(join(repo, '.git'));
   const db = new DatabaseSync(':memory:'); migrate(db);

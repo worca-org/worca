@@ -12,6 +12,7 @@ import { fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-sto
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const ROOT = tmpDir('worca-settings-vault-api-');
@@ -162,8 +163,9 @@ test('Turn on moves seeded literals in all four stores into the vault; a flag PA
   for (const x of secretSlots()) assert.equal(got[x.id].value, x.value, x.id);
   const bytes = readFileSync(vaultFile(worca));
   const probes = readFakeCalls(STATE).filter((c) => c.op === 'probe').length;
-  assert.equal((await call('PATCH', '/api/flags', { flagsDemo: true })).status, 200);
-  assert.equal((await call('PATCH', '/api/flags', { flagsDemo: false })).status, 200);
+  const { key } = FLAGS.find((f) => f.stage === 'experimental' && !f.default);
+  assert.equal((await call('PATCH', '/api/flags', { [key]: true })).status, 200);
+  assert.equal((await call('PATCH', '/api/flags', { [key]: false })).status, 200);
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(readFileSync(vaultFile(worca)), bytes, 'no vault write on a flag change');
   assert.equal(readFakeCalls(STATE).filter((c) => c.op === 'probe').length, probes);
@@ -211,8 +213,9 @@ test('a container server (WORCA_CONTAINER=1) makes no OS key store call at all a
     WORCA_TEST_OS_STORE: state, WORCA_CONTAINER: '1' };
   delete env.WORCA_FLAGS;
   const script = "const { app } = await import('./ui/server.mjs'); const http = await import('node:http');"
-    + " const s = http.createServer(app); s.listen(0, '127.0.0.1', () => console.log('port ' + s.address().port));";
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    + " const s = http.createServer(app); s.listen(0, '127.0.0.1', () => console.log('port ' + s.address().port));"
+    + " process.stdin.resume().on('end', () => { s.close(); s.closeAllConnections(); });";
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: REPO, env, stdio: ['pipe', 'pipe', 'pipe'] });
   try {
     let out = '';
     child.stdout.on('data', (b) => { out += b; });
@@ -225,7 +228,9 @@ test('a container server (WORCA_CONTAINER=1) makes no OS key store call at all a
     assert.equal((await r.json()).code, 'VAULT_CONTAINER');
     assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/secrets/status`)).json()).state, 'container');
     // A container has no OS key store (secrets/place.mjs): nothing primes or migrates, so the fake is never asked.
-    await new Promise((res) => setTimeout(res, 1500));
+    // With its server closed the child ends by itself once no work is left, so anything it started has run by then.
+    child.stdin.end();
+    assert.ok(await poll(() => child.exitCode === 0), 'the child ends by itself');
     assert.deepEqual(readFakeCalls(state), []);
     const diff = diffTrees(before, snapshotTree(join(dir, 'tree'))).filter((d) => !/settings\.json$|worca-cc\.db/.test(d.path));
     assert.deepEqual(diff, []);

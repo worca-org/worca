@@ -53,8 +53,8 @@ export async function startWorca() {
     if (!exited) { const gone = new Promise((r) => child.once('exit', r)); child.kill(); await gone; }
     cleanup();
   };
-  // A fresh home has welcomeSeen=false, so the Chat page would open #welcome-modal (app.js:31813-31837; a fixed,
-  // z-index 50 overlay) over the transcript and block visual.spec's clicks. Same fix as tools/verify-theme-cdp.mjs:120.
+  // A fresh home has welcomeSeen=false, so the Chat page would open #welcome-modal (a fixed, z-index 50 overlay)
+  // over the transcript and block visual.spec's clicks. The theme proof marks it seen the same way.
   const onb = await fetch(`${url}/api/onboarding`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
   if (!onb.ok) throw new Error(`POST /api/onboarding → ${onb.status}; the welcome modal would block the Chat page (v7)`);
   return { url, port, home, child, stop };

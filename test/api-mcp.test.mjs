@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { readMcpStore, putPolicyServer, putMember } from '../src/core/mcp/store.mjs';
 import { teamRecord } from '../src/core/mcp/identity.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
@@ -21,10 +22,6 @@ const call = async (method, p, b) => {
 };
 const enc = encodeURIComponent;
 const FIXTURE = fileURLToPath(new URL('./fixtures/mcp/stdio-server.mjs', import.meta.url));
-const until = async (fn, ms = 10000) => {
-  for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 50))) { const v = await fn(); if (v) return v; }
-  throw new Error('timed out');
-};
 const PG = { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', { field: 'database' }],
   env: { PGPASSWORD: { field: 'password' } },
   fields: [{ key: 'database', label: 'Database URL', required: true }, { key: 'password', label: 'Password', secret: true, required: true }],
@@ -196,12 +193,12 @@ test('Test route: runs and returns the result; a refusal answers 400/409 with it
 test('background Test: a complete Save and a manual Edit definition each re-test the membership; off starts nothing', async () => {
   let r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { secrets: { token: 'tok-abcdefgh' } });
   assert.equal(r.status, 200);
-  const first = await until(async () => (await readMcpStore()).tests['probe|manual:fx']);
+  const first = await waitFor(async () => (await readMcpStore()).tests['probe|manual:fx']);
   assert.equal(first.ok, true, first.error);
   r = await call('PUT', `/api/mcp/servers/${enc('manual:fx')}`, { type: 'stdio', command: process.execPath, args: [FIXTURE, 'ok'],
     env: { FIXTURE_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'API token', secret: true, required: true }], description: 'fx v2' });
   assert.equal(r.status, 200, r.text);
-  const second = await until(async () => { const t = (await readMcpStore()).tests['probe|manual:fx']; return t.at !== first.at && t; });
+  const second = await waitFor(async () => { const t = (await readMcpStore()).tests['probe|manual:fx']; return t.at !== first.at && t; });
   r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { enabled: false });
   assert.equal(r.status, 200);
   r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { secrets: { token: 'tok-ijklmnop' } });
@@ -209,13 +206,16 @@ test('background Test: a complete Save and a manual Edit definition each re-test
   r = await call('PUT', `/api/mcp/servers/${enc('manual:fx')}`, { type: 'stdio', command: process.execPath, args: [FIXTURE, 'ok'],
     env: { FIXTURE_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'API token', secret: true, required: true }], description: 'fx v3' });
   assert.equal(r.status, 200, r.text);
-  await new Promise((done) => setTimeout(done, 1500));
-  assert.equal((await readMcpStore()).tests['probe|manual:fx'].at, second.at,
-    'switching a membership off, a Save while it is off and an Edit definition (or a plugin update) start no Test of it');
+  // Two Tests of another membership, one after the other: a Test the three calls above had started would be over by then.
   r = await call('PUT', `/api/mcp/sets/billing/members/${enc('manual:fx')}`, { secrets: { token: 'tok-qrstuvwx' } });
   assert.equal(r.status, 200, r.text);
-  const added = await until(async () => (await readMcpStore()).tests['billing|manual:fx']);
+  const added = await waitFor(async () => (await readMcpStore()).tests['billing|manual:fx']);
   assert.equal(added.ok, true, 'a membership a Save adds starts on (P1 putMember), so it is tested');
+  r = await call('PUT', `/api/mcp/sets/billing/members/${enc('manual:fx')}`, { secrets: { token: 'tok-yzabcdef' } });
+  assert.equal(r.status, 200, r.text);
+  await waitFor(async () => (await readMcpStore()).tests['billing|manual:fx'].at !== added.at);
+  assert.equal((await readMcpStore()).tests['probe|manual:fx'].at, second.at,
+    'switching a membership off, a Save while it is off and an Edit definition (or a plugin update) start no Test of it');
 });
 
 test('vault on: a pasted foreign vault reference is refused 400 VAULT_REF_REFUSED and secrets.json is unchanged', async () => {

@@ -3,8 +3,7 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 
-import { readConfig, setStep, resolveStepModels } from '../src/core/config.mjs';
-import { AGENT_STEPS } from '../src/core/config.mjs';
+import { agentSteps, readConfig, setStep, resolveStepModels } from '../src/core/config.mjs';
 import { loadAgentRegistry, registryToSteps } from '../src/core/agent-registry.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -48,7 +47,7 @@ test('resolveStepModels with no global model fills an empty role with Worca\'s d
   assert.deepEqual(r.implementer, { model: 'claude-sonnet-5-5', effort: undefined });
 });
 
-test('fanOut defaults ON in the registry, registryToSteps and AGENT_STEPS', async () => {
+test('fanOut defaults ON in the registry, registryToSteps and agentSteps()', async () => {
   await checkRows([
     { name: 'registry surfaces fanOut: every agent role defaults ON, decomposer included', run: async () => {
       const reg = loadAgentRegistry();
@@ -58,14 +57,14 @@ test('fanOut defaults ON in the registry, registryToSteps and AGENT_STEPS', asyn
       assert.equal(reg.reviewer.fanOut, true);
       assert.equal(reg.decomposer.fanOut, true, 'the splitter fans out too');
     } },
-    { name: 'registryToSteps / AGENT_STEPS carry the per-agent fanOut default', run: async () => {
+    { name: 'registryToSteps / agentSteps() carry the per-agent fanOut default', run: async () => {
       const steps = registryToSteps(loadAgentRegistry());
       const planner = steps.find((s) => s.key === 'planner');
       const refiner = steps.find((s) => s.key === 'refiner');
       assert.equal(planner.fanOut, true);
       assert.equal(refiner.fanOut, true);
-      // AGENT_STEPS (config.mjs) is derived from registryToSteps, so it carries it too.
-      assert.equal(AGENT_STEPS.find((s) => s.key === 'planner').fanOut, true);
+      // agentSteps() (config.mjs) is derived from registryToSteps, so it carries it too.
+      assert.equal(agentSteps().find((s) => s.key === 'planner').fanOut, true);
     } },
   ]);
 });

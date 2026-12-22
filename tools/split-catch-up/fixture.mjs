@@ -6,9 +6,9 @@ import { join } from 'node:path';
 export const FIXTURE_ROUTE = "app.get('/api/settings/catch-up-fixture', (req, res) => res.json({ fixture: true }));";
 export const FIXTURE_CSS = '.catch-up-fixture { outline: 0; }';
 export const FIXTURE_HTML = '<span class="catch-up-fixture" hidden></span>';
-const ROUTE_ANCHOR = "app.get('/api/settings', ";        // ui/server.mjs:12600; '/api/settings' is the settings feature's route prefix
-const CSS_ANCHOR = '/* ---------- Settings cards ---------- */';   // style.css:3577; feature-map css "^Settings cards"
-// index.html:3395, in the shell feature's "<!-- Action results" region. Not the Main column marker (:209): a span there sits
+const ROUTE_ANCHOR = "app.get('/api/settings', ";        // '/api/settings' is the settings feature's route prefix
+const CSS_ANCHOR = '/* ---------- Settings cards ---------- */';   // feature-map css "^Settings cards"
+// In index.html, inside the shell feature's "<!-- Action results" region. Not the Main column marker: a span there sits
 // between aside.sidebar and .main-col, which test/ui-topnav-shell.test.mjs pins as adjacent siblings.
 const HTML_ANCHOR = '<div id="toasts"';
 const FILES = { server: 'ui/server.mjs', css: 'ui/public/style.css', html: 'ui/public/index.html' };

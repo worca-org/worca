@@ -51,7 +51,7 @@ import { sessionGoneEvent } from './session-errors.mjs';
 import { createRedactor } from '../redact.mjs';
 import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
-import { ENGINE_PROJECT_FILES, projectFileOwned, writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
+import { projectFileOwned, writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
 export { excludeLine } from './project-files.mjs';
 import { sandboxMcpConfig } from '../exec-env/policy.mjs';
@@ -80,9 +80,6 @@ export const CURSOR_RULE_TERMS = Object.freeze({
   kind: 'permission-file rules',
   reach: 'worca writes them to .cursor/cli.json, but has not verified how the Cursor CLI matches them, and the agent\'s shell can still reach what a Read or Write rule names',
 });
-
-/** The project files Cursor reads from its cwd, relative to it. */
-export const CURSOR_PROJECT_FILES = ENGINE_PROJECT_FILES.cursor;
 
 /** The instruction files the Cursor CLI reads at the project root, alongside its rules
  *  (cursor.com/docs/cli/using#rules). */

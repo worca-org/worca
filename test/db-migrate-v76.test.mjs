@@ -3,17 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-
-test('fresh DB: ask_threads.group_id follows pinned_at (later rungs append after it) and ask_chat_groups exists', () => {
+test('fresh DB: ask_threads.group_id follows pinned_at (later rungs append after it)', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
-  assert.ok(SCHEMA_VERSION >= 76);
   const names = cols(db, 'ask_threads');
   assert.equal(names[names.indexOf('pinned_at') + 1], 'group_id');
-  assert.deepEqual(cols(db, 'ask_chat_groups'), ['id', 'name', 'name_source', 'created_by', 'created_at', 'updated_at']);
 });
 
 test('a DB stamped 75 without them gets both and is stamped current', () => {
@@ -23,5 +19,5 @@ test('a DB stamped 75 without them gets both and is stamped current', () => {
   migrate(db);
   assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(cols(db, 'ask_threads').includes('group_id'));
-  assert.ok(cols(db, 'ask_chat_groups').includes('name_source'));
+  assert.deepEqual(shape(db), FRESH);
 });

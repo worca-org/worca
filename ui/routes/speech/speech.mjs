@@ -11,8 +11,8 @@ export function register(app) {
 
 // ── Ask Worca voice mode (docs/speech.md) ──
 // Behind the same global loopback / identity-proxy guards as every /api/ask
-// route (:1131, :1144). They name no thread, so the thread-owner guard (:1181)
-// has nothing to check. Registered before /api/providers/:name so the param
+// route. They name no thread, so the owner guard on /api/ask/threads/:id has
+// nothing to check. Registered before /api/providers/:name so the param
 // routes never see "speech".
 const speechFail = (res, err) => sendMapped(res, err, err && err.status ? err.status : 502);
 

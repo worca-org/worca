@@ -58,7 +58,7 @@ app.put('/api/guardrails/:id', async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'guardrail set not found' });
   const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name;
   if (name.length > 200) return badRequest(res, 'name too long (max 200 characters)');
-  // `== null` on purpose: validateGuardrails(null) is early-ok (guardrails.mjs:132-134),
+  // `== null` on purpose: validateGuardrails(null) is early-ok,
   // so a strict `=== undefined` check would let {settings: null} silently wipe a
   // selected set to the empty policy. null/absent both mean "keep stored".
   const settings = body.settings == null ? existing.settings : body.settings;

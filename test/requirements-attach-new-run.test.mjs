@@ -1,157 +1,379 @@
-// test/requirements-attach-new-run.test.mjs — the New run wiring of the Requirements attach button (P4-T3).
-// app.js is a 40k-line script no test can boot, so the wiring is pinned by reading its source (the way
-// requirements-app.test.mjs does) and by mounting the real entry module on the real new.html in jsdom.
-import { test, after } from 'node:test';
+// test/requirements-attach-new-run.test.mjs — Requirements features attached to New run, in the real app: the button and
+// its picker, the `#` search in both prompt boxes, the Target guard, what Start sends, and when the list is read, kept
+// and spent. The attach modules have their own tests (requirements-attach-*.test.mjs).
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
-import { readFileSync } from 'node:fs';
+import { applyFlags } from '../ui/public/flags.mjs';
+import { cancelDialog, confirmDialog, dialogText } from './helpers/confirm-modal.mjs';
+import { cardAlertOf, fieldErrorText, lastToast } from './helpers/feedback.mjs';
+import { checkRows } from './helpers/rows.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../ui/public/new-run/new.html', import.meta.url), 'utf8');
-const squash = (s) => s.replace(/\s+/g, ' ');
-const appFlat = squash(app);
+const STORE_KEY = 'worca-cc.attach.newrun';
+const feat = (seq, title) => ({ seq, id: `FEAT-${seq}`, title, criteriaCount: 2, startable: true, ready: true, label: null });
+const FEATURES = [feat(7, 'Cancel order'), feat(8, 'Refund order')];
+const PROJECTS = [
+  { name: 'shop', path: '/a/shop', exists: true, key: 'shop-1' },
+  { name: 'api', path: '/a/api', exists: true, key: 'api-1' },
+];
+const workspace = (id, name) => ({ id, name, projectPaths: ['/a/shop'], projectKeys: ['shop-1'], exists: [true] });
+const JIRA = { type: 'plugin', plugin: 'jira', sourceId: 'jira', displayName: 'Jira', multiProfile: false,
+  inputs: [{ key: 'task', type: 'task-browser', label: 'Task', options: [], optionsFrom: null, default: null }] };
 
-const { window } = new JSDOM(html, { url: 'http://localhost:4317/' });
-for (const k of ['document', 'window', 'Event']) {
-  Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
+const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+const posts = [];      // the body of every POST /api/run
+const searches = [];   // the query of every feature search
+const resolves = [];   // the body of every revalidation
+let answer;            // what POST /api/run answers
+let statusOf;          // seq -> the status the server gives an attached feature
+let sources;           // the plugin task sources
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  resetHash: 'new',
+  flags: { requirements: true },
+  // The list is read from the session once, when the page loads.
+  session: { [STORE_KEY]: JSON.stringify({ items: [FEATURES[0]], scope: null }) },
+  fetchHandler: (url, opts) => {
+    const u = new URL(url, 'http://localhost:4317');
+    const post = opts.method === 'POST' ? JSON.parse(opts.body) : null;
+    if (u.pathname === '/api/run' && post) { posts.push(post); return answer(); }
+    if (u.pathname === '/api/projects') return json({ projects: PROJECTS });
+    if (u.pathname === '/api/workspaces') return json({ workspaces: [workspace('ws-a', 'A'), workspace('ws-b', 'B')] });
+    if (u.pathname === '/api/branches') return json({ branches: ['main'], current: 'main' });
+    if (u.pathname === '/api/sources') return json({ sources });
+    if (u.pathname === '/api/sources/call') {
+      const tasks = [{ id: 'A-1', title: 'Alpha', state: 'open', labels: [], updatedAt: '' }];
+      return json({ ok: true, result: post.op === 'listTasks' ? { tasks } : { ok: true } });
+    }
+    if (u.pathname === '/api/requirements/search') {
+      const q = Object.fromEntries(u.searchParams);
+      searches.push(q);
+      const out = (q.exclude || '').split(',');
+      return json({ features: FEATURES.filter((f) => f.title.toLowerCase().includes(q.q.toLowerCase()) && !out.includes(String(f.seq))) });
+    }
+    if (u.pathname === '/api/requirements/attach/resolve') {
+      resolves.push(post);
+      return json({ items: post.seqs.map((seq) => ({ ...FEATURES.find((f) => f.seq === seq), status: statusOf(seq) })) });
+    }
+    return null;
+  },
+});
+
+const $ = (id) => app.document.getElementById(id);
+const event = (type, init) => new app.window.Event(type, { bubbles: true, cancelable: true, ...init });
+const chips = () => [...app.document.querySelectorAll('#attach-cards .ask-chip-feature')].map((c) => Number(c.dataset.seq));
+const chipStatus = () => [...app.document.querySelectorAll('#attach-cards .ask-chip-status')].map((n) => n.textContent);
+const target = () => app.document.querySelector('#target-seg button.on').dataset.target;
+const asking = () => !$('confirm-modal').classList.contains('hidden');
+const hashPopup = () => app.document.querySelector('[data-ui="attach-hash-popup"]');
+const segment = (name) => app.document.querySelector(`#target-seg button[data-target="${name}"]`);
+const setFlag = (on) => applyFlags({ requirements: on }, app.document);
+
+async function choose(id, value) {
+  $(id).value = value;
+  $(id).dispatchEvent(event('change'));
+  await app.settle(6);
 }
-after(() => window.close());
-const tick = () => new Promise((r) => setTimeout(r, 0));
-
-const { mountNewRunAttach } = await import('../ui/public/requirements-attach/entries.mjs');
-const { createAttachStore } = await import('../ui/public/requirements-attach/store.mjs');
-
-const memStorage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const feat = (seq, title) => ({ seq, id: `F-${seq}`, title, criteriaCount: 1, startable: true });
-
-test('button placement: the attach button sits right after the Task source field, hidden until the flag is on', () => {
-  const btn = window.document.getElementById('pull-from-requirements');
-  assert.ok(btn, 'the button exists');
-  assert.equal(btn.getAttribute('data-flag'), 'requirements');
-  assert.equal(btn.hidden, true);
-  const sourceField = window.document.getElementById('source-field');
-  assert.equal(sourceField.nextElementSibling, btn.closest('#pull-field'), 'its field follows #source-field');
-  assert.equal(window.document.querySelectorAll('#pull-from-requirements').length, 1);
-});
-
-test('the button is shown by the flag and labelled from the store', async () => {
-  const btn = window.document.getElementById('pull-from-requirements');
-  const store = createAttachStore({ storage: memStorage(), key: 'worca-cc.attach.newrun' });
-  let on = true;
-  const stop = mountNewRunAttach({
-    button: btn, store, getTarget: () => ({ runTarget: 'project', projectKey: 'shop', projectPath: '/p/shop' }), setRunTarget: () => {},
-    flagOn: () => on, onFlagChange: () => () => {}, fetchJson: async () => ({ items: [] }),
-  });
-  assert.equal(btn.hidden, false);
-  store.add([feat(1, 'Cancel order')]);
-  await tick();
-  assert.match(btn.textContent, /1/);
-  stop();
-});
-
-test('app.js mounts the attach entry, not the old pull entry', () => {
-  assert.match(app, /import \{[^}]*mountNewRunAttach[^}]*\} from '\.\/requirements-attach\/entries\.mjs'/);
-  assert.doesNotMatch(app, /mountFeaturePull/);
-  assert.match(appFlat, /const pullBtn = document\.getElementById\('pull-from-requirements'\)/);
-  assert.match(appFlat, /mountNewRunAttach\(\{ button: pullBtn, store: newRunAttachStore/);
-  assert.match(app, /'worca-cc\.attach\.newrun'/);
-});
-
-test('scope passed: the hash search reads the run target and the Enter/Tab keys go to it first', () => {
-  assert.match(app, /attachHashSearch\(/);
-  assert.match(appFlat, /newRunScope\(newRunTarget\(\)\)\.scope/);
-  assert.match(appFlat, /if \(newRunHash\.get\(ta\)\?\.handleKey\(e\)\) return;[^]*?if \(mentionPopup\.hidden \|\| mention\.ta !== ta\) return;/);
-  assert.match(appFlat, /ta\.addEventListener\('input', \(\) => \{ refreshMentionPopup\(ta\); newRunHashInput\(ta\); \}\)/);
-});
-
-test('cancel restores select: target segment and both selects go through guardScopeChange', () => {
-  assert.match(appFlat, /return guardScopeChange\(\{ store: newRunAttachStore/);
-  const calls = app.match(/void guardNewRunScope\(/g) || [];
-  assert.equal(calls.length, 3, 'segment, project select and workspace select');
-  assert.match(appFlat, /btn\.addEventListener\('click', \(\) => \{ const prev = state\.runTarget; void guardNewRunScope\(/);
-  assert.match(appFlat, /el\.workspaceSelect\.addEventListener\('change', \(\) => \{ const prev = workspacePrev; void guardNewRunScope\(/);
-  assert.match(appFlat, /el\.projectSelect\.addEventListener\('change', \(\) => \{[^]*?guardNewRunScope\(/);
-  assert.match(appFlat, /el\.projectSelect\.value = prev/);
-  assert.match(appFlat, /el\.workspaceSelect\.value = prev/);
-});
-
-test('empty prompt with requirements: the prompt checks are skipped and the body carries seqs only', () => {
-  assert.match(appFlat, /if \(!mdText && !attachedItems\.length\) return fieldError\(el\.promptMarkdown/);
-  assert.match(appFlat, /if \(!promptText && !attachedItems\.length\) return fieldError\(el\.prompt/);
-  assert.match(appFlat, /body\.requirements = attachedItems\.map\(\(i\) => \(\{ seq: i\.seq \}\)\)/);
-  assert.match(appFlat, /if \(attachedItems\.length\) \{ body\.requirements/);
-});
-
-test('flag off: no requirements key is sent', () => {
-  assert.match(appFlat, /const attachedItems = flagOn\('requirements'\) && !psrc \? newRunAttachStore\.get\(\)\.items : \[\]/);
-});
-
-test('submit asks before running a feature again and shows the server message otherwise', () => {
-  assert.match(app, /RUN_IN_PROGRESS/);
-  assert.match(app, /confirmAttachedRunning: true/);
-  assert.match(app, /REQUIREMENTS_UNAVAILABLE/);
-});
-
-test('title: the placeholder and the empty-title fallback use suggestTitle', () => {
-  assert.match(app, /suggestTitle\(/);
-  assert.match(appFlat, /el\.title\.placeholder = /);
-  assert.match(appFlat, /if \(!title\) body\.title = suggestTitle\(attachedItems\)/);
-});
-
-test('plugin source: attach is disabled while a plugin source is active', () => {
-  assert.match(appFlat, /pullBtn\.disabled = !!state\.activePluginSource/);
-});
-
-test('the store is restored and revalidated on showView(new) and cleared on an accepted run', () => {
-  assert.match(appFlat, /if \(name === 'new'\) \{ loadTaskSources\(\); applyBudgetToNewView\(\); refreshMentionHighlights\(\); restoreNewRunAttach\(\)/);
-  assert.match(appFlat, /newRunAttachStore\.clear\(\)/);
-});
-
-test('the attached features show as cards beside the button, each with its status and its own remove', async () => {
-  const { renderAttachedCards } = await import('../ui/public/requirements-attach/cards.mjs');
-  const host = window.document.getElementById('attach-cards');
-  assert.ok(host, 'new.html has the card strip');
-  assert.equal(host.closest('#pull-field').contains(window.document.getElementById('pull-from-requirements')), true);
-  const store = createAttachStore({ storage: memStorage(), key: 'worca-cc.attach.cards' });
-  store.add([feat(1, 'Cancel order'), { ...feat(2, 'Old flow'), status: 'archived' }]);
-  const paint = () => {
-    const items = store.get().items;
-    renderAttachedCards(host, items, { onRemove: (seq) => store.remove(seq), flagOn: () => true });
-    host.hidden = !items.length;
-  };
-  store.subscribe(paint);
-  paint();
-  assert.equal(host.hidden, false);
-  const chips = [...host.querySelectorAll('.ask-chip-feature')];
-  assert.equal(chips.length, 2);
-  assert.match(chips[0].textContent, /Cancel order/);
-  assert.match(chips[1].textContent, /Archived: remove to send\/run/);
-  chips[1].querySelector('.ask-chip-x').click();
-  assert.deepEqual(store.get().items.map((i) => i.seq), [1]);
-  host.replaceChildren();
-});
-
-test('flag off: the strip is not under any requirements flag gate and says "Requirements unavailable" (R-po-12)', async () => {
-  const { renderAttachedCards } = await import('../ui/public/requirements-attach/cards.mjs');
-  const host = window.document.getElementById('attach-cards');
-  for (let n = host; n; n = n.parentElement) {
-    assert.equal(/\brequirements\b/.test(n.getAttribute('data-flag') || ''), false, `${n.id || n.tagName} must not be flag-gated`);
+async function type(id, text) {
+  $(id).focus();
+  $(id).value = text;
+  $(id).dispatchEvent(event('input'));
+  await app.settle(3);
+}
+async function key(id, name) {
+  $(id).dispatchEvent(new app.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  await app.settle(6);
+}
+/** Attach features the way a person does: `#` in the prompt, Enter on the match. */
+async function attach(...titles) {
+  for (const title of titles) {
+    await type('prompt', `#${title}`);
+    await key('prompt', 'Enter');
   }
-  renderAttachedCards(host, [feat(1, 'Cancel order')], { onRemove: () => {}, flagOn: () => false });
-  assert.match(host.textContent, /Requirements unavailable/);
-  host.replaceChildren();
+}
+/** Remove every attached feature by its own button; one pass, so a remove that does nothing fails here instead of looping. */
+function detachAll() {
+  for (const seq of chips()) app.document.querySelector(`#attach-cards [data-seq="${seq}"] .ask-chip-x`).click();
+  assert.deepEqual(chips(), [], 'no feature is attached any more');
+}
+async function start() {
+  $('run-form').dispatchEvent(event('submit'));
+  await app.settle(12);
+}
+async function openForm() {
+  app.go('new');
+  await app.settle(6);
+}
+/** The Workspace target on workspace A. */
+async function toWorkspace() {
+  segment('workspace').click();
+  await app.settle(4);
+  await choose('workspaceSelect', 'ws-a');
+}
+
+let atBoot;   // what the page showed before any test
+before(async () => {
+  statusOf = () => 'ok';
+  sources = [];
+  await app.settle(8);
+  atBoot = { chips: chips(), checked: resolves.map((b) => b.seqs) };
 });
 
-test('app.js hides the wrapper only when the flag is off and nothing is attached', () => {
-  assert.match(appFlat, /field\.hidden = !flagOn\('requirements'\) && !\(state\.activePluginSource \? \[\] : items\)\.length/);
+beforeEach(async () => {
+  statusOf = () => 'ok';
+  sources = [];
+  answer = () => json({ error: 'not now' }, 400);
+  $('source-seg').querySelector('button[data-src="prompt"]').click();
+  await app.settle(3);
+  detachAll();
+  segment('project').click();
+  await app.settle(3);
+  await choose('projectSelect', '/a/shop');
+  for (const id of ['title', 'prompt', 'promptMarkdown']) $(id).value = '';
+  for (const list of [posts, searches, resolves]) list.length = 0;
 });
 
-test('app.js paints the strip from the store and the flag, and routes every project choice through the guarded change', () => {
-  assert.match(appFlat, /document\.getElementById\('attach-cards'\)/);
-  assert.match(appFlat, /renderAttachedCards\(cards, shown, \{ onRemove: \(seq\) => newRunAttachStore\.remove\(seq\)/);
-  assert.match(appFlat, /onFlagChange\('requirements', syncNewRunAttach\)/);
-  assert.match(appFlat, /const applyNewRunProject = createProjectChange\(/);
-  assert.match(appFlat, /function cycleNewRunProject\(\) \{[^}]*void applyNewRunProject\(/);
-  assert.doesNotMatch(appFlat, /function cycleNewRunProject\(\) \{[^}]*setRunTarget\(/);
-  assert.match(appFlat, /if \(attachedItems\.length\) newRunAttachStore\.clear\(\)/);
+test('the button sits right after the Task source field, with the cards beside it, and only the button is behind the flag', () => {
+  const btn = $('pull-from-requirements');
+  assert.equal(btn.getAttribute('data-flag'), 'requirements');
+  assert.equal(app.document.querySelectorAll('#pull-from-requirements').length, 1);
+  assert.equal($('source-field').nextElementSibling, $('pull-field'), 'its field follows #source-field');
+  assert.ok($('pull-field').contains(btn) && $('pull-field').contains($('attach-cards')));
+  for (let n = $('attach-cards'); n; n = n.parentElement) {
+    assert.doesNotMatch(n.getAttribute('data-flag') || '', /\brequirements\b/, `${n.id || n.tagName} must not be flag-gated`);
+  }
+});
+
+test('the button opens the picker on the run target; what is picked is counted on the button and kept for the tab', async () => {
+  const btn = $('pull-from-requirements');
+  assert.equal(btn.textContent, 'Pull from Requirements');
+  btn.click();
+  await app.settle(6);
+  assert.ok(app.document.querySelector('.req-dlg.feature-pick'), 'the multi-select picker');
+  assert.deepEqual([searches[0].scopeType, searches[0].scopeKey], ['project', 'shop-1']);
+  $('attach-pick-7').click();
+  app.document.querySelector('[data-ui="attach-pick-attach"]').click();
+  await app.settle(6);
+  assert.deepEqual(chips(), [7]);
+  assert.equal(btn.textContent, '1 feature');
+  assert.deepEqual(JSON.parse(app.window.sessionStorage.getItem(STORE_KEY)).items.map((i) => i.seq), [7]);
+});
+
+test('a # in either prompt box searches the run target; Enter attaches the match and starts nothing', async () => {
+  for (const id of ['prompt', 'promptMarkdown']) {
+    searches.length = 0;
+    await type(id, 'see #can');
+    assert.deepEqual(searches, [{ scopeType: 'project', scopeKey: 'shop-1', q: 'can' }], id);
+    assert.ok(hashPopup(), `${id}: the search is open`);
+    await key(id, 'Enter');
+    assert.deepEqual([$(id).value, chips(), hashPopup()], ['see ', [7], null], id);
+    app.document.querySelector('#attach-cards .ask-chip-x').click();
+  }
+  await toWorkspace();
+  searches.length = 0;
+  await type('prompt', '#can');
+  assert.deepEqual(searches, [{ scopeType: 'workspace', scopeKey: 'ws-a', q: 'can' }]);
+  assert.equal(posts.length, 0);
+});
+
+test('with the # search and the @ menu both open, Enter goes to the # search', async (t) => {
+  Object.defineProperty($('extras'), 'files', { value: [new app.window.File(['x'], '@notes.md')], configurable: true });
+  t.after(() => app.document.querySelector('#extrasPills .extra-pill-x').click());
+  $('extras').dispatchEvent(event('change'));
+  await app.settle(3);
+  FEATURES[1].title = 'Refund (@no order';
+  t.after(() => { FEATURES[1].title = 'Refund order'; });
+  await type('prompt', '#(@no');
+  assert.ok(hashPopup() && !$('mention-popup').hidden, 'both are open');
+  await key('prompt', 'Enter');
+  assert.deepEqual([chips(), $('prompt').value], [[8], '']);
+});
+
+// The three ways to change the run target from the form. `now` reads the target back.
+const CHANGES = [
+  { name: 'the project select', setup: async () => {}, change: () => choose('projectSelect', '/a/api'), now: () => $('projectSelect').value, was: '/a/shop', next: '/a/api' },
+  { name: 'the target segment', setup: async () => {}, change: async () => { segment('workspace').click(); await app.settle(4); }, now: target, was: 'project', next: 'workspace' },
+  { name: 'the workspace select', setup: toWorkspace, change: () => choose('workspaceSelect', 'ws-b'), now: () => $('workspaceSelect').value, was: 'ws-a', next: 'ws-b' },
+];
+
+test('a change of target asks before it removes attached features: Cancel puts the target back, OK changes it', async () => {
+  await checkRows(CHANGES.map((c) => ({ name: c.name, run: async () => {
+    segment('project').click();
+    await app.settle(3);
+    await choose('projectSelect', '/a/shop');
+    await c.setup();
+    await attach('cancel');
+    await c.change();
+    assert.ok(asking(), 'it asks');
+    assert.equal(dialogText(app.window).title, 'Remove attached features?');
+    await cancelDialog(app.window);
+    await app.settle(4);
+    assert.deepEqual([c.now(), chips()], [c.was, [7]], 'Cancel');
+    await c.change();
+    await confirmDialog(app.window);
+    await app.settle(6);
+    assert.deepEqual([c.now(), chips()], [c.next, []], 'OK');
+  } })));
+});
+
+test('a change of target with nothing attached, or to the target it is on, asks nothing', async () => {
+  await choose('projectSelect', '/a/api');
+  assert.deepEqual([asking(), $('projectSelect').value], [false, '/a/api']);
+  await attach('cancel');
+  await choose('projectSelect', '/a/api');
+  segment('project').click();
+  await app.settle(4);
+  assert.deepEqual([asking(), chips()], [false, [7]]);
+});
+
+test('Tab in the # search goes on to the next project, through the same question', async () => {
+  await type('prompt', '#r');
+  await key('prompt', 'Tab');
+  assert.equal($('projectSelect').value, '/a/api', 'nothing attached: at once');
+  assert.equal(searches.at(-1).scopeKey, 'api-1', 'the open search follows');
+  await toWorkspace();
+  await attach('cancel');
+  await type('prompt', '#r');
+  await key('prompt', 'Tab');
+  assert.deepEqual([asking(), target()], [true, 'workspace'], 'the target waits for the answer');
+  await cancelDialog(app.window);
+  await app.settle(4);
+  assert.deepEqual([target(), $('workspaceSelect').value, chips()], ['workspace', 'ws-a', [7]]);
+  await type('prompt', '#r');
+  await key('prompt', 'Tab');
+  await confirmDialog(app.window);
+  await app.settle(6);
+  assert.deepEqual([target(), chips()], ['project', []]);
+});
+
+test('attached features stand in for the text: Start sends their numbers only, from the prompt and the markdown source', async () => {
+  for (const [src, id, error] of [
+    ['prompt', 'prompt', 'Provide a prompt describing the task.'],
+    ['markdown', 'promptMarkdown', 'Provide markdown text or load a .md file.'],
+  ]) {
+    $('source-seg').querySelector(`button[data-src="${src}"]`).click();
+    await app.settle(3);
+    posts.length = 0;
+    await start();
+    assert.deepEqual([posts.length, fieldErrorText($(id))], [0, error], `${src}: nothing to run`);
+    await attach('cancel', 'refund');
+    await start();
+    assert.equal(posts.length, 1, src);
+    assert.deepEqual(posts[0].requirements, [{ seq: 7 }, { seq: 8 }], src);
+    assert.ok(!('prompt' in posts[0]) && !('promptMarkdown' in posts[0]), `${src}: no empty text`);
+    $(id).value = 'and be quick';
+    await start();
+    assert.deepEqual([posts[1][id], posts[1].requirements.length], ['and be quick', 2], `${src}: typed text goes along`);
+    $(id).value = '';
+    detachAll();
+  }
+});
+
+test('with the flag off Start sends no features, and the list is kept', async () => {
+  await attach('cancel');
+  setFlag(false);
+  $('prompt').value = 'do it';
+  await start();
+  assert.equal(posts.length, 1);
+  assert.ok(!('requirements' in posts[0]) && !posts[0].title, 'no features and no title from them');
+  assert.deepEqual([chips(), chipStatus()], [[7], ['Requirements unavailable']]);
+});
+
+test('the title: suggested from the features in the empty field, sent when it is left empty, never over a typed one', async () => {
+  const empty = $('title').placeholder;
+  await attach('cancel');
+  assert.equal($('title').placeholder, 'Cancel order');
+  await attach('refund');
+  assert.equal($('title').placeholder, 'Cancel order + 1 more');
+  await start();
+  $('title').value = 'Mine';
+  await start();
+  assert.deepEqual(posts.map((p) => p.title), ['Cancel order + 1 more', 'Mine']);
+  detachAll();
+  assert.equal($('title').placeholder, empty);
+});
+
+test('a plugin task source brings its own task: the button is off, the cards wait and nothing of them is sent', async () => {
+  await attach('cancel');
+  sources = [JIRA];
+  app.go('runs');
+  await app.settle(3);
+  await openForm();
+  $('source-seg').querySelector('button[data-plugin-src="jira/jira"]').click();
+  await app.settle(12);
+  assert.deepEqual([$('pull-from-requirements').disabled, $('attach-cards').hidden], [true, true]);
+  app.document.querySelector('.sp-row').click();
+  await app.settle(3);
+  await start();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].source.taskId, 'A-1');
+  assert.ok(!('requirements' in posts[0]));
+  $('source-seg').querySelector('button[data-src="prompt"]').click();
+  await app.settle(3);
+  assert.deepEqual([$('pull-from-requirements').disabled, chips()], [false, [7]]);
+});
+
+test('a feature that already has a run: Start asks, and only a yes sends it again', async () => {
+  answer = () => json({ code: 'RUN_IN_PROGRESS', error: 'FEAT-7 is already running.' }, 409);
+  await attach('cancel');
+  await start();
+  assert.deepEqual([dialogText(app.window).title, dialogText(app.window).message], ['A feature is already running', 'FEAT-7 is already running.']);
+  await cancelDialog(app.window);
+  await app.settle(6);
+  assert.deepEqual([posts.length, lastToast(app.document).title, chips()], [1, 'Start cancelled', [7]]);
+  await start();
+  await confirmDialog(app.window);
+  await app.settle(6);
+  assert.equal(posts.length, 3);
+  assert.deepEqual(posts[2], { ...posts[1], confirmAttachedRunning: true });
+});
+
+test('a feature the server no longer accepts: the form says which, and keeps the list', async () => {
+  answer = () => json({ code: 'REQUIREMENTS_UNAVAILABLE', error: 'FEAT-7 was archived.' }, 409);
+  await attach('cancel');
+  await start();
+  assert.deepEqual(cardAlertOf($('run-form')), { title: 'Run not started', detail: 'FEAT-7 was archived.' });
+  assert.deepEqual([posts.length, asking(), chips()], [1, false, [7]]);
+});
+
+test('the list is back when the page loads, and is checked with the server each time New run is shown', async () => {
+  assert.deepEqual(atBoot.chips, [7], 'from the session');
+  assert.deepEqual(atBoot.checked[0], [7]);
+  await attach('cancel');
+  app.go('runs');
+  await app.settle(6);
+  resolves.length = 0;
+  statusOf = () => 'archived';
+  app.window.location.hash = 'new';
+  await app.settle(8);
+  assert.deepEqual(resolves, [{ seqs: [7], scopeType: 'project', scopeKey: 'shop-1' }]);
+  assert.deepEqual([chips(), chipStatus()], [[7], ['Archived: remove to send/run']], 'it stays, and says why it cannot run');
+});
+
+test('an accepted run spends the features, a refused one keeps them', async () => {
+  await attach('cancel');
+  await start();
+  assert.deepEqual([posts.length, chips()], [1, [7]], 'refused');
+  answer = () => json({ runId: app.uid('run-') });
+  await start();
+  await openForm();
+  assert.deepEqual([posts.length, chips(), $('pull-from-requirements').textContent], [2, [], 'Pull from Requirements']);
+});
+
+test('each card removes its own feature; the field goes only when the flag is off and no card is left', async () => {
+  const shown = () => [$('pull-field').hidden, $('pull-from-requirements').hidden, $('attach-cards').hidden];
+  assert.deepEqual(shown(), [false, false, true], 'on, nothing attached');
+  setFlag(false);
+  assert.deepEqual(shown(), [true, true, true], 'off, nothing attached: at once');
+  setFlag(true);
+  assert.deepEqual(shown(), [false, false, true], 'and back');
+  await attach('cancel', 'refund');
+  assert.deepEqual(shown(), [false, false, false], 'on, attached');
+  app.document.querySelector('#attach-cards [data-seq="7"] .ask-chip-x').click();
+  assert.deepEqual(chips(), [8]);
+  setFlag(false);
+  await app.settle(3);
+  assert.deepEqual([...shown(), chipStatus()], [false, true, false, ['Requirements unavailable']], 'off, attached: the card says why');
+  app.document.querySelector('#attach-cards .ask-chip-x').click();
+  assert.deepEqual(shown(), [true, true, true], 'the last card takes the field with it');
 });

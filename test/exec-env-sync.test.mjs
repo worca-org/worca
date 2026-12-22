@@ -534,7 +534,7 @@ test('automatic relay restarts stop after 3 failures in a row; the next spawn tr
   ctl.failStarts = 10;
   ctl.dropStream();
   assert.ok(await until(() => logs.some((l) => l.startsWith('error model relay')), 15_000), logs.join('\n'));
-  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(env._relayRetryTimer, null, 'no retry is set');   // a fourth one would come after 4 s
   assert.equal(ctl.starts, 1 + 3, 'three restarts, then it stops trying');
   assert.equal(env.relay.alive, false);
   ctl.failStarts = 0;
@@ -554,7 +554,7 @@ test('a parked env whose relay a reconnect kills does not restart it; the resume
   const again = await E2bExecEnv.reconnect(env.resumeRecord(), { ...makeEnvOpts(sdk, f), scratchDir: tmp('worca-e2b-scratch-') });
   t.after(() => again.close('test'));
   assert.ok(await until(() => !env.relay.alive), 'the reconnect killed the old relay');
-  await new Promise((r) => setTimeout(r, 3000));                      // room for a (wrong) background restart (its pgrep waits up to 2 s)
+  await new Promise((r) => setTimeout(r, 3000));                      // real time, for real processes: room for a (wrong) background restart (its pgrep waits up to 2 s)
   assert.ok(!oldLogs.includes('warn model relay restarted'), oldLogs.join('\n'));
   assert.equal(env.relay.alive, false);
   assert.equal(again.relay.alive, true, 'the resumed env\'s relay survives');
@@ -574,7 +574,7 @@ test('a backoff retry still pending is cleared once beforeSpawn restarts the rel
   assert.ok(await until(() => ctl.starts === 2 && env._relayFails === 1), 'the first automatic restart failed; a retry is pending');
   await env.beforeSpawn();
   assert.equal(env.relay.alive, true);
-  await new Promise((r) => setTimeout(r, 1500));                      // past the 1 s retry
+  await new Promise((r) => setTimeout(r, 1500));                      // real time, beside real processes: past the 1 s retry
   assert.equal(ctl.starts, 3, 'the pending retry did not run');
   ctl.dropStream();                                                    // a real drop, long after any automatic restart
   assert.ok(await until(() => logs.filter((l) => l === 'warn model relay restarted').length === 2), logs.join('\n'));

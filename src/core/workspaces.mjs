@@ -16,7 +16,7 @@
 // Reads never throw: a missing row yields []/null. Writes run inside one tx() and
 // keep their validation throws (err(message, code), mirrors pipeline-delete.mjs) so
 // the server can map codes -> HTTP (BAD_REQUEST->400, DUPLICATE_*->409,
-// NOT_FOUND->404). workspacesFile() is retained (vestigial) for import-compat.
+// NOT_FOUND->404).
 
 import { statSync } from 'node:fs';
 import { realpath, rename, rm, stat } from 'node:fs/promises';
@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 
 import { atomicTmpName } from './fs-atomic.mjs';
 import { copyRegularFile } from './regular-file.mjs';
-import { worcaHome, normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
+import { normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
 import { probeContext } from './workspace-import.mjs';
 import { workModeForStart, normalizeVcs, effectiveWorkMode } from './project-kind.mjs';
 import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk, repoFromFiles } from './store.mjs';
@@ -86,11 +86,6 @@ const WORKSPACE_COLUMNS =
 
 /** description_origin values; anything else (NULL = before v40) reads as null. */
 const DESCRIPTION_ORIGINS = new Set(['generated', 'edited']);
-
-/** Absolute path to the workspace registry file. Sibling of projects.json. */
-export function workspacesFile() {
-  return join(worcaHome(), 'workspaces.json');
-}
 
 /** True when the path exists and is a directory. */
 function isDir(p) {
@@ -431,7 +426,7 @@ export async function listWorkspaces() {
 
 /**
  * Number of saved workspaces (matches listWorkspaces().length). Cheap COUNT(*).
- * Uses the bare `prepare` already imported at workspaces.mjs:30.
+ * Uses the bare `prepare` already imported from db.mjs.
  * @returns {number}
  */
 export function countWorkspaces() {

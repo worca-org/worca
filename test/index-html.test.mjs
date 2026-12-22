@@ -5,7 +5,11 @@ import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { renderIndexHtml, INDEX_THEME_ANCHOR, FLAG_GATES_ANCHOR } from '../src/core/index-html.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
+const KEYS = FLAGS.map((f) => f.key);
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
+const every = (on) => Object.fromEntries(KEYS.map((k) => [k, on]));
 const shell = readIndexHtml();
 const mini = `<!DOCTYPE html>\n${INDEX_THEME_ANCHOR}<head>${FLAG_GATES_ANCHOR}</head><body>x</body></html>`;
 
@@ -16,14 +20,15 @@ test('renderIndexHtml with flags', async () => {
       assert.ok(shell.indexOf(FLAG_GATES_ANCHOR) > shell.indexOf('href="/style.css"'));
     } },
     { name: 'on: data-flags lists it, no gate rule for it', run: () => {
-      const out = renderIndexHtml(mini, 'dark', 'simple', { flagsDemo: true, commandSummaries: true, runLabels: true, smartRunNaming: true, requirements: true, workflowTests: true, runTelemetry: true, sessionGroups: true, ticketUpdates: true, design: true, toolPanel: true });
-      assert.match(out, /<html lang="en" data-theme="dark" data-level="simple" data-flags="flagsDemo commandSummaries runLabels smartRunNaming requirements workflowTests runTelemetry sessionGroups ticketUpdates design toolPanel">/);
+      const out = renderIndexHtml(mini, 'dark', 'simple', every(true));
+      assert.ok(out.includes(`<html lang="en" data-theme="dark" data-level="simple" data-flags="${KEYS.join(' ')}">`), out);
       assert.match(out, /<style id="flag-gates"><\/style>/);
     } },
     { name: 'off: empty data-flags and one rule per off flag', run: () => {
-      const out = renderIndexHtml(mini, 'light', undefined, { flagsDemo: false, commandSummaries: false, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, sessionGroups: false, ticketUpdates: false, design: false, toolPanel: false });
+      const out = renderIndexHtml(mini, 'light', undefined, every(false));
       assert.match(out, /<html lang="en" data-theme="light" data-flags="">/);
-      assert.match(out, /<style id="flag-gates">\[data-flag~="flagsDemo"\]\{display:none!important\}\n\[data-flag~="commandSummaries"\]\{display:none!important\}\n\[data-flag~="runLabels"\]\{display:none!important\}\n\[data-flag~="smartRunNaming"\]\{display:none!important\}\n\[data-flag~="requirements"\]\{display:none!important\}\n\[data-flag~="workflowTests"\]\{display:none!important\}\n\[data-flag~="runTelemetry"\]\{display:none!important\}\n\[data-flag~="sessionGroups"\]\{display:none!important\}\n\[data-flag~="ticketUpdates"\]\{display:none!important\}\n\[data-flag~="design"\]\{display:none!important\}\n\[data-flag~="toolPanel"\]\{display:none!important\}<\/style>/);
+      const rules = KEYS.map((k) => `[data-flag~="${k}"]{display:none!important}`).join('\n');
+      assert.ok(out.includes(`<style id="flag-gates">${rules}</style>`), out);
     } },
     { name: 'flags omitted ⇒ byte-for-byte what it rendered before', run: () => {
       assert.equal(renderIndexHtml(mini, 'system'), mini);
@@ -34,8 +39,8 @@ test('renderIndexHtml with flags', async () => {
     } },
     { name: 'git: data-git after data-level / data-flags; omitted ⇒ no attribute', run: () => {
       assert.match(renderIndexHtml(mini, 'dark', 'simple', undefined, { git: false }), /<html lang="en" data-theme="dark" data-level="simple" data-git="off">/);
-      assert.match(renderIndexHtml(mini, 'light', 'expert', { flagsDemo: true, commandSummaries: false, runLabels: false }, { git: true }),
-        /<html lang="en" data-theme="light" data-level="expert" data-flags="flagsDemo" data-git="on">/);
+      assert.match(renderIndexHtml(mini, 'light', 'expert', { ...every(false), [KEY]: true }, { git: true }),
+        new RegExp(`<html lang="en" data-theme="light" data-level="expert" data-flags="${KEY}" data-git="on">`));
       assert.equal(renderIndexHtml(mini, 'dark', 'expert'), mini.replace(INDEX_THEME_ANCHOR, '<html lang="en" data-theme="dark" data-level="expert">'));
     } },
   ]);

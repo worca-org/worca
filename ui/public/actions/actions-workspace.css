@@ -6,7 +6,7 @@
 .act-co-empty{display:grid;gap:4px;padding:8px 20px 20px}
 .act-co-empty p{margin:0}
 
-/* The table itself is `.table` (:779); these are the card's deltas only. */
+/* The table itself is `.table`; these are the card's deltas only. */
 .act-table{font-size:var(--fs-body)}
 .act-table :is(th,td){padding-left:12px}
 .act-table :is(th,td):first-child{padding-left:20px}
@@ -53,7 +53,7 @@
   font-size:var(--fs-meta);color:var(--ink-2)}
 .act-stack-uses{margin-left:4px}
 
-/* Chips the rows add to the shared .badge contract (:798). */
+/* Chips the rows add to the shared .badge contract. */
 .badge.act-busy{background:var(--blue-bg);color:var(--blue-ink-strong);gap:5px}
 
 @media (prefers-reduced-motion:reduce){.act-fold>summary::before{transition:none}}

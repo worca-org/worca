@@ -2,7 +2,8 @@
 // headings, paragraphs, line breaks, nested lists, bold/italic, code and code blocks, links, pictures by their alt text,
 // table rows as `| a | b |` lines; every other tag is dropped.
 // Each tracker plugin carries this same file in its own lib/ folder, because a plugin ships alone and imports nothing
-// from another; test/chat-lib-drift.test.mjs holds the copies byte-identical, so edit one and copy it to the others.
+// from another; test/chat-lib-drift.test.mjs holds the copies byte-identical: edit this copy in plugins/jira-source,
+// then run `node tools/sync-plugin-lib.mjs --from plugins/jira-source`.
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 // Named, decimal (&#39;) and hex (&#x27;) entities; fromCodePoint so astral characters (emoji) survive.
 const entity = (m, e) => {

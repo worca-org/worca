@@ -11,6 +11,7 @@ import { builtinSlots, mergeSlots } from '../src/broker/slots.mjs';
 import { startBroker } from '../src/broker/main.mjs';
 import { createUsageTap, priceUsage, requestWithUsage } from '../src/broker/usage.mjs';
 import { startFakeUpstream, GOOD_KEY } from './helpers/fake-model-upstream.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
 const SECRET = 's'.repeat(48);
 const closers = [];
@@ -49,13 +50,14 @@ function rawPost(port, token, headers, path = '/p/anthropic/v1/messages') {
   });
   return { req, response };
 }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('V6: a declared body that never arrives gives the shared budget back at the body deadline', async () => {
   const { port, mint } = await broker({ inflightBodyBytes: 1000, bodyIdleMs: 300, bodyTotalMs: 5000 });
   const stalled = [];
   for (let i = 0; i < 2; i++) { const s = rawPost(port, (await mint()).token, { 'content-length': '480' }); s.req.flushHeaders(); stalled.push(s); }
-  await wait(800);
+  let answered = 0;
+  for (const s of stalled) s.response.then(() => { answered += 1; });
+  await waitFor(() => answered === 2, { timeout: 3000 });   // under bodyTotalMs: only the idle deadline answers this early
   const victim = rawPost(port, (await mint()).token, { 'content-length': String(Buffer.byteLength(BODY)) });
   victim.req.end(BODY);
   assert.equal((await victim.response).status, 200, 'another token is served once the stalled bodies time out');
@@ -86,7 +88,7 @@ test('V7: a client that stops reading a stream is booked in full once it counts 
   sock.pause();   // reads nothing, never hangs up
   sock.write(`POST /p/anthropic/v1/messages HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\nanthropic-version: 2023-06-01\r\nauthorization: Bearer ${token}\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
   let rows = [];
-  for (let i = 0; i < 50 && !rows.length; i++) { await wait(100); rows = await usage(spawnId); }
+  for (let i = 0; i < 50 && !rows.length; i++) { await sleep(100); rows = await usage(spawnId); }
   sock.destroy();
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].status, rows[0].inputTokens, rows[0].outputTokens], [200, 100000, 50000]);
@@ -169,7 +171,7 @@ test('V13: the shared body budget is given back once the body is forwarded, befo
   const up = await slowUpstream({ headerDelayMs: 600 });
   const { port, mint } = await broker({ inflightBodyBytes: 500 }, { upstream: { url: up.url } });
   const first = postStatus(port, (await mint()).token);
-  await wait(200);   // the first body is forwarded; its answer has not started
+  await sleep(200);   // the first body is forwarded; its answer has not started
   assert.equal(await postStatus(port, (await mint()).token), 200, 'a forwarded body no longer holds the budget');
   assert.equal(await first, 200);
 });
@@ -181,7 +183,7 @@ test('V13: a Copilot body stays in the budget until its answer arrives, then is 
     { upstream: { url: up.url }, slots: [copilot], env: { WORCA_BROKER_KEY_COPILOT: 'gho_test' } });
   const path = '/p/copilot/v1/messages';
   const first = postStatus(port, (await mint(['copilot'])).token, path);
-  await wait(200);
+  await sleep(200);
   assert.equal(await postStatus(port, (await mint(['copilot'])).token, path), 503,
     'Copilot may resend after a 401, so its body still holds the budget');
   assert.equal(await first, 200);

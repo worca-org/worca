@@ -12,7 +12,7 @@
 //   state.json   { "$format": "profiles/1", "profiles": { "<id>": { … } } }
 //   ticket-updates.json { "$format": "profiles/1", "profiles": { "<id>": { "<sourceId>": { … } } } }   Worca's own
 //
-// Secrets: mode 0600, atomic temp+rename (settings.mjs:89-92 idiom),
+// Secrets: mode 0600, atomic temp+rename (settings.mjs `persistSettings` idiom),
 // {"$env":"VAR"} indirection resolved at READ time only — stored verbatim so the
 // value never touches disk. Explicitly NOT in worca-cc.db.
 // With the secret vault on, a typed secret is stored as a Worca vault reference (owner `NAME/PROFILE/KEY`),

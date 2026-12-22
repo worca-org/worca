@@ -50,6 +50,14 @@ function prefilledIssue(payload) {
   return { ...buildIssueUrl(payload, { bugsUrl: APP_INFO.bugsUrl }), filename: reportFilename(payload) };
 }
 
+// POST /api/pipelines/:id/report — the metadata-only run report a user can paste
+// into a GitHub issue. buildRunReport is a pure read-by-id (run-report.mjs) that
+// resolves BOTH project and workspace runs, so this one route covers both families
+// and needs no /api/workspaces twin. POST, not GET: the body carries the reporter's
+// free text and the three opt-in flags, which do not belong in a logged URL.
+// Worca makes NO network call here — it returns a URL the browser opens.
+// Like its report-result neighbour above, a malformed id 404s rather than 400s: a
+// stale bookmark must read as not-found (see resolveRunScope).
 app.post('/api/pipelines/:id/report', async (req, res) => {
   const payload = await reportPayloadOr(res, req);
   if (!payload) return;

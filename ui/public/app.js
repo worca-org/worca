@@ -71,7 +71,7 @@ const state = {
   selectedWorkspaceId: '',   // '' === none; set ONLY in workspace target mode
   wsHumanInLoop: true,       // D-W1: Auto's Human in the loop on a workspace target — per run, never stored
   runTarget: 'project',      // 'project' | 'workspace' — New Pipeline target toggle
-  sync: freshSyncState(),    // #527: the New-pipeline Sync row (branch-sync.mjs#freshSyncState)
+  sync: freshSyncState(),    // #527: the source branch's sync state on New run (branch-sync.mjs#freshSyncState)
   syncChips: {},             // #527: projectKey -> SyncBlock, from GET /api/sync/projects
   // --- Creation wizard (ephemeral; reset on wizard entry and exit) ---
   wizard: { name: '', selectedPaths: [], starting: false, imports: [], importing: false },
@@ -112,7 +112,7 @@ import { mountRunsResize } from './runs-resize.mjs';
 import { decorFromState, applyDecor, isGraphManifest, ledgerRows } from './graph/run-decor.mjs';
 import { mountRunGraph } from './graph/run-hosts.mjs';
 import { scopeDetails } from './run-scope-line.mjs';
-import { nowRows, glanceCopy, nodeLabel, preflightOpen, dotState } from './run-glance.mjs';
+import { nowRows, glanceState, nodeLabel, preflightOpen, dotState } from './run-glance.mjs';
 import { foldTabs } from './tab-fold.mjs';
 import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, kindChip, RUN_KIND_CHIP, folderMembersOf } from './run-kind.mjs';
 import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBar, runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD } from './folder-changes.mjs';
@@ -192,8 +192,9 @@ import { createToolRegistry } from './tool-kinds.mjs';
 import { createTabModel } from './tool-tabs.mjs';
 import { createTabMirror } from './tool-mirror.mjs';
 import { createFilesKind } from './tool-files.mjs';
-// Changes is turned off (2026-11-17): in a chat it diffed only the project's checkout, not the chat's runs or PRs, which read as "no changes" beside a PR full of them. The kind (tool-changes.mjs) and its route (GET /api/tools/changes) are kept; to bring it back, undo the lines marked "Changes is turned off".
-// import { createChangesKind } from './tool-changes.mjs';
+// Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
+// It is parked because in a chat it diffed only the project's checkout, not the chat's runs or PRs, which read as "no changes"
+// beside a PR full of them. Its route (GET /api/tools/changes) stays.
 import { createBrowserKind, readRecentUrls, classifyUrl } from './tool-browser.mjs';
 import { createFrameVerdicts } from './frame-verdicts.mjs';
 import { linkDecision, linkHint, sameAddress } from './chat-link-route.mjs';
@@ -311,11 +312,7 @@ import { createAgentIconPicker } from './agent-icon-picker.mjs';
 import { stepOrder } from '../../src/shared/graph/steps.mjs';
 import { SESSION_DEFAULT_LABEL, sessionStartNotices } from '../../src/shared/graph/sessions.mjs';
 import { isBrowsableKind } from '../../src/shared/artifact-kinds.mjs';
-// artifact-view-media.mjs re-exports artifact-view.mjs's whole surface and widens
-// dispatch to the byte kinds, so upstream's module stays byte-identical;
-// artifact-view-c4.mjs re-exports THAT and adds the `c4` kind (the <worca-c4> viewer).
-import { BULK_KIND_THRESHOLD, viewerKindFor, renderArtifact, rawArtifactUrl,
-  renderMarkdown as renderArtifactMarkdown } from './artifact-view-c4.mjs';
+import { BULK_KIND_THRESHOLD, rawArtifactUrl, renderMarkdown as renderArtifactMarkdown } from './artifacts/render.mjs';
 // The popup viewer every artifact opener uses (Chat P5).
 import { openArtifactViewer, downloadArtifact, closeOpenViewer } from './artifacts/viewer.mjs';
 // Pinpoint (#669): act on selected text in the chat, run artifacts and the Diff tab.
@@ -324,7 +321,7 @@ import { decorateArtifact, decorateDiff } from './pinpoint-surfaces.mjs';
 import { trayKey as pinpointTrayKey } from './pinpoint-model.mjs';
 import { createArtifactBrowser } from './artifacts/browser.mjs';
 import { baseName as artifactBaseName } from './artifacts/common.mjs';
-import { resolveNodeTunables, modifiedFieldsOf, pruneNodeSelection, buildGraphNodeRows as ntBuildGraphNodeRows, buildNodeConfigRows as ntBuildNodeConfigRows } from './node-tunables.mjs';
+import { resolveNodeTunables, pruneNodeSelection, buildGraphNodeRows as ntBuildGraphNodeRows, buildNodeConfigRows as ntBuildNodeConfigRows } from './node-tunables.mjs';
 import { buildFeedbackRows as ntBuildFeedbackRows } from './loop-rows.mjs';
 import { renderAskEngineSection, readAskEngineSection, askPatchToSettingsBody } from './engine-settings-view.mjs';
 import { mountProjectSettings } from './project-settings-view.mjs';
@@ -1359,7 +1356,7 @@ if (topnavSearchRoot) createTopnavSearch({
 });
 
 // Restore before the first paint. `.sidebar` transitions width/flex-basis over
-// .2s (style.css:84-85) so the toggle animates; a restore is a starting state,
+// .2s so the toggle animates; a restore is a starting state,
 // not a gesture. This script is deferred, so the class lands after the first
 // style pass and the transition fires: measured in headless Chrome, the column
 // slid into the rail on every reload (transitionstart at ~50ms, still one pixel
@@ -2420,7 +2417,7 @@ function onHello(msg) {
   designActivity.hello(msg.design);              // Activity's builds, paused ones too (refreshAllCounts below repaints)
 
   // diff-comments-changed is a plain global broadcast with no per-socket buffer
-  // (ui/server.mjs:389-398), so any comment written while the socket was down is
+  // (onDiffCommentsChanged in ui/server.mjs), so any comment written while the socket was down is
   // simply lost. `hello` is the fresh-socket hook — the same one the backfill
   // subscribes ride — so replay the open Diff tab's poke here. Coalesced, so a
   // reconnect that lands mid-burst still costs one pass.
@@ -2450,21 +2447,6 @@ function currentView() {
 // ---------------------------------------------------------------------------
 // Steps tracker
 // ---------------------------------------------------------------------------
-
-// The agent-meta cache the Agents view and the composer palette read. Filled on
-// demand from GET /api/agents and cleared by every agent mutation, so a view
-// opened without ever visiting the Composer still shows real icons.
-const agentMetaCache = new Map();     // key -> normalized meta from GET /api/agents
-let _agentMetaPending = null;
-async function ensureAgentMeta(onReady) {
-  if (agentMetaCache.size) return;
-  if (!_agentMetaPending) _agentMetaPending = fetchAgents();
-  const res = await _agentMetaPending;
-  _agentMetaPending = null;
-  const list = Array.isArray(res) ? res : (res && Array.isArray(res.agents) ? res.agents : []);
-  for (const a of list) if (a && a.key) agentMetaCache.set(a.key, a);
-  if (list.length && typeof onReady === 'function') onReady();
-}
 
 // The palette the graph cards and the frozen-v1 chip strip read for --c.
 const COMPOSER_COLORS = { green: 'var(--green)', peach: 'var(--peach)', red: 'var(--red)', blue: 'var(--blue)', violet: 'var(--slate)', amber: 'var(--amber)' };
@@ -2874,13 +2856,6 @@ function subsByNode(subAgents) {
   return out;
 }
 
-// {nodeId: Array<sub>} — the .subs arrays from subsByNode, the shape the History
-// Agents tab (buildHdAgents) consumes. Bridges the C-layer Map grouping to the
-// D-layer object-of-arrays consumers.
-function subsByNodeArrays(subAgents) {
-  return Object.fromEntries([...subsByNode(subAgents)].map(([k, g]) => [k, g.subs]));
-}
-
 // Group key separator for (nodeId, cycle) dropdown groups. | never occurs
 // in a nodeId (alphanumerics + underscore) or an integer, so split is unambiguous.
 const CYCLE_KEY_SEP = '|';
@@ -2906,7 +2881,7 @@ function execKey(nodeId, executionId, cycle) {
   return `${nodeId}${CYCLE_KEY_SEP}${executionId || (cycle ?? 0)}`;
 }
 
-// {`${nodeId}|${cycle}`: Array<sub>} — like subsByNodeArrays but split per
+// {`${nodeId}|${cycle}`: Array<sub>} — the sub-agents of each node, split per
 // cycle so refine/review loops show one dropdown group per cycle (records carry
 // `cycle`). Insertion order = encounter order (already (started_at,id)-sorted from
 // the DB / push order live). Skips records with no nodeId.
@@ -2957,7 +2932,7 @@ function subsGroupsForRender(subAgents, steps, stepper) {
 }
 
 // Main-agent step status -> group header status ('run' | 'done' | 'stop'). A step written by
-// _nodeStep (src/core/orchestrator.mjs:1738) carries 'start' | 'done' | 'error' | 'stopped' |
+// the orchestrator's _execStep carries 'start' | 'done' | 'error' | 'stopped' |
 // 'paused'. Map 'done' -> done, the halts 'stopped'/'error' -> stop, and treat 'start' and the
 // transient 'paused' as in-flight 'run'.
 function stepGroupStatus(status) {
@@ -3379,34 +3354,6 @@ async function listWorkflows() {
   } catch {
     return [];
   }
-}
-
-async function getWorkflow(id) {
-  try {
-    const res = await fetch(`/api/workflows/${encodeURIComponent(id)}`);
-    if (!res.ok) return null;
-    return await safeJson(res);
-  } catch {
-    return null;
-  }
-}
-
-async function saveWorkflow({ name, domain, steps, feedbacks }) {
-  const res = await fetch('/api/workflows', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, domain, steps, feedbacks }),
-  });
-  const data = await safeJson(res);
-  if (!res.ok) throw new Error(data.error || `save failed (${res.status})`);
-  return { workflow: data.workflow, warnings: Array.isArray(data.warnings) ? data.warnings : [] };
-}
-
-async function deleteWorkflow(id) {
-  const res = await fetch(`/api/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  const data = await safeJson(res);
-  if (!res.ok) throw new Error(data.error || `delete failed (${res.status})`);
-  return true;
 }
 
 
@@ -4075,7 +4022,7 @@ function option(value, text) {
 // ---------------------------------------------------------------------------
 // New-Pipeline workflow config: PURE helpers (no DOM, no fetch). These flatten a
 // workflow's topology + the per-project run-config into row data the renderers
-// paint. Exposed on window.__np so jsdom unit tests can exercise them directly.
+// paint. The ones jsdom tests call directly are on window.__np, below.
 // ---------------------------------------------------------------------------
 
 // The New-Pipeline panel's OWN ports source. classifyLoops needs each agent's
@@ -4172,17 +4119,6 @@ function buildFeedbackRows(workflow, registry, runConfig, scripts) {
   return ntBuildFeedbackRows(workflow, registry, runConfig, scriptReg, panelPortsFn(registry || {}, scriptReg));
 }
 
-// First effort a model supports (used to seed a node's effort caption when none
-// is saved). '' when the model is unknown or advertises no efforts.
-function defaultEffortFor(modelId) {
-  const m = modelById(modelId);
-  return m && Array.isArray(m.efforts) && m.efforts.length ? m.efforts[0] : '';
-}
-
-// Phase key -> display label. Declared HERE, above the __np export literal, only
-// because that literal names it: a `const` declared 8 000 lines below is in its
-// temporal dead zone when the object is built and would throw
-
 // Test hook: expose the pure helpers (and a couple of collaborators the tests
 // reuse) without leaking them into the app's runtime contract.
 if (typeof window !== 'undefined') {
@@ -4191,21 +4127,13 @@ if (typeof window !== 'undefined') {
     buildNodeConfigRows,
     resolveNodeTunables,
     buildFeedbackRows,
-    defaultEffortFor,
     renderEffortSelect,
     renderAgentRows,
-    renderFeedbackRows,
-    renderWorkflowConfig,
-    modifiedFieldsOf,
-    agentSummaryText,
-    agentsHeaderText,
     pruneNodeSelection,
-    saveAgentRow,
     setAgentRowsEnabled,
     effectiveDefaultsOf,
     openAgentRows,
     _setModels: (m) => { state.models = Array.isArray(m) ? m : []; },
-    manifestFor,
     manifestSig,
     stepStatusByKey,
     makeRun,
@@ -4219,22 +4147,16 @@ if (typeof window !== 'undefined') {
     durByNode,
     costByNode,
     subsByNode,
-    subsByNodeArrays,
     subsByNodeCycleArrays,
-    execIdOf,
-    execKey,
     subsGroupsForRender,
     agentNodeIdSet,
-    cyclesPerNode,
     cycleAwareLabel,
     subAgentsOf,
-    findManifestNode,
     subAgentsForNode,
     subGroupStatus,
     runStepLabel,
     skillPillsHtml,
     agentTypePillHtml,
-    graphifyCountPillHtml,
     stepModelByNode,
     stepModelPillHtml,
     onStepSkills,
@@ -4247,13 +4169,10 @@ if (typeof window !== 'undefined') {
     rdStateCopy,
     isGraphRun,
     activeNodes,
-    activeCopy,
     runDecorFor,
     rdGlanceRun,
     finishRun,
     paintGraphFor,
-    paintLegacyStrip,
-    legacyChipRows,
     destroyGraphMounts,
     applyRunLogFilter,
     focusLogExecution,
@@ -4261,14 +4180,10 @@ if (typeof window !== 'undefined') {
     openSessionLog,
     paintLogFilters,
     readLogFilterFrom,
-    repaintFilteredLog,
     executionChipText,
-    paintExecChip,
-    wireExecChip,
     openRunArtifact,
     progressText,
     histCountsLine,
-    gateWireCopy,
     paintHdHeaderMeta,
     buildHdOverview,
     buildHdMemory,
@@ -4277,46 +4192,24 @@ if (typeof window !== 'undefined') {
     histStatusMeta,
     histPrEligible,
     mergePrStatus,
-    histWsShippable, histWsPrChipText, wsRollupPr, histCanShip, wsMemberNote,
-    // Test seam: the live list-model row (the object the detail screen re-resolves to).
-    historyRow: (projectKey, id) => (state.historyAll || []).find((r) => r && r.id === id && r.projectKey === projectKey) || null,
     pauseRun,
     hdShownStatus,
     upsertRun,
-    onHello,
-    isPaused,
     resumeRunFromCard,
     seedResumedLog,
     loadLiveLogs,
-    openStopModal,
-    closeStopModal,
-    rdCtx,
-    initRdTabs,
-    ensureRdTabs,
-    buildRdLogs,
-    buildRdOverview,
-    buildRdAgents,
     rdOpenRun,
-    rdUpdateSections,
-    rdAppendLogFrame,
     repaintRunDetail,
     rdTickHosts,
-    historyKeyForRun,
-    paintRdTerminal,
     rdRepaintLog,
-    rdMaybePaintLogFilters,
     initDetailTabs,
     detailTabsOf,
     openNewPipeline,
     onArtifact,
     onArtifactGone,
-    viewerKindFor,
-    renderArtifact,
-    mountRunArtifacts,
     buildRdArtifacts,
     buildHdArtifacts,
     openRunArtifactPopup,
-    downloadRunArtifact,
   });
 }
 
@@ -6824,7 +6717,7 @@ function renderWorkflowBody(r, panel, pq) {
       const diff = {};
       for (const k of ['model', 'effort', 'fanOut', 'askQuestions']) if (sel[k] !== undefined && sel[k] !== (base[id] || {})[k]) diff[k] = sel[k];
       // A model change carries its effort even when it equals the base's: the resolver drops a
-      // row's authored effort whenever the overlay names a model without one (workflows.mjs:664),
+      // row's authored effort whenever the overlay names a model without one (resolveGraph),
       // so `{model}` alone would run with NO effort while this table showed one (B1). The model
       // `change` handler always writes `sel.effort` next to `sel.model` (buildTunablesTable).
       if (diff.model !== undefined && sel.effort !== undefined) diff.effort = sel.effort;
@@ -7311,7 +7204,7 @@ function finishRun(r, status, frame) {
   r.pendingQuestion = null;
   r._answering = false;
   // No `done` frame carries a timestamp (the orchestrator emits {status,
-  // pipelineDir} and bufferEvent tags only runId, ui/server.mjs:308-313), so the
+  // pipelineDir} and bufferEvent in ui/server.mjs tags only runId), so the
   // arrival time is the only honest "finished at" the client can show. Read by the
   // detail Overview's terminal copy (§5.7).
   r.finishedAtMs = Date.now();
@@ -7971,7 +7864,7 @@ function mentionTokenAt(ta) {
   const upToCaret = ta.value.slice(0, ta.selectionStart ?? 0);
   const at = upToCaret.lastIndexOf('@');
   if (at < 0) return null;
-  if (at > 0 && !/[\s([{'"`,;:]/.test(upToCaret[at - 1])) return null;
+  if (at > 0 && !MENTION_LEFT_BOUNDARY.test(upToCaret[at - 1])) return null;
   const token = upToCaret.slice(at + 1);
   if (/\s/.test(token)) return null;
   return { start: at, token };
@@ -8125,10 +8018,8 @@ attachMentionAutocomplete(el.promptMarkdown);
 // `.value` semantics; only the colour comes from underneath.
 // ---------------------------------------------------------------------------
 
-// Same left-boundary class mentionTokenAt uses (app.js:4610, verified
-// character-for-character), so "bob@example.com" is never a mention.
-// Deliberately duplicated rather than extracted: hoisting a shared const would
-// mean editing the autocomplete block this feature is not otherwise touching.
+// What may sit right before a mention's "@". The highlighter and the completion
+// popup (mentionTokenAt) both read it, so "bob@example.com" is never a mention.
 const MENTION_LEFT_BOUNDARY = /[\s([{'"`,;:]/;
 // Punctuation that may TRAIL a mention — but only when it is itself terminal.
 const MENTION_RIGHT_PUNCT = /[)\]}'"`,;:.!?]/;
@@ -8197,8 +8088,8 @@ function scanMentions(text) {
   return marks;
 }
 
-// Resolved through `window.` like the ResizeObserver sites in this file
-// (app.js:1831, :1937): a bare lookup would miss a window-only test stub, and
+// Resolved through `window.` like the window.ResizeObserver sites in this
+// file: a bare lookup would miss a window-only test stub, and
 // jsdom 29.1.1 has no rAF at all (measured) — hence the macrotask fallback.
 const mentionRaf = (fn) =>
   (typeof window.requestAnimationFrame === 'function'
@@ -8252,17 +8143,17 @@ function syncMentionScroll(ta) {
 }
 
 // An overflowing textarea grows a scrollbar out of its own content width
-// (::-webkit-scrollbar is 10px here, style.css:769, and the rule is unqualified
+// (::-webkit-scrollbar is 10px here, and the rule is unqualified
 // so it applies to textareas). The backdrop does not scroll and so keeps that
 // strip, wrapping a column later than the textarea — a full line of divergence,
-// not a nudge. Hand it back the same width: with padding 13px 15px
-// (style.css:280) and paddingRight = 15 + 10, the backdrop's content box is
-// borderBox - 3 - 15 - 25 = borderBox - 43, and the textarea's is
-// clientWidth - 30 = (borderBox - 3 - 10) - 30 = borderBox - 43. Identical.
+// not a nudge. Hand it back the same width: with the shared field rule's padding
+// 8px 10px, a 1px border and paddingRight = 10 + 10, the backdrop's content box is
+// borderBox - 2 - 10 - 20 = borderBox - 32, and the textarea's is
+// clientWidth - 20 = (borderBox - 2 - 10) - 20 = borderBox - 32. Identical.
 //
-// offsetWidth and clientWidth are INTEGER-ROUNDED but the border is 1.5px a side
-// (style.css:279), so their difference for one and the same box reads 3 or 4
-// depending on where the fractional border edges snap. Taking that literally
+// offsetWidth and clientWidth are INTEGER-ROUNDED, so when the box's edges fall
+// on fractional pixels their difference for one and the same box can read a pixel
+// more than the borders alone. Taking that literally
 // writes a phantom 1px gutter with no scrollbar present, narrowing the
 // backdrop's content box and moving a wrap point — exactly the drift this
 // function exists to stop. The real scrollbar is 10px, so anything under 4px is
@@ -8298,7 +8189,7 @@ function repaintMentionHighlight(ta) {
 
 // Geometry-only refresh: no scan, no DOM rebuild. The metrics can change with
 // no `input` and no hook — dragging the resize grip, or a window resize adding
-// or removing the scrollbar. (.grid.single is minmax(0,864px) at style.css:260,
+// or removing the scrollbar. (.grid.single is minmax(0,864px),
 // so the column really does narrow below an 864px viewport.)
 function syncMentionMetrics(ta) {
   if (!ta || !ta._mentionHl) return;
@@ -8343,7 +8234,7 @@ function attachMentionHighlight(ta) {
   ta.addEventListener('scroll', () => syncMentionScroll(ta));
   // A ResizeObserver on the textarea covers the grip drag and every reflow that
   // changes its border box. Resolved through `window.` and typeof-guarded, like
-  // app.js:1831 / :1937 / :8514 — jsdom 29.1.1 has none (measured), and the one
+  // the file's other ResizeObserver sites — jsdom 29.1.1 has none (measured), and the one
   // test that stubs it sets window.ResizeObserver only. (Full-page zoom is NOT
   // covered and does not need to be: it scales device pixels, not the CSS-px
   // boxes both layers are laid out in.)
@@ -10648,7 +10539,7 @@ function wsRescanStages(runId) {
       if (n.uiPhase === 'task' || n.uiPhase === 'end') continue;
       const mine = records.filter((x) => x && x.nodeId === n.id);
       out.push({ id: n.id, label: n.label || n.id,
-        active: mine.some((x) => ['act', 'ask'].includes(dotState(x))), done: mine.length > 0 && mine.every((x) => dotState(x) === 'done') });
+        active: mine.some((x) => dotState(x) === 'act'), done: mine.length > 0 && mine.every((x) => dotState(x) === 'done') });
     }
   }
   return out;
@@ -11880,11 +11771,10 @@ if (typeof window !== 'undefined') {
 // ---- Agents management view -------------------------------------------------
 
 // After any agent mutation: drop the new-pipeline config registry memo
-// (getAgentsApi) and the run-graph agent-meta cache, so both refetch on demand.
+// (getAgentsApi), so it refetches on demand.
 /** Resolves when the open Workflows view has reloaded its registry (at once off the view: it reloads on re-entry). */
 function invalidateAgentCaches() {
   state.agents = {};
-  agentMetaCache.clear();
   gvAgentsDirty = true;           // the composer re-reads /api/agents on re-entry
   return gvComposer && currentShownView === 'workflows' ? gvLoadAgents() : Promise.resolve();
 }
@@ -13091,11 +12981,6 @@ if (typeof window !== 'undefined') {
 // custom confirm modal. Shares state.projects with the New-pipeline dropdown.
 // ---------------------------------------------------------------------------
 
-// The one bin/trash icon used across the UI (mirrors app.js:1775). Static markup
-// -> safe to assign via innerHTML.
-const TRASH_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
 function setProjectsMsg(text, kind) {
   reportStatus(el.projectsMsg, 'form-msg', text, kind);
 }
@@ -14289,7 +14174,7 @@ function renderProjectsList() {
   cols.append(Object.assign(document.createElement('span'), { textContent: 'Project' }), colSync, colTeam, document.createElement('span'));
 
   const list = document.createElement('div');
-  list.className = 'saved-list';   // real, styled class (style.css:671)
+  list.className = 'saved-list';   // real, styled class
   for (const p of state.projects) list.appendChild(buildProjectRow(p));
   const empty = Object.assign(document.createElement('div'), { className: 'proj-empty', textContent: 'No projects in this state.', hidden: true });
 
@@ -16097,7 +15982,7 @@ if (el.projectBulkModal) {
   el.projBulkClose.addEventListener('click', () => projBulkGuard.cancel());
 }
 
-// Test hook (mirrors window.__agents at app.js:4219).
+// Test hook (mirrors window.__agents).
 if (typeof window !== 'undefined') {
   window.__projects = {
     loadProjectsView, renderProjectsList, buildProjectRow, deleteProject,
@@ -16257,7 +16142,7 @@ function onAgentGenEvent(msg) {
 async function saveGeneratedAgent() {
   const root = document.getElementById('agw-step-3');
   const { meta, markdown, problems } = agentFormRead(root);
-  // The wizard derives the key from the FINAL display name (agent-store.mjs:56):
+  // The wizard derives the key from the FINAL display name (createAgent in agent-store.mjs):
   // the user may rename the draft on Step 3, and the key must follow. Only the
   // card editor PUTs an existing key — and a chat draft (Edit… on its card) keeps the key the chat gave it, renamed or
   // regenerated: its card's Save & add, its `then` ops and a build card's draft list name the agent by that key (a
@@ -16331,10 +16216,6 @@ if (el.agwOwnToggle) el.agwOwnToggle.addEventListener('keydown', (e) => {
   e.preventDefault();
   el.agwOwnToggle.click();
 });
-
-if (typeof window !== 'undefined') {
-  window.__agw = { enterAgentWizard, showAgentWizardStep, startAgentGenerate, onAgentGenEvent, saveGeneratedAgent, abortAgentGen, resetAgentWizard };
-}
 
 // ---------------------------------------------------------------------------
 // Start a run
@@ -16911,7 +16792,7 @@ function syncPreviousBranchOption(select) {
 function syncPreviousBranchEverywhere() {
   const before = el.sourceBranch ? el.sourceBranch.value : '';
   syncPreviousBranchOption(el.sourceBranch);
-  // The value moved without a change event: repaint the Sync row (hidden for "the run before it",
+  // The value moved without a change event: repaint the Branches rows (hidden for "the run before it",
   // which also keeps a touched Auto-sync switch out of the POST), or re-read HEAD's branch.
   if (el.sourceBranch && el.sourceBranch.value !== before && state.runTarget !== 'workspace') {
     if (el.sourceBranch.value === PREVIOUS_BRANCH || (state.sync.block && state.sync.block.base === effectiveBase())) paintSyncRowNow();
@@ -17615,7 +17496,7 @@ function onChannelStatus(msg) {
 }
 
 // POSTs both keys; the route writes only the keys present in the body, and an
-// explicitly empty one resets that key to its default (ui/server.mjs:1656).
+// explicitly empty one resets that key to its default (POST /api/settings).
 async function saveSettings(root, projectsRoot, opts = {}) {
   if (!el.settingsSave) return;
   const r = await postSettingsCard({ root, projectsRoot }, {
@@ -17891,7 +17772,7 @@ const THEME_MODES = ['system', 'light', 'dark'];
 function syncThemeColorMeta() {
   const meta = document.querySelector('meta[name="theme-color"]');
   // Resolved by the browser; never getPropertyValue('--bg'), which is the raw light-dark() text.
-  // `window.` — the bare global is not the jsdom window's under the test boots (house rule, app.js:5115).
+  // `window.` — the bare global is not the jsdom window's under the test boots (house rule, as in attachMentionHighlight).
   let bg = '';
   try { bg = window.getComputedStyle(document.body).backgroundColor || ''; } catch { bg = ''; }
   // A fully transparent background is "no colour": read the alpha rather than comparing
@@ -18802,7 +18683,7 @@ document.getElementById('wsScanModelsReset')?.addEventListener('click', (e) => p
 settingsCardDirty('wsScanModelsSave');
 
 // Browse… for the projects root: native OS dialog, in-app modal fallback —
-// the same two endpoints the add-project Browse button uses (app.js:3793).
+// the same two endpoints the add-project Browse button uses (pickFolder, then openFolderBrowser).
 if (el.settingsProjectsRootBrowse) {
   el.settingsProjectsRootBrowse.addEventListener('click', async () => {
     el.settingsProjectsRootBrowse.disabled = true;
@@ -20011,15 +19892,6 @@ function paintActionsStrips(runId) {
     el.replaceChildren(...(model ? [renderOverviewStrip(model, { doc: document, handlers: stripHandlers(el) })].filter(Boolean) : []));
   }
   repaintTryHeads(runId);
-}
-/** Mount point: stamps the run id and scope, then paints from the cache or fetches the model once. */
-async function paintActionsStrip(strip, runId, scopeQuery) {
-  strip.dataset.runId = runId; strip.__scopeQuery = scopeQuery;
-  if (!actionsModelCache.has(runId)) {
-    const r = await actionsCall('GET', actionsRunUrl(runId, '/actions', scopeQuery));
-    if (r.ok) actionsModelCache.set(runId, r.data);
-  }
-  paintActionsStrips(runId);
 }
 /** Refetch one run's model into the cache, repaint its strips and refresh its open controllers. */
 async function refreshActionsModel(runId, scopeQuery) {
@@ -23278,10 +23150,6 @@ if (el.pluginModalBody) {
 
 if (el.guardrailCreateBtn) el.guardrailCreateBtn.addEventListener('click', () => openGuardrailWizard('create'));
 
-if (typeof window !== 'undefined') {
-  window.__guardrails = { loadGuardrailsView, openGuardrailWizard, deleteGuardrailSetFlow, grvState, grvSave, grvMutate };
-}
-
 // ---------------------------------------------------------------------------
 // Per-card Stop. POST /api/stop; on success the server emits state(stopped) +
 // done, which finishRun handles (card drops out + History refresh). On failure
@@ -23621,7 +23489,7 @@ document.addEventListener('click', (e) => {
 
 // ---------------------------------------------------------------------------
 // Stop confirmation modal (design §6 / D5). A dedicated overlay, not confirmModal:
-// confirmModal (app.js:6030) is a SHARED singleton whose whole API is six plain
+// confirmModal is a SHARED singleton whose whole API is six plain
 // strings written into seven fixed nodes. It has no slot for this dialog's --field
 // identity block (run title + branch, mono, two lines), no inline error slot, and
 // no busy state — it hides and resolves on the first click. Teaching it those
@@ -28237,15 +28105,6 @@ function wsMemberNote(m) {
   if (!m.survived) return 'Branch no longer exists';
   return 'No PR yet';
 }
-// The card chip (clarification: an aggregate on the card, per-repo links in the header).
-function histWsPrChipText(p) {
-  const ms = histWsMembers(p);
-  const withPr = ms.filter((m) => prLive(m.pr));
-  if (!withPr.length) return '';
-  const total = ms.filter((m) => m.affected || prLive(m.pr)).length;
-  const merged = withPr.filter((m) => prStateOf(m.pr) === 'MERGED').length;
-  return `PRs ${withPr.length}/${total}${merged ? ` · ${merged} merged` : ''}`;
-}
 // The run-level PR a workspace row reports (mirrors workspace-prs.mjs rollupMemberPrs).
 function wsRollupPr(p) {
   const live = histWsMembers(p).filter((m) => prLive(m.pr))
@@ -28313,8 +28172,8 @@ function paintPushBtn(btn, record, push) {
 async function postPushSource(record) {
   const res = await fetch('/api/push', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    // The ship-it modal's own payload shape (:18052). projectKey/projectDir come from listAllPipelines'
-    // project tag (artifacts.mjs:2108), not rowToHistoryEntry.
+    // The ship-it modal's own payload shape (openShipItModal). projectKey/projectDir come from listAllPipelines'
+    // project tag, not rowToHistoryEntry.
     body: JSON.stringify({ projectKey: record.projectKey, projectDir: record.projectDir || null, id: record.id }),
   });
   const dd = await safeJson(res);
@@ -28358,7 +28217,7 @@ function hdSyncPr(projectKey, id, row) {
 }
 
 // ── History glance ──────────────────────────────────────────────────────────
-// The Running page's status line, trail and result sheet over the SAVED run. The run
+// The Running page's glance over the SAVED run. The run
 // controls sit in the shared bar, as on the Running page; the card's one action, the
 // pull request, mirrors the Details header's control, so there is one wiring and one
 // busy state.
@@ -28366,19 +28225,8 @@ function paintHdGlance(screen, record, data) {
   const glance = screen && screen.querySelector('.hd-glance');
   if (!glance || !data || !data.state) return;
   const st = data.state;
-  const run = { status: st.status, steps: st.steps, stepper: st.stepper, pendingQuestion: null, active: st.active };
-  const meta = histStatusMeta({ status: st.status });
-  const results = data.results || null;
-  const checks = results ? hdChecks(results) : [];
-  const s = results && results.summary;
-  const pr = glancePrInput(record);
-  const mode = hdWorkMode(record, data); const folder = mode === 'folder'; const gitChrome = gitOn() && isGitRun(hdRunOf(record, data)); const changes = folder ? (hdChangesOf(record, data) || { state: 'pending' }) : null; const fc = changesCounts(changes);
-  const copy = glanceCopy(run, {
-    pill: { text: meta.word }, checks: results ? checks.length : null, lastLine: '',
-    pr, files: folder ? (fc ? fc.total : null) : (s ? (s.filesNew || 0) + (s.filesChanged || 0) + (s.filesDeleted || 0) : null),
-    changes, gitChrome: folder || gitChrome,
-  });
-  screen.dataset.glance = copy.state;
+  const mode = hdWorkMode(record, data); const folder = mode === 'folder'; const changes = folder ? (hdChangesOf(record, data) || { state: 'pending' }) : null;
+  screen.dataset.glance = glanceState({ status: st.status });   // the status alone: a saved run asks nothing
 
   // The bar names the run; its state is the headline below.
   const hdTitle = screen.querySelector('.hd-title');
@@ -30312,6 +30160,11 @@ function detailTabsOf(screen) {
   return (screen && detailTabState.get(screen)) || null;
 }
 
+/** A tab's count as its More row's hint: none when the count is tagged above the interface level. */
+function menuHintOf(badge) {
+  return badge && levelAtLeast(badge.dataset.minLevel || 'simple') ? badge.textContent : undefined;
+}
+
 // Table-driven pill row + lazily-built section bodies for a detail screen.
 // `tabs` is a list of { key, label, badge(ctx), visible(ctx), build(sec, ...args) }.
 // `opts` names the markup — { tabsSel, secsSel, tabClass, secClass, badgeClass,
@@ -30334,10 +30187,6 @@ function detailTabsOf(screen) {
 //               The screen's state `relayout()` recomputes this after a level, git,
 //               visibility or size change (a ResizeObserver on the bar and its buttons,
 //               released by `dispose()`); without `overflow` it does nothing.
-/** A tab's count as its More row's hint: none when the count is tagged above the interface level (slice 10, I6). */
-function menuHintOf(badge) {
-  return badge && levelAtLeast(badge.dataset.minLevel || 'simple') ? badge.textContent : undefined;
-}
 function initDetailTabs(screen, tabs, ctx, opts) {
   const {
     tabsSel, secsSel, tabClass, secClass, badgeClass, idPrefix,
@@ -30557,13 +30406,12 @@ function hdAwayOthers(data) {
 
 const HD_TABS = [
   // File count = filesNew + filesChanged ONLY: deleted files carry status 'D'
-  // INSIDE changedFiles (results.mjs:22-53; NEW_STATUS is {A,C}) and are ALSO
+  // INSIDE changedFiles (bucketFiles in results.mjs; NEW_STATUS is {A,C}) and are ALSO
   // counted in filesDeleted, so adding filesDeleted double-counts every deletion
   // against the rendered file list.
   // ONE order on both run pages (RD_TABS matches), in the order a reader asks: what did
   // it produce and what was it asked (Overview · Task · Diff · Artifacts), what can I do with it (Actions), then how did it
-  // get there, coarse to fine (Workflow · Q&A · Logs · Agents). "Details ›" opens the first shown tab; the trail
-  // opens Workflow.
+  // get there, coarse to fine (Workflow · Q&A · Logs · Agents). "Details ›" opens the first shown tab.
   { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdOverview(...a) },
   // The run's prompt, second: what it was asked, right after what it did.
   { key: 'task', label: 'Task', menuIcon: 'tab-task', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdTask(...a) },
@@ -30654,13 +30502,13 @@ function initHdTabs(screen, record, data) {
 // list keeps BOTH spellings and the log's own dropdown picks the winner, so
 // neither vintage has to be detected — and the phase spelling can never win by
 // accident, because no log line has ever carried a phase string as its source
-// (_onAgentEvent is only ever called with node.key, orchestrator.mjs:2953).
+// (the orchestrator's _execCtx calls _onAgentEvent with a node's key only).
 // The STAMP'S OWN spelling stays first, so a workflow that legitimately keys an
 // agent `review` or `plan` still resolves to itself whenever the run logged
 // under it; the legacy role is strictly a fallback.
 // Only the phases a frozen v1 manifest can actually name are listed;
 // `clarify` is absent because its key and its phase are the same string
-// (workflows.mjs:388), so the single-candidate path already resolves it.
+// (UI_PHASE.clarify), so the single-candidate path already resolves it.
 const LEGACY_PHASE_SOURCE = {
   plan: 'planner', refine: 'refiner', implement: 'implementer', review: 'reviewer',
 };
@@ -30698,7 +30546,7 @@ function wireHdGraphLogLinks(screen) {
   // the nodes that exist right now. That is enough on this screen — the only
   // repaint a History detail ever does is paintRunGraph, which mutates nodes in
   // place and writes no attribute on a NODE's root element (its only data-*
-  // writes are host.dataset.wiresSig/ns on .run-flow itself, app.js:1025/1032) —
+  // writes are host.dataset.wiresSig/ns on .run-flow itself) —
   // and nothing here re-runs the renderer's structural rebuild. If that ever
   // changes, this pass has to move with it; the listeners would not.
   // v1 cards carry data-log-source and title in `.nmeta b`; v2 (graph) cards carry
@@ -31148,7 +30996,7 @@ function hdDiffFileRows(results) {
 }
 
 // Per-file count chip. A file entry carries EITHER {added,removed} OR
-// {binary:true} — never both (results.mjs:22-53).
+// {binary:true} — never both (bucketFiles in results.mjs).
 function hdFileCountsNode(doc, f) {
   const out = doc.createElement('span');
   out.className = 'mono hd-diff-counts';
@@ -31161,10 +31009,10 @@ function hdFileCountsNode(doc, f) {
   }
   if (f.added == null) return out;
   const add = doc.createElement('span');
-  add.className = `diff-add${f.added === 0 ? ' is-zero' : ''}`;
+  add.className = 'diff-add';
   add.textContent = `+${f.added}`;
   const del = doc.createElement('span');
-  del.className = `diff-del${f.removed === 0 ? ' is-zero' : ''}`;
+  del.className = 'diff-del';
   del.textContent = `−${f.removed}`;
   out.append(add, doc.createTextNode(' '), del);
   return out;
@@ -32192,8 +32040,8 @@ function buildHdOverview(sec, record, data) {
   // The worktree is the Details strip's Expert cell (C9).
   const wt = st.branch && typeof st.branch === 'object' ? st.branch : {};
   // `worktreeRemoved` is ABSENT on a paused run, `true` after teardown
-  // (orchestrator.mjs:1443/1489/1498/1597/1604) and explicitly `false` on the
-  // commit-failure path (:1721, asserted by test/run-root-teardown.test.mjs:145).
+  // (the run harness's worktree and run-root teardowns) and explicitly `false` on the
+  // commit-failure path (_recordCommitFailure; test/run-root-teardown.test.mjs asserts it).
   // So it is tri-state, and `!== true` is the correct test for all three — do NOT
   // "simplify" it to `=== false`, which would read `released` for every paused run.
   // Running rows are in History too (listAllPipelines filters only
@@ -32203,7 +32051,7 @@ function buildHdOverview(sec, record, data) {
   const wtLive = PAUSED_STATUSES.includes(wtStatus) || ['running', 'starting'].includes(wtStatus);
   const retained = !!record.retainedWork || (wtLive && !!wt.worktreeDir && wt.worktreeRemoved !== true);
   // NOTE: `record.retainedWork` is stripped from the localStorage cache
-  // (app.js:8161) and absent from a deep link's stub, so this card can read
+  // (writeHistoryCache) and absent from a deep link's stub, so this card can read
   // `released` for a commit-failed run until the authoritative row lands. That
   // window closes ONLY because refreshHdOverviewTab() repaints this body from
   // refreshHdFromRow — nothing else ever rebuilds a tab. (Do not "simplify" that
@@ -32454,7 +32302,6 @@ function watchWorkflowWidth(screen, card) {
   ro.observe(screen);
   card._rwfRo = ro;
 }
-if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { paintWorkflowCard, runMemoryOf });
 
 /** The run's setup as it started (GET /api/pipelines/:id/setup), once per run per page load: it never changes. */
 const runSetupCache = new Map();   // pipelineId → Promise<setup | null>
@@ -32507,7 +32354,7 @@ function buildHdTask(sec, record, data) {
 
 // One sub-agent's wall time. `durationMs` is authoritative when the orchestrator
 // recorded it; everything else on a sub-agent row except id/status/skills may be
-// null (listSubAgents, artifacts.mjs:387-411), so fall back to the timestamp pair
+// null (listSubAgents in artifacts.mjs), so fall back to the timestamp pair
 // and give up rather than render a negative or NaN span.
 function hdSubDuration(s) {
   if (s && s.durationMs != null && Number.isFinite(Number(s.durationMs))) return Number(s.durationMs);
@@ -32769,12 +32616,7 @@ function buildHdLogs(sec, record, data) {
 // Running detail: section tabs (spec §5.5-§5.8)
 // ---------------------------------------------------------------------------
 
-// NB: `RD_TERMINAL` is NOT declared here — it is declared once beside
-// `paintRdHeader` (C14), which gates Pause/Stop on the same set. Grep for its
-// declaration before adding one: C14's check must find exactly one line, so this
-// comment deliberately does not spell the pattern out and become a second hit.
-// Add nothing. A second declaration is a `SyntaxError: Identifier 'RD_TERMINAL'
-// has already been declared` at module load, which blanks the UI.
+// RD_TERMINAL is declared once, above runDetailParts: a second declaration is a SyntaxError at load that blanks the UI.
 
 // The one context object every RD_TABS callback receives. Deliberately just the
 // run plus its screen: the table is re-consulted on every live frame, so anything
@@ -32787,8 +32629,8 @@ function rdCtx(r) {
 
 const RD_WORKFLOW_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="9" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="14" width="6" height="6" rx="1.5"/><path d="M9 12h3m0 0V7h3m-3 5v5h3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-// The Details tabs. Overview first and default; Workflow is the graph the glance's
-// trail summarises (the trail opens it directly). Diff reads the live worktree while the run goes (GET
+// The Details tabs. Overview first and default; Workflow is the run's graph.
+// Diff reads the live worktree while the run goes (GET
 // /api/runs/:id/live-diff) and the persisted patch once it is over; Q&A is the record
 // of every question the run asked. A question still WAITING renders on the glance,
 // not here.
@@ -34891,8 +34733,8 @@ const askRunStore = Object.freeze({
   },
   subscribe(fn) { askRunListeners.add(fn); return () => { askRunListeners.delete(fn); }; },
 });
-// Test hook — assigned HERE, after the const, never inside the window.__np literal at :2183: that literal is built
-// at module evaluation, when this const is still in its temporal dead zone (the trap app.js:2176-2178 documents).
+// Test hook — assigned HERE, after the const, never inside the window.__np literal near the top of the file: that
+// literal is built at module evaluation, when this const is still in its temporal dead zone (reading it there throws).
 if (typeof window !== 'undefined' && window.__np) window.__np.askRunStore = askRunStore;
 /** Every per-run frame ends here (the dispatcher tail, run-created, the hello merge): the chat's cards decide what to repaint. */
 function pokeAskRuns(runId, type) {
@@ -35271,7 +35113,7 @@ function statusPill(r) {
     return { family: 'amber', text: 'Paused' };
   }
   // Same family as `paused`: an interrupted run is parked and resumable, and
-  // PAUSED_STATUSES (app.js:10286) already treats it that way.
+  // PAUSED_STATUSES already treats it that way.
   if (r.status === 'interrupted') return { family: 'amber', text: 'Interrupted' };
   if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
   if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
@@ -35289,7 +35131,7 @@ function statusPill(r) {
 }
 
 // Status AVATAR family + glyph for a live run. Mirrors histStatusMeta /
-// paintHistStatusIcon (app.js:9417-9434) in shape, with one deliberate
+// paintHistStatusIcon in shape, with one deliberate
 // difference: paintHistStatusIcon toggles the .sic children on `family` because
 // History's four families map 1:1 onto four glyphs. Running's amber family
 // carries TWO glyphs (a pending question vs a pause), so the toggle keys on
@@ -35591,9 +35433,9 @@ function paintAutoDeciding(host, decor) {
   const live = !(decor && decor.live === false);
   // A24 belongs to a run that can never decide again. A run PARKED mid-decision can:
   // the resume point keeps `auto.status` at 'deciding' and `resume()` re-enters
-  // `_decideTopology` (src/core/orchestrator.mjs:147-157), and a parked run is
+  // `_decideTopology` (src/core/orchestrator.mjs), and a parked run is
   // resumable from the Running card AND from History. So the frozen line is reserved
-  // for a non-live run that is not parked; a park says so. PAUSED_STATUSES (:11022) is
+  // for a non-live run that is not parked; a park says so. PAUSED_STATUSES is
   // the app's own parked set — deliberately not isTerminalStatus, which counts
   // 'interrupted' as over.
   const parked = PAUSED_STATUSES.includes(String((run && run.status) || '').toLowerCase());
@@ -35996,9 +35838,8 @@ async function openRunArtifact(ctx, path, srcKind) {
 }
 
 // ── Per-step artifact viewers (Phase 3 UI) ──────────────────────────────────
-// DOM glue for per-step artifacts. The pure primitives live in
-// ./artifact-view.mjs (viewerKindFor / renderArtifact);
-// this block lists a run's artifacts in the Artifacts tab, opens one through the id-based
+// DOM glue for per-step artifacts. The viewers live in ./artifacts/render.mjs; this block
+// lists a run's artifacts in the Artifacts tab, opens one through the id-based
 // GET /api/runs/:id/artifact route, and renders it with the typed viewer. Content
 // is untrusted DATA — the markdown path reuses the vendored marked + DOMPurify.
 
@@ -36670,13 +36511,6 @@ onFlagChange('requirements', (on) => { if (!on && currentView() === 'requirement
 // the design-* frames and hello's design list. A design opens as its chat (docs/design.md, "In the chat"): the Chat page's design
 // slot holds its dock, the tool panel's Design tab its stage.
 const designSendWs = (obj) => { const s = state.ws; if (s && state.wsReady) { try { s.send(JSON.stringify(obj)); } catch { /* ignore */ } } };
-// As the Workflows chat's: once marked loads, the open design chat paints its replies again.
-const designRenderMarkdown = (text, mount) => {
-  const out = hdMarkdown.render(text);
-  if (out && out.kind === 'md') { mount.classList.add('ask-md'); mount.replaceChildren(out.frag); return; }
-  mount.textContent = text;
-  if (!hdMarkdown.isReady() && !hdMarkdown.isFailed()) void hdMarkdown.ensure().then((ok) => { if (ok) designStudio?.studio.repaintChat(); });
-};
 const DESIGN_HASH_RE = /^#?design\/(d_[0-9a-f]{12})$/;
 /** A design's chat: `#chat/<its thread>`. A design whose chat is gone (Delete all chat history) gets it back first; one
  *  that cannot be read keeps a person on the Chat home (`#chat`, a tile of its list) with the list open and read
@@ -36744,7 +36578,7 @@ const designChatHost = {
     designChatHost.unmount();
     // A delete reads the chat again: it shows its next design, or none (the server's design-attached frame does the same).
     const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, designs, onSwitch, fetch: (...a) => fetch(...a), sendWs: designSendWs,
-      renderMarkdown: designRenderMarkdown, confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
+      confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
       createChat: createDesignChat, showStage: () => showDesignStage(threadId, designId), setTitle, setComposer,
       onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId), memory: designMemory });
     studio.title = (designs.find((d) => d && d.id === designId)?.title) || '';   // a Design tab with no design yet takes it
@@ -38898,24 +38732,10 @@ function landOnResumedRun(runId, { navigate = true } = {}) {
   if (navigate && currentShownView !== 'chat') location.hash = `running/${runId}`;
 }
 
-// ── The glance: status line, trail, sheet ───────────────────────────────────
-// Everything on it is derived from the run model on each frame (run-glance.mjs), so
+// ── The glance: status line, sheet ──────────────────────────────────────────
+// Everything on it is derived from the run model on each frame, so
 // it can never disagree with the Details tabs. Only the result sheet reads the saved
 // run (rdLoadData), once per status.
-
-// The newest agent or tool line, the sub line while exactly one step runs.
-function rdLastLine(r) {
-  const lines = Array.isArray(r.logLines) ? r.logLines : [];
-  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 40; i--) {
-    const rec = lines[i];
-    if (!rec || rec.level === 'debug') continue;
-    const src = rec.source || rec.src || '';
-    if (src && src !== 'agent' && src !== 'tool') continue;
-    const msg = String(rec.message || rec.msg || rec.text || '').split('\n')[0].trim();
-    if (msg) return msg.length > 120 ? `${msg.slice(0, 119)}…` : msg;
-  }
-  return '';
-}
 
 function rdChecksCount(r) {
   const d = r._rdData && r._rdData.data;
@@ -39137,15 +38957,8 @@ function paintRdGlance(screen, r, model) {
   }
   const live = r;
   r = terminal ? rdGlanceRun(r) : r;
-  const prog = isGraphRun(live) ? runDecorFor(live).stageProgress : null;
-  const folder = isFolderRun(live); const fchanges = folder ? (rdFolderChanges(live) || { state: 'pending' }) : null; const fc = changesCounts(fchanges);
-  const copy = glanceCopy(r, {
-    pill: statusPill(live), checks: rdChecksCount(live), lastLine: rdLastLine(live), limitNote: limitRowNote(live),
-    pr: terminal && !folder ? glancePrInput(rdHistoryRecord(live)) : null, files: terminal ? (folder ? (fc ? fc.total : null) : rdFilesChanged(live)) : null,
-    changes: terminal ? fchanges : null, gitChrome: folder || (gitOn() && isGitRun(live)), workMode: workModeOf(live),
-    progress: prog,
-  });
-  screen.dataset.glance = copy.state;
+  const folder = isFolderRun(live); const fchanges = folder ? (rdFolderChanges(live) || { state: 'pending' }) : null;
+  screen.dataset.glance = glanceState(r);
 
   // Runs redesign slice 4 (D19): the card head, the Group row and the model's actions. The run's own bar only: the
   // Group row says where the run sits, so no chain bar and no slice line (Known bug 9).
@@ -39456,7 +39269,7 @@ function nowModelLabels(stepper, runEngine, steps) {
   return out;
 }
 
-// The finished headline's PR input (glanceCopy): the PR's own state, or what is known.
+// The finished headline's PR input (run-glance.mjs doneHeadline): the PR's own state, or what is known.
 // No row yet, or the lookup answered nothing yet -> PENDING; no PR host, or a run that cannot
 // open one (workspace, branch gone) -> UNAVAILABLE; otherwise NONE.
 function glancePrInput(record) {
@@ -40511,12 +40324,6 @@ function rdSheetGroup(title, rows) {
 // The run's History record (PR state, ship-it eligibility), once History has it.
 function rdHistoryRecord(r) {
   return (state.historyAll || []).find((p) => p && p.id === r.pipelineId) || null;
-}
-
-// The headline's file count, from results.json once it has loaded.
-function rdFilesChanged(r) {
-  const s = r._rdData && r._rdData.data && r._rdData.data.results && r._rdData.data.results.summary;
-  return s ? (s.filesNew || 0) + (s.filesChanged || 0) + (s.filesDeleted || 0) : null;
 }
 
 // Projects, any way: a Folder run's changes — the History row, else the loaded detail's state.changes, else the live
@@ -43807,7 +43614,7 @@ async function applyAskPrefill() {
   if (p.target === 'workspace') {
     // the per-member selects are rebuilt asynchronously on the change above
     // populateBranchSelect rebuilds each member select's options when its fetch
-    // resolves (app.js:5419-5442) — a value written before that rebuild is
+    // resolves — a value written before that rebuild is
     // silently reverted. Bounded settle per select, then write.
     const byKey = p.sourceBranchByKey || {};
     for (const sel of el.wsSourceBranches ? el.wsSourceBranches.querySelectorAll('select.ws-src-select') : []) {
@@ -45193,7 +45000,7 @@ window.addEventListener('focus', () => { void refreshVersionStatus(); });
   window.addEventListener('focus', () => { loadCredentials().then((d) => { if (d) repaintPickers(); }); });
 }
 
-// Tool panel (issue 1064): the terminal pane's column, now with tabs. Terminal, Files and Changes register here; slice
+// Tool panel (issue 1064): the terminal pane's column, now with tabs. Terminal, Design and Files register here; slice
 // 2's Browser registers the same way (toolKinds.register) and its header icon slot lights up. No network until the panel
 // is first opened (or was left open); xterm.js loads with the first terminal tab.
 terminalTool = createTerminalTool({
@@ -45219,8 +45026,8 @@ toolKinds.register(designKind);
 if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { toolKinds: () => toolKinds.list().map((k) => k.kind) });
 toolKinds.register(createFilesKind({ doc: document, fetch: (...args) => fetch(...args),
   previewDeps: () => ({ ...artifactViewerDeps(), hljsLoader: diffHljsLoader }) }));
-// Changes is turned off (see the import above): not registered, so no icon, + row, shortcut or tab.
-// toolKinds.register(createChangesKind({ doc: document, fetch: (...args) => fetch(...args), renderDiff: (host, out, opts) => paintDiffGrid(host, out, opts) }));
+// Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
+// Register it here as Files is, with renderDiff drawing through paintDiffGrid. Unregistered it has no icon, + row, shortcut or tab.
 const frameVerdicts = createFrameVerdicts({ fetch: (...args) => fetch(...args), storage: (() => { try { return window.sessionStorage; } catch { return null; } })() });
 toolKinds.register(createBrowserKind({ doc: document, win: window, fetch: (...args) => fetch(...args), storage: localStorage,
   services: () => state.actionsRunning || [],

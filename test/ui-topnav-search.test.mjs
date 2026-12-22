@@ -10,6 +10,7 @@ import { searchRows } from '../ui/public/global-search.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 // The search exactly as index.html ships it (the `.topnav-c` slot's content).
 const html = readIndexHtml();
@@ -432,11 +433,7 @@ test('the shortcut chip reads ⌘K on a Mac and Ctrl K elsewhere', () => {
 // The look is pinned in the stylesheet (jsdom has no layout): the house ruleBody idiom reads the FIRST
 // rule written exactly as `selector {…}`; the phone rules are read from the "Responsive nav tiers" block.
 const css = readStyleCss();
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('the look: a 34px field with a 1px border and no ring at rest (A2), the open line from the search token, a listbox as wide as the field (360px at least), [hidden] restated', () => {
   assert.match(css, /--search-line:light-dark\(rgba\(221,107,77,\.45\),rgba\(240,154,124,\.45\)\);/);

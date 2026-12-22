@@ -4,16 +4,11 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { setStep, addCustomModel } from '../src/core/config.mjs';
 
 useTempHome(after);
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 function recording(seen) {
   const note = (ctx) => seen.push({ engine: ctx.claudeOpts?.engine ?? null, model: ctx.claudeOpts?.model ?? null, effort: ctx.claudeOpts?.effort ?? null });

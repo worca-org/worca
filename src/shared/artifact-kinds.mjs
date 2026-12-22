@@ -1,7 +1,7 @@
 // src/shared/artifact-kinds.mjs
 // ONE table for "what is this file". Three consumers, no build step:
 //   · the raw-bytes artifact route (ui/server.mjs) — Content-Type + what may stream
-//   · the artifact viewer (ui/public/artifact-view.mjs) — which renderer
+//   · the artifact viewer (ui/public/artifacts/render.mjs) — which renderer
 //   · Ask attachment typing (src/core/ask/attachment-kind.mjs re-exports the two
 //     allowlists + classifyExtension from here; sniffMime stays there — it needs Buffer)
 // Pure ESM, const-only (test/shared-graph-purity).
@@ -24,7 +24,7 @@ const BINARY_TYPES = Object.freeze({
 });
 /** Viewer-only additions (never Ask attachments). */
 const VIEWER_TEXT_TYPES = Object.freeze({ '.ndjson': 'application/x-ndjson', '.diff': 'text/x-diff', '.patch': 'text/x-diff',
-  // LikeC4 sources: text on the wire; the UI's C4 layer (artifact-view-c4.mjs) picks the diagram viewer
+  // LikeC4 sources: text on the wire; the artifact viewer (artifacts/render.mjs) picks the diagram
   '.c4': 'text/plain', '.likec4': 'text/plain' });
 const DOCUMENT_TYPES = Object.freeze({ '.html': 'text/html', '.htm': 'text/html', '.svg': 'image/svg+xml' });
 const OPAQUE_TYPES = Object.freeze({

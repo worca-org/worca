@@ -137,10 +137,6 @@ If the host refuses the form (`## Your form ask was refused`), fix `data` from t
   Then re-check the word budget and the `minSec` sum, renumber the lines `v01…` in order last, rewrite both port files and both `promo/` copies, and finish. Do NOT ask again.
 - **A plain answer** (the fallback): empty or "approve" is approval; any other text is notes to apply as above.
 
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`. Honor every direction whose `id` has no consumption record and that falls within your job; leave the others for the step that owns them. For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line (your execution id is given in the "New directions since the last step" block when there are pending directions). A direction that contradicts your input wins, and you say so in the storyboard's notes.
-
 MOCK_ASK_FORM: {"form":"approve-script","data":{"headline":"Mock run: a sample script — 3 lines · 3 scenes · silent · Playful","lines":[{"id":"v01","title":"Too many tabs. Again.","meta":"hook · 1.6 s"},{"id":"v02","title":"Meet the app. One place for all of it.","meta":"title · 3.2 s"},{"id":"v03","title":"Get it in one line.","meta":"close · 2.0 s"}]}}
 
 (The `MOCK_ASK_FORM` line above is read by worca's offline mock runner only, so a mock run raises this same form. Ignore it.)

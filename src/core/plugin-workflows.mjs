@@ -177,7 +177,7 @@ export function pluginWorkflowPins(name) {
  * resume_point.workflowId pins one (resume re-reads the workflow row), throws
  * ReferencedError with the full referencing list — nothing deleted. Scope note:
  * done/stopped rows never trip this — the orchestrator nulls resumePoint on both
- * paths (orchestrator.mjs:527/:557 and :702/:720) and writeState persists the
+ * paths (run-harness.mjs: the done step and `_settleStopped`) and writeState persists the
  * NULL — while paused/interrupted rows legitimately do. ERRORED rows may retain
  * a resume_point (the error path does not clear it) and also block: intended,
  * since an errored run can still be recovered via the recoverable-error gate.

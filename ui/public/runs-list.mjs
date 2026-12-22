@@ -26,7 +26,7 @@
 import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
 import { REVIEWER_STOP_WORDS, reviewReasonSentence, reviewReasonText } from '../../src/shared/reviewer-stop-words.mjs';
-import { glanceCopy } from './run-glance.mjs';
+import { doneHeadline } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
 import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
 import { labelChip } from './label-picker.mjs';
@@ -139,9 +139,9 @@ function askWord(ask) {
   return step ? `${step} question` : 'Question';
 }
 
-/** A finished run's word: exactly the glance headline (run-glance.mjs glanceCopy, done branch). */
+/** A finished run's word: the headline of run-glance.mjs. */
 function doneWord({ pr = null, checks = null, files = null, changes = null } = {}) {
-  return glanceCopy({ status: 'done', steps: [] }, { pr, checks, files, changes }).lead;
+  return doneHeadline({ pr, checks, files, changes });
 }
 
 /** A live run's row: { icon, word, detail }. Branch order mirrors app.js statusPill:

@@ -261,7 +261,7 @@ async function openSocket() {
     // over REST like ask-panel.mjs onHello → resync() (:5392): openThread re-fetches the snapshot, rebuilds the
     // model and re-subscribes (the server replays a job only while it is still in askJobs).
     if (f.type === 'hello') { if (st.threadId) void openThread(st.threadId).catch(reportLoadError); return; }
-    // A title lands for ANY of this user's threads (turn.mjs:1394 → broadcast; extension sockets get every ask-*
+    // A title lands for ANY of this user's threads (AskTurn._kickoffTitle → broadcast; extension sockets get every ask-*
     // frame the viewer filter lets through): repaint the head's list (review M1).
     if (f.type === 'ask-title' && typeof f.threadId === 'string') { st.threads = V.retitleThread(st.threads, f.threadId, f.title); patchHead(); }
     if (!st.model || f.threadId !== st.threadId) return;
@@ -380,12 +380,12 @@ async function send() {
   try {
     if (!st.threadId) {
       // openThread adopts the new thread's (empty) context as the scope; a project/workspace picked before the first
-      // message must survive it, as the Ask panel keeps its picker scope (ask-panel.mjs:930-947) (review cycle 1).
+      // message must survive it, as the Ask panel keeps its picker scope (ask-panel.mjs sendMessage).
       const gen0 = loadGen;
       const r = await client.call('/api/ask/threads', { method: 'POST', body: {} });
       st.threads = V.upsertThread(st.threads, r.thread);        // listed and selectable right away (review M1)
       // The user picked another thread while the POST ran: keep the draft and do not drag the view back
-      // (ask-panel.mjs:920-929 aborts the same way). The empty thread stays listed; DELETE is not on the allowlist.
+      // (ask-panel.mjs sendMessage aborts the same way). The empty thread stays listed; DELETE is not on the allowlist.
       if (loadGen !== gen0) { st.posting = false; patchComposer(); return; }
       await openThread(r.thread.id);
       if (st.threadId !== r.thread.id) { st.posting = false; patchComposer(); return; }   // a later load won the loadGen race
@@ -418,7 +418,7 @@ async function send() {
     if (el) { el.input.value = ''; V.fitInput(el.input); }   // an assignment fires no input event (m10)
   } catch (err) {
     // Only the plain "turn in flight" 409 is "still replying". The engine-broker / credential-missing 409s carry a
-    // code; 'thread is being deleted' has none but does not match /in flight/ (ui/server.mjs:11242, :11260, :11265).
+    // code; 'thread is being deleted' has none but does not match /in flight/ (POST /api/ask/threads/:id/messages).
     st.error = err.status === 409 && !err.code && /in flight/i.test(err.message || '') ? 'Chat is still replying; try again once the answer lands.' : err.message;
     if (err.kind === 'offline') { st.posting = false; return setPhase('offline'); }
   }
@@ -645,7 +645,7 @@ async function saveBaseUrl(raw, settings = screen.settings) {
   void probe();
 }
 
-/** The paired shell — the real Chat page structure (index.html chat view / ask-panel.mjs :480-498). Built once. */
+/** The paired shell — the real Chat page structure (index.html chat view / ask-panel.mjs buildRoot). Built once. */
 function mountPaired() {
   const page = V.make(doc, 'div', 'chat-page');
   page.dataset.view = 'thread';
@@ -790,7 +790,7 @@ function renderTranscript({ force = false } = {}) {
     el.col.replaceChildren(...rows.map((r) => { const e = entryFor(r); rowEls.set(r.id, e); return e.el; }));
   } else {
     // d.blocks (Map<messageId, Set<blockId>>): a notice or card arrived mid-turn (ask-block / ask-card, ask-model.mjs
-    // :171-177). The Ask panel patches the row's tail; the sidebar rebuilds the row, which renders the live text too (m9).
+    // applyJobFrame). The Ask panel patches the row's tail; the sidebar rebuilds the row, which renders the live text too (m9).
     const rebuild = new Set([...d.messages, ...d.blocks.keys()]);
     for (const id of rebuild) {
       const r = rows.find((x) => x.id === id); const old = rowEls.get(id);

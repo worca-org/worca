@@ -1,7 +1,7 @@
 // test/ui-how-it-works-dialog.test.mjs — the shared "How it works" dialog shell (openGuideDialog)
 // in a bare jsdom: navigation, the last screen's buttons, every close reason, teardown order,
 // the backdrop grace window, key isolation and focus return.
-import { test, describe, afterEach } from 'node:test';
+import { test, describe, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -111,15 +111,17 @@ describe('openGuideDialog shell', () => {
     assert.equal(seen[0].active, opener);
   });
 
-  test('backdrop click is ignored inside the grace window and honoured after it', async () => {
+  test('backdrop click is ignored inside the grace window and honoured after it', (t) => {
     assert.equal(BACKDROP_GRACE_MS, 450);
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    t.after(() => mock.timers.reset());
     const c = open();
     const modal = c.doc.getElementById(MODAL_ID);
     modal.dispatchEvent(new c.window.MouseEvent('mousedown', { bubbles: true }));
     click(c.window, modal);
     assert.deepEqual(c.closes, []);
     assert.ok(c.doc.getElementById(MODAL_ID));
-    await new Promise((r) => setTimeout(r, BACKDROP_GRACE_MS + 50));
+    mock.timers.tick(BACKDROP_GRACE_MS + 50);
     modal.dispatchEvent(new c.window.MouseEvent('mousedown', { bubbles: true }));
     click(c.window, modal);
     assert.deepEqual(c.closes, ['close']);

@@ -106,6 +106,23 @@ app.get('/api/pr/remotes', async (req, res) => {
   res.json({ ok: true, remotes, defaults, remembered,
     chain, defaultBase, branches, baseStatus, issue, release: await releaseVersionHint(repoDir) });   // s4: the release row's hint
 });
+// POST /api/pr  -> push the pipeline's feature branch (if needed) and open a PR
+// against its source branch (or the dialog's `baseBranch`) on the base remote's
+// forge: Azure DevOps and Bitbucket over REST (no forks: 422 before the push), every other host
+// via the GitHub CLI. 409 { error, forge } when that forge is not usable here.
+// Mergeability is read back only here (never during list rendering).
+// body: { id, projectDir?, projectKey?, memberKey?, pushRemote?, baseRemote?, baseBranch?, title?, body?, draft? } —
+// a workspace run (projectKey 'workspaces/<wks-…>') REQUIRES memberKey (the member repo
+// to ship; its PR is recorded per member and the response echoes memberKey) —
+// remote names are validated against the repo's real remote list (never trusted
+// from the body); baseBranch must be a well-formed ref other than the feature
+// branch; a base the base remote does not have is refused (409) before anything is pushed.
+// `body` is the "Ship it?" modal's PR description (a string of at most PR_BODY_MAX
+// characters): it becomes the PR body. Absent,
+// null or blank keeps the title-only body exactly as before. `draft` (boolean) opens a
+// new PR as a draft; the run's GitHub issue source adds a `Closes` line after the
+// description. `title` (a string of at most 256 characters) replaces the run title as the PR title;
+// blank keeps the run title.
 app.post('/api/pr', async (req, res) => {
   const body = req.body || {};
   if (!(typeof body.id === 'string' && body.id.trim())) return badRequest(res, 'id is required');

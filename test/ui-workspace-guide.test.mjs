@@ -8,6 +8,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { confirmDialog } from './helpers/confirm-modal.mjs';
 import { bootApp as bootShared, WS_ONE } from './helpers/onboarding-app-boot.mjs';
 import { changeOrder } from '../src/shared/workspace-map/order.mjs';
+import { BACKDROP_GRACE_MS } from '../ui/public/how-it-works/guide-dialog.mjs';
 import {
   WORKSPACE_GUIDE_STEPS, SAMPLE_PROJECTS, SAMPLE_LINKS, sampleChangeOrder, shouldAutoOpenWorkspaceGuide, openWorkspaceGuide,
 } from '../ui/public/workspace-guide.mjs';
@@ -100,7 +101,7 @@ test('navigation: "N of M", Back/Next, last button per mode (R-po-8, R-po-9)', a
   assert.equal(c.q('.wg-next').textContent, 'Create workspace');
 });
 
-test('every way out closes once, removes the modal and returns focus (R-po-7)', async () => {
+test('every way out closes once, removes the modal and returns focus (R-po-7)', async (t) => {
   await checkRows([
     { name: 'Skip on the first screen → skip', run: () => {
       const { window, doc, q, closes, opener } = openBare('create');
@@ -122,13 +123,16 @@ test('every way out closes once, removes the modal and returns focus (R-po-7)', 
       assert.deepEqual(closes, ['close']);
       assert.equal(reached, 0);
     } },
-    { name: 'a backdrop click (press and release on the scrim) → close', run: async () => {
-      const { window, doc, closes } = openBare();
-      const modal = doc.getElementById('workspace-guide-modal');
-      await new Promise((r) => setTimeout(r, 500));
-      modal.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
-      click(window, modal);
-      assert.deepEqual(closes, ['close']);
+    { name: 'a backdrop click (press and release on the scrim) → close', run: () => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });   // the grace window reads only the clock
+      try {
+        const { window, doc, closes } = openBare();
+        const modal = doc.getElementById('workspace-guide-modal');
+        t.mock.timers.tick(BACKDROP_GRACE_MS);
+        modal.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+        click(window, modal);
+        assert.deepEqual(closes, ['close']);
+      } finally { t.mock.timers.reset(); }
     } },
     { name: 'a backdrop click right after opening (a double-click on Create) is ignored', run: () => {
       const { window, doc, closes } = openBare();

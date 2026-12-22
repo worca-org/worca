@@ -19,6 +19,7 @@ import { ActionRegistry, readActionsState } from '../src/core/actions/registry.m
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
@@ -283,8 +284,10 @@ test('state file: an instance with its status, ports and log tail; a dead server
     const [action] = normalizeProjectActions({ actions: [{ id: 'hello', kind: 'task', cmd: 'echo hello-from-action' }] }).actions;
     const snap = await reg.start({ runId: 'r1', member: 'm1', worktreeDir: dir, branch: 'feat', action });
     await reg.waitFor(snap.instanceId, (s) => s.status === 'exited');
-    await new Promise((r) => setTimeout(r, 650));          // the debounced write after the last line
-    const st = readActionsState(stateFile);
+    const st = await waitFor(() => {   // the registry reports the exit just before it writes the file
+      const now = readActionsState(stateFile);
+      return now.instances.some((s) => s.instanceId === snap.instanceId && s.status === 'exited') && now;
+    });
     assert.equal(st.serverRunning, true);
     const inst = st.instances.find((s) => s.instanceId === snap.instanceId);
     assert.equal(inst.status, 'exited');
@@ -318,15 +321,6 @@ const created = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
-async function waitFor(pred, ms = 10000) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await pred();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('waitFor timed out');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
 function freshRepo() {
   const dir = templateRepo('askact-repo', { branch: 'main', user: true,
     files: { 'package.json': '{"scripts":{"start":"node server.js","test":"node -e 1"}}\n' } });

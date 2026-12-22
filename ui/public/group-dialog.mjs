@@ -4,7 +4,7 @@
 // the name field takes Smart run naming's states (smart-naming.mjs createSuggestedName: shimmer, Suggested chip, Suggest
 // again ⌥R, Clear); off, a plain field. ⌘↵ saves, Esc closes and hands the focus back. `adapter` is the list's routes:
 // { suggest(signal), create({ name, nameSource }), rename?(id, { name, nameSource }) }, each answering parsed JSON,
-// { error } on a refusal or { aborted: true }. The .chat-group-* classes and ids stay until the cleanup PR.
+// { error } on a refusal or { aborted: true }. Its classes and ids keep the .chat-group-* names it had in the Chats column.
 import { layoutDialog } from './dialog-layout.mjs';
 import { createSuggestedName } from './smart-naming.mjs';
 import { keyHint, isMac } from './list-keys.mjs';

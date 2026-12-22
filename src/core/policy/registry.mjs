@@ -109,7 +109,6 @@ const BY_KEY = new Map(FIELDS.map((f) => [f.key, f]));
 
 /** @returns {object|null} the registry row for a key */
 export function fieldMeta(key) { return BY_KEY.get(key) || null; }
-export function groupLabel(id) { return GROUPS[id] || id; }
 export const GROUP_ORDER = Object.freeze(Object.keys(GROUPS));
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

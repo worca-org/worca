@@ -1,25 +1,18 @@
 #!/usr/bin/env node
-// tools/verify-ask-forms-cdp.mjs — headless-Chrome proof of the ask form renderer
-// (agent-ask-forms design §6, §7) in BOTH themes: the widget catalog draws, `when`
-// hides without a remount, the rank arrows and the tab keys work, a 422 marks a
-// field, the [hidden] rule survives real CSS, and — the one thing jsdom cannot
-// answer — whether Chromium renders a PDF inside the host-owned frame (W14).
-// NOT part of `npm test`: it needs Chrome and a live server.
-// Run: node tools/verify-ask-forms-cdp.mjs   (or: npm run verify:ask-forms)
-//
-// -- CI COVERAGE -------------------------------------------------------------
-// .github/workflows/ci.yml job `cdp` runs this on every push and pull request.
-// What stays CDP-only: computed styles (an author `display` vs the `hidden`
-// attribute), both themes, the real PDF viewer, and the no-page-error gate. The
-// DOM shapes are pinned in test/ui-ask-*.test.mjs.
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+// tools/verify-ask-forms-cdp.mjs — proves in Chrome, in both themes, that an agent's ask form renders and works on the run
+// page: the widget catalog draws, `when` hides without a remount, the rank arrows and the tab keys work, the [hidden]
+// rule survives real CSS, no text sits under 3:1, and Chromium renders a PDF inside the host-owned frame (which jsdom
+// cannot answer).
+// The shots go to ASK_FORMS_SHOTS (default <tmp>/worca-ask-forms-shots, kept after the run).
+// Run: npm run verify:ask-forms [-- --report-only]
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
 /** A valid one-page PDF with a correct xref, built here so Chromium's viewer has
- *  something real to render (a truncated file would make the W14 check meaningless). */
+ *  something real to render (a truncated file would make the PDF check meaningless). */
 function minimalPdf() {
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>',
@@ -38,92 +31,30 @@ function minimalPdf() {
   return Buffer.from(out, 'latin1');
 }
 
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0
-  ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const PORT = Number(process.env.CDP_PORT || 9341);
-// The screenshots Step 5b reads. NOT under the temp home: shutdown() removes that.
+// The screenshots stay after the run: they are not under the temp home.
 const SHOTS = process.env.ASK_FORMS_SHOTS || path.join(tmpdir(), 'worca-ask-forms-shots');
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let proj = null; let profile = null; let failed = 0;
-async function shutdown(code) {
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
-  for (const dir of [home, proj, profile]) { try { if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log, check } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (name, ok, detail = '') => {
-  if (ok) log(`ok   ${name}`);
-  else { failed += 1; log(`FAIL ${name}${detail ? ` - ${detail}` : ''}`); }
-};
 
-// ---- an isolated home + the app server (env BEFORE the import, the house pattern)
-home = await mkdtemp(path.join(tmpdir(), 'worca-askforms-home-'));
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.WORCA_HOME = home;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.env.WORCA_MOCK = '1';
-proj = await mkdtemp(path.join(tmpdir(), 'worca-askforms-proj-'));
-for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
-  execFileSync('git', a, { cwd: proj });
-}
-await writeFile(path.join(proj, 'README.md'), '# ask forms proof\n');
-execFileSync('git', ['add', '-A'], { cwd: proj });
-execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
-// The WebSocketServer is attached to the MODULE's `server` (a bare
-// http.createServer(app) answers the /ws upgrade with 404 and no frame arrives).
-const { server } = await import(new URL('../ui/server.mjs', import.meta.url).href);
-srv = server;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+// ---- a home of the proof's own + the app server in process. It listens with its /ws: the question frame needs it.
+const proj = await proof.tempDir('worca-askforms-proj-');
+const { mod: { runs, _testing }, base } = await startProofServer({ home: await proof.tempDir('worca-askforms-home-'),
+  async seed() {   // once HOME has moved: git then reads no setting of this machine
+    for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
+      execFileSync('git', a, { cwd: proj });
+    }
+    await writeFile(path.join(proj, 'README.md'), '# ask forms proof\n');
+    execFileSync('git', ['add', '-A'], { cwd: proj });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+  } });
 log(`server on ${base}`);
 
-// ---- Chrome, with the REAL home back for its caches
-profile = await mkdtemp(path.join(tmpdir(), 'worca-askforms-profile-'));
-chrome = spawn(CHROME, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-  '--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000', ...SANDBOX, 'about:blank'],
-{ env: { ...process.env, ...REAL_ENV }, stdio: 'ignore' });
-
-// Up to 30 s: a cold Chrome on a busy CI runner can take more than 10 s to open its first page.
-// Wait between tries whether the endpoint is down or just has no page target yet.
-let wsUrl = '';
-for (let i = 0; i < 120 && !wsUrl; i += 1) {
-  try {
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-    wsUrl = (list.find((t) => t.type === 'page') || {}).webSocketDebuggerUrl || '';
-  } catch { /* not listening yet */ }
-  if (!wsUrl) await sleep(250);
-}
-if (!wsUrl) { log('no CDP endpoint'); await shutdown(1); }
-
-const { WebSocket } = await import('ws');
-const ws = new WebSocket(wsUrl);
-await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
-let msgId = 0;
-const pending = new Map();
+// ---- Chrome. A call has no time limit.
+const { send, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
+  { timeoutMs: 0 });
 const pageErrors = [];
-ws.on('message', (raw) => {
-  const m = JSON.parse(raw.toString());
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') {
-    pageErrors.push(m.params.exceptionDetails?.exception?.description || 'exception');
-  }
-});
-const send = (method, params = {}) => new Promise((res, rej) => {
-  const id = (msgId += 1);
-  pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
-  ws.send(JSON.stringify({ id, method, params }));
-});
+on('Runtime.exceptionThrown', (p) => pageErrors.push(p.exceptionDetails?.exception?.description || 'exception'));
 const evalJs = async (expr) => {
   const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || 'eval failed');
@@ -132,11 +63,9 @@ const evalJs = async (expr) => {
 await send('Runtime.enable');
 await send('Page.enable');
 
-// ---- a REAL mock run, held at its clarify question (the house recipe), then that
-// entry's pendingQuestion is REPLACED with the form fixture and re-broadcast. The
-// run, the card, the detail route and the file route are all the real ones; only
-// the ask's shape is substituted, because minting one is P2's job, not this view's.
-const { runs, _testing } = await import(new URL('../ui/server.mjs', import.meta.url).href);
+// ---- a REAL mock run, held at its clarify question, then that entry's pendingQuestion is REPLACED with the form fixture
+// and re-broadcast. The run, the card, the detail route and the file route are all the real ones; only the ask's shape
+// is substituted, because minting one is the agent's job, not this view's.
 const { ASK_FORM_FIXTURE } = await import(new URL('../test/helpers/ask-form-fixture.mjs', import.meta.url).href);
 
 const api = async (p, init) => {
@@ -145,17 +74,17 @@ const api = async (p, init) => {
 };
 const started = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ projectDir: proj, prompt: 'review the mockups', workflowId: 'wf_default', mock: true }) });
-if (started.status !== 200) { log(`POST /api/run -> ${started.status}`); await shutdown(1); }
+if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status}`);
 const runId = started.body.runId;
 const entry = runs.get(runId);
 for (let i = 0; i < 400 && !entry.pendingQuestion; i += 1) await sleep(100);
-if (!entry.pendingQuestion) { log('the mock run never reached a question'); await shutdown(1); }
+if (!entry.pendingQuestion) throw new Error('the mock run never reached a question');
 // The dir the file route resolves for THIS run — the route's own resolver, reached
 // through _testing so the tool and the server can never disagree on it.
 const runDir = await _testing.askFilesRunDir(runId);
-if (!runDir) { log('the file route resolves no run dir for the mock run'); await shutdown(1); }
+if (!runDir) throw new Error('the file route resolves no run dir for the mock run');
 
-// The snapshot the fixture's manifest names, written exactly as P2's
+// The snapshot the fixture's manifest names, written exactly as
 // snapshotAskFiles writes one: <runDir>/ask-files/<askId>/<index><ext>, plus the
 // manifest.json readAskFileEntry resolves an index through (`stored` + `mime`).
 const askDir = path.join(runDir, 'ask-files', ASK_FORM_FIXTURE.askId);
@@ -188,7 +117,7 @@ for (const theme of ['light', 'dark']) {
 
   check(`${theme}: the form mounts in the run page's question panel`,
     await evalJs(mountedJs));
-  // W19 — the check the prototype needed: `hidden` must actually hide, against an
+  // The check the prototype needed: `hidden` must actually hide, against an
   // author display:flex. jsdom computes no layout, so this is the only real proof.
   check(`${theme}: EVERY hidden .af- node computes display:none under real CSS`,
     await evalJs(`(() => {
@@ -235,7 +164,7 @@ for (const theme of ['light', 'dark']) {
       }
       return true;
     })()`));
-  // W14 — the question this tool exists for. The frame sits in the fixture's
+  // The question this tool exists for. The frame sits in the fixture's
   // "Report" tab: select that tab first (a hidden pane has no box), scroll the
   // frame into view for the screenshot, then measure.
   const pdfOk = await evalJs(`(() => {
@@ -259,5 +188,4 @@ for (const theme of ['light', 'dark']) {
 }
 
 check('no page error', pageErrors.length === 0, pageErrors.join(' | '));
-log(failed ? `${failed} check(s) failed` : 'all checks passed');
-await shutdown(failed ? 1 : 0);
+await proof.shutdown();

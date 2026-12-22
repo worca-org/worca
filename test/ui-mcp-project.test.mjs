@@ -3,10 +3,9 @@
 // the resolution table from POST /api/mcp/preview, and the booted #projects/<key>/mcp route.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { renderResolution, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, paintCommittedMcp } from '../ui/public/mcp-view.mjs';
+import { renderResolution, mountProjectMcp, paintMcpResolution, paintCommittedMcp } from '../ui/public/mcp-view.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
@@ -64,8 +63,6 @@ test('the MCP resolution table (copy · set link · status, skip reasons) for a 
       await paintMcpResolution(host, { target: { workspaceId: 'wks-checkout-1234abcd' }, title: 'MCP servers in runs on checkout', api, doc });
       assert.deepEqual(calls[0], ['POST', '/api/mcp/preview', { target: { workspaceId: 'wks-checkout-1234abcd' } }]);
       assert.equal(host.querySelectorAll('.mcp-res-row').length, 4);
-      const js = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-      assert.match(js, /paintMcpResolution\(mcp, \{ target: \{ workspaceId: id \}/, 'buildWdOverview paints it');
     } },
   ]);
 });

@@ -8,17 +8,11 @@ import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
-/** The v2 executor ABI: one entry per declared output port. */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 const okVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' });
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 
 /** A producer that emits a session id, asks for a pause ONCE, then hangs until aborted. */
 function pausingOnce(getOrch, seen) {

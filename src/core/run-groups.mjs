@@ -38,13 +38,6 @@ function pipelineRows(ids) {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** A run sequence as a group (C10): { id, kind: 'sequence', title, projectKey, planning: null, state, stop, grow, sourceBranch, pr: { open, mode, url }, createdAt, members }. A
- *  member is today's shape: `status` and `pr` from its run's row, `ticket` only while it has no run, `after` = the number a person
- *  reads for the run before it while it waits (null for member 1, and for a growing sequence's first build run, which starts
- *  from the source branch; a growing sequence's build runs count from 1, so it is the position less 2), and `ticket.held` while it waits on a stopped sequence. A growing sequence (chat flow C15) carries its `grow`
- *  (null for a plain one) and its planning run `plans: true`, as the SequenceView does. A working member carries `runningSince`
- *  (its run clock, scheduler.mjs runningSinceOf; absent otherwise); a skipped one (its `skipped_at`, Skip or "Start the next anyway")
- *  carries `skipped: true`, so a reader never takes its canceled ticket for a member still to come. */
 const parsed = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 const SETTLED = new Set(['done', 'skipped', 'canceled']);
 
@@ -79,6 +72,13 @@ function notOpenedOf(view, members, rows, itself) {
   return '';
 }
 
+/** A run sequence as a group: { id, kind: 'sequence', title, projectKey, planning: null, state, stop, grow, sourceBranch, pr: { open, mode, number?, url, opensItself, notOpened? }, createdAt, members }. A
+ *  member is today's shape: `status` and `pr` from its run's row, `ticket` only while it has no run, `after` = the number a person
+ *  reads for the run before it while it waits (null for member 1, and for a growing sequence's first build run, which starts
+ *  from the source branch; a growing sequence's build runs count from 1, so it is the position less 2), and `ticket.held` while it waits on a stopped sequence. A growing sequence carries its `grow`
+ *  (null for a plain one) and its planning run `plans: true`, as the SequenceView does. A working member carries `runningSince`
+ *  (its run clock, scheduler.mjs runningSinceOf; absent otherwise); a skipped one (its `skipped_at`, Skip or "Start the next anyway")
+ *  carries `skipped: true`, so a reader never takes its canceled ticket for a member still to come. */
 function sequenceGroup({ view, members }, { prOpening = () => false, prSettling = () => false, finishing = () => false } = {}) {
   const rows = pipelineRows(members.map((m) => m.run).filter(Boolean));
   const stopped = view.state === 'stopped';

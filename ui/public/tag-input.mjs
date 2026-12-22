@@ -3,10 +3,10 @@
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { parseTag, formatTag, normaliseTags, MAX_TAGS } from '../../src/shared/run-tags.mjs';
-import { missingRequired, keyFromLabel, tagProblems, tagsProblemText } from '../../src/shared/tag-dimensions.mjs';
+import { missingRequired, keyFromLabel } from '../../src/shared/tag-dimensions.mjs';
 import { suggestKeys, suggestValues } from '../../src/shared/cost-tag-suggest.mjs';
 
-/** The autocomplete vocabulary (GET /api/tags), scoped to a project when one is given; shared by the New run form, run page and Ask card. */
+/** The autocomplete vocabulary (GET /api/tags), scoped to a project when one is given; shared by the New run form, the run page and Statistics. */
 export const fetchTagVocabulary = (projectDir = null) =>
   fetch(projectDir ? `/api/tags?projectDir=${encodeURIComponent(projectDir)}` : '/api/tags')
     .then((r) => (r.ok ? r.json() : { keys: [], values: {} }));
@@ -267,50 +267,4 @@ export function createDimensionEditor(doc, { value = [] } = {}) {
   wrap.append(table);
   el.append(wrap, add);
   return { el, get, set, setLocked };
-}
-
-/**
- * Ask run card (D15): mounts the target's tag rules on a chip field. update(info) swaps in a target's
- * pre-fill (the card's own value wins a key; chips this line added and the person left alone are
- * replaced on a target change) and, when enforced, shows one inline picker per mandatory tag missing
- * or off its list. blocked() → reason or null.
- */
-export function createTagRulesLine(doc, tagInput) {
-  const el = doc.createElement('span'); el.className = 'tag-rule-pickers';
-  const listeners = [];
-  let dims = []; let enforce = false; let added = []; let project = false;
-  const keyOf = (t) => parseTag(t).tag?.key;
-  const notify = () => listeners.forEach((fn) => fn());
-  const paint = () => {
-    el.replaceChildren();
-    const { missing, outside } = tagProblems(dims, tagInput.get());
-    // s2: when not enforced, a dashed slot per required key the chips lack (enforced keeps the pickers)
-    if (!enforce) { if (project) el.append(...missing.map((d) => missingSlot(doc, d.key))); return; }
-    for (const d of [...missing, ...outside.map((o) => o.dim)]) {
-      const pick = valueControl(doc, d, { blank: `${d.label}…`, cls: 'tag-rule-pick' });
-      const commit = () => {
-        const v = pick.value.trim(); if (!v) return;
-        const r = parseTag(`${d.key}:${v}`); if (r.error) return;
-        tagInput.set(normaliseTags([...tagInput.get(), formatTag(r.tag)]).tags, { dirty: true });
-        paint(); notify();
-      };
-      pick.addEventListener('change', commit);
-      if (pick.tagName === 'INPUT') pick.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
-      el.append(pick);
-    }
-  };
-  const update = (info) => {
-    const kept = tagInput.get().filter((t) => !added.includes(t));
-    const own = new Set(kept.map(keyOf));
-    // s2 + #923: the project's defaults, then the dimension slots (never the last run's other tags); the card's own keys win.
-    const fill = info?.autofill?.from ? info.autofill.tags : (info?.prefill || []);   // from null → prefill keeps dimension Defaults
-    project = !!info?.autofill;   // D8: the server sends autofill only for a project target
-    added = fill.filter((t) => !own.has(keyOf(t)));
-    dims = Array.isArray(info?.dims) ? info.dims : [];
-    enforce = info?.enforce === true;
-    tagInput.set(normaliseTags([...kept, ...added]).tags);
-    paint(); notify();
-  };
-  tagInput.onChange(() => { paint(); notify(); });
-  return { el, update, dims: () => dims, blocked: () => (enforce ? tagsProblemText(dims, tagInput.get()) : null), onChange: (fn) => listeners.push(fn) };
 }

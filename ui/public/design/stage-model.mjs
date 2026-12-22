@@ -692,7 +692,7 @@ function onReady(state, m, now) {
 /**
  * Whether a `rects` scroll is the person's (Review Focus 5): over a build doc, after the camera's own move, an iframe
  * resize or a new doc settled, by more than 2 px, while the document kept its height (a taller one is scroll
- * anchoring). The mock stops on any wheel (`engine.js:1329`).
+ * anchoring). The mock stops on any wheel.
  */
 function personScrolled(state, scroll, now) {
   const { camera } = state;
@@ -1193,7 +1193,7 @@ export function selectMarks(state, now = 0) {
     planSections(state).forEach(([id, sec], i) => {
       const r = own(state.rects, id);
       if (r) {
-        // Two spaces after the number, as engine.js:1653 draws the chip; no-break, so the DOM keeps both.
+        // Two spaces after the number, as the mockup draws the chip; no-break, so the DOM keeps both.
         marks.tiles.push({
           key: id, rect: [...r], label: `${i + 1}\u00a0\u00a0${jobOf(state, id)}`, planned: sec.status === 'planned', done: sec.status === 'done',
         });
@@ -1202,7 +1202,7 @@ export function selectMarks(state, now = 0) {
   }
   if (state.status === 'done') return marks;
   const sized = (tag, rect) => (board ? tileTag(tag, rect, board.s) : sizeTag(tag, rect));
-  // On a board a box and a wireframe stay inside their tile, as engine.js:1640-1650 clips them: `clip` is the tile.
+  // On a board a box and a wireframe stay inside their tile, as the mockup clips them: `clip` is the tile.
   const clipTo = (id) => {
     const r = board ? own(state.rects, id) : null;
     return r ? { clip: [...r] } : {};
@@ -1487,7 +1487,7 @@ export function selectStandby(state, { built = false, chatBusy = false } = {}) {
 /**
  * The Agents popover's rows: the agents on stage first, then the finished ones, each group in the order the agents
  * first appeared, so a finished agent stays listed. A per-agent Stop shows only on a builder on stage while the build
- * runs: P2 refuses it for a paused build (`routes.mjs:217-219`), and the lead ends with the whole-round Stop.
+ * runs: the server's agent Stop refuses it for a paused build, and the lead ends with the whole-round Stop.
  * @returns {{running: number, rows: {agentId: string, name: string, crew: string, status: string,
  *   statusClass: string, action: string, cost: string, costTitle: string, gone: boolean, canStop: boolean}[]}}
  */

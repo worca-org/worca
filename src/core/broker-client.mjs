@@ -190,15 +190,6 @@ export async function putPluginSlots(slots) {
   return call('PUT', '/internal/plugin-slots', { slots });
 }
 
-/** Usage rows, newest first. */
-export async function brokerUsage({ since, billTo, runId } = {}) {
-  const q = new URLSearchParams();
-  if (since) q.set('since', since);
-  if (billTo) q.set('billTo', billTo);
-  if (runId) q.set('runId', runId);
-  return call('GET', `/internal/usage${q.size ? `?${q}` : ''}`);
-}
-
 /** Spend per person and slot in a window: {rows:[{billTo, slot, usd, requests, runs, …}]}. */
 export async function brokerUsageSummary({ since, until } = {}) {
   const q = new URLSearchParams();

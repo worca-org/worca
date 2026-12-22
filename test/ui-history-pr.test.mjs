@@ -2,51 +2,31 @@
 // The Runs row says where the PR stands in its word (the glance headline, D12); the branch
 // row lives in the saved run's Details header (D14). The card's Create PR / View PR buttons
 // are gone; the pane's .hd-pr / .hd-pr-link are covered in test/ui-history-shipit.test.mjs.
-import { test, afterEach } from 'node:test';
+// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs); boot() resets it. The app keeps the
+// PR and push facts it learned about a run id, so every run a test opens has an id of its own.
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { detailOn } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
+const app = useSharedApp({ before, beforeEach: () => {}, after });
+const { page: openPage } = detailOn(app);
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const PROJECT = '/tmp/proj';
-
-async function boot({ fetchHandler } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  window.fetch = (url, opts) => {
-    if (fetchHandler) { const r = fetchHandler(String(url), opts || {}); if (r) return r; }
-    if (String(url).includes('/api/projects')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) });
-    }
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
+async function boot({ fetchHandler }) {
+  const { window } = await openPage({ fetchHandler });
+  return {
+    window,
+    showRuns: () => app.go('runs'),
+    // The saved run's Details (its header carries the branch row).
+    showDetails: (p) => app.go(`history/${p.projectKey}/${p.id}/details`),
+    settle: (n = 4) => app.settle(n),
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const selectProject = () => {
-    const sel = window.document.querySelector('#projectSelect');
-    sel.value = PROJECT; sel.dispatchEvent(new window.Event('change', { bubbles: true }));
-  };
-  const showRuns = () => { window.location.hash = 'runs'; window.dispatchEvent(new window.Event('hashchange')); };
-  // The saved run's Details (its header carries the branch row).
-  const showDetails = (p) => { window.location.hash = `history/${p.projectKey}/${p.id}/details`; window.dispatchEvent(new window.Event('hashchange')); };
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-  return { window, selectProject, showRuns, showDetails, settle };
 }
 const runs = (pipelines, ghAvailable, prHosts = null) => Promise.resolve({ ok: true, status: 200,
-  json: async () => ({ pipelines, live: [], ghAvailable, ...(prHosts ? { prHosts } : {}) }) });
+  // copied per answer: the app writes PR facts into the rows it is handed
+  json: async () => ({ pipelines: structuredClone(pipelines), live: [], ghAvailable, ...(prHosts ? { prHosts } : {}) }) });
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
 const SURVIVED = {
@@ -173,19 +153,19 @@ test('PR states: OPEN is In review (links to the saved run), MERGED is Merged (e
 // No PR yet: the list reads the run model (runs redesign §2.1), "Ready to ship" whatever PR host is configured.
 // (The glance headline still says "Finished" when no host can open a PR: test/ui-run-glance.test.mjs.)
 test('a run with no PR reads "Ready to ship" in the list, with or without a PR host', async () => {
-  const READY = { ...DONE, id: 'pr0', pr: null, checks: 0, files: 3 };
-  const wordWith = async (ghAvailable, prHosts) => {
-    const ctx = await boot({ fetchHandler: armsFor([READY], ghAvailable, prHosts) });
+  const READY = { ...DONE, pr: null, checks: 0, files: 3 };
+  const wordWith = async (id, ghAvailable, prHosts) => {
+    const ctx = await boot({ fetchHandler: armsFor([{ ...READY, id }], ghAvailable, prHosts) });
     ctx.showRuns();
     await ctx.settle();
-    const row = ctx.window.document.querySelector(`#runs-list .runs-row[data-kind="hist"][data-pipeline-id="${READY.id}"]`);
+    const row = ctx.window.document.querySelector(`#runs-list .runs-row[data-kind="hist"][data-pipeline-id="${id}"]`);
     assert.ok(row, 'the finished run is listed');
     return row.querySelector('.runs-row-sub').textContent.split(' · ')[0];
   };
   await checkRows([
-    { name: 'gh available', run: async () => assert.equal(await wordWith(true, null), 'Ready to ship') },
-    { name: 'only an Azure DevOps token', run: async () => assert.equal(await wordWith(false, { github: false, azure: true }), 'Ready to ship') },
-    { name: 'no PR host at all', run: async () => assert.equal(await wordWith(false, { github: false, azure: false }), 'Ready to ship') },
+    { name: 'gh available', run: async () => assert.equal(await wordWith('pr0', true, null), 'Ready to ship') },
+    { name: 'only an Azure DevOps token', run: async () => assert.equal(await wordWith('pr1', false, { github: false, azure: true }), 'Ready to ship') },
+    { name: 'no PR host at all', run: async () => assert.equal(await wordWith('pr2', false, { github: false, azure: false }), 'Ready to ship') },
   ]);
 });
 
@@ -348,8 +328,9 @@ test('same-branch, not merged back: no Push; Create PR lands the work from its o
 });
 
 test('How to merge: each refusal gets its own recipe (in-use runs in that worktree, diverged needs a real merge, missing re-creates the source, commit-failed has none)', async () => {
+  let n = 0;
   const recipe = async (mb) => {
-    const row = { ...SAME_NOT, id: `pk${mb.kind}`, mergeBack: { merged: false, members: [{ ...SAME_MEMBER, merged: false, sha: null, reason: 'r', paths: [], ...mb }] } };
+    const row = { ...SAME_NOT, id: `pk${++n}`, mergeBack: { merged: false, members: [{ ...SAME_MEMBER, merged: false, sha: null, reason: 'r', paths: [], ...mb }] } };
     const ctx = await boot({ fetchHandler: sameArms([row], []) });
     ctx.showDetails(row);
     await ctx.settle();

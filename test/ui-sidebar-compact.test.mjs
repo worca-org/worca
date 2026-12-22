@@ -8,18 +8,16 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
+import { createAskTools } from '../src/core/ask/tools.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 
-const appJs = () => readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
 const html = readIndexHtml();
 const css = readStyleCss();
 const doc = new JSDOM(html).window.document;
 
-/** The body of the FIRST rule written exactly as `selector {…}` (house rule: no comment inside a rule body). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('three bands: the logo row and the foot stay put, the pages scroll between them', () => {
   const aside = doc.querySelector('aside.sidebar#side-rail');
@@ -109,7 +107,7 @@ test('Insights: a label after Schedules, then Statistics and Team metrics, each 
 test('New run has no sidebar row (the top bar\'s button opens it): no "+" tile, no nav-new, no nav-cta anywhere', () => {
   assert.equal(doc.querySelector('.nav [data-nav="new"], .nav-new, .nav-tile'), null);
   const themeTool = readFileSync(new URL('../tools/verify-theme-cdp.mjs', import.meta.url), 'utf8');
-  for (const [name, src] of [['index.html', html], ['style.css', css], ['app.js', appJs()], ['tools/verify-theme-cdp.mjs', themeTool]]) {
+  for (const [name, src] of [['index.html', html], ['style.css', css], ['tools/verify-theme-cdp.mjs', themeTool]]) {
     assert.doesNotMatch(src, /\bnav-(?:cta|new|tile)\b/, `${name} still names the old row`);
   }
   assert.ok(themeTool.includes("'.topnav-new'"), 'verify:theme hovers New run in the top bar');
@@ -144,7 +142,7 @@ test('counts: a plain grey mono number, the amber needs-you count is the one pil
     assert.equal(el.hidden, true, `#${id} ships hidden (a zero)`);
     assert.equal(el.textContent, '0');
   }
-  for (const [name, src] of [['index.html', html], ['style.css', css], ['app.js', appJs()]]) {
+  for (const [name, src] of [['index.html', html], ['style.css', css]]) {
     assert.doesNotMatch(src, /\bn-run\b/, `${name} still names the green n-run`);
   }
 });
@@ -244,10 +242,10 @@ test('a grey count paints --ink-2 after the cascade, in the column and on the ra
 });
 
 test('Chat names the sidebar\'s Running actions as rows, not the old card', () => {
-  for (const f of ['src/core/ask/tools.mjs', 'src/core/ask/prompt.mjs']) {
-    const src = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /Running actions card/, f);
-    assert.match(src, /Running actions rows/, f);
+  const tools = createAskTools({ limits: ASK_LIMITS, actions: {} }).list().map((t) => `${t.name}: ${t.description}`).join('\n');
+  for (const [name, text] of [['the system rules', ASK_SYSTEM_RULES], ['the tool descriptions', tools]]) {
+    assert.doesNotMatch(text, /Running actions card/, name);
+    assert.match(text, /Running actions rows/, name);
   }
 });
 

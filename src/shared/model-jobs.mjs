@@ -89,7 +89,7 @@ const helper = (engine, key, label, extra) => Object.freeze({
 });
 
 /** Helper jobs with a model of their own, per harness. settingId is today's row id (`utilityId`,
- *  engine-settings-view.mjs:24, e.g. 'models.claude.utility.agentGen', 'models.claude.memoryDefrag').
+ *  engine-settings-view.mjs, e.g. 'models.claude.utility.agentGen', 'models.claude.memoryDefrag').
  *  { key, label, settingId, role: 'deep'|'everyday'|'quick'|null (from MODEL_JOBS), modelOnly?: true, flag?: string,
  *    offLabel?: string }
  *  offLabel: the name read where the job is listed while its `flag` is off (a saved pick's use); only

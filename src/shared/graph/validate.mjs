@@ -40,8 +40,6 @@ const KNOWN_WIRE_CONFIG = new Set(['maxCycles', 'onExhausted']);
  *  (workflows.mjs#setWorkflowNodeDefaults, ui/server.mjs template save). A
  *  strict subset of KNOWN_CONFIG.agent: awaitAll is TOPOLOGY, not a tunable. */
 export const AGENT_TUNABLES = ['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine'];
-/** The per-node SCRIPT tunables (P2's per-project overlays); unused by v1 writers. */
-export const SCRIPT_TUNABLES = ['params', 'timeoutMs'];
 
 /** The one rule for an agent node's `timeLimitMinutes` / `idleLimitMinutes` (V23 and the workflow editor's
  *  field): unset, or a finite number of minutes above 0 (no maximum). Returns the message, or null when valid. */

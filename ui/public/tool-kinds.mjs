@@ -7,8 +7,8 @@ export const ICON_SLOTS = Object.freeze([
   Object.freeze({ kind: 'terminal', label: 'Terminal', icon: 'terminal' }),
   Object.freeze({ kind: 'browser', label: 'Browser', icon: 'globe' }),
   Object.freeze({ kind: 'files', label: 'Files', icon: 'folder' }),
-  // Changes is turned off (app.js, the createChangesKind import): its slot would show as a disabled "coming soon" icon.
-  // Object.freeze({ kind: 'changes', label: 'Changes', icon: 'diff' }),
+  // Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
+  // Then give it its slot here too ({ kind: 'changes', label: 'Changes', icon: 'diff' }): left unregistered, a slot shows disabled.
 ]);
 
 const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/;

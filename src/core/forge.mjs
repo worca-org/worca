@@ -63,7 +63,7 @@ export function linkTargetOf(url) {
  * hosted owner/repo URL (local paths, file://, bare hosts). Accepts
  *   https://github.com/owner/repo.git   https://user@host/owner/repo
  *   ssh://git@github.com/owner/repo.git ssh://git@host:2222/owner/repo
- *   git@github.com:owner/repo.git       (scp-style, cf. marketplaces.mjs:31)
+ *   git@github.com:owner/repo.git       (scp-style, cf. normalizeMarketplaceUrl in marketplaces.mjs)
  *   git@github.com:/owner/repo.git      host:owner/repo
  *   git://host/owner/repo.git
  * Trailing `.git` / `/` are dropped; owner/repo are the LAST two path segments.

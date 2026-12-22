@@ -14,7 +14,6 @@ export const KIND_LABELS = Object.freeze({ http: 'REST API', grpc: 'gRPC', graph
   topic: 'message/queue', pkg: 'build dep', db: 'shared DB', service: 'service call', other: 'other' });
 export const DIRS = Object.freeze(['provides', 'consumes']);
 export const CONFIDENCE = Object.freeze(['exact', 'verified', 'heuristic', 'inferred']); // strongest first
-export const COVERAGE_LEVELS = Object.freeze(['rich', 'partial', 'none']);
 export const NEEDS = Object.freeze(['role', 'aliases', 'provides', 'consumes', 'unresolved']);
 export const EDGE_STATES = Object.freeze(['auto', 'confirmed', 'rejected', 'manual', 'missing', 'stale']);
 

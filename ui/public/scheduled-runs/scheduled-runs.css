@@ -1,8 +1,6 @@
 /* ---------- Scheduled runs: the Schedules view, the schedule sheet, the split Start button ----------
    Tokens only (no hex): a waiting run is NEUTRAL — grey with a clock — so it never competes
    with the amber items that need a decision. Missed is amber; a schedule that paused itself too. */
-.rc-sic.st-grey{background:var(--field);color:var(--ink-2);}
-.rc-status-word.st-grey{color:var(--ink-2);}
 .badge.blue{background:var(--blue-bg);color:var(--blue-ink);}
 
 /* The split button (D11): one action, two joined halves of the same .btn. The caret may be
@@ -23,10 +21,9 @@
 .btn-split-menu .menu-item > .run-ic{grid-column:1;grid-row:1;align-self:center;}
 .btn-split-menu .menu-item > .run-ic ~ *{grid-column:2;}
 .btn-split.mini .btn-split-menu{bottom:auto;top:calc(100% + 8px);}
-/* Resume split (run card, run page, History detail): ONE control like #start-split, medium secondary halves.
+/* Resume split (run page, History detail): ONE control like #start-split, medium secondary halves.
    Each caret is Advanced-only, so Simple closes the Resume back up. The [hidden] guards outrank the author
    display rules (same footgun as .btn-resume). */
-.rc-resume-split[hidden],.rc-resume-split > .rc-resume-more[hidden]{display:none;}
 .rd-resume-split:has(> .rd-pause[hidden]){display:none;}
 .btn-split.rd-resume-split > .rd-resume-more[hidden]{display:none;}
 .hd-resume-split[hidden],.hd-resume-split > .hd-resume-more[hidden]{display:none;}
@@ -75,14 +72,6 @@
 .reuse-task{margin:8px 0 0;}
 .reuse-task .link-btn{font-size:12px;}
 #start-btn-clock[hidden],#start-btn-play[hidden]{display:none;}
-/* a run card whose task is a tracker task (propose_run source): the reference instead of the brief */
-.ask-card-task{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--canvas-2);font-size:13px;}
-.ask-card-task .badge{letter-spacing:0;text-transform:none;font-family:var(--mono);font-size:11px;font-weight:600;color:var(--ink-2);}
-.ask-card-task-title{flex:1 1 200px;min-width:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere;}
-a.ask-card-task-title{text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;}
-a.ask-card-task-title:hover{text-decoration-color:currentColor;}
-.ask-card-task-meta{font-size:12px;color:var(--ink-3);}
-.ask-card-task-warn{margin-top:8px;padding:9px 12px;border-radius:var(--r-sm);background:var(--amber-wash);border:1px solid var(--amber-line);font-size:12px;color:var(--ink-2);}
 
 /* History detail: the scheduled-run provenance link in the header meta */
 .hd-sched{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;}

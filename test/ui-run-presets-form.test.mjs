@@ -1,25 +1,14 @@
-// test/ui-run-presets-form.test.mjs — run presets on the New run form (app.js boot, #712): the hand-made body the
-// extract pins, a pick → prompt → start body with the run-only lane and 0 project-config writes, the source-branch
-// switch, Start disabled on a broken item until Reset, the Simple-mode note, the late run-defaults race, the Save
-// dialog's duplicate name.
-import { test, afterEach } from 'node:test';
+// test/ui-run-presets-form.test.mjs — run presets on the New run form (the real app, booted once, #712): the hand-made
+// body the extract pins, a pick → prompt → start body with the run-only lane and 0 project-config writes, the
+// source-branch switch, Start disabled on a broken item until Reset, the Simple-mode note, the late run-defaults race, the
+// Save dialog's duplicate name. What a page load alone shows of the presets is in ui-run-presets-form-first-load.test.mjs.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { settle, waitFor } from './helpers/wait.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const tick = () => new Promise((r) => setTimeout(r, 0));
-async function waitFor(pred, ms = 3000) {
-  const end = Date.now() + ms;
-  while (!pred()) {
-    if (Date.now() > end) throw new Error('waitFor timed out');
-    await tick();
-  }
-}
+const tick = () => settle(null, 1);
 const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const PROJECTS = [{ name: 'web', key: 'web-11111111', path: '/a/web', exists: true }, { name: 'api', key: 'api-22222222', path: '/a/api', exists: true }];
 // No members: the per-member branch pickers (and their branch fetches) stay out of these tests.
@@ -30,17 +19,13 @@ const NODES4 = { n_plan: { model: 'claude-haiku-4-5', effort: 'medium' }, n_refi
 const preset = (over = {}) => ({ id: 'rp_aaaaaaaaaaaa', name: 'Quick fix', scope: { kind: 'global', ref: null }, updatedAt: '2026-10-16T00:00:00Z',
   setup: { workflowId: 'wf_default', guardrailsId: 'normal', humanInLoop: false, overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5', effort: 'medium' } } } }, ...over });
 
-async function boot({ presets = [], check = () => ({ broken: [] }), runDefaults = null, runReply = null, wsConfigDelayMs = 0, namesDelayMs = 0, activeWorkflowId = 'wf_default', models = MODELS } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/#new' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
+/** One made-up server, and what it was asked. */
+function makeServer({ presets = [], check = () => ({ broken: [] }), runDefaults = null, wsConfigDelayMs = 0, activeWorkflowId = 'wf_default', models = MODELS } = {}) {
   const calls = [];
   const posted = [];
   let checks = 0;
   let list = [...presets];   // a PUT or DELETE is seen by the next GET
-  window.fetch = (url, opts = {}) => {
-    const u = String(url);
+  const handle = (u, opts) => {
     const method = opts.method || 'GET';
     calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
     if (u.includes('/api/run-defaults')) {
@@ -48,8 +33,7 @@ async function boot({ presets = [], check = () => ({ broken: [] }), runDefaults 
       return new Promise((r) => setTimeout(() => r(ok(body)), runDefaults ? runDefaults.delayMs : 0));
     }
     if (u.includes('/api/projects')) return Promise.resolve(ok({ projects: PROJECTS }));
-    // namesDelayMs: the workspace list answers after the presets (a fresh page load).
-    if (u.includes('/api/workspaces')) return new Promise((r) => setTimeout(() => r(ok({ workspaces: WORKSPACES })), namesDelayMs));
+    if (u.includes('/api/workspaces')) return Promise.resolve(ok({ workspaces: WORKSPACES }));
     // The real Default graph (its node ids are what a preset's overlay names); its stage metas come from the offline fallback.
     if (u.includes('/api/workflows/wf_default')) return Promise.resolve(ok(GRAPH_DEFAULT_WORKFLOW));
     if (u.endsWith('/api/workflows')) return Promise.resolve(ok({ workflows: [{ id: 'wf_default', name: 'Default', version: 2 }] }));
@@ -67,7 +51,7 @@ async function boot({ presets = [], check = () => ({ broken: [] }), runDefaults 
     if (u.includes('/api/presets') && method === 'POST') return Promise.resolve(ok({ preset: preset({ id: 'rp_bbbbbbbbbbbb', name: 'Saved' }) }, 201));
     if (u.endsWith('/api/run') && method === 'POST') {
       posted.push(JSON.parse(opts.body));
-      return Promise.resolve(ok(runReply ? runReply(posted.length) : { runId: `run-${posted.length}` }));
+      return Promise.resolve(ok({ runId: app.uid() }));
     }
     if (u.includes('/api/config')) {
       const body = ok({ config: { steps: {}, customModels: [], activeWorkflowId }, models, efforts: ['medium', 'high'] });
@@ -77,18 +61,51 @@ async function boot({ presets = [], check = () => ({ broken: [] }), runDefaults 
     }
     return Promise.resolve(ok({}));
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  window.localStorage.setItem('worca-cc.runTarget', 'project');
-  window.localStorage.setItem('worca-cc.lastProject', 'web');
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  const doc = window.document;
-  await waitFor(() => doc.querySelector('#projectSelect').value === '/a/web');
-  for (let i = 0; i < 10; i++) await tick();
-  return { window, doc, calls, posted, checks: () => checks };
+  return { handle, calls, posted, checks: () => checks };
+}
+
+let server = makeServer();
+const app = useSharedApp({ before, beforeEach, after }, {
+  resetHash: 'new',
+  local: { 'worca-cc.runTarget': 'project', 'worca-cc.lastProject': 'web' },
+  fetchHandler: (u, opts) => server.handle(u, opts),
+  // the rows' change handler names these two without `window.`
+  setup: (window) => { for (const k of ['HTMLInputElement', 'HTMLSelectElement']) globalThis[k] = window[k]; },
+});
+
+const choose = (doc, id, value) => {
+  const s = doc.getElementById(id);
+  s.value = value;
+  s.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+};
+/** Read the presets again (Settings › Presets does), then back to New run. One hashchange each: app.go routes twice, and
+ *  painting New run is most of what this file's tests cost. */
+async function readPresets() {
+  const n = server.calls.length;
+  app.window.location.hash = '#settings/presets';
+  await waitFor(() => server.calls.slice(n).some((c) => c.url.includes('/api/presets')));
+  app.window.location.hash = '#new';
+  await settle(null, 6);
+}
+const PLAIN = preset({ id: 'rp_000000000000', name: 'Plain', setup: { workflowId: 'wf_default' } });
+/** New run on a server of the test's own, project web picked and no preset. What the last test left on the form goes
+ *  first: a preset with nothing in it puts every choice back, and ✕ takes it off. */
+async function boot(opts = {}) {
+  const { window, document: doc } = app;
+  server = makeServer({ presets: [PLAIN] });
+  doc.querySelector('#target-seg button[data-target="project"]').click();
+  choose(doc, 'projectSelect', '/a/api');
+  await readPresets();
+  await pick({ window, doc }, PLAIN.id);
+  doc.getElementById('preset-clear').click();
+  await settle(null, 6);
+  server = makeServer(opts);
+  choose(doc, 'projectSelect', '/a/web');
+  await readPresets();
+  doc.activeElement?.blur();
+  await settle(null, 6);
+  assert.deepEqual([doc.getElementById('presetSelect').value, doc.getElementById('prompt').value, doc.getElementById('sameAsSource').checked], ['', '', false]);
+  return { window, doc, calls: server.calls, posted: server.posted, checks: server.checks };
 }
 const configWrites = (calls) => calls.filter((c) => c.url.includes('/api/config') && (c.method === 'POST' || c.method === 'PATCH'));
 // Applied and unmodified: the Preset button names the preset, the summary says it is for this run, no "Modified" chip.
@@ -256,26 +273,6 @@ test('changing the project in preset mode puts the preset\'s workflow and guardr
   assert.equal(body.guardrailsId, 'normal');
 });
 
-test('after a fresh load the menu labels pinned presets with the project and workspace names, not their keys', async () => {
-  const presets = [preset({ id: 'rp_pppppppppppp', name: 'P', scope: { kind: 'project', ref: 'api-22222222' } }),
-    preset({ id: 'rp_wwwwwwwwwwww', name: 'W', scope: { kind: 'workspace', ref: 'ws_1' } })];
-  const ctx = await boot({ presets, namesDelayMs: 40 });
-  await waitFor(() => ctx.doc.querySelectorAll('#presetSelect optgroup').length === 2);
-  await new Promise((r) => setTimeout(r, 80));
-  const labels = [...ctx.doc.querySelectorAll('#presetSelect optgroup')].map((g) => g.label);
-  assert.deepEqual(labels.sort(), ['Both', 'api']);
-});
-
-test('Settings › Presets after a fresh load names the pinned workspace, with no false Workspace gone badge', async () => {
-  const presets = [preset({ id: 'rp_wwwwwwwwwwww', name: 'W', scope: { kind: 'workspace', ref: 'ws_1' } })];
-  const ctx = await boot({ presets, namesDelayMs: 40 });
-  ctx.window.location.hash = '#settings/presets';
-  await waitFor(() => /Only workspace/.test(ctx.doc.querySelector('#presets-list').textContent));
-  assert.match(ctx.doc.querySelector('#presets-list').textContent, /Only workspace Both/);
-  assert.equal(ctx.doc.querySelector('#presets-list .preset-gone'), null);
-  ctx.window.location.hash = '#new';
-});
-
 test('Save as preset under a name the menu holds reopens with the duplicate message and sends nothing', async () => {
   const ctx = await boot({ presets: [preset()] });
   await waitFor(() => ctx.doc.querySelectorAll('#presetSelect option').length > 2);
@@ -346,6 +343,7 @@ test('Preset ▾: one quiet button with No preset; its menu lists the presets, S
   ctx.doc.documentElement.dataset.level = 'advanced';
   openPresetMenu(ctx.doc);
   assert.equal(menuLabels(ctx.doc).at(-1), 'Manage presets…');
+  openPresetMenu(ctx.doc);
 });
 
 test('Preset ▾ with a preset applied: the filled name, ✕ clears it, the menu ticks it and lists Rename… and Delete…', async () => {

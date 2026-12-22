@@ -152,7 +152,7 @@ export async function revalidateWorkflowProposal({ shape, projectKey = null, wor
 
 /** `[worca event] …` — the synthetic turn's prompt (spec §8.4). Names are cleaned: they land in a prompt line. v7: the name sits
  *  inside double quotes that the mock's event regex (and the model) key on, so `"` becomes `'`, and a `[worca context]` /
- *  `[/worca context]` tag typed into a name is neutralised (prompt.mjs:47-49 does that only for header lines). */
+ *  `[/worca context]` tag typed into a name is neutralised (prompt.mjs `flatten` does that only for header lines). */
 const eventName = (name) => flat(name, 60).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
 export function workflowEventPrompt({ cardId, state, workflowId = null, name = '', thenRun = false, projectKey = '', workspaceId = '' }) {
   // A workspace wins; never both. Ask's graph card proposed with nothing pinned names neither (rule 12: "no target").

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readPrStatusFor, lookupHostOf, prUnknownFromStore, onRunEnded } from '../src/core/pr-status-read.mjs';
-import { pushBranch, createPr, markPrReady, closePr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
+import { pushBranch, createPr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as store } from '../src/core/pr-status-cache.mjs';
 import { noteLimited, _testing as limits } from '../src/core/host-rate-limit.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
@@ -309,13 +309,12 @@ test('github.com and GHE lookups keep gh pr list / gh pr view (D14)', () => with
   }
 }));
 
-test('after createPr, push, ready and close the next read asks', () => withEnv(NO_REST, async () => {
+test('after createPr and push the next read asks', () => withEnv(NO_REST, async () => {
   const other = (h) => read({ head: 'other' }).then(() => h.gh.length);
   const writes = [
     ['createPr', () => createPr({ projectDir: '/r', base: 'main', head: 'feat/a', title: 'T' }), {}],
     ['pushBranch', () => pushBranch('/r', 'feat/a'), {}],
-    ['markPrReady', () => markPrReady({ prUrl: URL_ }), { prUrl: URL_, known: OPEN }],
-    ['closePr', () => closePr({ prUrl: URL_ }), { prUrl: URL_, known: OPEN }],
+    ['createPr (the recorded PR)', () => createPr({ projectDir: '/r', base: 'main', head: 'feat/z', title: 'T' }), { prUrl: URL_, known: OPEN }],
   ];
   await checkRows(writes.map(([name, write, opts]) => ({ name: `after ${name}`, run: async () => {
     const h = host({ view: OPEN });

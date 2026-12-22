@@ -82,13 +82,6 @@
   animation: pulse 1.3s ease-in-out infinite;
 }
 
-/* Nodes (Agents, Scripts) open in a side flyout that side-flyout.mjs places, fixed,
-   beside the sidebar. The row takes the open-page fill while a child page is shown
-   (.has-active) and the hover grey while its flyout is open; the chevron points at the
-   flyout. */
-.nav .nav-group.has-active{background:var(--side-sel-bg);color:var(--side-sel-ink);}
-.nav .nav-group[aria-expanded="true"]:not(.has-active){background:var(--field);color:var(--ink);}
-.nav .nav-group-chev{flex:none;width:14px;height:14px;margin:0;color:var(--ink-3);stroke-width:1.8;}
 /* The popup card (the mockup's menu): the shared .menu box (docs/design-system.md › Menu),
    172px wide, its rows .menu-item 1px apart. It lives inside <nav> for keyboard
    order, so the rail's rules use `.nav > button` and never reach these rows. z 43: over
@@ -97,9 +90,6 @@
 .nav-fly[hidden]{display:none;}
 .nav-fly-k{padding:6px 9px 5px;font-size:var(--fs-caption);font-weight:500;line-height:1.2;color:var(--ink-3);}
 
-.side-project{margin:0 4px 22px;padding-bottom:22px;border-bottom:1px solid var(--line);}
-.side-project .sp-label{display:block;font-size:12px;font-weight:600;color:var(--ink-2);margin:0 4px 8px;}
-.side-project .sp-select{padding:11px 38px 11px 13px;font-size:var(--fs-body);font-weight:600;border-radius:var(--r-sm);}
 .nav-label{font-size:12px;font-weight:600;
   color:var(--ink-2);padding:8px 12px 6px;}
 /* The fixed bottom band: Running actions and the account corner. It never scrolls; its border turns --line while more pages sit below

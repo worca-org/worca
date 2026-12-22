@@ -7,7 +7,7 @@
 
 import { icon } from '../icons.mjs';
 
-// `_blockRect` (engine.js:1707): the lane's margin on either side of the bar.
+// The mockup's `_blockRect`: the lane's margin on either side of the bar.
 const MARGIN = 16;
 // A tick every `step` seconds, the smallest step that keeps a film under 16 ticks: the mockup's 4 s at 52 s, and the
 // longest film (40 scenes of 600 s) still fits.
@@ -173,7 +173,7 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     }
   }
 
-  // The crew colour, while building only: the finished film draws no crew (`_renderTimeline`, engine.js:1742).
+  // The crew colour, while building only: the finished film draws no crew (the mockup's `_renderTimeline`).
   function paintCrew() {
     for (const { el, block } of blocks) {
       const crew = mode === 'build' && block.agentId !== null && typeof colorOf === 'function' ? colorOf(block.agentId) : null;

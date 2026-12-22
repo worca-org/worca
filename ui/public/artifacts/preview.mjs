@@ -1,19 +1,12 @@
-// ui/public/artifacts/preview.mjs — the popup viewer's renderers (Chat P5): the existing chain (artifact-view-c4 →
-// -media → base) for markdown, json, diff, text, image, pdf, html, c4, audio and video, widened with syntax-highlighted
-// code and json (the vendored hljs through hljs-loader, inside syntax-highlight.mjs's input caps) and csv/tsv as a table
-// when small. Untrusted text reaches the DOM only as textContent or as rowsFromHtml-validated hljs spans.
-import { renderArtifact as renderChain, renderText } from '../artifact-view-c4.mjs';
+// ui/public/artifacts/preview.mjs — the popup viewer's renderers: render.mjs's map for markdown, diff, text,
+// image, pdf, html, c4, audio and video, widened with syntax-highlighted code and json (the vendored hljs through
+// hljs-loader, inside syntax-highlight.mjs's input caps) and csv/tsv as a table when small. Untrusted text reaches the
+// DOM only as textContent or as rowsFromHtml-validated hljs spans.
+import { RENDERERS, renderArtifact, renderText, stampKind } from './render.mjs';
 import { langForPath, rowsFromHtml, MAX_HIGHLIGHT_INPUT_BYTES, MAX_HIGHLIGHT_INPUT_ROWS } from '../syntax-highlight.mjs';
 import { previewKindFor, parseDelimited, CSV_MAX_BYTES } from './common.mjs';
 
 const encoder = new TextEncoder();
-
-/** The mount's `artifact-view kind-<view>` classes (the media layer's stampKind, for the kinds this layer renders). */
-function stamp(mount, view) {
-  for (const c of [...mount.classList]) if (c.startsWith('kind-')) mount.classList.remove(c);
-  mount.classList.remove('zoomed');
-  mount.classList.add('artifact-view', `kind-${view}`);
-}
 
 /** Swap a <pre>'s text for hljs spans when the source is inside the caps, the loader has the grammar, and the output
  *  parses back to exactly one row per line. Anything else leaves the plain text. → whether it highlighted. */
@@ -41,7 +34,7 @@ export function renderCsv(text, relPath, mount) {
   const src = String(text ?? '');
   const sep = /\.tsv$/i.test(String(relPath)) ? '\t' : ',';
   const rows = encoder.encode(src).byteLength <= CSV_MAX_BYTES ? parseDelimited(src, sep) : null;
-  if (!rows || !rows.length) { stamp(mount, 'text'); return renderText(src, mount); }
+  if (!rows || !rows.length) { stampKind(mount, 'text'); return renderText(src, mount); }
   const doc = mount.ownerDocument;
   const wrap = doc.createElement('div');
   wrap.className = 'apv-table-wrap';
@@ -72,45 +65,41 @@ export function renderCsv(text, relPath, mount) {
   return table;
 }
 
-/** A pinned view's extension for the chain (artifact-view-c4 → -media → base), which picks its renderer from the
- *  name. No 'html' entry. */
-const PIN_EXT = Object.freeze({ markdown: '.md', json: '.json', diff: '.diff', text: '.txt', image: '.png', pdf: '.pdf', audio: '.mp3', video: '.mp4' });
-/** The views a caller may pin: PIN_EXT's plus the two this layer renders itself. Anything else (html, c4, junk) pins
- *  'text', so a pinned file can never be framed, whatever its name. */
-export const PINNABLE_PREVIEW_KINDS = Object.freeze(new Set([...Object.keys(PIN_EXT), 'csv', 'code']));
-
-/**
- * Render one artifact into `mount`.
- * @param {{kind?:string|null, relPath:string, text?:string, url?:string, previewKind?:string|null}} artifact  `text` for the
- *   text kinds, `url` (the raw route) for image/pdf/html/audio/video; `previewKind` pins the view (PINNABLE_PREVIEW_KINDS)
- * @param {Element} mount
- * @param {{loadMarkdown?:Function, hljsLoader?:{forLanguage:Function}}} [deps]
- */
-export async function renderPreview(artifact, mount, deps = {}) {
-  const { kind = null, relPath = '', text = '', previewKind = null } = artifact || {};
-  const natural = previewKindFor(kind, relPath);
-  const pinned = previewKind ? (PINNABLE_PREVIEW_KINDS.has(previewKind) ? previewKind : 'text') : null;
-  const view = pinned || natural;
-  if (view === 'csv') { stamp(mount, 'csv'); return renderCsv(text, relPath, mount); }
-  if (view === 'code') {
-    stamp(mount, 'code');
+/** render.mjs's renderers with this viewer's own over them. */
+const PREVIEWS = Object.freeze({
+  ...RENDERERS,
+  csv: ({ text, relPath }, mount) => renderCsv(text, relPath, mount),
+  code: async ({ text, relPath }, mount, deps) => {
     const pre = renderText(text, mount);
     pre.classList.add('apv-code');
     await highlightPre(pre, text, langForPath(relPath), deps.hljsLoader);
     return pre;
-  }
-  // The chat files card pins the kind the server sniffed; when the name disagrees (a JSON body in out.txt) the chain
-  // gets a path whose extension names the pinned view, so it cannot pick another renderer. The chain never fetches by
-  // relPath (the viewer fetched text already; raw bytes use artifact.url), so the suffix changes nothing else.
-  let chainArtifact = artifact;
-  if (pinned && view !== natural) {
-    if (!PIN_EXT[view]) { stamp(mount, 'text'); return renderText(text, mount); }
-    chainArtifact = { ...artifact, relPath: `${relPath}${PIN_EXT[view]}` };
-  }
-  const out = await renderChain(chainArtifact, mount, deps);
-  if (view === 'json' && out && out.tagName === 'PRE') {
-    out.classList.add('apv-code');
-    await highlightPre(out, out.textContent, 'json', deps.hljsLoader);
-  }
-  return out;
+  },
+  json: async (artifact, mount, deps) => {
+    const pre = RENDERERS.json(artifact, mount, deps);
+    pre.classList.add('apv-code');
+    await highlightPre(pre, pre.textContent, 'json', deps.hljsLoader);
+    return pre;
+  },
+});
+
+/** The views a caller may pin. Not html or c4: those, and junk, pin 'text', so a pinned file can never be framed,
+ *  whatever its name. */
+export const PINNABLE_PREVIEW_KINDS = Object.freeze(new Set(['markdown', 'json', 'diff', 'text', 'image', 'pdf', 'audio', 'video', 'csv', 'code']));
+
+/**
+ * Render one artifact into `mount`.
+ * @param {{kind?:string|null, relPath:string, text?:string, url?:string, previewKind?:string|null}} artifact  `text` for the
+ *   text kinds, `url` (the raw route) for image/pdf/html/audio/video; `previewKind` pins the view (PINNABLE_PREVIEW_KINDS):
+ *   the chat files card pins the kind the server sniffed, which the name may contradict (a JSON body in out.txt)
+ * @param {Element} mount
+ * @param {{loadMarkdown?:Function, hljsLoader?:{forLanguage:Function}}} [deps]
+ */
+export async function renderPreview(artifact, mount, deps = {}) {
+  const { kind = null, relPath = '', text = '', url = '', previewKind = null } = artifact || {};
+  const view = previewKind ? (PINNABLE_PREVIEW_KINDS.has(previewKind) ? previewKind : 'text') : previewKindFor(kind, relPath);
+  // 'none' is the viewer's info view, not a renderer: a caller that draws anyway gets the artifact's own viewer.
+  if (!PREVIEWS[view]) return renderArtifact({ kind, relPath, text, url }, mount, deps);
+  stampKind(mount, view);
+  return PREVIEWS[view]({ relPath, text, url }, mount, deps);
 }

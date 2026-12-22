@@ -6,6 +6,7 @@ import { runClaude } from '../../src/core/claude-runner.mjs';
 import { DesignBuild } from '../../src/core/design/build.mjs';
 import { createDesign } from '../../src/core/design/store.mjs';
 import { useTempHome } from './temp-home.mjs';
+import { sleep, waitFor } from './wait.mjs';
 
 /**
  * `WORCA_MOCK=1`, `WORCA_FLAGS=design` and a temp `WORCA_HOME` for the calling test file, restored in `after`.
@@ -78,19 +79,12 @@ export async function waitForFrame(frames, pred, ms = 5000) {
     const hit = frames.find(pred);
     if (hit) return hit;
     if (Date.now() >= end) throw new Error(`no matching frame within ${ms} ms (${frames.length} frames seen)`);
-    await new Promise((r) => setTimeout(r, 5));
+    await sleep(5);
   }
 }
 
 /** Resolves once `pred()` is truthy, polling every 5 ms; rejects after `ms` (5 s). */
-export async function waitUntil(pred, ms = 5000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    if (pred()) return;
-    if (Date.now() >= end) throw new Error(`condition not met within ${ms} ms`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
+export const waitUntil = (pred, ms = 5000) => waitFor(pred, { timeout: ms, step: 5 });
 
 /**
  * A finished mock build's frames, every one in emit order (P4 records its stage fixtures with it). It makes its own

@@ -72,7 +72,7 @@ const AWAIT_ID = AWAIT_PORT.id;
 const CLARIFY_ASK_KIND = MOCK_ROLE_CLARIFY;
 
 /** The verdict-contract reminder every node with a declared verdict carries
- *  (phases.mjs:879-881, verbatim). */
+ *  (v1's text, verbatim). */
 export const VERDICT_CONTRACT =
   'The review JSON shape is { "issues": [ { "severity", "title", "detail", "location" } ], ' +
   '"summary" }. Use severities critical|major|minor|suggestion; only critical/major block the ' +
@@ -200,7 +200,7 @@ function detachedWorkspace(ctx) {
 /**
  * The `{diffInstruction}` prompt-hint token: HOW to inspect the implemented changes,
  * as a FRAGMENT that sits inside the hint's own sentence — v1's checklist
- * `changesInstruction` (phases.mjs:1076-1084). Single project: the v1 parenthetical
+ * `changesInstruction`. Single project: the v1 parenthetical
  * bytes; detached workspace: the v1 run-root sentence + the per-member
  * `git -C repos/<key> diff <ref>` lines. This is NOT the reviewer's diff sentence —
  * that one is a full sentence and belongs to the `as:'worktree'` renderer
@@ -450,9 +450,9 @@ export { readVerdict, publishable };
 // ── prompt assembly ───────────────────────────────────────────────────────────
 
 /** The role-free base instruction, keyed by runnerType — never by an agent key. The
- *  producer/verifier sentences are v1's generic runners (phases.mjs:1207-1209 /
- *  :1245-1246); the clarifier sentence is v1's buildClarifyPrompt (:581-587) minus
- *  its parenthetical aside that named two builtin agents a generic graph need not have.
+ *  producer/verifier sentences are v1's generic runners; the clarifier sentence is
+ *  v1's buildClarifyPrompt minus its parenthetical aside that named two builtin
+ *  agents a generic graph need not have.
  *  §4: a clarifier that declares ask forms gets the forms section appended; one that
  *  declares none returns today's string byte for byte. */
 function baseInstruction(runnerType, meta = null) {
@@ -499,7 +499,7 @@ const joinHints = (a, b) => [a, b].map((s) => String(s || '').trim()).filter(Boo
 /**
  * The decomposition contract, rendered for ANY node whose output is wired into an
  * `expands` input (graph-derived — no key is named): where the task files go and what
- * the manifest looks like. v1's decomposer lines (phases.mjs:727-731), byte-faithful;
+ * the manifest looks like. v1's decomposer lines, byte-faithful;
  * the manifest path itself is the Ports block's output line.
  */
 function decompositionContractBlock(expandsPort, runCtx) {
@@ -1264,7 +1264,7 @@ function combineNames(template, nodeId) {
 /**
  * Select and run this execution. Selection is `node.kind` → flow executor, then
  * `kind:'agent'` → `meta.runnerType` — NEVER an agent key. `opts.runners[runnerType]`
- * is the injected seam (v1's `orchestrator.mjs:306` test hook) and wins when present.
+ * is the injected seam (v1's `opts.runners` test hook) and wins when present.
  * @param {object} ctx  the execution context (see the ctx contract in Task 8)
  * @param {{runners?:Record<string,Function>}} [opts]
  */

@@ -101,7 +101,6 @@ export function bridgeBaseUrl(catalogId, { tag } = {}) {
 
 /** Whether the bridge is up (listening or about to). */
 export function bridgeRunning() { return !!(state && state.server); }
-export function bridgePort() { return state ? state.port : 0; }
 
 /** Stop the bridge (tests, shutdown). */
 export async function stopBridge() {

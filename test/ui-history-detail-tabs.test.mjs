@@ -14,10 +14,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { openTab as openRunTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-/** The `careRun` a run started by the old Shaper's Care stored in its manifest (careRunPlan('balanced', { runRoles }),
- *  as feature-record.mjs wrote it before it left in plan 08, 08-12a). */
-const careRunPlan = (position, { runRoles }) => ({ position, testWriter: true, planReviewers: [...runRoles], challenger: false,
-  secondOpinion: null, fixCycles: 2, modelRoles: { deep: 'deep', everyday: 'everyday', quick: 'quick' } });
 
 // One app boot for the file (test/helpers/shared-app-boot.mjs), reset before each test. The boot's own answers are
 // history-detail-boot's: the project list, and a benign default for everything else.
@@ -2376,11 +2372,11 @@ test('History › Overview: the Perspective checklists group is on the saved run
 // Plan 08, 08-7b: the Shaper's saved-page Agents place and run facts left with the old Shaper
 // ---------------------------------------------------------------------------
 const d2Agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, label: key, ports: { inputs: [], outputs: [] } });
-const d2Manifest = (careRun) => ({ version: 2, template: { id: 'wf_shape_slice_req' },
+const D2_MANIFEST = { version: 2, template: { id: 'wf_shape_slice_req' },
   graph: { nodes: [['n_clarify', 'clarify'], ['n_plan', 'planner'], ['n_refine', 'refiner'], ['n_impl', 'implementer'], ['n_review', 'reviewer'],
-    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] }, ...(careRun ? { careRun } : {}) });
+    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] } };
 const d2Row = (nodeId) => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, ordinal: 1, cycle: 1, status: 'done', startedAt: '2026-11-21T10:00:00Z' });
-const D2_CARE_DETAIL = { ...DETAIL, state: { ...DETAIL.state, stepper: d2Manifest(careRunPlan('balanced', { runRoles: ['product'] })),
+const D2_CARE_DETAIL = { ...DETAIL, state: { ...DETAIL.state, stepper: D2_MANIFEST,
   steps: ['n_clarify', 'n_plan', 'n_roles', 'n_refine', 'n_tests', 'n_impl', 'n_review'].map(d2Row),
   subAgents: [{ id: 'a1', label: 'Explore repo', nodeId: 'n_impl', cycle: 1, status: 'finished' }] } };
 const hdAgentsPlaces = (doc) => [...doc.querySelectorAll('#hist-detail .rd-run-agents')].filter((x) => !x.hidden).length

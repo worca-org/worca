@@ -694,7 +694,7 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
     const hit = match ? model.tabs().find((t) => t.kind === kind && scopeKey(t.scope) === key && match(t)) : null;
     if (!hit) {
       const made = await kindApi.openTab(kind, scope, state);
-      // the 64-tab cap: say so, as openNew does (tool-panel.mjs:195)
+      // the 64-tab cap: say so, as openNew does
       if (!made) { st.page = 'new'; st.note = 'Close a tab first: the panel holds at most 64.'; await open(); }
       return made;
     }

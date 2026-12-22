@@ -8,14 +8,16 @@ import { enumerateIn, serializeDom, actionsFor, CRAWL_TEXT } from '../tools/pari
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, crawlSummary, renderCrawlReport, UNEXPLAINED } from '../tools/parity/crawl-compare.mjs';
 import { tabListsOf, catalogue, TAB_ROUTES } from '../tools/parity/crawl-routes.mjs';
 import { VARIANTS, FLAG_PASSES, crawlSides } from '../tools/parity/crawl.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
+const { key: FLAG_KEY } = FLAGS.find((f) => f.stage === 'experimental' && !f.default);
 const dom = (html) => new JSDOM(`<body>${html}</body>`).window;
 const all = { visible: () => true };
 
 test('enumerateIn finds every interactive kind and keys it stably; duplicate rows and chrome are marked, not dropped', () => {
   const w = dom(`<aside class="sidebar" id="side-rail"><a href="#runs">Runs</a></aside><header class="topnav" id="topnav"><button>Menu</button></header>
     <section data-view="settings"><button data-action="save">Save</button><input name="q"><select><option>a</option><option>b</option></select>
-    <label><input type="checkbox" role="switch" data-flag-switch="flagsDemo"></label><details><summary>More</summary></details>
+    <label><input type="checkbox" role="switch" data-flag-switch="${FLAG_KEY}"></label><details><summary>More</summary></details>
     <span class="info-tip" tabindex="0">i</span><ul><li><a class="runs-row" href="#history/p/1">r1</a></li><li><a class="runs-row" href="#history/p/2">r2</a></li></ul></section>`);
   const els = enumerateIn(w.document, w, all);
   const kinds = Object.fromEntries(els.map((e) => [e.key, e.kind]));
@@ -120,6 +122,7 @@ test('tab lists are read by name from app.js; object lists by key: only (never l
     + "  { key: 'diff', label: 'Diff', show: () => flagOn('design') },\n];\n";
   assert.deepEqual(tabListsOf(src), { SETTINGS_TABS: ['general', 'tags'], HD_TABS: ['overview', 'diff'] });
 });
+// Reads app.js on purpose: the crawler finds the tab lists in that text itself, so its parser has to work on the real file.
 test('an unmapped *_TABS list throws instead of being skipped; every list in the real app.js is mapped', () => {
   assert.throws(() => catalogue({ appJs: 'const NEW_TABS = [\'a\'];', views: [], cards: [], ids: {} }), /unmapped tab list NEW_TABS/);
   const appJs = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
@@ -217,14 +220,15 @@ test('SEEDED_RANDOM: every page gets the same Math.random sequence (a rotating p
   assert.deepEqual(a, b);
   assert.ok(a.every((x) => x >= 0 && x < 1) && new Set(a).size === 3);
 });
-test('FROZEN_INTERVALS: a repeating timer of 1 s or more never fires; a short one and setTimeout still do', async () => {
+test('FROZEN_INTERVALS: a repeating timer of 1 s or more never fires; a short one and setTimeout still do', async (t) => {
   const { FROZEN_INTERVALS } = await import('../tools/parity/crawl.mjs');
   const { runInNewContext } = await import('node:vm');
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const fired = [];
   const ctx = { setInterval, clearInterval, setTimeout, fired };
   runInNewContext(`${FROZEN_INTERVALS}; const a = setInterval(() => fired.push('long'), 1000); const b = setInterval(() => fired.push('short'), 20);
     setTimeout(() => fired.push('timeout'), 30); setTimeout(() => { clearInterval(a); clearInterval(b); }, 1300);`, ctx);
-  await new Promise((r) => setTimeout(r, 1400));
+  t.mock.timers.tick(1400);
   assert.ok(!fired.includes('long'), 'the 1 s interval is frozen');
   assert.ok(fired.includes('short') && fired.includes('timeout'));
 });

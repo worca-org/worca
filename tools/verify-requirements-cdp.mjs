@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// tools/verify-requirements-cdp.mjs — headless-Chrome proof of the Requirements page (plans/requirements-design.md §6).
+// tools/verify-requirements-cdp.mjs — proves in Chrome, against the real server in mock mode, that a feature goes through
+// the Requirements page from its flag to a started run (plans/requirements-design.md §6).
 // Checks: with the `requirements` flag off there is no nav row; flipping it on shows the row without a reload;
 // the new-feature form renders; creating a feature in mock mode shows round 1's question card; answering it
 // (Skip, use recommended) fills the spec with R-po-1, finishes the interview (the header's "Interview done ·
@@ -9,150 +10,84 @@
 // dialog (focus on the reason, Escape returns it; its button is disabled until a reason is typed), Confirm the N
 // left leading to the Ready to build card; Start in Worca on that card gives one run row linking to #running/<id>
 // and the API's starts[0].runId (the mock run is then stopped); the feature page has no context panel and its
-// menu's Your notes for Worca opens the project's brief page with the notes (A7 D12); the product brief flow
+// menu's Your notes for Worca opens the project's brief page with the notes; the product brief flow
 // (Create, the code moved on, New feature knows the brief, Look closer, Add this to the brief); files (New feature with
 // two files, Reading 2 files…, the Files card, an edit, the ⋯ menu, Ask (Asking…) and Replace, a source tag, a file
 // added after the interview offered as Decide's Ask about <file>, Remove, the Ready row's chips, Start sends the files,
 // the brief's Documents card; at 390 px the Files card fits, its ⋯ menu holds the pencil's entry, 44 px targets);
-// Feature chat (A3: the toggle and the right column, Help me answer, a draft in the question card, Accept, a stale card
+// Feature chat (the toggle and the right column, Help me answer, a draft in the question card, Accept, a stale card
 // and Ask again, Answering… and Stop, the dark theme, the 390 px sheet with Back keeping the draft, Clear chat, Submit
-// sending the draft); export to a tracker (A6: jira-source linked in mock mode; the Export menu's items, the setup, the
+// sending the draft); export to a tracker (jira-source linked in mock mode; the Export menu's items, the setup, the
 // preview and its dark theme, Create with the chip, the History card and Created SHOP-123, Export again with the comment
 // preview, Export anyway, the 390 px sheet with its phone title, Back, Show all, 44 px targets and the page inert until the
 // view is left, Tab kept inside a dialog, AA text in light and dark, the states of a tracker that cannot be reached, Start
-// with Report back writing back to the ticket; `--only=a6` runs it alone); start from a ticket (A6.1: jira-source linked in mock
-// mode; New feature › From a ticket…, the search, the preview, Use this ticket, Start the interview with the files downloaded and
-// read, the feature linked to SHOP-124, Export to Jira… on it, the 390 px sheet; `--only=a61` runs it alone); no page errors.
-// NOT part of `npm test`. REQ_SHOTS=<dir> also writes the Feature chat, export and start-from-a-ticket screens there (a3-*.png,
-// a6-*.png, a61-*.png) for a human look.
-// Run: npm run verify:requirements   (set CHROME_BIN to a Chrome/Chromium binary if it is not auto-found,
-// e.g. CHROME_BIN="C:/Program Files/Google/Chrome/Application/chrome.exe" on Windows)
-//
-// -- CI COVERAGE -------------------------------------------------------------
-// .github/workflows/ci.yml job `cdp` runs this in the "ask-forms + workspace-map + flags + requirements"
-// group on every push and pull request.
-// What stays CDP-only: the real end-to-end flow in a real browser (app boot and `hello` frame, the flag
-// flipped through window.__np.flags, real CSS deciding the nav row's computed display, the hash route, the
-// live server in mock mode) and the no-page-error gate. The view's DOM shapes and behaviour are pinned in
-// the jsdom tests test/requirements-view.test.mjs and test/requirements-app.test.mjs.
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+// with Report back writing back to the ticket); start from a ticket (jira-source linked in mock mode; New feature › From
+// a ticket…, the search, the preview, Use this ticket, Start the interview with the files downloaded and read, the
+// feature linked to SHOP-124, Export to Jira… on it, the 390 px sheet); who interviews (the harness and model choice);
+// no page errors.
+// REQ_SHOTS=<dir> also writes the Feature chat, export and start-from-a-ticket screens there (a3-*.png, a6-*.png,
+// a61-*.png) for a human look.
+// Run: npm run verify:requirements [-- --only a6|a61|9c] [--report-only]
+//   --only a6   the boot, the flag and the export to a tracker alone, then the page-error gate
+//   --only a61  the boot, the flag and the start from a ticket alone, then the page-error gate
+//   --only 9c   the boot, the flag and who interviews alone, then the page-error gate
+import { execFileSync } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0
-  ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-// --only=a6: the boot, the flag and the A6 section (export to a tracker) alone, then the page-error gate.
-const ONLY_A6 = process.argv.includes('--only=a6');
-// --only=a61: the boot, the flag and the A6.1 section (start from a ticket) alone, then the page-error gate.
-const ONLY_A61 = process.argv.includes('--only=a61');
-// --only=9c: the boot, the flag and the 9c section (harness and model choice) alone, then the page-error gate.
-const ONLY_9C = process.argv.includes('--only=9c');
+const ONLY = arg('--only');
+const ONLY_A6 = ONLY === 'a6';
+const ONLY_A61 = ONLY === 'a61';
+const ONLY_9C = ONLY === '9c';
 const SHOTS = process.env.REQ_SHOTS || '';
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const PORT = Number(process.env.CDP_PORT || 9344);
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let profile = null; let failed = 0;
-const sockets = [];
-async function shutdown(code) {
-  for (const s of sockets) { try { s.close(); } catch {} }
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } } catch {}
-  try { (await import(new URL('../src/core/db.mjs', import.meta.url).href))._resetForTests(); } catch {}
-  for (const dir of [home, profile]) { try { if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log, check } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (name, ok, detail = '') => {
-  if (ok) log(`ok   ${name}`);
-  else { failed += 1; log(`FAIL ${name}${detail ? ` - ${detail}` : ''}`); }
-};
 
-// ---- an isolated home + the app server (env BEFORE the import, the house pattern). settings.json
-// lives under HOME and this proof PATCHes flags, so HOME is sandboxed too: the developer's real
-// settings are never rewritten. Chrome keeps the real profile env.
-home = await mkdtemp(path.join(tmpdir(), 'worca-req-home-'));
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.WORCA_HOME = home;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.env.WORCA_MOCK = '1';
-// A8: a mock read waits READ_MS, so "Reading N files…" can be seen; a step that checks a state while it lasts holds the
+// ---- a home of the proof's own + the app server in process. This proof PATCHes flags and settings.json lives under
+// HOME, so the developer's real settings are never rewritten.
+const home = await proof.tempDir('worca-req-home-');
+// A mock read waits READ_MS, so "Reading N files…" can be seen; a step that checks a state while it lasts holds the
 // reads for HOLD_MS instead, and a wait for a held read to end allows AFTER_HOLD_MS.
 const READ_MS = 1500;
 const HOLD_MS = 6000;
 const AFTER_HOLD_MS = HOLD_MS + 14_000;
-process.env.WORCA_MOCK_READ_MS = String(READ_MS);
-process.env.WORCA_MOCK_DOWNLOAD_MS = '2500';   // A6.1: a mock download waits, so "Downloading…" can be seen
-delete process.env.WORCA_FLAGS;
-delete process.env.CODEX_HOME;   // the Codex model list comes from $CODEX_HOME/models_cache.json: the sandboxed HOME's, never the developer's
 const projDir = path.join(home, 'shop');
-await mkdir(projDir, { recursive: true });
 // A start needs a git repository with one commit (the run's worktree base).
 const git = (...a) => execFileSync('git', a, { cwd: projDir, stdio: 'ignore' });
-git('init'); git('config', 'user.name', 'proof'); git('config', 'user.email', 'proof@example.invalid');
-git('commit', '--allow-empty', '-m', 'init');
-await (await import(new URL('../src/core/projects.mjs', import.meta.url).href)).addProject({ name: 'shop', path: projDir });
-// The WebSocketServer is attached to the MODULE's `server` (a bare
-// http.createServer(app) answers the /ws upgrade with 404 and no frame arrives).
-const { server, runs } = await import(new URL('../ui/server.mjs', import.meta.url).href);
-srv = server;
+const { mod: { runs }, base } = await startProofServer({ home,
+  env: {
+    WORCA_MOCK_READ_MS: String(READ_MS),
+    WORCA_MOCK_DOWNLOAD_MS: '2500',   // a mock download waits, so "Downloading…" can be seen
+    WORCA_FLAGS: undefined,
+    CODEX_HOME: undefined,   // the Codex model list comes from $CODEX_HOME/models_cache.json: the sandboxed HOME's, never the developer's
+  },
+  async seed(load) {
+    await mkdir(projDir, { recursive: true });
+    git('init'); git('config', 'user.name', 'proof'); git('config', 'user.email', 'proof@example.invalid');
+    git('commit', '--allow-empty', '-m', 'init');
+    await (await load('src/core/projects.mjs')).addProject({ name: 'shop', path: projDir });
+  } });
 // The brief page's GET waits for its git probes up to STALENESS_TIMEOUT_MS (they then read as "slow", not as an
 // answer), and a Create press up to BRIEF_PRESS_PROBE_MS: a wait for a brief page is longer than the server's own bound,
 // so a busy machine (the mock run just started a worktree) is not a failed check.
 const { MEMO_MS, STALENESS_TIMEOUT_MS, BRIEF_PRESS_PROBE_MS } = await import(new URL('../src/core/requirements/brief-job.mjs', import.meta.url).href);
 const BRIEF_WAIT_MS = STALENESS_TIMEOUT_MS + 10_000;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
 log(`server on ${base}`);
 
-// ---- Chrome, with the REAL home back for its caches
-profile = await mkdtemp(path.join(tmpdir(), 'worca-req-profile-'));
-chrome = spawn(CHROME, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-  '--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000', ...SANDBOX, 'about:blank'],
-{ env: { ...process.env, ...REAL_ENV }, stdio: 'ignore' });
+// ---- Chrome. A call has no time limit: some wait on a mock run.
+const cdp = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
+  { timeoutMs: 0 });
 
-// Up to 30 s: a cold Chrome on a busy CI runner can take more than 10 s to open its endpoint.
-let up = false;
-for (let i = 0; i < 120 && !up; i += 1) {
-  try { up = (await fetch(`http://127.0.0.1:${PORT}/json/version`)).ok; } catch { /* not listening yet */ }
-  if (!up) await sleep(250);
-}
-if (!up) { log('no CDP endpoint'); await shutdown(1); }
-
-const { WebSocket } = await import('ws');
-
-/** One CDP session on one page target: { send, evalJs, pageErrors }. */
-async function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  sockets.push(ws);
-  await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
-  let msgId = 0;
-  const pending = new Map();
+/** A new tab on `url`, with its own session: { send, evalJs, pageErrors }. */
+async function openPage(url) {
+  const { send, on } = await cdp.newTab(url);
   const pageErrors = [];
-  ws.on('message', (raw) => {
-    const m = JSON.parse(raw.toString());
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-    if (m.method === 'Runtime.exceptionThrown') {
-      pageErrors.push(m.params.exceptionDetails?.exception?.description || 'exception');
-    }
-  });
-  const send = (method, params = {}) => new Promise((res, rej) => {
-    const id = (msgId += 1);
-    pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
-    ws.send(JSON.stringify({ id, method, params }));
-  });
+  on('Runtime.exceptionThrown', (p) => pageErrors.push(p.exceptionDetails?.exception?.description || 'exception'));
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || 'eval failed');
@@ -167,19 +102,11 @@ async function connect(wsUrl) {
   return { send, evalJs, pageErrors };
 }
 
-/** A new tab on `url`, through the DevTools HTTP endpoint (PUT is required since Chrome 111). */
-async function openPage(url) {
-  const r = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
-  if (!r.ok) throw new Error(`could not open a tab: HTTP ${r.status}`);
-  const { webSocketDebuggerUrl } = await r.json();
-  return connect(webSocketDebuggerUrl);
-}
-
 const A = await openPage(`${base}/#chat`);
 const navShown = () => A.evalJs(`(() => { const b = document.querySelector('.nav button[data-nav="requirements"]'); return !!b && getComputedStyle(b).display !== 'none'; })()`);
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await sleep(100); } return false; };
-/** Start a feature as the person does: the Start button (`sel`) opens the run setup overlay (Auto too, since #1505: the
- *  note step), then its Start run, with no note. False when the overlay or its enabled Start run never shows. */
+/** Start a feature as the person does: the Start button (`sel`) opens the run setup overlay (Auto too: the note
+ *  step), then its Start run, with no note. False when the overlay or its enabled Start run never shows. */
 const startViaSetup = async (sel) => {
   await A.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
   const go = `document.querySelector('.req-runsetup [data-ui="runsetup-go"]')`;
@@ -189,7 +116,7 @@ const startViaSetup = async (sel) => {
 };
 const booted = await until(async () => A.evalJs('!!window.__np && !!window.__np.flags'), 15000);
 check('the app booted (window.__np.flags exists)', booted);
-if (!booted) await shutdown(1);
+if (!booted) throw new Error('the app did not boot');
 // Not vacuous: the nav row must exist in the DOM (so "hidden" is a real computed style) and the server must
 // report the flag registered and off before "no row" counts; then give the hello frame a moment to land.
 const navExists = () => A.evalJs(`!!document.querySelector('.nav button[data-nav="requirements"]')`);
@@ -213,7 +140,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     document.getElementById('req-new-desc').value = 'Customers cancel before it ships';
     [...document.querySelectorAll('.req-new .btn-primary')].at(-1).click(); return true; })()`);
   check("the target select offers the 'shop' project", filled);
-  if (!filled) await shutdown(1);
+  if (!filled) throw new Error('the new-feature form could not be filled');
   check('round 1 asks (mock): the question card shows', await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt')`)));
   await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
   check('after answering, the spec has R-po-1 and the header says the interview is done',
@@ -1488,5 +1415,4 @@ if (!ONLY_A6 && !ONLY_A61) {
 }
 await sleep(1000);
 check('no page errors', A.pageErrors.length === 0, A.pageErrors.join(' | '));
-log(failed ? `${failed} check(s) failed` : 'all checks passed');
-await shutdown(failed ? 1 : 0);
+await proof.shutdown();

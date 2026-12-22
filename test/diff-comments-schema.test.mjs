@@ -7,13 +7,13 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, prepare, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape } from './helpers/db-shape.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const indexNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 
 // The same minimal seed the db.test.mjs migration ladder and ask-db-schema use: the
 // tables the incremental-column repair ALTERs.
@@ -22,14 +22,10 @@ const MINIMAL_SEED = `
   CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);
 `;
 
-test('fresh schema: diff_comments columns/FKs/index/rowid, ask_card_comments FK, ask_run_links.comment_ids last', async () => {
+test('fresh schema: diff_comments FKs/index/rowid, ask_card_comments FK', async () => {
   const db = getDb();
   await checkRows([
-    { name: 'v22/v29: diff_comments has the spec columns (+ parent_id last), its index, and both cascades', run: () => {
-      assert.deepEqual(prepare('PRAGMA table_info(diff_comments)').all().map((c) => c.name), [
-        'id', 'store_key', 'pipeline_id', 'project_key', 'path', 'old_path', 'side', 'line_no',
-        'line_text', 'body', 'author', 'resolved', 'resolved_at', 'sent_run_id', 'source',
-        'external_url', 'created_at', 'parent_id', 'author_name']);   // v37 appended
+    { name: 'v22/v29: diff_comments has its index and both cascades', run: () => {
       const fks = prepare('PRAGMA foreign_key_list(diff_comments)').all();
       const runFk = fks.find((f) => f.from === 'pipeline_id');
       assert.equal(runFk.table, 'pipelines');
@@ -48,13 +44,8 @@ test('fresh schema: diff_comments columns/FKs/index/rowid, ask_card_comments FK,
       // ROWID this throws and the ordering guarantee is caught here, not in prod.
       assert.doesNotThrow(() => db.prepare('SELECT rowid FROM diff_comments LIMIT 1').get());
     } },
-    { name: 'v22: ask_card_comments cascades from diff_comments; ask_run_links gained comment_ids', run: () => {
-      assert.deepEqual(prepare('PRAGMA table_info(ask_card_comments)').all().map((c) => c.name),
-        ['card_id', 'comment_id', 'created_at']);
+    { name: 'v22: ask_card_comments points at diff_comments', run: () => {
       assert.equal(prepare('PRAGMA foreign_key_list(ask_card_comments)').all()[0].table, 'diff_comments');
-      // ALTER appends, so comment_ids is LAST — the same order ask-db-schema.test.mjs:33 now pins.
-      assert.deepEqual(prepare('PRAGMA table_info(ask_run_links)').all().map((c) => c.name),
-        ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin']);
     } },
   ]);
 });
@@ -85,6 +76,7 @@ test('ladder: a v21 DB gets the v22 tables and column and is stamped current', (
   assert.ok(tableNames(db).includes('ask_card_comments'));
   assert.ok(indexNames(db).includes('idx_diff_comments_run'));
   assert.ok(cols(db, 'ask_run_links').includes('comment_ids'));
+  for (const t of ['diff_comments', 'ask_card_comments', 'ask_run_links']) assert.deepEqual(shape(db)[t], FRESH[t], t);
 });
 
 test('self-heal: a stamped-current DB missing the v22 tables, or only ask_run_links.comment_ids, is healed without re-stamping', async () => {

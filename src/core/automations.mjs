@@ -31,7 +31,6 @@ import { proseHead, redactAskText } from './ask/redact.mjs';
 
 export const AUTOMATION_MARKER = '<!-- worca:automation -->';
 export const AUTOMATION_EVENTS = Object.freeze(['issue.opened', 'pr.opened']);
-export const AUTOMATION_ACTIONS = Object.freeze(['run', 'triage', 'propose', 'fix', 'review']);
 /** Which actions an event allows. */
 export const ACTIONS_FOR_EVENT = Object.freeze({
   'issue.opened': Object.freeze(['run', 'triage', 'propose', 'fix']),
@@ -53,7 +52,6 @@ export const DEFAULT_TRIGGER_LABEL = 'worca';
 export const DEFAULT_LIMITS = Object.freeze({ dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1 });
 /** A workspace run spans several repositories: fewer runs, a higher cap per run. */
 export const DEFAULT_WORKSPACE_LIMITS = Object.freeze({ dailyRuns: 5, maxCostUsd: 15, maxConcurrent: 1 });
-export const RULE_SCOPES = Object.freeze(['project', 'workspace']);
 /** A workspace rule's owner key (automation_rules.project_key, its events' and cursors' too): the workspace store key. */
 export const workspaceOwnerKey = (workspaceId) => `workspaces/${workspaceId}`;
 const limitsFor = (scope) => (scope === 'workspace' ? DEFAULT_WORKSPACE_LIMITS : DEFAULT_LIMITS);

@@ -1426,7 +1426,7 @@ function resolvePending(entry, { id = null, reason = 'resolved', by = null, payl
   return true;
 }
 
-/** Statuses under which an entry no longer drives its pipeline (the resumeRun double-resume guard's list, :1713). */
+/** Statuses under which an entry no longer drives its pipeline (the resumeRun double-resume guard's list). */
 const SETTLED_RUN = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
 /** A runs-Map PIPELINE entry by its UUID or by its 8-hex History id (scans / agentgens never match). */
 function liveRunEntry(id) {
@@ -1582,7 +1582,7 @@ function wireRun(entry) {
     // (state.id = pipeline SHORT id, NOT this UUID); tagging the UUID last stops
     // the client spawning a phantom run.
     const tagged = bufferEvent(entry, event);
-    if (!entry.isTest) broadcast(tagged);   // D21: a tab upserts a run for any frame with a runId (app.js:1995); a try sends none
+    if (!entry.isTest) broadcast(tagged);   // a tab upserts a run for any frame with a runId (app.js handleServerMessage); a try sends none
     return tagged;
   };
 
@@ -2664,7 +2664,7 @@ function askTrackRun(threadId, input, pin) {
     return { ok: false, error: `could not link the run: ${errText(err)}` };
   }
   // Only a run that still drives its pipeline gets a follower: attachRunFollower subscribes unconditionally
-  // (follow.mjs:111) and a settled orchestrator never emits again, so it would sit in askFollowers for the life
+  // and a settled orchestrator never emits again, so it would sit in askFollowers for the life
   // of the thread — and pin a paused lineage's dead orchestrator once resumeRun evicts the entry.
   if (entry && !SETTLED_RUN.has(String(entry.status || '')) && !askFollowerAttached(threadId, entry.id)) {
     attachAskFollower(entry.orch, { threadId, runId: entry.id, cardId: null });
@@ -3644,7 +3644,7 @@ const startRunHandler = async (req, res) => {
         const event = { runId, type: 'error', message: errText(err) };
         entry.status = 'error';
         entry.events.push(event);
-        broadcastFor(entry, event);   // review I7: a tab would upsert a phantom run from this runId (app.js:1973)
+        broadcastFor(entry, event);   // a tab would upsert a phantom run from this runId (app.js handleServerMessage)
         syncKeepAwake();
       })
       // #620: the harness's post-run base check landed after the run's last frame; History re-reads it.
@@ -5123,8 +5123,6 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
     return { status: 200, body: { ok: true, mode, prs: opened.map((p) => p.url) } };
   } finally { CHAIN_SHIPPING.delete(chainId); }
 }
-   // user group ids with a ship in flight
-
 /** The finisher's two probes a sequence group reads: its one PR is being opened, and a run's own settle is still working. */
 export function sequencePrProbes() {
   return {
@@ -7267,27 +7265,7 @@ function automationSourceIsRepo(sourceRef, baseR) {
   return String(ref.repo).toLowerCase() === String(baseR?.slug || '').toLowerCase();
 }
 
-// ---------------------------------------------------------------------------
-// POST /api/pr  -> push the pipeline's feature branch (if needed) and open a PR
-// against its source branch (or the dialog's `baseBranch`) on the base remote's
-// forge: Azure DevOps and Bitbucket over REST (no forks: 422 before the push), every other host
-// via the GitHub CLI. 409 { error, forge } when that forge is not usable here.
-// Mergeability is read back only here (never during list rendering).
-// body: { id, projectDir?, projectKey?, memberKey?, pushRemote?, baseRemote?, baseBranch?, title?, body?, draft? } —
-// a workspace run (projectKey 'workspaces/<wks-…>') REQUIRES memberKey (the member repo
-// to ship; its PR is recorded per member and the response echoes memberKey) —
-// remote names are validated against the repo's real remote list (never trusted
-// from the body); baseBranch must be a well-formed ref other than the feature
-// branch; a base the base remote does not have is refused (409) before anything is pushed.
-// `body` is the "Ship it?" modal's PR description (a string of at most PR_BODY_MAX
-// characters): it becomes the PR body. Absent,
-// null or blank keeps the title-only body exactly as before. `draft` (boolean) opens a
-// new PR as a draft; the run's GitHub issue source adds a `Closes` line after the
-// description. `title` (a string of at most 256 characters) replaces the run title as the PR title;
-// blank keeps the run title.
-// ---------------------------------------------------------------------------
-const PR_TITLE_MAX = 256;
-      // the merge-tree tree id never leaves the server
+const PR_TITLE_MAX = 256;   // the longest PR title POST /api/pr and the group ship flows take
 
 /**
  * startRunHandler as `req`'s caller (identity, drain, every gate), with server-only extras; captures the answer.
@@ -9122,7 +9100,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
       if (ws) {
         // readWorkspace returns {id, name, projectPaths, projectKeys, …} — there
         // is NO per-member name object (the {projectName} shape is a local
-        // /api/run construction, ui/server.mjs:894). Member display names are
+        // /api/run construction in startRunHandler). Member display names are
         // the path basenames, same as that precedent.
         out.workspace = {
           name: ws.name, id: ws.id,
@@ -9306,7 +9284,7 @@ async function askCredentialGate(req, model) {
   return refusal ? { status: 409, error: refusal, code: 'credential-missing' } : null;
 }
 
-/** The request a bound chat identity ACTS as (D2): resolveIdentity reads worcaUser.email first (identity.mjs:24),
+/** The request a bound chat identity ACTS as: resolveIdentity reads worcaUser.email first,
  *  so actorOf (card actions) and brokerStartRefusal (the bill-to: multi-person broker mode is a shared deployment)
  *  see the operator-mapped worca identity. Never use it for what a turn SEES: that is chatTurnIdentity. */
 function chatActorReq(identity) {
@@ -10139,7 +10117,6 @@ app.use('/api/skills', (req, res, next) => {
   }
   next();
 });
-   // P1 checks the id again (a 400 inside the routes' try)
 // A hosted worca (remote access on): the server's folders and its user's ~/.claude/skills are not the viewer's, and on a
 // shared instance they hold other people's run checkouts. Folder and Claude Code imports stay local-only.
 const SKILL_FOLDER_IMPORTS = DEPLOYMENT !== 'hosted';
@@ -10151,15 +10128,6 @@ const SKILL_FOLDER_IMPORTS = DEPLOYMENT !== 'hosted';
 // the stat and the read is still capped. A file that cannot be reached (a link loop, no permission) is a 404 too: its
 // error would name a server path.
 const SKILL_MD_UNREACHABLE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'EISDIR']);
-
-// POST /api/pipelines/:id/report — the metadata-only run report a user can paste
-// into a GitHub issue. buildRunReport is a pure read-by-id (run-report.mjs) that
-// resolves BOTH project and workspace runs, so this one route covers both families
-// and needs no /api/workspaces twin. POST, not GET: the body carries the reporter's
-// free text and the three opt-in flags, which do not belong in a logged URL.
-// Worca makes NO network call here — it returns a URL the browser opens.
-// Like its report-result neighbour above, a malformed id 404s rather than 400s: a
-// stale bookmark must read as not-found (see resolveRunScope, :2006).
 
 // The repo `gh issue create` targets, from the SAME bugs.url the prefilled link uses
 // (APP_INFO.bugsUrl, which falls back to <repo>/issues). Empty for a non-github.com

@@ -26,7 +26,7 @@ const DENIED_COMMANDS = ['git push', 'git push:*', 'git remote add:*', 'git remo
 /** D56: the permission rules a try adds (guardrails.mjs NORMAL_DENY's push and publish pairs, plus the forge CLIs), for
  *  Bash and for the CLI's PowerShell tool (the free proof saw 2.1.304 refuse `PowerShell(git push:*)`). */
 export const TRY_DENY = Object.freeze([...DENIED_COMMANDS.map((c) => `Bash(${c})`), ...DENIED_COMMANDS.map((c) => `PowerShell(${c})`)]);
-// Forward slashes, as host-guard.mjs:38-47 does: JSON would double each backslash, and both shells accept them.
+// Forward slashes, as host-guard.mjs `hostGuardHookEntry` does: JSON would double each backslash, and both shells accept them.
 const fwd = (s) => String(s).replaceAll('\\', '/');
 export const standInDir = (home = worcaHome()) => join(home, 'workflow-tests', 'bin');
 /** Final review I3: where the guard records when a try's own log file is not known (its run folder is gone). The guard never
@@ -244,7 +244,6 @@ const PUBLISH_TOKEN_RE = /^POETRY_PYPI_TOKEN_/i;
  *  POETRY_HTTP_BASIC_<NAME>_PASSWORD (a private registry `cargo fetch` / `poetry install` reads from). */
 export const TRY_REGISTRY_TOKEN_KEYS = Object.freeze(['NPM_TOKEN', 'NODE_AUTH_TOKEN', 'YARN_NPM_AUTH_TOKEN', 'YARN_NPM_AUTH_IDENT', 'NUGET_AUTH_TOKEN']);
 const INSTALL_AUTH_RES = [/^npm_config_(.*[_:])?(auth|password|username)/i, /^CARGO_REGISTRIES_.+_TOKEN$/i, /^POETRY_HTTP_BASIC_.+_PASSWORD$/i];
-export const TRY_STRIPPED_KEYS = Object.freeze([...TRY_FORGE_TOKEN_KEYS, ...TRY_PUBLISH_TOKEN_KEYS, ...TRY_REGISTRY_TOKEN_KEYS]);
 const ALWAYS = new Set([...TRY_FORGE_TOKEN_KEYS, ...TRY_PUBLISH_TOKEN_KEYS]);
 const INSTALL = new Set(TRY_REGISTRY_TOKEN_KEYS);
 const isInstallAuthKey = (k) => INSTALL.has(String(k).toUpperCase()) || INSTALL_AUTH_RES.some((re) => re.test(String(k)));

@@ -1,13 +1,19 @@
-// test/ui-terminal-layout.test.mjs — the pane coexists with the page and the toasts; no colour literals (#573).
-import { test } from 'node:test';
+// test/ui-terminal-layout.test.mjs — the pane coexists with the page and the toasts; no colour literals (#573); and what
+// the app hands the tool panel: the openers, the shells' frames, the connection, closed chats, Escape.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { checkRows } from './helpers/rows.mjs';
+import { pressEscape } from './helpers/popups.mjs';
+import { data as modelsData } from './helpers/models-catalogue-fixture.mjs';
+import { historyArms, okBudget, KEY, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
 
 const css = readStyleCss();
 const TERM_BLOCK = /\.term-pane\{\s*--term-bg:[^}]*\}/;
-const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
 
 test('opening the pane moves the toasts left of it, and the page content with them', () => {
   assert.ok(css.includes('body.term-open .app{margin-right:var(--term-w,460px);}'));
@@ -27,9 +33,8 @@ test('the icon strip lives in the run bars; the project title row keeps its term
     const end = html.lastIndexOf('class="rd-bar-end"', at);
     assert.ok(at > 0 && end > 0 && strip > end, `${after}: the strip comes first in its bar`);
   }
-  assert.doesNotMatch(css + app, /term-handle/);
+  assert.doesNotMatch(css, /term-handle/);
   assert.doesNotMatch(css, /margin-right:46px/);
-  assert.ok(app.includes("if (e.target.closest?.('.term-opener')) toolPanel?.toggleKind('terminal');"));
 });
 
 test('narrow screens (below the 880px slide breakpoint): the panel is a full-width sheet and nothing shifts', () => {
@@ -37,30 +42,11 @@ test('narrow screens (below the 880px slide breakpoint): the panel is a full-wid
   assert.doesNotMatch(css, /@media \(max-width:760px\)\{ body\.term-open/);
 });
 
-test('app.js mounts the tool panel and routes term-* frames to the terminal tool', () => {
-  assert.ok(app.includes("import { createToolPanel } from './tool-panel.mjs';"));
-  assert.ok(app.includes("import { createTerminalTool } from './terminal-pane.mjs';"));
-  assert.ok(app.includes("if (typeof msg.type === 'string' && msg.type.startsWith('term-')) {"));
-  assert.ok(app.includes('if (toolPanel) toolPanel.onContextChange();'));
-  assert.doesNotMatch(app, /terminalPane/);
-});
-
-test('Escape typed in the terminal is the shell\'s: the wizard, the three detail screens and the Catalogue\'s side panel ignore it (D16)', () => {
-  assert.equal(app.match(/if \(e\.target\?\.closest\?\.\('\.term-pane'\)\) return;/g)?.length, 5);
-});
-
 test('the Commands list is gone: no rules for it, or for its toggle, remain', () => {
   assert.doesNotMatch(css, /\.term-(blocks?|cmds?|badge|out)\b/);
-  assert.doesNotMatch(app, /[?&]terminal=|ensureBlock/);
 });
 
-/** The body of the FIRST rule whose whole selector is `selector` (at a line start or after a `}`/`,`, so a
- * descendant rule ending in the same class, such as `.sidebar.collapsed .brand{`, never matches). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[},])[ \\t]*' + escaped + '\\s*\\{([^}]*)\\}', 'm'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('the tool panel\'s lines meet the page\'s: the strip is the top bar\'s height, each first bar the chat head\'s', () => {
   const root = css.match(/:root\{([^}]*)\}/)[1];
@@ -114,11 +100,6 @@ test('every one of xterm\'s 16 ANSI colours has a token, and the dark tones of t
   assert.ok(css.includes('--term-ansi-red:light-dark(var(--red-ink-strong),var(--red));'));
 });
 
-test('app.js: sendWs reports a dropped socket and the terminal hears about it', () => {
-  assert.ok(app.includes('if (!ws || !state.wsReady) return false;'));
-  assert.ok(app.includes('if (terminalTool) terminalTool.onConnection(false);'));
-});
-
 test('the pane\'s own tab strip is gone; the tool strip hides nothing it needs', () => {
   assert.doesNotMatch(css, /\.term-wt\b/);
   assert.doesNotMatch(css, /\.term-sessions\b/);
@@ -132,12 +113,6 @@ test('the context is one line that fits a phone: the folder ellipsizes, an empty
   // every colour outside the --term-* token block is a token (the block's own light-dark() pairs are checked below)
   const rules = css.slice(css.indexOf('.term-pane{'), css.indexOf('@media (max-width:879px){ body.term-open')).replace(TERM_BLOCK, '');
   assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b/i, 'tokens only');
-});
-
-test('archiving closes tool tabs: the run archive, the bulk action and the chat panel hand their ids to closeScope', () => {
-  assert.ok(app.includes("toolPanel?.closeScope({ type: 'run', id: r.id });"));
-  assert.ok(app.includes("for (const id of gone) toolPanel?.closeScope({ type: 'run', id });"));
-  assert.ok(app.includes("onChatsClosed: (ids) => { for (const id of ids || [null]) toolPanel?.closeScope({ type: 'chat', id }); },"));
 });
 
 test('every .tov class the Overview builds has a rule; the chevron has its reduced-motion block; tokens only', () => {
@@ -216,4 +191,124 @@ test('all 16 ANSI colours read at 4.5:1 or better on the terminal surface, in bo
     assert.ok(ratio(resolve('var(--term-fg)', theme), resolve('var(--term-selection)', theme)) >= 4.5, `text on the selection (${theme})`);
     assert.ok(ratio(resolve('var(--term-cursor-text)', theme), resolve('var(--term-cursor)', theme)) >= 4.5, `the character under the cursor (${theme})`);
   }
+});
+
+// ── the tool panel and its terminal in the app ─────────────────────────────────────────────────────────────────────
+const PK = 'app-0000aaaa';
+const PK2 = 'api-0000bbbb';
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const shell = (id, extra = {}) => ({ id, scope: 'project', projectKey: PK, label: id, mode: 'pty', status: 'running', folder: 'ok', commands: 0,
+  createdAt: '2026-10-03T10:00:00.000Z', cwd: '/tmp/app', ...extra });
+const shells = [];   // what the server lists; the start below adds one
+const history = historyArms({ rows: [ROW], detail: DETAIL, budget: okBudget() });
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
+  const path = url.split('?')[0];
+  if (path.endsWith('/api/projects')) return json({ projects: [{ key: PK, name: 'app', path: '/tmp/app', exists: true }, { key: PK2, name: 'api', path: '/tmp/api', exists: true }] });
+  if (path.endsWith('/api/terminal')) return json({ enabled: true, pty: { available: true, reason: null }, maxSessions: 16, sessions: shells });
+  if (path.endsWith(`/api/projects/${PK}/terminal`) && opts.method === 'POST') { const s = shell(`t-${shells.length + 1}`); shells.push(s); return json({ session: s }); }
+  if (path.endsWith('/api/models')) return json({ ...modelsData(), providers: ['copilot', 'openai', 'anthropic'], uses: {} });
+  return history(url, opts);
+} });
+const tabs = () => JSON.parse(app.window.localStorage.getItem('worca-cc.tools') || '{"tabs":[]}').tabs;
+const drawn = () => [...app.document.querySelectorAll('.tool-panel .tool-tab-text')].map((n) => n.textContent);
+const panel = () => app.document.querySelector('body > .tool-panel');
+const opener = () => app.document.querySelector('#proj-detail .term-opener');
+async function openTerminal() {
+  app.go(`projects/${PK}`); await app.settle(8);
+  if (panel().hidden) { opener().click(); await app.settle(12); }
+}
+
+test('the project page\'s Terminal button opens the panel on a shell in its folder; another project\'s page starts closed; back, it is open again', async () => {
+  app.go(`projects/${PK}`); await app.settle(8);
+  assert.equal(panel().hidden, true);
+  opener().click(); await app.settle(12);
+  assert.equal(panel().hidden, false);
+  assert.equal(opener().getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(tabs().map((t) => [t.kind, t.scope.id, t.state.sessionId]), [['terminal', PK, 't-1']]);
+  app.go(`projects/${PK2}`); await app.settle(8);
+  assert.equal(panel().hidden, true, 'the panel follows the page');
+  app.go(`projects/${PK}`); await app.settle(8);
+  assert.equal(panel().hidden, false);
+});
+
+test('a term-status frame reaches the terminal tool: a shell started elsewhere gets its tab', async () => {
+  await openTerminal();
+  const had = drawn().length;
+  app.dispatch({ type: 'term-status', snapshot: shell('t-far') }); await app.settle(6);
+  assert.equal(drawn().length, had + 1);
+});
+
+test('the socket drops: the terminal says it is reconnecting and nothing is written to the closed socket; the next hello clears it', async () => {
+  await openTerminal();
+  const old = app.wsBox.ws;
+  const sent = [];
+  old.send = (s) => sent.push(JSON.parse(s));
+  old.dispatch('close', { code: 4001 });                     // 4001: reconnect after 50 ms
+  assert.match(panel().querySelector('.term-offline')?.textContent || '', /^Reconnecting to the worca server/);
+  panel().querySelector('.term-hide').click(); await app.settle(4);
+  assert.deepEqual(sent, [], 'the detach is not lost in a closed socket');
+  for (let i = 0; i < 200 && app.wsBox.ws === old; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.notEqual(app.wsBox.ws, old, 'a new socket');
+  app.wsBox.ws.dispatch('open', {});
+  app.recv({ type: 'hello', runs: [] });
+  await openTerminal();
+  assert.equal(panel().querySelector('.term-offline'), null);
+});
+
+test('a deleted chat takes its tool tabs along; a cleared history takes every chat\'s', async () => {
+  await openTerminal();
+  for (const c of ['ask_0000000a', 'ask_0000000b', 'ask_0000000c']) app.dispatch({ type: 'term-status', snapshot: shell(`t-${c}`, { createdBy: `ask:${c}` }) });
+  await app.settle(4);
+  const chats = () => tabs().filter((t) => t.scope.type === 'chat').map((t) => t.scope.id);
+  assert.deepEqual(chats(), ['ask_0000000a', 'ask_0000000b', 'ask_0000000c']);
+  app.dispatch({ type: 'ask-history-cleared', threadIds: ['ask_0000000a'] }); await app.settle(4);
+  assert.deepEqual(chats(), ['ask_0000000b', 'ask_0000000c']);
+  app.dispatch({ type: 'ask-history-cleared' }); await app.settle(4);
+  assert.deepEqual(chats(), []);
+});
+
+test('a run whose saved run arrives only with a later hello: its tools come with that hello', async () => {
+  const runId = app.uid();
+  const run = { runId, title: 'Live', projectDir: '/tmp/app', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' };
+  const icon = () => app.document.querySelector('#run-detail .tool-icon[data-tool-kind="terminal"]');
+  app.recv({ type: 'hello', runs: [run] });
+  app.go(`running/${runId}`); await app.settle(8);
+  assert.equal(icon().disabled, true, 'the run is still starting');
+  app.recv({ type: 'hello', runs: [{ ...run, pipelineId: `p-${runId}` }] });
+  await app.settle(8);
+  assert.equal(icon().disabled, false);
+});
+
+test('Escape typed in the terminal is the shell\'s on every page whose own Escape closes something', async () => {
+  const doc = () => app.document;
+  const hash = () => app.window.location.hash;
+  // The slide layout, where a run page's own Escape steps back to the list.
+  const slide = () => { doc().getElementById('runs-shell').dataset.layout = 'slide'; };
+  const stays = async (open, still, gone) => {
+    await open(); await app.settle(8);
+    assert.ok(still(), 'precondition: the page is open');
+    const inside = doc().createElement('button');             // any control in the pane: the Catalogue lets a text field keep its Escape anyway
+    doc().querySelector('body > .term-pane').append(inside);
+    try {
+      pressEscape(app.window, inside); await app.settle(4);
+      assert.ok(still(), `Escape in the terminal left the page: ${hash()}`);
+    } finally { inside.remove(); }
+    pressEscape(app.window); await app.settle(4);
+    assert.ok(gone(), `the page's own Escape works: ${hash()}`);
+  };
+  await checkRows([
+    { name: 'the saved run', run: () => stays(async () => { app.go(`history/${KEY}/${ROW.id}`); await app.settle(6); slide(); },
+      () => hash() === `#history/${KEY}/${ROW.id}`, () => hash() === '#runs') },
+    { name: 'the live run', run: () => stays(async () => {
+      const runId = app.uid();
+      app.recv({ type: 'hello', runs: [{ runId, title: 'Live', projectDir: '/tmp/app', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z', pipelineId: `p-${runId}` }] });
+      app.go(`running/${runId}`); await app.settle(6); slide();
+    }, () => /^#running\/r\d+$/.test(hash()), () => hash() === '#runs') },
+    { name: 'the project page', run: () => stays(async () => app.go(`projects/${PK}`), () => hash() === `#projects/${PK}`, () => hash() === '#projects') },
+    { name: 'the new-workspace page', run: () => stays(async () => app.go('workspace-create'), () => hash() === '#workspace-create', () => hash() === '#new') },
+    { name: 'the Catalogue\'s side panel', run: () => stays(async () => {
+      app.go('models'); await app.settle(8);
+      [...doc().querySelectorAll('#models-list .mdl-row[data-id]')].find((r) => r.dataset.id === 'my-copilot-gpt').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+    }, () => !!doc().querySelector('#model-panel-host .mdl-side'), () => !doc().querySelector('#model-panel-host .mdl-side')) },
+  ]);
 });

@@ -1,5 +1,5 @@
 // test/ui-ship-words.test.mjs — the shared ship label and done-state words (audit F-7, F-11).
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -7,7 +7,14 @@ import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusW
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { openScheduleSheet, closeScheduleSheet } from '../ui/public/schedule-sheet.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { detailOn, openDetail, ROW } from './helpers/history-detail-boot.mjs';
+import { helloRun } from './helpers/run-page-boot.mjs';
+import { checkRows } from './helpers/rows.mjs';
+
+const app = useSharedApp({ before, beforeEach, after });
 
 const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
 const noComments = (s) => s.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s\/\/.*$/, '')).join('\n');
@@ -100,26 +107,38 @@ test('no "Ship it" or "View pull request" label is left in ui/public (comments a
   }
 });
 
-test('F-9: the four run-time surfaces route through whenLabel, none through formatInstant or toLocaleString', () => {
-  const sheet = read('schedule-sheet.mjs');
-  assert.equal((sheet.match(/whenLabel\(/g) || []).length, 1, 'one call: the one-off sentence (the repeat "Next:" line went with the repeat modes)');
-  assert.equal(sheet.includes('formatInstant'), false);
-  assert.equal(read('scheduled-runs/schedule-dialog.mjs').includes('formatInstant'), false, 'the dialog has no formatInstant');
-  const app = noComments(read('app.js'));
-  assert.match(app, /Starts \$\{whenLabel\(/);
-  assert.equal(/started \$\{startedLabel\(/.test(app), false);
-  assert.match(app, /function splitDateStamp\(iso\) \{\s*return \{ day: whenLabel\(iso\), clock: '' \};/);
-});
-
-test('F-22: a zero diff count is neutral ink and the files tile is a link', () => {
-  const css = readStyleCss();
-  // --ink-2, not --ink-3: --ink-3 is 2.58:1 on the tile (the theme proof's AA gate).
-  assert.match(css, /\.rd-stats \.hd-diff-counts \.is-zero\{color:var\(--ink-2\);\}/);
-  assert.match(read('app.js'), /diff-del\$\{f\.removed === 0 \? ' is-zero' : ''\}/);
-});
-
-test('the one-level run page builds no Overview stat cards (removed with the glance)', () => {
-  const app = noComments(read('app.js'));
-  assert.equal(/function hdStatCard\(/.test(app), false);
-  assert.equal(/'hd-ov-sub'/.test(app), false);
+test('the run pages, the schedule sheet and New run say a time in the Runs list\'s own words', async () => {
+  await checkRows([
+    { name: 'the saved run page: the day names the clock already, so there is no second one', run: async () => {
+      await openDetail(await detailOn(app).detail(), '');
+      const meta = app.document.querySelector('#hist-detail .hd-meta');
+      assert.equal(meta.querySelector('.hd-day').textContent, whenLabel(ROW.startedAt));
+      assert.equal(meta.querySelector('.hd-clock'), null);
+    } },
+    { name: 'the live run page', run: async () => {
+      const startedAt = '2026-08-19T10:00:00Z';
+      const runId = app.uid();
+      helloRun(app, { runId, pipelineId: `p-${runId}`, startedAt });
+      app.go(`running/${runId}`); await app.settle(6);
+      assert.equal(app.document.querySelector('#run-detail .rd-meta .rd-clock').textContent, `started ${whenLabel(startedAt)}`);
+    } },
+    { name: 'the schedule sheet\'s sentence', run: () => {
+      const at = Math.ceil(Date.now() / 60_000) * 60_000 + 40 * 86_400_000;
+      void openScheduleSheet({ initial: { scheduledFor: new Date(at).toISOString() } });
+      try { assert.equal(app.document.querySelector('.sched-sentence b').textContent, `Once, on ${whenLabel(at)}`); } finally { closeScheduleSheet(); }
+    } },
+    { name: 'New run\'s line for the time that waits on the form', run: async () => {
+      const { window, document: doc } = app;
+      app.go('new'); await app.settle(6);
+      doc.getElementById('start-menu-schedule').click(); await app.settle(6);
+      const dialog = doc.getElementById('schedule-dialog');
+      const type = (sel, value) => { const n = dialog.querySelector(sel); n.value = value; n.dispatchEvent(new window.Event('input', { bubbles: true })); };
+      const day = new Date(Date.now() + 40 * 86_400_000);
+      dialog.querySelector('[data-preset="once"]').click();
+      type('#sx-ns-date', `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`);
+      type('#sx-ns-date-time', '02:00');
+      dialog.querySelector('.sx-ns-ok').click(); await app.settle(6);
+      try { assert.equal(doc.getElementById('new-sched-text').textContent, `Starts ${whenLabel(day.setHours(2, 0, 0, 0))}`); } finally { doc.getElementById('new-sched-clear').click(); }
+    } },
+  ]);
 });

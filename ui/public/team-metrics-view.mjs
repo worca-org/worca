@@ -417,7 +417,7 @@ export function renderBreakdownTable(dim, rows, { doc = globalThis.document, sor
     tbody.append(tr);
   }
   if (!sorted.length) {
-    // `.hint{display:block}` (style.css:355) on a <td> takes the cell out of table layout and the
+    // The global `.hint{display:block}` on a <td> takes the cell out of table layout and the
     // row collapses. Keep the class on an inner <small>.
     const tr = h(doc, 'tr'); const td = h(doc, 'td'); td.colSpan = spec.cols.length;
     td.append(h(doc, 'small', 'hint', 'No runs in this range')); tr.append(td); tbody.append(tr);

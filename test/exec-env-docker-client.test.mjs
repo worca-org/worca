@@ -321,7 +321,7 @@ test('the watchdog ends at its deadline, and a new deadline keeps it alive', POS
   assert.ok(existsSync(f));
   // The heartbeat: push the deadline out twice; the watchdog must still be up after the first one would have hit.
   execFileSync('sh', ['-c', DEADLINE_SCRIPT, 'worca-deadline', f, '6']);
-  await new Promise((r) => setTimeout(r, 3000));
+  await new Promise((r) => setTimeout(r, 3000));   // real time: a real sh counts it, and nothing marks a deadline it lets pass
   assert.equal(exited, false, 'extended');
   execFileSync('sh', ['-c', DEADLINE_SCRIPT, 'worca-deadline', f, '1']);
   assert.ok(await until(() => exited, 5000), 'ended at the deadline');

@@ -28,9 +28,9 @@
 /* .rd-sections needs no rule of its own — the inset comes from .rd-body's
    padding, exactly as .hd-sections does. */
 .rd-sec{margin-top:4px;}
-/* Explicit twin, exactly as `.hd-sec[hidden]`: the UA [hidden] rule is (0,0,0)
-   and loses to any author `display`, so the moment a `.rd-sec-*` body gets one,
-   every inactive panel would render at once. */
+/* Explicit twin, exactly as `.hd-sec[hidden]`: the global [hidden] rule
+   (shell/self-hosted.css) already hides an inactive panel whatever its `display`;
+   this names it for the tab panels. */
 .rd-sec[hidden]{display:none;}
 .rd-sec:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 
@@ -132,9 +132,9 @@
 /* ---------- "Stop this run?" confirm modal (design §6) ---------- */
 /* WIDTH GOES ON `#stop-modal .card`, NOT `.stop-card`. The markup is
    `<div class="card stop-card">` inside `.viewer-modal`, and
-   `.viewer-modal .card{width:min(860px,100%);…}` (:786) is (0,2,0): a bare
+   `.viewer-modal .card{width:min(860px,100%);…}` is (0,2,0): a bare
    `.stop-card{width:…}` (0,1,0) loses no matter where it is appended. Exact
-   precedent: `#shipit-modal .card` (:1864). */
+   precedent: `#shipit-modal .card` in history/history-detail-pr.css. */
 #stop-modal .card{width:min(560px,100%);}
 .stop-card{padding:24px;animation:wr-rise .28s cubic-bezier(.2,.7,.3,1) both;}
 .stop-title{margin:0 0 12px;font:600 var(--fs-section)/var(--lh-title) var(--sans);}

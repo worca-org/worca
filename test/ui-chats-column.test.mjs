@@ -568,10 +568,15 @@ test('A11 in Chats: ⌘-click selects without opening; Shift-click adds the rang
   assert.deepEqual(checkedKeys(col), ['chat:ask_10000003'], 'Cancel dropped the anchor: a Shift-click toggles one chat');
 });
 
-test('A11 in Chats: a touch long-press starts selecting and its click opens nothing', async () => {
+test('A11 in Chats: a touch long-press starts selecting and its click opens nothing', async (t) => {
   const { col, doc, rec, ctx } = await bootOn();
+  t.mock.timers.enable({ apis: ['setTimeout'] });   // jsdom's window timers are Node's: the 500 ms press runs on them
   rowLink(col, 'ask_00000002').dispatchEvent(new doc.defaultView.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
-  await new Promise((r) => setTimeout(r, 550));
+  t.mock.timers.tick(499);
+  ctx.flush();
+  assert.deepEqual(checkedKeys(col), [], 'a shorter touch selects nothing');
+  t.mock.timers.tick(1);
+  t.mock.timers.reset();
   await ticks(ctx);
   assert.deepEqual(checkedKeys(col), ['chat:ask_00000002']);
   const from = rec.calls.length;

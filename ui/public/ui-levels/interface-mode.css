@@ -100,17 +100,12 @@ body.view-workspaces .level-banner{margin:12px 32px 0;flex:0 0 auto;}
   .lv-card-icon{width:34px;height:34px;}
 }
 /* Sync before run (#527) */
-.sync-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:8px;}
 .sync-pill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 12px;border:0;border-radius:var(--r-sm);font:inherit;font-size:12px;font-weight:600;cursor:pointer;background:var(--field);color:var(--ink-2);}
 .sync-pill .sdot{width:7px;height:7px;border-radius:50%;background:currentColor;}
 .sync-pill.blue{background:var(--blue-bg);color:var(--blue-ink-strong);}   /* --blue-ink on --blue-bg is ~3.6:1 at 12px/600; the strong token is ~5:1 */
 .sync-pill.amber{background:var(--amber-bg);color:var(--amber-ink);}
 .sync-pill.green{background:var(--green-bg);color:var(--green-ink);}
 .sync-pill.grey{background:var(--field);color:var(--ink-2);}
-.sync-pill:focus-visible,.sync-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px;}
-.sync-btn{height:30px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;}
-.sync-btn.busy svg{animation:ws-spin .9s linear infinite;}
-.sync-row .switch-row{gap:8px;}
 .confirm-modal .sync-card{width:min(520px,100%);}          /* beats .confirm-modal .card by source order */
 .sync-kv{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:14px 0;font-size:13px;}
 .sync-kv dt{color:var(--ink-2);}
@@ -131,8 +126,8 @@ body.view-workspaces .level-banner{margin:12px 32px 0;flex:0 0 auto;}
 .rd-sync{align-self:stretch;margin-left:8px;white-space:nowrap;min-width:0;max-width:24ch;overflow:hidden;text-overflow:ellipsis;}   /* stretch: the same height as .rd-branch-copy in .rd-row3; ellipsis: no label pushes past the card */
 .topbar-actions{display:flex;align-items:center;gap:8px;flex:none;}   /* never squeezed by the .sub text: labels stay on one line */
 .topbar-actions .btn{white-space:nowrap;}
-/* No global [hidden] rule in this sheet — each display-setting element opts in. */
-.sync-row[hidden],.sync-pill[hidden],.sync-note[hidden],.sync-commits[hidden],.sync-go[hidden],.rd-sync[hidden],#shipit-base-warn[hidden],.proj-sync[hidden]{display:none;}
+/* Each display-setting element names its [hidden] twin; the global [hidden] rule (shell/self-hosted.css) already hides it. */
+.sync-pill[hidden],.sync-note[hidden],.sync-commits[hidden],.sync-go[hidden],.rd-sync[hidden],#shipit-base-warn[hidden],.proj-sync[hidden]{display:none;}
 
 @media (prefers-reduced-motion: reduce){.mode-modal .card{animation:none;}.lv-icon path,.lv-card,.lv-card-radio{transition:none;}}
 
@@ -146,7 +141,7 @@ body.view-workspaces .level-banner{margin:12px 32px 0;flex:0 0 auto;}
   /* The schedule sheet is a body-level overlay too. */
   #schedule-modal .card{animation:none;}
   /* Sync before run (#527): the Sync and "Check origin now" spinners hold still. */
-  .sync-btn.busy svg,.sync-check-now.busy svg{animation:none;}
+  .sync-check-now.busy svg{animation:none;}
   .proj-sync .ps-btn.busy svg,.ps-pill .ps-spin svg,.ps-pill.ps-flash{animation:none;}
   .proj-sync{transition:none;}
   /* PSEUDO-ELEMENTS DO NOT INHERIT `animation`, so the `*` blanket below cannot
@@ -159,7 +154,7 @@ body.view-workspaces .level-banner{margin:12px 32px 0;flex:0 0 auto;}
      panel's rise. `!important` (like the `*{transition:none !important}` rule in
      the legacy block) because enumerating them would restate selectors owned by
      Tasks 3/6/7/8 and silently rot the day one of them is renamed. The run-graph's
-     own reduced-motion block (:1253-1258) is unaffected — it substitutes
+     own reduced-motion block (runs/agent-pills.css) is unaffected — it substitutes
      box-shadows, and only its redundant `animation:none` is overridden. */
   /* Ask Worca: every element inside the Chat page, same blanket rationale as the
      .run-shell one below. */

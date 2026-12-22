@@ -8,8 +8,8 @@
 /* P8's deletion of the v1 block (now done). P5's `.xfoot/.xtoggle/.xrow/      */
 /* .xresult/.ngate/.nrun/.fan/.wfired` STRUCTURE rules are the base and are    */
 /* NOT re-declared — only the states and ornaments P5 lacks live here. The     */
-/* three neutralisers below are inert since P8 deleted the v1 rules they       */
-/* cancelled; they are kept so the v2 box model is stated in ONE place.        */
+/* two neutralisers below still cancel live rules: `.run-flow .node .fan` and  */
+/* its `.fl` in run-flow-decor.css, which also reach the v2 cards.             */
 /* ========================================================================== */
 /* Host: the v1 flex column becomes an absolute box the .gv-stage (inset:0)
    fills, so the stage rect === the wrap's padding box. A static host may be
@@ -26,7 +26,6 @@
 /* v1 descendant rules that out-rank P5's .gv-world block (3-4 classes) — one neutraliser each */
 .run-flow.gv-host .gv-world .xfoot>.fan{flex:none;flex-wrap:nowrap;margin:0;border-top:0;}
 .run-flow.gv-host .gv-world .xfoot .fl{margin-left:auto;font:700 11px/1.4 var(--mono);color:var(--ink-3);}
-.run-flow.gv-host .gv-world .nrun{margin-top:0;}
 /* two states the v1 block has no vocabulary for */
 .run-flow.gv-host .gv-world .node.is-error{box-shadow:0 0 0 1.5px var(--red-ring),0 0 0 4px var(--red-tint);}
 .run-flow.gv-host .gv-world .node.is-skipped{opacity:.35;box-shadow:none;outline:1.5px dashed var(--line-2);outline-offset:-1.5px;}
@@ -87,8 +86,8 @@
    void), so the stage AND the card body advertise `grab`. Everything is scoped
    to .gv-wrap-monitor (D19): `gv-host` is on the Running LIST CARD's host too,
    and that preview has no gestures at all. `cursor` is inherited only by
-   children that declare none, and the cards do — :4346 default, :4360/:4368
-   pointer, :4391 History's pointer — so a live pan says `grabbing` through the
+   children that declare none, and the cards do — `.node` default; `.ngate`,
+   `.xrow` and `.xresult a` pointer; History's linked `.node` pointer — so a live pan says `grabbing` through the
    house blanket idiom (`X, X *{… !important}`) rather than a specificity arms
    race. Measured in Chrome 152: without the blanket the cursor under a dragged
    card reads `default` while the stage reads `grabbing`. The clickable rows,

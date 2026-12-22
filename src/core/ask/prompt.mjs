@@ -169,7 +169,7 @@ const clip = (s, n) => { const t = redactAskText(s); return t.length > n ? `${t.
 
 // One push = exactly one line. Everything interpolated into a rendered prompt is
 // authored outside this module — plugin-shipped workflow and agent names reach
-// the catalog verbatim (plugin-workflows.mjs:75, agent-registry.mjs:208-211) from
+// the catalog verbatim (plugin-workflows.mjs `readPluginWorkflows`, agent-registry.mjs `normalizeMeta`) from
 // a `git clone`d third party, and run titles, project and workspace names are
 // user-authored — so a raw line break must never let any of it open a line of its
 // own. C0 + DEL, the C1 range (U+0085 NEL) and the Unicode line separators all

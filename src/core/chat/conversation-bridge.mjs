@@ -357,7 +357,7 @@ export function createConversationBridge(deps) {
     const post = (t) => deps.host.sendMessage({ plugin, channelId, chatId: msg.chatId, message: warn(t) }).catch(() => {});
     const reply = (t, reason) => (noticeDue(msg.chatId, msg.userId, reason) ? post(t) : null);
     // D2 / cycle-3 m2: a sender outside allowedUserIds is ignored WITHOUT a reply, exactly like the command router
-    // (command-router.mjs:684-688): a reply would tell a stranger the bot listens.
+    // (command-router.mjs `handleIncoming`): a reply would tell a stranger the bot listens.
     if (!p.guard.isSenderAllowed({ platform, chatId: msg.chatId, userId: msg.userId })) return true;
     if (!identity) { await reply(SAY.notMember, 'not-member'); return true; }
     if (!meta.messageId) { log('warn', 'freeform start without a message id: cannot open a thread'); return true; }

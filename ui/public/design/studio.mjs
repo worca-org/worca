@@ -1,12 +1,11 @@
 // ui/public/design/studio.mjs — a chat with a design on the Chat page (docs/design.md, "In the chat"). The chat stays a
 // plain chat: its transcript draws the design's cards through `paintCard`, and the slot above its composer holds the
-// design's dock (chat.mjs inline: the plan, the build's questions and feed; its pins, Point and gear join the chat's
-// composer); the tool panel's
-// Design tab holds its stage (stage.mjs: the preview, the HUD and agents, the deck rail or film bar, Export). The two
-// halves share one picture log and one plan list. The stage lives only while its tab is on screen: `attachStage` builds
-// it into the tab and opens it from a fresh GET, `detachStage` destroys it, as the Design page's studio did on a leave.
-// Only the person's view settings (viewport, zoom and scroll, slide, film time, HUD) come back, from design-memory.mjs,
-// after a version check; never the design's data. Nothing runs when this file loads.
+// design's dock (chat.mjs: the plan, the build's questions and feed; its pins, Point and gear join the chat's composer);
+// the tool panel's Design tab holds its stage (stage.mjs: the preview, the HUD and agents, the deck rail or film bar,
+// Export). The two halves share one picture log and one plan list. The stage lives only while its tab is on screen:
+// `attachStage` builds it into the tab and opens it from a fresh GET, `detachStage` destroys it, as the Design page's
+// studio did on a leave. Only the person's view settings (viewport, zoom and scroll, slide, film time, HUD) come back,
+// from design-memory.mjs, after a version check; never the design's data. Nothing runs when this file loads.
 import { LIVE_BUILD, pinLabel } from './stage-model.mjs';
 import { createStage } from './stage.mjs';
 import { createPlanList } from './plan-list.mjs';
@@ -23,7 +22,7 @@ const enc = encodeURIComponent;
 
 /**
  * @param {{doc: Document, win: Window, host: HTMLElement, designId: string, fetch: Function, sendWs?: Function,
- *   renderMarkdown?: Function, confirm?: Function, prompt?: Function, navigate?: (hash: string) => void,
+ *   confirm?: Function, prompt?: Function, navigate?: (hash: string) => void,
  *   createChat: (o: object) => object, showStage?: () => Promise<unknown>, setTitle?: (title: string) => void,
  *   headSlot?: HTMLElement, setComposer?: (ext: object) => ({refresh: () => void, restore: (text: string) => void}|null),
  *   designs?: {id: string, title: string, kind: string}[], onSwitch?: (designId: string) => void}} deps
@@ -32,10 +31,10 @@ const enc = encodeURIComponent;
  *   `host` is the chat column's slot; `headSlot` sits beside the chat's title in its head and takes the design's kind and
  *   its ⋯ (All designs, Rename, Delete), so the chat keeps one head row; `showStage()` opens the tool panel's Design tab
  *   (it resolves once the stage is attached, or when it cannot be); `setTitle` repaints the Chat head after a Rename;
- *   `setComposer` hands the dock's pins, Point, gear and send to the Chat page's composer (ask-panel setComposerExt),
+ *   `setComposer` hands the dock's pins, Point and gear to the Chat page's composer (ask-panel setComposerExt),
  *   which a design chat uses as every chat does.
  */
-export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, sendWs = () => {}, renderMarkdown = null,
+export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, sendWs = () => {},
   confirm = null, prompt = null, navigate = () => {}, createChat, showStage = () => Promise.resolve(), setTitle = () => {}, headSlot = null,
   setComposer = null, onCards = () => {}, onDeleted = null, designs: designList = [], onSwitch = null, memory = null }) {
   const send = (msg) => { try { sendWs(msg); } catch { /* the socket is down: a hello re-subscribes */ } };
@@ -141,7 +140,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     const slot = make('div', 'dz-chat-slot');
     root.replaceChildren(slot);
     st.chat = createChat({
-      doc, host: slot, design, fetch: fetchFn, sendWs: send, renderMarkdown, confirm,
+      doc, host: slot, design, fetch: fetchFn, sendWs: send, confirm,
       setPick: (on) => { if (st.stage) st.stage.setPick(on); else if (on) void withStage().then((stage) => stage?.setPick(true)); },
       onRestored: () => st.stage?.loadRunDoc(),
       planList,
@@ -151,8 +150,6 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
       // The first message a new design was made with (library.mjs startDesign) goes through the dock's own send, once.
       initial: takeStart(designId),
       pictures,
-      // The Chat page draws the chat and sends (setComposer): the dock keeps the plan, the build, its live line and note.
-      inline: !!setComposer,
       onCards,
       onComposerChange: () => st.composer?.refresh(),
       restore: (text) => st.composer?.restore(text),
@@ -257,7 +254,6 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
       repaintHead();
     },
     dropCard(id) { st.chat?.dropCard?.(id); },
-    repaintChat() { st.chat?.repaint?.(); },
     onHello(opts) {
       st.stage?.onHello(opts);
       st.chat?.onHello?.();

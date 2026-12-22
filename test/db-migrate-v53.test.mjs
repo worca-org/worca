@@ -4,9 +4,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
 useTempHome(after);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name);
 
 test('a DB stamped 52 without ask_threads.engine gains it; user_version reads the current version', () => {
   let db = getDb();

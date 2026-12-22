@@ -10,6 +10,7 @@ import { openDetail, settle, DETAIL, ROW, ok, detailOn, historyFetch } from './h
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const bootApp = runPageOn(app);
@@ -195,7 +196,7 @@ test('v2 — the loader: one fetch per run when finished, a refetch when live an
   assert.equal(empty.querySelector('.empty-line').textContent, 'No session of this run left a trace.', 'a finished run (the kill switch)');
 });
 
-test('v2 — the loader: a failure is shown and asked again; the run ending during a live fetch fetches once more; a trailing look after a skipped live call', async () => {
+test('v2 — the loader: a failure is shown and asked again; the run ending during a live fetch fetches once more; a trailing look after a skipped live call', async (t) => {
   _resetSessionsCache();
   const sec = doc.createElement('div');
   doc.body.appendChild(sec);
@@ -217,11 +218,15 @@ test('v2 — the loader: a failure is shown and asked again; the run ending duri
   assert.match(sec.querySelector('.rs-state').textContent, /^Done$/);
   const ticks = [];
   const counting = async () => { ticks.push(Date.now()); return { ok: true, json: async () => ({ sessions: [S] }) }; };
+  const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'trail001', live: true, labelOf, fetchImpl: counting });
   await paintSessionsTab(sec, { runId: 'trail001', live: true, labelOf, fetchImpl: counting });
+  await timers.advance(2000);   // LIVE_TTL_MS
   assert.equal(ticks.length, 1);
-  await new Promise((r) => setTimeout(r, 2200));
+  await timers.advance(1);
   assert.equal(ticks.length, 2, 'one trailing fetch after the skipped call');
+  await timers.advance(5000);
+  assert.equal(ticks.length, 2, 'and no more');
   sec.remove();
 });
 
@@ -292,14 +297,15 @@ test('History: a failed load is asked again when the tab is opened again', async
 });
 
 // ── v3: the review's rows (a live refetch of the same report, the trailing look, the reconcile words, unknown figures) ──
-test('v3 — live: the same report fetched again rebuilds nothing; a sessionHost count drives the refetch', async () => {
+test('v3 — live: the same report fetched again rebuilds nothing; a sessionHost count drives the refetch', async (t) => {
   _resetSessionsCache();
   const sec = doc.createElement('div');
   const calls = [];
   const fetchImpl = async (url) => { calls.push(url); return { ok: true, json: async () => ({ sessions: [{ ...S, status: 'busy' }] }) }; };
+  const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'live0002', live: true, labelOf, fetchImpl });
   const card = sec.querySelector('.rs-card');
-  await new Promise((r) => setTimeout(r, 2100));
+  await timers.advance(2001);   // past LIVE_TTL_MS (2000)
   await paintSessionsTab(sec, { runId: 'live0002', live: true, labelOf, fetchImpl });
   assert.equal(calls.length, 2, 'past the TTL a live run asks again');
   assert.equal(sec.querySelector('.rs-card'), card, 'an identical report (a new object) keeps the cards: focus and clicks survive');
@@ -307,24 +313,25 @@ test('v3 — live: the same report fetched again rebuilds nothing; a sessionHost
   const seqCalls = [];
   const counted = async (url) => { seqCalls.push(url); return { ok: true, json: async () => ({ sessions: [S] }) }; };
   await paintSessionsTab(sec, { runId: 'seq00001', live: true, seq: 3, labelOf, fetchImpl: counted });
-  await new Promise((r) => setTimeout(r, 2100));
+  await timers.advance(2001);
   await paintSessionsTab(sec, { runId: 'seq00001', live: true, seq: 3, labelOf, fetchImpl: counted });
   assert.equal(seqCalls.length, 1, 'no trace record since the last fetch: no fetch (token frames)');
   await paintSessionsTab(sec, { runId: 'seq00001', live: true, seq: 4, labelOf, fetchImpl: counted });
   assert.equal(seqCalls.length, 2, 'a sessionHost frame since: fetch');
 });
 
-test('v3 — the trailing look paints with the newest call (the run ended meanwhile); one fetch at a time', async () => {
+test('v3 — the trailing look paints with the newest call (the run ended meanwhile); one fetch at a time', async (t) => {
   _resetSessionsCache();
   const sec = doc.createElement('div');
   doc.body.appendChild(sec);
   const ticks = [];
   const counting = async () => { ticks.push(Date.now()); return { ok: true, json: async () => ({ sessions: [] }) }; };
+  const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'trail002', live: true, labelOf, fetchImpl: counting });
   await paintSessionsTab(sec, { runId: 'trail002', live: true, labelOf, fetchImpl: counting });   // skipped: arms the trailing look
   await paintSessionsTab(sec, { runId: 'trail002', live: false, labelOf, fetchImpl: counting });  // the done frame
   assert.equal(ticks.length, 2);
-  await new Promise((r) => setTimeout(r, 2200));
+  await timers.advance(2200);
   assert.equal(ticks.length, 2, 'the trailing look sees a finished run: nothing more to ask');
   assert.equal(sec.textContent, 'No session of this run left a trace.', 'never painted as live again');
   _resetSessionsCache();
@@ -392,7 +399,7 @@ test('v3 — the run page counts sessionHost frames (the tab refetches on them)'
   assert.equal(ctx.window.__np.getRun('r1').sessionSeq, 2);
 });
 
-test('v4 — the Running tab asks again only after a sessionHost frame, from the first one on (no polling before it)', async () => {
+test('v4 — the Running tab asks again only after a sessionHost frame, from the first one on (no polling before it)', async (t) => {
   _resetSessionsCache();
   const st = groupedRunningState();
   const ctx = await bootApp({ fetchHandler: (url) => (url === '/api/runs/feed5678/sessions'
@@ -407,30 +414,33 @@ test('v4 — the Running tab asks again only after a sessionHost frame, from the
   await ctx.settle(6);
   const fetches = () => ctx.calls.filter((c) => c.url === '/api/runs/feed5678/sessions').length;
   assert.equal(fetches(), 1, 'the tab opened');
-  await new Promise((r) => setTimeout(r, 2100));
-  ctx.dispatch(frame);                                         // a state frame past the TTL, no trace record since
-  await ctx.settle(6);
-  assert.equal(fetches(), 1, 'nothing new in the trace: no fetch');
-  ctx.dispatch({ type: 'sessionHost', runId: 'r1', sid: SID, transition: 'turn_end' });
-  await ctx.settle(6);
-  assert.equal(fetches(), 2, 'the first trace record: one fetch');
+  const timers = useAppTimers(t);
+  try {
+    await timers.advance(2100);
+    ctx.dispatch(frame);                                         // a state frame past the TTL, no trace record since
+    await timers.settle(6);
+    assert.equal(fetches(), 1, 'nothing new in the trace: no fetch');
+    ctx.dispatch({ type: 'sessionHost', runId: 'r1', sid: SID, transition: 'turn_end' });
+    await timers.settle(6);
+    assert.equal(fetches(), 2, 'the first trace record: one fetch');
+  } finally { t.mock.timers.reset(); }
 });
 
-test('v4 — a sessionHost frame that joins a fetch already out is looked at again after it', async () => {
+test('v4 — a sessionHost frame that joins a fetch already out is looked at again after it', async (t) => {
   _resetSessionsCache();
   const sec = doc.createElement('div');
   doc.body.appendChild(sec);
   const urls = [];
   const gates = [];
   const slow = (url) => { urls.push(url); return new Promise((r) => { gates.push(() => r({ ok: true, json: async () => ({ sessions: [S] }) })); }); };
+  const timers = useAppTimers(t);
   const a = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 1, fetchImpl: slow });   // the fetch for frame 1
   const b = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 2, fetchImpl: slow });   // frame 2 arrives while it is out
   while (gates.length < 1) await new Promise((r) => setImmediate(r));
   gates[0]();
   await Promise.all([a, b]);
   assert.equal(urls.length, 1, 'one fetch out at a time');
-  await new Promise((r) => setTimeout(r, 2050));
-  for (let i = 0; i < 50 && urls.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+  await timers.advance(2001);   // LIVE_TTL_MS (2000) after that fetch
   assert.equal(urls.length, 2, 'the record behind frame 2 may postdate that fetch: asked once more');
   gates[1]();
   sec.remove();

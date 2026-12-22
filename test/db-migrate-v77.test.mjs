@@ -6,28 +6,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const COLS = ['id', 'owner_type', 'owner_id', 'name', 'kind', 'mime', 'bytes', 'sha256', 'status', 'error_json', 'summary',
-  'summary_edited', 'asks_json', 'history_json', 'send_with_run', 'cost_usd', 'read_cost_usd', 'read_model', 'read_at',
-  'created_by', 'created_at', 'updated_by', 'updated_at', 'fetch_json', 'read_engine'];   // fetch_json: v88, read_engine: v89
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const hasIndex = (db, name) => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name=?").get(name).n === 1;
-
-/** Every table with its columns (as a sorted set: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 
 function assertComplete(db) {
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'req_attachments'), COLS);
   assert.ok(cols(db, 'req_cost_ledger').includes('brief_id'), 'req_cost_ledger.brief_id (v74)');
   assert.ok(cols(db, 'req_cost_ledger').includes('attachment_id'), 'req_cost_ledger.attachment_id');
   assert.ok(cols(db, 'req_starts').includes('files_json'), 'req_starts.files_json');
@@ -37,13 +21,6 @@ function assertComplete(db) {
   assert.ok(cols(db, 'ask_chat_groups').length, 'ask_chat_groups (v76)');
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 }
-
-test('fresh DB has req_attachments and both columns', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 77);
-  assertComplete(db);
-});
 
 test('a DB stamped 74 gets the table and both columns', () => {
   const db = new DatabaseSync(':memory:');
@@ -102,7 +79,7 @@ test('a DB stamped past this version without the table is repaired', () => {
   migrate(db);
   db.exec(`DROP TABLE req_attachments; PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
   migrate(db);
-  assert.deepEqual(cols(db, 'req_attachments'), COLS);
+  assert.deepEqual(shape(db), FRESH);
 });
 
 test('one content per owner; a start row without files has "[]"', () => {

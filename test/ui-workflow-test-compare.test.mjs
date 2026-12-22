@@ -2,13 +2,14 @@
 // C10, C19, G2; board 29's side-by-side empty states), on board 5's numbers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { renderCompare, renderSideBySide, openWholeResult, sentCount, askMoreTries } from '../ui/public/workflows/test-compare.mjs';
 import { serverName } from '../src/shared/workflow-tests/connector-name.mjs';
 import { plainClaudeAiName } from '../src/core/workflow-tests/connectors.mjs';
 import { compareModel } from '../src/shared/workflow-tests/compare.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { createMarkdownRenderer } from '../ui/public/ask-markdown.mjs';
+import { createWorkflowTests } from '../ui/public/workflows/tests-app.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const texts = (root, sel) => [...root.querySelectorAll(sel)].map((n) => n.textContent);
@@ -423,14 +424,12 @@ test('U-T12: a question and its answer are text, never markup', () => {
   assert.deepEqual(qLines(root.querySelector('.wft-qs-card')), [`Worca asked "${evil}" · your answer: "${evil}"`]);
 });
 
-test('U-T12 styles: the Questions block is in workflow-tests.css; long lines wrap, the answer is grey, a failed try red', () => {
-  const css = readStyleCss();
-  for (const sel of ['.wft-qs-card{', '.wft-qs-head{', '.wft-qs{', '.wft-qs li{', '.wft-q-ans{', '.wft-q-failed{', '.wft-qs-none{']) assert.ok(css.includes(sel), `${sel} has a rule`);
-  assert.match(css, /\.wft-qs li\{[^}]*overflow-wrap:anywhere/);
-  assert.match(css, /\.wft-q-ans\{[^}]*color:var\(--ink-2\)/);
-  assert.match(css, /\.wft-q-failed\{[^}]*color:var\(--red-ink-strong\)/);
-  const own = readFileSync(new URL('../ui/public/workflows/workflow-tests.css', import.meta.url), 'utf8');
-  assert.ok(own.includes('.wft-qs li{'), 'in workflow-tests.css');
+test('styles: every part of the Questions block has a rule; long lines wrap, the answer is grey, a failed try red', () => {
+  const body = (sel) => styleRules().filter((r) => r.sel === sel).map((r) => r.body).join(' ');
+  for (const sel of ['.wft-qs-card', '.wft-qs-head', '.wft-qs', '.wft-qs li', '.wft-q-ans', '.wft-q-failed', '.wft-qs-none']) assert.ok(body(sel), `${sel} has a rule`);
+  assert.match(body('.wft-qs li'), /overflow-wrap:anywhere/);
+  assert.match(body('.wft-q-ans'), /color:var\(--ink-2\)/);
+  assert.match(body('.wft-q-failed'), /color:var\(--red-ink-strong\)/);
 });
 
 test('a connector by its plain name (one shared helper): no claude.ai prefix, no underscores, a capital first letter', () => {
@@ -438,25 +437,13 @@ test('a connector by its plain name (one shared helper): no claude.ai prefix, no
     ['Jira', 'Slack team', 'Google Drive', 'Gmail', 'GitHub', 'a connector']);
   assert.deepEqual(['claude.ai Google Drive', 'claude_ai_gmail', 'claude.ai '].map(plainClaudeAiName), ['Google Drive', 'Gmail', 'claude.ai '],
     'the server\'s claude.ai names build on it, and keep the raw name when nothing is left');
-  const ui = readFileSync(new URL('../ui/public/workflows/test-compare.mjs', import.meta.url), 'utf8');
-  assert.ok(!/CLAUDE_AI_RE\s*=/.test(ui), 'no copy of the rule in the page');
-});
-
-test('app.js: Compare and side by side are wired; Task 10\'s "comes in a later step" page is gone', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');   // the Tests page's controller
-  // assert.ok, not assert.match: a failure would print all of app.js.
-  assert.ok(!app.includes('This page comes in a later step.') && !ctl.includes('This page comes in a later step.'), 'the stub is gone');
-  assert.ok(/import \{ createWorkflowTests \} from '\.\/workflows\/tests-app\.mjs';/.test(app));
-  assert.ok(/import \{ renderCompare, renderSideBySide, openWholeResult, askMoreTries \} from '\.\/test-compare\.mjs';/.test(ctl));
-  assert.ok(/wftCall\('GET', `\$\{base\}\/compare`\)/.test(ctl) && /wftCall\('GET', `\$\{base\}\/examples\/\$\{wft\.exampleId\}`\)/.test(ctl), 'the two reads');
-  assert.ok(/connectors: run\.connectors/.test(ctl), 'Try 3 more keeps the test\'s connectors choice');
 });
 
 // Browser check M1: "What v1 wrote" is the board's rendered excerpt, through the app's sandboxed markdown renderer.
+const markdownRenderer = (doc) => createMarkdownRenderer({ doc, hljsLoader: null,
+  load: async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default }) });
 async function realMarkdown(doc) {
-  const { createMarkdownRenderer } = await import('../ui/public/ask-markdown.mjs');
-  const r = createMarkdownRenderer({ doc, load: async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default }), hljsLoader: null });
+  const r = markdownRenderer(doc);
   assert.equal(await r.ensure(), true);
   return (text, mount) => {
     const out = r.render(text);
@@ -487,16 +474,6 @@ test('board 6/31 (M1): what each version wrote is rendered markdown, sanitized; 
   const whole = doc.querySelector('.wft-whole');
   assert.deepEqual([whole.tagName, whole.classList.contains('ask-md'), whole.querySelector('h2').textContent], ['DIV', true, 'Success metric']);
   assert.equal(whole.querySelector('script, img'), null);
-});
-
-test('tests-app.mjs hands the side by side and Read the whole result the sandboxed renderer (M1)', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');   // the Tests page's controller
-  // 3a (Task 12) passes the project diff context after the renderer: patches, picked, dateText.
-  assert.ok(/renderSideBySide\(root, wft\.data, wftDetailActions\(\), \{ doc, tryIndex: wft\.tryIndex \|\| 0, renderMarkdown: wftMarkdown[,\s]/.test(ctl));
-  assert.ok(/openWholeResult\(\{ doc, win, title, name: r\.data\.name, text: r\.data\.text, renderMarkdown: wftMarkdown \}\)/.test(ctl));
-  assert.ok(/function wftMarkdown\(text, mount\) \{\s*const out = hdMarkdown\.render\(text\);/.test(ctl), 'hdMarkdown: marked + DOMPurify (ask-markdown.mjs)');
-  assert.ok(/createWorkflowTests\(\{[^}]*\bhdMarkdown\b/.test(app), 'app.js hands the controller its hdMarkdown (createMarkdownRenderer)');
 });
 
 test('H1/H2: on a phone the By example and What was checked rows stack; each cell names its column', () => {
@@ -632,4 +609,114 @@ test('Part 4 (I12): a check Worca could not run shows grey words, never a dot', 
   const cell = [...root.querySelectorAll('.wft-checked .wft-res')].find((c) => c.textContent === 'Not checked: Worca could not reach these links');
   assert.ok(cell && cell.classList.contains('is-none'));
   assert.equal(cell.querySelector('.wft-dot'), null);
+});
+
+// ---- The Tests page's controller (tests-app.mjs) on a fake server: what it reads for these two pages, and when again. ----
+const B = '/api/workflows/wf_a/tests';
+const RUN = `${B}/runs/7`;
+const LIST = { workflowId: 'wf_a', name: 'Brief writer', ctx: { liveVersionNo: 4, latestVersionNo: 4 }, columns: [{ use: 4, label: 'v4' }, { use: 'draft', label: 'v5 draft' }],
+  examples: [{ id: 1, name: EX[0][1], hasRequest: true, files: [], fromAt: null, note: null, tries: 3, basics: 2, checks: 0, cells: { 4: null, draft: null } }],
+  running: null, pastRuns: [], latest: { runId: 7, title: 'Latest test', finishedAt: '2026-10-26T10:00:00Z', examples: 6, tries: 3, costUsd: 10.26,
+    counts: { better: 2, worse: 1, same: 3 }, status: 'done', stopReason: null } };
+const CRITERIA = { counts: { total: 1, reliable: 1, unreliable: 0, waiting: 0 }, more: 0, checking: false, stoppable: false, checkUsd: 0.4, rows: [] };
+const settle = async () => { for (let i = 0; i < 40; i += 1) await new Promise((r) => setImmediate(r)); };
+/** Compare of test 7, opened from the Tests list. `routes`: 'METHOD path' -> the body, or a function giving it. */
+async function openCompare(t, routes, markdown = null) {
+  const { window: w } = new JSDOM('<!doctype html><html data-flags="workflowTests"><body><div id="wfv-tests"></div></body></html>', { url: 'http://localhost/#workflows' });
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'document');   // the flags are read from the global document
+  globalThis.document = w.document;
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'document', before); else delete globalThis.document; });
+  const all = { [`GET ${B}`]: LIST, [`GET ${RUN}/compare`]: compare(), [`GET ${RUN}/criteria`]: CRITERIA, ...routes };
+  const calls = [];
+  const timers = [];
+  const win = { location: w.location, history: w.history, localStorage: w.localStorage, CustomEvent: w.CustomEvent,
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {} };
+  const fetch = async (path, init = {}) => {
+    const key = `${init.method || 'GET'} ${path}`;
+    calls.push(key);
+    const body = typeof all[key] === 'function' ? all[key]() : all[key];
+    return { ok: !!body, status: body ? 200 : 404, json: async () => body || { error: 'not here' } };
+  };
+  const ctl = createWorkflowTests({ doc: w.document, win, fetch, safeJson: (r) => r.json(), composer: () => ({ template: () => ({ id: 'wf_a' }) }), api: {},
+    versions: () => ({ showPage: () => ctl.enterList() }), currentView: () => 'workflows', confirmModal: async () => true, openNewPipeline: () => {},
+    hdMarkdown: markdown ? markdown(w.document) : { render: () => ({ kind: 'plain' }), isReady: () => true, isFailed: () => false, ensure: async () => true },
+    mock: () => false, runPageShows: () => false });
+  const root = w.document.getElementById('wfv-tests');
+  const press = async (el) => { click(el); await settle(); };
+  ctl.enterList();
+  await settle();
+  await press(root.querySelector('.wft-latest'));
+  return { ctl, root, doc: w.document, timers, press, sent: (key) => calls.filter((c) => c === key).length,
+    openExample: () => press(root.querySelector('.wft-crow2:not(.is-head) .wft-ex-open')),
+    dialogButton: (text) => [...w.document.querySelectorAll('#mk-dialog button')].find((b) => b.textContent === text) };
+}
+
+test('the page hands both the side by side and Read the whole result the markdown renderer; text first, until it has loaded', async (t) => {
+  let load;
+  const loaded = new Promise((r) => { load = r; });
+  const markdown = (doc) => {
+    const r = markdownRenderer(doc);
+    return { render: (text) => r.render(text), isReady: () => r.isReady(), isFailed: () => r.isFailed(), ensure: async () => { await loaded; return r.ensure(); } };
+  };
+  const p = await openCompare(t, { [`GET ${RUN}/examples/1`]: side({ tries: [{ n: 1, a: { ...tv(1, true), truncated: true }, b: tv(11, true) }] }),
+    [`GET ${RUN}/tries/1/result`]: { name: 'brief.md', text: '## The whole brief' } }, markdown);
+  await p.openExample();
+  assert.deepEqual(texts(p.root, '.wft-out'), ['## Success metric\nTry 1', '## Success metric\nTry 11']);
+  load();
+  for (let i = 0; i < 100 && !p.root.querySelector('.wft-out h2'); i += 1) await new Promise((r) => setTimeout(r, 10));   // the two libraries load
+  assert.deepEqual(texts(p.root, '.wft-out.ask-md h2'), ['Success metric', 'Success metric'], 'the open page is painted again');
+  await p.press(p.root.querySelector('.wft-outs button'));
+  assert.deepEqual(texts(p.doc, '#mk-dialog .wft-whole.ask-md h2'), ['The whole brief']);
+});
+
+test('the diffs of a project try are read once while its page shows, and again after leaving it: up to 5 MB each are not kept', async (t) => {
+  const project = { changes: { counts: { added: 0, changed: 1, removed: 0 }, total: 1, files: [{ status: 'changed', path: 'a.mjs', added: 1, removed: 1 }] } };
+  const tried = (id) => ({ ...tv(id, true), text: null, name: null, truncated: false, project });
+  let cut = true;
+  const changes = (id) => `GET ${RUN}/tries/${id}/changes`;
+  const patch = () => ({ patch: 'diff --git a/a.mjs b/a.mjs\n', cut });
+  const p = await openCompare(t, { [`GET ${RUN}/examples/1`]: side({ tries: [{ n: 1, a: tried(1), b: tried(11) }], start: { ref: 'main', short: 'abc1234', at: '2026-10-28T09:00:00Z' } }),
+    [changes(1)]: patch, [changes(11)]: patch });
+  const reads = () => [p.sent(changes(1)), p.sent(changes(11))];
+  const allChanges = async () => {
+    await p.press(p.root.querySelector('[aria-label^="Read all the changes"]'));
+    const said = texts(p.doc, '#mk-dialog p');
+    await p.press(p.dialogButton('Close'));
+    return said;
+  };
+  await p.openExample();
+  assert.deepEqual(reads(), [1, 1]);
+  assert.match((await allChanges()).join(' '), /longer than 5 MB/);
+  await p.ctl.refresh();
+  await settle();
+  assert.deepEqual(reads(), [1, 1], 'a repaint reads nothing again');
+  await p.press(p.root.querySelector('.wft-detail .wft-crumb'));
+  cut = false;
+  await p.openExample();
+  assert.deepEqual(reads(), [2, 2]);
+  assert.deepEqual(await allChanges(), [], 'what the last visit cut is forgotten with it');
+});
+
+test('Check them on these tries posts the check and shows it at once, then reads the criteria every 2 s until it ends or the page is left', async (t) => {
+  let checking = false;
+  const p = await openCompare(t, { [`GET ${RUN}/compare`]: () => compare({ notes: { unreliableOnly: [], notChecked: [{ id: 1, name: EX[0][1], reason: 'new', criteria: ['Quotes a customer.'] }] } }),
+    [`GET ${RUN}/criteria`]: () => ({ ...CRITERIA, checking }), [`POST ${RUN}/criteria/check`]: () => { checking = true; return { checking: true }; } });
+  const reads = () => [p.sent(`GET ${RUN}/compare`), p.sent(`GET ${RUN}/criteria`)];
+  const wait = async (i) => { assert.deepEqual([p.timers.length, p.timers[i].ms], [i + 1, 2000]); await p.timers[i].fn(); await settle(); };
+  const check = () => p.press(p.root.querySelector('.wft-crit-band button'));
+  assert.deepEqual(reads(), [1, 1]);
+  await check();
+  assert.equal(p.sent(`POST ${RUN}/criteria/check`), 1);
+  assert.deepEqual(reads(), [2, 2], 'the page is read again at once');
+  assert.match(p.root.querySelector('.wft-crit-band').textContent, /^Worca is checking your criteria/);
+  await wait(0);
+  assert.deepEqual(reads(), [2, 3], 'still checking: the criteria only');
+  checking = false;
+  await wait(1);
+  assert.deepEqual([reads(), p.timers.length], [[3, 5], 2], 'the check ended: the whole page once, and no other wait');
+  await check();
+  await p.press(p.root.querySelector('.wft-compare .wft-crumb'));
+  const left = reads();
+  await wait(2);
+  assert.deepEqual([reads(), p.timers.length], [left, 3], 'the page was left: nothing is read');
 });

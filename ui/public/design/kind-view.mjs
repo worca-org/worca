@@ -10,13 +10,13 @@ import { DECK_KINDS } from '../../../src/shared/design-names.mjs';
 /** Every board kind's canvas (P1's `validatePlan`: exactly 1920×1080). */
 export const BOARD_CANVAS = Object.freeze({ w: 1920, h: 1080 });
 
-// `_tileGeom` (engine.js:849): the board's padding and the gap between tiles. A tile narrower than this scrolls instead.
+// The mockup's `_tileGeom`: the board's padding and the gap between tiles. A tile narrower than this scrolls instead.
 const PAD = 16;
 const GAP = 12;
 const TILE_MIN_W = 200;
 // Board scales are kept to 6 decimals, floored, so a tile never outgrows its track.
 const SCALE_STEPS = 1e6;
-// `_layoutView` (engine.js:823-836): the deck's board leaves 92 px under it and the video's 86 px above its 128 px
+// The mockup's `_layoutView`: the deck's board leaves 92 px under it and the video's 86 px above its 128 px
 // timeline; their bottom padding is that less the top padding.
 const DECK_BOARD_FOOT = 92;
 const FILM_BOARD_FOOT = 86;
@@ -24,7 +24,7 @@ const TIMELINE_H = 128;
 // The fitted run doc: a 1280×720 page scaled into the room left. A deck's rail is 148 px wide, and none below 560 px.
 const PAGE_W = 1280;
 const PAGE_H = 720;
-/** A finished deck's rail width (`_layoutView`, engine.js:824); deck-rail.mjs lays its thumbnails out in it. */
+/** A finished deck's rail width (the mockup's `_layoutView`); deck-rail.mjs lays its thumbnails out in it. */
 export const RAIL_W = 148;
 const RAIL_MIN_STAGE = 560;
 const FIT_SIDES = 48;

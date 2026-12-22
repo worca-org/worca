@@ -1,8 +1,8 @@
 /**
- * Shared NormalizedMessage segment renderer — one walk over msg.body with a
- * per-platform style table. Replaces six hand-rolled copies of the same
- * loop+switch across the telegram/slack/discord/webhook_out adapters
- * (arch review 2026-06).
+ * Renders a chat message ({ title, body: [{ kind, value, href? }] }, the host's NormalizedMessage in
+ * src/core/chat/channel-protocol.mjs) as one platform's text: one walk over msg.body with a
+ * per-platform style table (Slack mrkdwn, Discord markdown, Telegram HTML). Also holds the HTML
+ * escape and the 429 backoff schedule the chat plugins' send loops share.
  * @module render-segments
  */
 
@@ -69,7 +69,7 @@ export const TELEGRAM_HTML_STYLE = {
 
 /**
  * Render a NormalizedMessage with the given style table.
- * @param {import('./adapter.js').NormalizedMessage} msg
+ * @param {{ title?: string|null, body: Array<{ kind: string, value: string, href?: string }> }} msg
  * @param {SegmentStyle} style
  * @returns {string}
  */

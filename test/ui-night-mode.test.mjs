@@ -1,59 +1,35 @@
 // test/ui-night-mode.test.mjs — night mode in the UI (Step 14): the run-view switch, the
 // night decisions list, the start-form opt-in and the Settings card.
-// Boot preamble copied from test/ui-newpipeline-auto.test.mjs:19-91 (house convention:
-// duplicated per suite), with arms for the night routes and a POST recorder.
-import { test, afterEach } from 'node:test';
+// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs); what the account menu says before the
+// away settings were ever read is in ui-night-mode-unread.test.mjs.
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { renderNightForm, readNightForm, updateAwaySummary } from '../ui/public/night-mode-form.mjs';
 import { NIGHT_DEFAULTS, resolveNightConfig } from '../src/core/night/config.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-
-const wins = [];
 const realNow = Date.now;
-afterEach(() => {
-  Date.now = realNow;                        // app.js runs in Node's realm: its Date.now is this one
-  for (const w of wins.splice(0)) { try { w.close(); } catch { /* already closed */ } }
-});
+afterEach(() => { Date.now = realNow; });    // app.js runs in Node's realm: its Date.now is this one
 
-async function boot({ settings = {}, decisions = [], away, models = [], runData = null } = {}) {
-  const dom = new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' });
-  const { window } = dom;
-  wins.push(window);
-  window.Element.prototype.scrollIntoView = function () {};
-
-  let lastWs = null;
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {}
-    close() {}
-    addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
-  };
-
-  const posts = [];
-  const awayCalls = [];
-  // GET /api/away-mode: by default the stored user layer; `away` = a body, null (a 500) or (url) => body|null.
+/** The server. GET /api/away-mode: by default the stored user layer; `away` = a body, null (a 500) or (url) => body|null. */
+function answers({ settings = {}, decisions = [], away, models = [], runData = null } = {}, { posts = [], awayCalls = [], started = 'run-new' } = {}) {
   const defaultAway = () => ({ config: resolveNightConfig({ user: settings.nightMode }).config, sources: {}, inherited: resolveNightConfig({}),
     toggle: settings.nightModeToggle || 'auto', user: settings.nightMode || {}, project: null });
-  window.fetch = (u, opts) => {
-    const url2 = String(u);
-    const method = ((opts && opts.method) || 'GET').toUpperCase();
-    const path = url2.split('?')[0];
+  return (url, opts) => {
+    const method = (opts.method || 'GET').toUpperCase();
+    const path = url.split('?')[0];
     const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
     if (method === 'POST' || method === 'PATCH') {
       posts.push({ path, body: JSON.parse(opts.body) });
-      if (path.endsWith('/api/run')) return ok({ runId: 'run-new' });
+      if (path.endsWith('/api/run')) return ok({ runId: started });
       if (path.endsWith('/api/settings')) return ok({});
       return ok({ ok: true });
     }
     if (path.endsWith('/api/away-mode')) {
-      awayCalls.push(url2);
-      if (away === 'pending') return new Promise(() => {});   // the GET never answers
-      const b = typeof away === 'function' ? away(url2) : away === undefined ? defaultAway() : away;
+      awayCalls.push(url);
+      const b = typeof away === 'function' ? away(url) : away === undefined ? defaultAway() : away;
       return b == null ? Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }) : ok(b);
     }
     if (path.endsWith('/api/night-decisions')) return ok({ decisions });
@@ -65,28 +41,33 @@ async function boot({ settings = {}, decisions = [], away, models = [], runData 
     if (path.endsWith('/api/guardrails')) return ok({ guardrails: [{ id: 'permissive', name: 'Permissive' }] });
     if (path.endsWith('/api/branches')) return ok({ branches: ['main'], current: 'main' });
     if (path.endsWith('/house-brief')) return ok(HOUSE_BRIEF);   // Settings → Project → House brief (slice 2)
-    if (url2.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: '/repos/proj', exists: true, key: 'proj-1' }] });
+    if (url.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: '/repos/proj', exists: true, key: 'proj-1' }] });
     return ok({ pipelines: 0, projects: 0, workspaces: 0 });
   };
+}
 
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-  window.localStorage.clear();
-  window.localStorage.setItem('worca-cc.lastProject', 'proj');
+const app = useSharedApp({ before, beforeEach: () => {}, after }, {
+  local: { 'worca-cc.lastProject': 'proj' },
+  fetchHandler: (url, opts) => answers()(url, opts),
+});
 
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  lastWs._l.open?.forEach((fn) => fn());
+let run = null;              // the run of the page boot() opened last: the app remembers what it learned of a run
+const started = new Set();   // the runs the start form started: no frame of the test names them
+async function boot(options) {
+  const { window } = app;
+  const posts = [];
+  const awayCalls = [];
+  run = { runId: app.uid('run-n'), title: 'Night run', projectDir: '/repos/proj', status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: app.uid('p-'), night: { optIn: true, override: 'auto', decisions: 0, flagged: 0 } };
+  for (const runId of started) app.recv({ type: 'state', runId, status: 'paused' });   // named, so the reset drops them
+  const startId = app.uid('run-new-');
+  started.add(startId);
+  await app.fresh({ fetchHandler: answers(options, { posts, awayCalls, started: startId }) });
+  app.recv({ type: 'settings-changed' });    // the app reads the away settings again: this page's
   await settle();
-  const dispatch = (msg) => lastWs._l.message?.forEach((fn) => fn({ data: JSON.stringify(msg) }));
-  return { window, posts, dispatch, awayCalls };
+  return { window, posts, dispatch: app.recv, awayCalls };
 }
 async function settle(n = 4) { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); }
 
-const RUN = { runId: 'run-n1', title: 'Night run', projectDir: '/repos/proj', status: 'running', startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId: 'p-1', night: { optIn: true, override: 'auto', decisions: 0, flagged: 0 } };
 const HOUSE_BRIEF = {
   brief: '# House brief\n\n## Memory\n- a — b\n', words: 9, budget: 2000, builtAt: '2026-10-18T12:02:00.000Z',
   trimmed: { lines: 0, bySection: {} }, pinned: [], rebuilt: false,
@@ -94,8 +75,8 @@ const HOUSE_BRIEF = {
 };
 
 async function openDetail(ctx) {
-  ctx.dispatch({ type: 'hello', runs: [RUN] });
-  ctx.window.location.hash = `running/${RUN.runId}`;
+  ctx.dispatch({ type: 'hello', runs: [run] });
+  ctx.window.location.hash = `running/${run.runId}`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await settle();
   return ctx.window.document.querySelector('#run-detail');
@@ -110,12 +91,12 @@ test('run view: the switch paints r.night.override and posts /api/run/night on c
   sel.value = 'on';
   sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   await settle();
-  assert.deepEqual(ctx.posts.find((p) => p.path.endsWith('/api/run/night')).body, { runId: RUN.runId, mode: 'on' });
-  ctx.dispatch({ type: 'state', runId: RUN.runId, seq: 5, status: 'paused', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
+  assert.deepEqual(ctx.posts.find((p) => p.path.endsWith('/api/run/night')).body, { runId: run.runId, mode: 'on' });
+  ctx.dispatch({ type: 'state', runId: run.runId, seq: 5, status: 'paused', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
   await settle();
   assert.equal(screen.querySelector('.rd-night-wrap').hidden, false, 'a paused run keeps the switch (it lands in the resume point)');
   assert.equal(sel.value, 'off');
-  ctx.dispatch({ type: 'state', runId: RUN.runId, seq: 6, status: 'done', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
+  ctx.dispatch({ type: 'state', runId: run.runId, seq: 6, status: 'done', night: { optIn: true, override: 'off', decisions: 1, flagged: 1 } });
   await settle();
   assert.equal(screen.querySelector('.rd-night-wrap').hidden, true, 'hidden on a finished run');
 });
@@ -136,12 +117,12 @@ test('run view: stored answers load on open; a night-decision frame updates the 
   assert.equal(note.dataset.need, 'away');
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away, 1 to check.');
   assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'warn');
-  ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 9, id: 'gate-w-2', kind: 'gate',
+  ctx.dispatch({ type: 'night-decision', runId: run.runId, seq: 9, id: 'gate-w-2', kind: 'gate',
     record: { questionId: 'gate-w-2', kind: 'gate', at: '2026-01-01T13:40:00', choice: 'continue', strategy: 'rule', confidence: null, flagged: true, rationale: 'critical remain' } });
   await settle();
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.');
   // A limit row is not an answer.
-  ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 11, id: 'clarify-g-3', kind: 'clarify',
+  ctx.dispatch({ type: 'night-decision', runId: run.runId, seq: 11, id: 'clarify-g-3', kind: 'clarify',
     record: { questionId: 'clarify-g-3', kind: 'clarify', choice: null, strategy: 'guardrail', guardrail: 'maxDecisions', confidence: null, flagged: true, rationale: 'Paused: worca answered 1 times on this run, the limit you set.' } });
   await settle();
   assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.', 'a pause is not an answer');
@@ -153,7 +134,7 @@ test('run view: stored answers load on open; a night-decision frame updates the 
   assert.equal(screen.querySelector('.rd-tab.active').dataset.sec, 'qa');
 });
 
-test('start form: nightMode is sent only when the checkbox is ticked', async () => {
+test('start form: nightMode is sent only when the checkbox is ticked', async (t) => {
   const ctx = await boot();
   const doc = ctx.window.document;
   doc.getElementById('prompt').value = 'demo task';
@@ -162,6 +143,7 @@ test('start form: nightMode is sent only when the checkbox is ticked', async () 
   const first = ctx.posts.filter((p) => p.path.endsWith('/api/run')).at(-1);
   assert.ok(first, 'the run was posted');
   assert.equal('nightMode' in first.body, false);
+  t.after(() => { doc.getElementById('nightMode').checked = false; });
   doc.getElementById('nightMode').checked = true;
   doc.getElementById('prompt').value = 'demo task';   // #687: a started run clears the task
   doc.getElementById('run-form').dispatchEvent(new ctx.window.Event('submit', { cancelable: true }));
@@ -202,7 +184,7 @@ test('settings card: Save posts {nightMode} and never the status; each status bu
       assert.deepEqual(ctx.posts.filter((p) => p.path.endsWith('/api/settings')).at(-1).body, { nightModeToggle: 'here' }, '"I\'m back" = here, even inside the away hours');
     } },
     { name: 'settings card: "I\'m away now" and "Pause away mode" post the toggle alone', run: async () => {
-      // A second boot: the stub answers POST /api/settings with {}, so the strip is not repainted after a click.
+      // A second page: the stub answers POST /api/settings with {}, so the strip is not repainted after a click.
       const ctx = await boot({ settings: { nightMode: { window: '22:00-07:00' }, nightModeToggle: 'auto' } });
       const doc = await openSettings(ctx);
       assert.deepEqual([...doc.querySelectorAll('#awayStatus button')].map((b) => b.textContent), ["I'm away now", 'Pause away mode']);
@@ -333,28 +315,9 @@ test('away row: a refused click keeps the server\'s reason in the row\'s tip and
     assert.equal(awayRow(doc).getAttribute('aria-disabled'), null);
     assert.equal(rowState(doc)[0], 'here', 'nothing changed');
   } finally { globalThis.fetch = real; }
-});
-
-test('away row: before GET /api/away-mode answers, it is neither disabled nor "could not be read"', async () => {
-  const ctx = await boot({ away: 'pending' });
-  await new Promise((r) => setTimeout(r, 1100));      // past the 1 s tick that repaints the row
-  const doc = ctx.window.document;
-  assert.deepEqual(rowState(doc), ['here', 'false', '']);
-  assert.equal(awayRow(doc).getAttribute('aria-disabled'), null);
-  assert.doesNotMatch(awayRow(doc).title, /could not be read/);
-});
-
-test('away row: unread settings: disabled, a click opens Settings › Runs and closes the menu', async () => {
-  const ctx = await boot({ away: null });
-  const doc = ctx.window.document;
-  assert.equal(awayRow(doc).getAttribute('aria-disabled'), 'true');
-  assert.equal(awayRow(doc).title, 'Away mode settings could not be read.');
-  click(ctx, doc.getElementById('side-acct'));
   click(ctx, awayRow(doc));
   await settle();
-  assert.equal(settingsPosts(ctx).length, 0);
-  assert.equal(ctx.window.location.hash, '#settings/runs');
-  assert.equal(menuOpen(doc), false, 'the route closes the menu');
+  assert.doesNotMatch(awayRow(doc).title, /Could not change it/, 'the next click that lands drops the reason');
 });
 
 test('away row: settings-changed (Settings, another tab, Chat) repaints it and an open project tab', async () => {
@@ -591,7 +554,7 @@ test('run page: the pill never loops a fetch — no projectDir uses the user bod
     { name: 'run page: a run with no projectDir uses the user-level body and never loops a fetch', run: async () => {
       Date.now = () => T;
       const ctx = await boot({ away: () => awayBody() });
-      const screen = await openRun(ctx, { ...RUN, projectDir: '', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
+      const screen = await openRun(ctx, { ...run, projectDir: '', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
       const n = ctx.awayCalls.length;
       assert.equal(screen.querySelector('.rd-night-pill').textContent, 'answers after 30 min');
       await driveTick(ctx); await driveTick(ctx);
@@ -600,7 +563,7 @@ test('run page: the pill never loops a fetch — no projectDir uses the user bod
     { name: 'run page: a project whose GET fails leaves the pill empty and is fetched once, not every second', run: async () => {
       Date.now = () => T;
       const ctx = await boot({ away: (u) => (u.includes('projectDir=') ? null : awayBody()) });
-      const screen = await openRun(ctx, { ...RUN, pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
+      const screen = await openRun(ctx, { ...run, projectDir: '/repos/unreadable', pendingQuestion: PENDING, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: new Date(T).toISOString() } });
       await driveTick(ctx); await driveTick(ctx);
       assert.equal(screen.querySelector('.rd-night-pill').textContent, '');
       assert.equal(ctx.awayCalls.filter((u) => u.includes('projectDir=')).length, 1);
@@ -670,7 +633,7 @@ test("Q&A tab: Away's Shaper stops are listed under Answered for you; a graph Cl
   };
   const ctx = await boot({ runData });
   const screen = await openDetail(ctx);
-  ctx.window.location.hash = `running/${RUN.runId}/details/qa`;
+  ctx.window.location.hash = `running/${run.runId}/details/qa`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await settle(12);
   const sec = screen.querySelector('.hd-cl');

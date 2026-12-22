@@ -1,7 +1,7 @@
 // test/ui-catalogue-rulebook.test.mjs
 // Slice 3 of the design language: the catalogue, composer and dialog screens use the shared components
 // (docs/design-system.md › Components, › Patterns).
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
@@ -14,6 +14,7 @@ import { renderCatalogue } from '../ui/public/models/catalogue-view.mjs';
 import { renderPolicySyncChip } from '../ui/public/team-policy-view.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const CSS = readStyleCss();
@@ -117,16 +118,15 @@ test('Models: shared filter chips, one group card per harness with a row-button 
 });
 
 const POLICY = { policy: { checkedAt: new Date(Date.now() - 9 * 60e3).toISOString(), warnings: [] } };
-// Every all-caps label the slice rewrites (team-policy-view.mjs facts, stat cards and the kicker; app.js's machine label).
+// Every all-caps label the slice rewrites (facts, stat cards and the kicker).
 const CAPS = ['SHARED WITH THE TEAM', 'SOURCE', 'APPLIES TO', 'VERSION', 'NOTES', 'PER-PIPELINE CAP', 'TOTAL CAP',
   'REQUIRED PLUGINS', 'OFF-POLICY HERE', 'POLICY HOME', 'WORKSPACE RUNS', 'MEMBERS', 'NAME', 'FROM', 'PLUGIN', 'TYPE',
   'RUNS', 'ENVIRONMENT', 'HEADERS', 'EACH TEAMMATE FILLS', 'JOINS', 'FILES', 'SCRIPTS', 'SHELL BLOCKS', 'HOOKS',
-  'PLUGIN FILES', 'ALLOWED TOOLS', 'CONSENT', 'UPDATES', 'ON THIS MACHINE'];
+  'PLUGIN FILES', 'ALLOWED TOOLS', 'CONSENT', 'UPDATES'];
 const ACRONYMS = new Set(['URL']);
 test('Team policy: sentence-case labels, a sans sync chip, grey "not installed", no typed plus', () => {
   const src = read('ui/public/team-policy-view.mjs');
-  const app = read('ui/public/app.js');
-  assert.deepEqual(CAPS.filter((s) => src.includes(`'${s}'`) || app.includes(`'${s}'`)), []);
+  assert.deepEqual(CAPS.filter((s) => src.includes(`'${s}'`)), []);
   // Any NEW all-caps fact or stat label fails too; an acronym such as 'URL' is allowed.
   const caps = [...src.matchAll(/(?:fact|statCard)\('([A-Z][A-Z -]+)'/g)].map((m) => m[1]).filter((s) => !ACRONYMS.has(s));
   assert.deepEqual(caps, []);
@@ -145,7 +145,7 @@ test('Team policy: sentence-case labels, a sans sync chip, grey "not installed",
 });
 
 // The 19 dialogs in index.html. The model editor's card and the plugin modal's actions are JS-built, so their static
-// markup has no footer button; the proof's dialog-sizes state and the source pins below cover them.
+// markup has no footer button; the proof's dialog-sizes state and the tests below cover them.
 const DIALOGS = ['#model-editor-modal', '#viewer-card', '#folder-browser', '#mode-modal', '#confirm-modal',
   '#report-modal', '#export-modal', '#shipit-modal', '#publish-modal', '#welcome-modal', '#engine-setup-modal', '#stop-modal',
   '#project-add-modal', '#project-git-modal', '#project-bulk-modal', '#plugin-modal', '#scan-model-modal',
@@ -153,7 +153,7 @@ const DIALOGS = ['#model-editor-modal', '#viewer-card', '#folder-browser', '#mod
 // D12: the action rows, and the head Close / Full screen buttons.
 const FOOT = ['.confirm-actions', '.stop-actions', '.add-project-actions', '.mode-foot', '.report-head-actions', '.publish-actions',
   '.shipit-actions', '.mv-editor-btns', '.viewer-actions', '[data-card-actions]'].map((s) => `${s} .btn`).concat('#plugin-modal-close', '#engine-setup-close').join(', ');
-test('dialogs: footer actions are 32px .btn, cards keep the shared 24px padding, the danger OK is .btn-danger', () => {
+test('dialogs: footer actions are 32px .btn, cards keep the shared 24px padding', () => {
   assert.equal(page.querySelectorAll('.viewer-modal[id]').length, DIALOGS.length, 'a new dialog joins DIALOGS');
   const small = [];
   for (const id of DIALOGS) {
@@ -169,7 +169,6 @@ test('dialogs: footer actions are 32px .btn, cards keep the shared 24px padding,
   // The graph save dialog is a <dialog>, not a .card: its body carries the same 24px itself.
   assert.match(rules('.save-dialog .sd-body').join(';'), /(?:^|;)padding:24px;/);
   assert.doesNotMatch(CSS, /#confirm-ok\.danger\{/);
-  assert.match(read('ui/public/app.js'), /el\.confirmOk\.classList\.toggle\('btn-danger', !!danger\);\s*el\.confirmOk\.classList\.toggle\('btn-primary', !danger\);/);
   assert.match(rules('.confirm-message').join(';'), /font-size:var\(--fs-body\)/);
   assert.doesNotMatch(rules('.confirm-field .input').join(';'), /padding/);
 });
@@ -183,8 +182,43 @@ test('JS-built dialogs: footer actions carry no btn-sm', () => {
   ];
   for (const [file, old] of pins) assert.doesNotMatch(read(file), old, file);
   assert.doesNotMatch(read('ui/public/graph/save-dialog.mjs'), /btn-sm/);
-  // #plugin-modal: about 25 callers pass ['Cancel', 'btn btn-sm', fn] tuples; the one shell drops btn-sm for all of them.
-  assert.match(read('ui/public/app.js'), /b\.className = cls\.split\(' '\)\.filter\(\(c\) => c !== 'btn-sm'\)\.join\(' '\);/);
+});
+
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+// Only the test below uses the app, so nothing resets it between tests.
+const app = useSharedApp({ before, beforeEach: () => {}, after }, { level: 'expert', flags: { runLabels: true }, fetchHandler: (url) => {
+  if (url.endsWith('/api/labels')) return answer({ labels: [{ label: 'hotfix', count: 2 }] });
+  if (url.endsWith('/api/projects')) return answer({ projects: [{ key: 'alpha-00000001', name: 'alpha', path: '/dev/alpha', exists: true }] });
+  if (url.endsWith('/api/team-metrics/scopes')) {
+    return answer({ projects: [{ key: 'alpha-00000001', name: 'alpha', slug: 'acme/alpha', hasOrigin: true, enabled: false }],
+      workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
+  }
+  return null;
+} });
+
+test('the shared confirm turns red only while it asks to destroy; the shared form dialog drops its callers\' btn-sm', async () => {
+  const { document: d } = app;
+  app.go('settings/tags');
+  await app.settle(8);
+  const okOf = async (item) => {
+    d.querySelector('#labelsSettingsList .lbl-set-more').click();
+    [...d.querySelectorAll('.wfv-menu [role="menuitem"]')].find((i) => i.textContent.trim() === item).click();
+    await app.settle();
+    const ok = d.getElementById('confirm-ok');
+    const out = [d.getElementById('confirm-title').textContent, ok.classList.contains('btn-danger'), ok.classList.contains('btn-primary')];
+    d.getElementById('confirm-cancel').click();
+    await app.settle();
+    return out;
+  };
+  assert.deepEqual(await okOf('Delete'), ['Delete tag', true, false]);
+  assert.deepEqual(await okOf('Rename'), ['Rename tag', false, true], 'the next question asked in the same dialog');
+
+  app.go('projects/alpha-00000001/team');
+  await app.settle(8);
+  d.querySelector('#proj-detail .tm-enable').click();
+  await app.settle();
+  assert.deepEqual([...d.querySelectorAll('#plugin-modal-actions button')].map((b) => [b.textContent, b.className]),
+    [['Cancel', 'btn'], ['Create and enable', 'btn btn-primary tm-enable-submit']]);
 });
 
 test('Getting started: one intro line, Hide is a quiet .btn, the card heading is a section title', () => {
@@ -223,12 +257,9 @@ test('the typed-plus ratchet lost the four slice-3 files', () => {
   for (const f of ['mcp-view.mjs', 'mcp-definition-form.mjs', 'team-policy-view.mjs', 'script-bench-view.mjs'])
     assert.ok(!debt.typedPlus.includes(`ui/public/${f}`), f);
   for (const s of ['.mv-filter.on', '.wfl-chip[aria-pressed="true"]']) assert.ok(!debt.solidPressed.includes(s), s);
-  // Run 3 (F-12): app.js and engine-settings-view.mjs typed "+" into <option> text, which cannot hold an icon; the
-  // plus is dropped ("Add model…", "Add project…", "Override a …"), so the list is empty. New run's rows no longer have
-  // an <option> for Add model (the columns picker has its own button). Run 4 (D15): release-row.mjs's
+  // <option> text cannot hold an icon, so engine-settings-view.mjs's "Override a …" drops the plus; release-row.mjs's
   // "Add a release" is a quiet small button with the plus icon.
   assert.deepEqual(debt.typedPlus, []);
-  assert.doesNotMatch(read('ui/public/app.js'), /'\+ Add model…'/);
   assert.match(read('ui/public/engine-settings-view.mjs'), /doc\.createElement\('option'\), \{ value: '', textContent: `Override a/);
   assert.doesNotMatch(read('ui/public/history/release-row.mjs'), /'\+ Add a release'/);
 });

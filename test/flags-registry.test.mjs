@@ -28,6 +28,10 @@ test('the real registry has no problems today, is frozen and every docs page exi
   for (const key of ['shapeFirst', 'runPresets', 'runTags', 'keepAwake', 'chatWidgets', 'chatRunReplies', 'secretVault', 'gitAutomations']) assert.equal(flagByKey(key), null, key);
 });
 
+test('the real registry still has no problems on 2027-01-10: no review date runs out before then', () => {
+  assert.deepEqual(registryProblems(FLAGS, { today: '2027-01-10' }), []);
+});
+
 test('registryProblems flags every rule', async () => {
   await checkRows([
     { name: 'a well-formed entry passes', run: () => assert.equal(probs([ok]), '') },

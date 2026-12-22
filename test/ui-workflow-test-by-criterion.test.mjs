@@ -238,10 +238,3 @@ test('fix round 1: while Worca checks, Try 3 more is disabled as Test again is; 
   again(at({ notes: notes({ notChecked: [] }), criteria: { ...cmp().criteria, checkUsd: 0 } }));
   assert.equal(root.querySelector('.wft-crit-band').textContent, 'Worca checked your criteria on these tries.');
 });
-
-test('tests-app.mjs (P4-Q15): Check them on these tries posts the check, repaints, and reads again every 2 s while Worca checks', async () => {
-  const { readFileSync } = await import('node:fs');
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
-  assert.ok(/checkCriteria: async \(\) => \{[\s\S]*?wftCall\('POST', `\$\{wftBase\(id\)\}\/runs\/\$\{run\.id\}\/criteria\/check`, \{\}\)/.test(ctl));
-  assert.ok(/function wftPollCriteria\(id, runId\) \{[\s\S]*?r\.ok && r\.data\.checking\) \{ win\.setTimeout\(tick, 2000\); return; \}/.test(ctl));
-});

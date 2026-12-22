@@ -1,9 +1,9 @@
 // tools/parity/crawl-routes.mjs — every hash route the app registers (D5). Top-level views and settings cards come from the
 // served modules (topnav.mjs PAGE_TITLES, settings-index.mjs SETTING_ENTRIES); tab lists app.js keeps private are read from
 // its source by name. Params are filled from the seed; a route that cannot be filled is "unfillable" and fails the run.
-// Every *_TABS list in app.js today (app.js line): WS_TABS 9399, WD_TABS 9539, PROJ_TABS 13109, PD_TABS 13358, TP_TABS 21197,
-// HD_TABS 27232, RD_TABS 29302, SETTINGS_TABS 38586, SETTINGS_FORM_TABS 38589. A wrong pattern is not silent: its routes
-// never render, so coverage lists them as unvisited and the run fails (D6).
+// Every *_TABS list in app.js today: WS_TABS, WD_TABS, PROJ_TABS, PD_TABS, TP_TABS, HD_TABS, RD_TABS, SETTINGS_TABS,
+// SETTINGS_FORM_TABS. A wrong pattern is not silent: its routes never render, so coverage lists them as unvisited and
+// the run fails.
 export const TAB_ROUTES = {
   SETTINGS_TABS: (t) => (t === 'general' ? ['#settings'] : [`#settings/${t}`]),
   SETTINGS_FORM_TABS: () => [],   // the subset of SETTINGS_TABS painted from GET /api/settings: same routes, no new ones
@@ -11,12 +11,12 @@ export const TAB_ROUTES = {
   PD_TABS: (t, s) => [`#projects/${s.projectKey}/${t}`],        // project detail's object list (key:); same hash space as PROJ_TABS
   WS_TABS: (t, s) => [`#workspaces/${s.workspaceId}/${t}`],
   WD_TABS: (t, s) => [`#workspaces/${s.workspaceId}/${t}`],     // workspace detail's object list (key:)
-  HD_TABS: (t, s) => [`#history/${s.projectKey}/${s.pipelineId}/details/${t}`],   // hdHash(…, 'details', tab), app.js:23453
+  HD_TABS: (t, s) => [`#history/${s.projectKey}/${s.pipelineId}/details/${t}`],   // app.js hdHash(…, 'details', tab)
   RD_TABS: (t) => [`#running/{held}/details/${t}`],
   GROUP_TABS: (t, s) => [`#group/${s.groupId}/${t}`],
   TP_TABS: () => [],          // in-page tabs on #team-policy: exercised as elements, not routes
 };
-// PD/WD share the PROJ/WS hash space (parseProjParam app.js:13110, parseWsParam :9402); RD is runDetailParts (:34551).
+// PD/WD share the PROJ/WS hash space (app.js parseProjParam, parseWsParam); RD is runDetailParts.
 // test/parity-crawl.test.mjs fails the moment a new *_TABS list appears in app.js without a mapping.
 // Routes no list names (workflows/agents/scripts sub-pages, marketplace, connectors, the Models tabs with
 // the Jobs blocks and the Providers rows, chat/new, requirements sub-pages, team-metrics/timeline).

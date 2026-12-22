@@ -164,6 +164,11 @@ with no recorded time is priced at the mean recorded time, and a tier run prints
 hand: `gh run download <run-id> --pattern 'test-timings-*' --dir .test-timings`, then
 `npm run test:timings:merge -- .test-timings`.
 
+To add a browser proof, write `tools/verify-<name>-cdp.mjs` on the shared harness
+(`tools/lib/cdp.mjs`, whose header shows a whole one), give it a `verify:<name>`
+script, and list it in `tools/proofs.json` and in that group of the `cdp` job in
+`ci.yml`; `test/proofs-manifest.test.mjs` names whatever is missing.
+
 A test file, extension Playwright spec or CDP proof that fails at random can be
 quarantined: add it to `test/quarantine.json` with three fields, `path`,
 `reason` (why it is distrusted) and `exitCondition` (what lets it come back). A
@@ -242,6 +247,48 @@ time is in that file, so run `npm run test:timings` and commit the result. `node
 tools/suite-guard.mjs` runs the check by hand; `--list` prints the files that boot
 per test today.
 
+The same guard keeps tests off the text of product source. A test that reads
+`ui/public/app.js` and matches a regex fails when code moves or gets a new name,
+and says nothing about what the code does. So a new test file may not read source
+as text: check the behaviour (boot the app, call the function), and check CSS with
+`styleRules()` from `test/helpers/css-rules.mjs`, which gives the rules of the
+assembled sheet. The files that still read source are the keys of `sourceText` in
+`test/suite-guard-offenders.json`, a second list that only shrinks.
+
+- **What counts:** reading a `.js`, `.mjs`, `.cjs` or `.css` file under `ui/` or
+  `src/` (`readFileSync`, `readFile`, `createReadStream`), a call of
+  `readStyleCss` or `readServerSource`, and an import of a `test/helpers` module
+  that does either. The guard follows a path through constants, `join` pieces,
+  `new URL`, a local or helper function's arguments and a loop over a literal list.
+- **What does not:** importing product code, `styleRules()`, and reading `.html`,
+  `.json` or files outside `ui/` and `src/`.
+- **What it can't see:** a path that comes from a folder listing (`readdirSync`) or
+  from a loop over `ui/public/parts.json`, and source read by another program
+  (`git show`, `grep`). A pass on such a test means nothing: apply the rule by hand.
+- **To take a file off:** rewrite its last read, then delete its entry. The guard
+  fails while a listed file no longer reads source, is gone, or has a new name, so
+  convert a file before you rename it.
+- **To keep a read on purpose:** some have no behaviour to test (a static import, a
+  state jsdom can't reach). Write one line saying why as the entry's value. `""`
+  means nobody has judged the file yet. A reason does not let a new file in.
+
+`node tools/suite-guard.mjs --list sourceText` prints the files that read source
+today.
+
+The same guard counts test seams, the things a product module exports only so that a
+test can reach in. `seams` in `test/suite-guard-offenders.json` is one number for the
+whole repo, and it only shrinks. A new seam fails the check: test what the module
+gives its callers, or hand in what the test needs as an argument.
+
+- **What counts:** each member of an exported `_testing` object, and each other export
+  named `_…`, `…ForTest` or `…ForTests`, in `src`, `ui`, `plugins` and `extension`.
+- **What does not:** a `_testing` property inside another object, a class field, and
+  `materializeForTest` and `projectsForTests`, which are product features.
+- **To move a seam:** move it. It costs one wherever it sits.
+- **To lower the number:** delete the seam, run `node tools/suite-guard.mjs` and set
+  `seams` to the number it prints. Run it again after you merge `dev`: when both sides
+  lowered the number, git can keep a wrong one without a conflict.
+
 ### In a container
 
 The container image ([`docs/docker.md`](docs/docker.md)) is built from the
@@ -264,6 +311,25 @@ docker compose -f compose.yml -f compose.dev.yml run --rm worca npm test
 
 The Claude Code version baked into the image is pinned in
 `docker/CLAUDE_CODE_VERSION`; bump it by PR.
+
+## Comments
+
+A comment says why the code is the way it is, in plain words. The code already
+says what it does.
+
+- **No codes.** No plan, decision, review or task codes in code, comments or test
+  titles. Write the reason itself; a reader has no way to look a code up.
+- **No `file:line`.** A line number is wrong after the next edit above it. Name the
+  function, the constant or the file instead.
+  `test/no-line-refs-in-comments.test.mjs` fails on a `name.mjs:NN` reference in any
+  comment under `src`, `ui`, `tools`, `plugins` and `extension`.
+- **History goes in the commit.** "This used to…", "moved from…" and "fixed after…"
+  belong in the commit message. A comment describes the code as it is now.
+- **A test title says what it protects:** the behaviour a caller or a person relies
+  on, not the change that added it.
+
+The rule holds for every new comment in product code. Test files were not swept, so
+older test comments can still carry codes or line numbers.
 
 ## Project structure
 

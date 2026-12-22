@@ -172,7 +172,7 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * Resolve the workflow row into a runnable graph and build the manifest. The
    * base validates the returned bag, calls _preflightAgentKeys(agentKeys), then
-   * stamps state.stepper BEFORE the first `state` emit (run-harness.mjs:475-482),
+   * stamps state.stepper BEFORE the first `state` emit (run-harness.mjs `_run`),
    * and later collectRequiredSkills(registry, agentKeys).
    * @param {Record<string,object>} registry loadAgentRegistry() output
    * @returns {Promise<{manifest:object, agentKeys:Set<string>, workflow:{id:string,name:string}}>}
@@ -382,7 +382,7 @@ export class GraphOrchestrator extends RunHarness {
         // B4/B6: the proposal that was OPEN (or the round a cost cap parked) — replayed below without a classifier call
         pending: saved.pending && saved.pending.shape && typeof saved.pending.shape === 'object' ? jsonClone(saved.pending) : null,
       };
-      // resume() stamps titleProvisional only AFTER this hook (run-harness.mjs:1420); a point
+      // resume() stamps titleProvisional only AFTER this hook (in its setup replay); a point
       // re-stamped while the replayed proposal is open must not lose the flag.
       if (resume.titleProvisional === true) this.state.titleProvisional = true;
       this.humanInLoop = typeof saved.humanInLoop === 'boolean' ? saved.humanInLoop : (resume.manifest.auto.humanInLoop ?? this.humanInLoop);
@@ -831,7 +831,7 @@ export class GraphOrchestrator extends RunHarness {
       subagentType: 'auto-classify', uiPhase: 'preflight', nodeId: 'preflight', stepKey: 'x:preflight:1',
       runModel: model || null,
     };
-    // The pattern every sub-agent record follows (run-harness.mjs:3392-3394): the state
+    // The pattern every sub-agent record follows (run-harness.mjs `_recordSubAgentSpawn`): the state
     // list + the table + a delta, so the Running view and the CLI pill see the row
     // without a reload; History reads the table. _subAgentTransition is a pure
     // emitter (its first argument is the transition: 'spawn' | 'finish' | 'update');
@@ -920,7 +920,7 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * The template the SCHEDULER runs: the resolved template with every loop wire's
    * EFFECTIVE budget folded into `wire.config.maxCycles`. The scheduler reads
-   * budgets from the template's wire config only (scheduler.mjs:148-152), so an
+   * budgets from the template's wire config only (scheduler.mjs `initialAllowance`), so an
    * overlay from config_workflow_wires would be silently ignored without this.
    * The manifest (above) carries the same effective values, so Running, the
    * resume point and the engine agree.
@@ -1094,7 +1094,7 @@ export class GraphOrchestrator extends RunHarness {
       // askId} | null); onAsk is the ONE ask channel (gates today).
       onGate: (g) => { this.state.gate = g ? { ...g } : null; this._emit('state', this.getState()); },
       onAsk: (q) => this._schedulerAsk(q),
-      // The scheduler's log is ONE-ARG (`log(QUIESCENCE_WARNING)`, scheduler.mjs:936).
+      // The scheduler's log is ONE-ARG (`log(QUIESCENCE_WARNING)` in scheduler.mjs `finish`).
       log: (line, attrs = null) => this._log('orchestrator', 'warn', String(line), attrs),
       onSliceSkip: ({ nodeId, taskId, title, executionId }) => {
         const line = `${nodeId}: task "${title || taskId}" already finished in the earlier attempt; not run again.`;
@@ -1144,7 +1144,7 @@ export class GraphOrchestrator extends RunHarness {
     }
     if (outcome === 'done' && this.pauseRequested) {
       // D17: the scheduler resolves `ended` BEFORE it looks at pauseRequested
-      // (scheduler.mjs:1033-1034), so a pause that landed on a straggler after the
+      // (scheduler.mjs `run`), so a pause that landed on a straggler after the
       // End card fired — an error-pause, or the user's — came back as 'done'. It is
       // a pause: the point was frozen by onSnapshot the moment pause() ran (the
       // straggler's row is still non-terminal in it), reattach() re-invokes that
@@ -1478,8 +1478,8 @@ export class GraphOrchestrator extends RunHarness {
    * (the harness's _ask resolves a gate with `{decision}`).
    *
    * A pause() or stop() while the prompt is open REJECTS the pending question
-   * (run-harness.mjs:416-421, 440-444). The scheduler treats a rejected onAsk as
-   * 'continue' (scheduler.mjs:676) — which would force-clean the loop and lose
+   * (both in run-harness.mjs). The scheduler fails the run on a rejected onAsk
+   * (scheduler.mjs `askGate`) — which would end the loop and lose
    * the hold. So on pause the scheduler is halted and the promise is left
    * PENDING: run() then resolves 'paused' with the hold still in the snapshot,
    * and reattach() re-asks it on resume. On stop the scheduler is aborted.
@@ -1552,7 +1552,7 @@ export class GraphOrchestrator extends RunHarness {
     // throw pauses the run. Only the `finish` answer is read as a settlement
     // (settle -> pausedExecution); runComposite ignores an `expand` answer
     // without `phases` (it falls to runUnexpanded) and runPhase ignores the
-    // `phase` answers (scheduler.mjs:447/:469), so for those two the pause lands
+    // `phase` answers (scheduler.mjs), so for those two the pause lands
     // one call later, at the next ordinary execute's _checkPause() — the shell
     // row ends 'paused' either way and the fan-out re-runs on resume (finished tasks skipped).
     if (args.composite) {
@@ -1590,10 +1590,9 @@ export class GraphOrchestrator extends RunHarness {
       // A real DB write — inside the try: a throw here pauses like anything
       // else, and the finally skips updateTaskStatus for a 'paused' mark.
       if (ctx.slice && !ctx.role) updateTaskStatus(this.pipeline.id, ctx.slice.id, 'running', new Date().toISOString());
-      // Exactly what v1's dispatcher loop does at every step boundary
-      // (orchestrator.mjs:259-261): a stop or pause requested while nothing was
-      // in flight (e.g. between executions, or during a flow card) must land
-      // here, not on the next spawn.
+      // Exactly what v1's dispatcher loop did at every step boundary: a stop or
+      // pause requested while nothing was in flight (e.g. between executions, or
+      // during a flow card) must land here, not on the next spawn.
       this._checkAbort();
       this._checkPause();
       if (!KEYED_KINDS.includes(node.kind)) return await this._runFlow(ctx);
@@ -1696,7 +1695,7 @@ export class GraphOrchestrator extends RunHarness {
    *  _execCtx's allocation): the SAME outcomes as _execute's catch, in the same
    *  order and with the same conditions — the FLOW site — just without a row to
    *  mark. args.executionId / args.ordinal exist on every composite call (argsFor,
-   *  scheduler.mjs:333-342, is spread into each of them). */
+   *  in scheduler.mjs, is spread into each of them). */
   _settleUnstarted(nc, node, args, err) {
     if (isPause(err) || (this.pauseRequested && (isAbort(err) || this.pauseAbort.signal.aborted))) return { paused: true };
     const ctx = { nodeId: node.id, executionId: args.executionId, ordinal: args.ordinal || 1 };
@@ -2657,7 +2656,7 @@ export class GraphOrchestrator extends RunHarness {
     for (let round = 1; round <= MAX_QUESTION_ROUNDS; round++) {
       const qPath = ctx.questionsFile;
       if (!qPath) break;
-      // `read`, not `payload`: the legacy body below still declares `const payload` for the answer.
+      // `read`, not `payload`: the plain-questions path below declares `const payload` for the answer.
       const read = await readAskFile(qPath);
       if (read.kind === 'none') {
         if (read.malformed) {
@@ -3045,7 +3044,7 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * Decide whether this resume point is ours and hand the shell the fields it
    * rehydrates from. NOTHING else: this.registry / state.steps / pipeline are
-   * not restored yet (run-harness.mjs:784-790). The engine-side restoration is
+   * not restored yet (run-harness.mjs `_resume`). The engine-side restoration is
    * _restoreFromResumePoint, which _engineRun({resume}) awaits first.
    * @param {object} rp the parsed resume_point
    * @returns {{checkpointRef:string|null, memberWorktrees:Array, plan:null, audit:string}}

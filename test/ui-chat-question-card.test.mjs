@@ -1,7 +1,6 @@
 // test/ui-chat-question-card.test.mjs — freeform chat D5: the browser renders the `question` card (ask_question).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { QUESTION_TYPE, buildQuestionCard, registerQuestionCard } from '../ui/public/chat/question-card.mjs';
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
@@ -68,11 +67,4 @@ test('registered as question', () => {
   registerQuestionCard();
   assert.equal(QUESTION_TYPE, 'question');
   assert.equal(chatCardBuilder('question'), buildQuestionCard);
-});
-
-test('app.js registers the question card before the chat mounts (D5 Open in worca parity)', () => {
-  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.ok(src.includes("import { registerQuestionCard } from './chat/question-card.mjs';"));
-  const at = src.indexOf('\nregisterQuestionCard();');
-  assert.ok(at > 0 && at < src.indexOf('\naskPanel = createAskPanel({'), 'registered before createAskPanel runs');
 });

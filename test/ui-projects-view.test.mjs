@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast, toastTitles, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
 import { assertRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
@@ -71,6 +72,16 @@ async function goProjects(window) {
 async function goHash(window, hash) {
   window.location.hash = hash;
   await tick(); await tick(); await tick();
+}
+
+// The two calls above on the app's mocked timers, for a test that waits for a closed page's teardown (after its slide-out).
+function pageClock(t, window) {
+  const timers = useAppTimers(t);
+  return {
+    settle: () => timers.settle(10),
+    hop: async (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); await timers.advance(10); },
+    teardown: () => timers.advance(600),
+  };
 }
 
 test('projects view un-hides and renders one row per project', async () => {
@@ -1188,7 +1199,7 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   assert.ok(controls().length && controls().every((c) => !c.disabled), 'every control is back');
 });
 
-test('Memory › Team: the dialog belongs to its page — leaving closes the one it opened, never another feature\'s, and nothing posts; a late preview never takes over another dialog; a late switch-on reply opens none over another page', async () => {
+test('Memory › Team: the dialog belongs to its page — leaving closes the one it opened, never another feature\'s, and nothing posts; a late preview never takes over another dialog; a late switch-on reply opens none over another page', async (t) => {
   const sent = [];
   const { replies, held } = holdReplies();
   let status = TEAM_ST({ counts: { held: 1 }, notes: [teamRow('build', 'held')], seed: { offer: 'done', last: null } });
@@ -1204,19 +1215,18 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   } });
   const doc = window.document;
   const modal = doc.getElementById('plugin-modal');
-  const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
+  const { settle, hop, teardown } = pageClock(t, window);
   const sec = () => doc.querySelector('.pd-sec[data-sec="memory"]');
-  const teardown = () => new Promise((r) => setTimeout(r, 700));   // a closed page is torn down after its slide-out
   const writes = () => sent.filter((s) => !s.startsWith('GET '));
   // Compare open, then the page left (browser Back): while the page slides out, Keep mine posts nothing and its other
   // controls open nothing — then the dialog goes with its page.
-  await goHash(window, 'projects/alpha-00000001/memory/~team');
+  await hop('projects/alpha-00000001/memory/~team');
   const share = sec().querySelector('.mem-team-seed');
   click(window, sec().querySelector('.mem-team-compare[data-name="build"]'));
   await settle();
   const keep = modal.querySelector('.mem-cmp-keep');
   assert.ok(keep && !modal.classList.contains('hidden'));
-  await goHash(window, 'projects');
+  await hop('projects');
   click(window, keep);
   click(window, share);
   await settle();
@@ -1226,7 +1236,7 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   assert.deepEqual(writes(), [], 'nothing posted');
   // A late preview: the seeding dialog is cancelled while it loads, and another dialog takes #plugin-modal — the reply
   // leaves that one alone.
-  await goHash(window, 'projects/alpha-00000001/memory/~team');
+  await hop('projects/alpha-00000001/memory/~team');
   click(window, sec().querySelector('.mem-team-seed'));
   await settle();
   click(window, [...doc.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Cancel'));
@@ -1237,19 +1247,19 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   await settle();
   assert.equal(doc.getElementById('plugin-modal-body').firstElementChild, other, 'another dialog keeps #plugin-modal');
   // The page leaves with that dialog still up: its teardown closes only a dialog this page opened.
-  await goHash(window, 'projects');
+  await hop('projects');
   await teardown();
   assert.deepEqual([modal.classList.contains('hidden'), doc.getElementById('plugin-modal-body').firstElementChild], [false, other], 'the page left: another dialog keeps #plugin-modal');
   modal.classList.add('hidden');
   // A late switch-on reply: switched on, then the page left before the PATCH answered — no seeding dialog over the
   // other page, and no preview is even fetched.
   status = TEAM_ST({ enabled: false, counts: {}, notes: [], remote: null });
-  await goHash(window, 'projects/alpha-00000001/memory/~team');
+  await hop('projects/alpha-00000001/memory/~team');
   await settle();
   click(window, sec().querySelector('.mem-team-load[data-load="team"]'));
   await settle();
   assert.deepEqual(writes(), ['PATCH settings']);
-  await goHash(window, 'projects');
+  await hop('projects');
   status = TEAM_ST();   // on, the offer pending, a note to share: the reply would raise the seeding dialog
   replies.shift()();
   await settle();
@@ -1309,7 +1319,7 @@ test('Memory › Team: a seeding dialog closed while its request runs leaves #pl
   }
 });
 
-test('Memory › Team: a refusal that lands after the page left is a toast — not a card alert in the dialog that closes with its page — and nothing opens again', async () => {
+test('Memory › Team: a refusal that lands after the page left is a toast — not a card alert in the dialog that closes with its page — and nothing opens again', async (t) => {
   const replies = [];
   let previews = 0;
   const status = TEAM_ST({ counts: { held: 1 }, notes: [teamRow('build', 'held')], seed: { offer: 'done', last: null } });
@@ -1322,8 +1332,7 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
   } });
   const doc = window.document;
   const modal = doc.getElementById('plugin-modal');
-  const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
-  const teardown = () => new Promise((r) => setTimeout(r, 700));   // a closed page is torn down after its slide-out
+  const { settle, hop, teardown } = pageClock(t, window);
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
   const offline = 'Could not reach the team branch to check it before sharing (offline) — try again.';
   const stale = 'Some notes changed since you reviewed them — review them again.';
@@ -1331,18 +1340,18 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
     [reply(502, { error: offline, code: 'FETCH_FAILED' }), offline],
     [reply(409, { error: stale, code: 'STALE', names: ['build'] }), stale],   // nothing reopened either
   ]) {
-    await goHash(window, 'projects/alpha-00000001/memory/~team');
+    await hop('projects/alpha-00000001/memory/~team');
     click(window, doc.querySelector('.pd-sec[data-sec="memory"] .mem-team-compare[data-name="build"]'));
     await settle();
     click(window, modal.querySelector('.mem-cmp-keep'));
     await settle();
-    await goHash(window, 'projects');   // Back while Keep mine runs: the dialog stays up while the page slides out
+    await hop('projects');   // Back while Keep mine runs: the dialog stays up while the page slides out
     const fetched = previews;
     doc.getElementById('toasts').replaceChildren();   // at most TOAST_MAX stay: count this reply's alone
     replies.shift()(a);
     await settle();
-    const t = lastToast(doc) || {};
-    assert.deepEqual([toastTitles(doc).length, t.tone, t.title, t.detail], [1, 'err', 'Not changed', detail], `${a.status}: a toast says it`);
+    const toast = lastToast(doc) || {};
+    assert.deepEqual([toastTitles(doc).length, toast.tone, toast.title, toast.detail], [1, 'err', 'Not changed', detail], `${a.status}: a toast says it`);
     assert.equal(cardAlertOf(doc.getElementById('plugin-modal-body').closest('.dlg')), null, `${a.status}: nothing is said in a dialog that is closing`);
     assert.deepEqual([previews, modal.classList.contains('hidden')], [fetched, false], `${a.status}: no Compare opens again; the dialog is still up`);
     await teardown();

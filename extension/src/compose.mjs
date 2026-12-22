@@ -2,13 +2,13 @@
 import { pageAttachments, captureMarkdown, utf8Base64 } from './page-context.mjs';
 import { ATTACH_MAX_FILES } from '../../ui/public/attach-files.mjs';
 
-/** The thread's own model/effort when the catalog still offers them (as the Ask panel adopts them, ask-panel.mjs:1785),
+/** The thread's own model/effort when the catalog still offers them (as the Ask panel adopts them, applyThreadPick),
  *  else the default of the thread's engine (a Codex-locked chat refuses a Claude model: validateModelEffort D12),
  *  else the catalog's default, else the first model with its first effort (`default` may be null). */
 export function pickModel(catalog, thread = null) {
   const models = catalog && Array.isArray(catalog.models) ? catalog.models : [];
   if (thread && typeof thread.model === 'string' && typeof thread.effort === 'string') {
-    const entry = models.find((m) => String(m.id).toLowerCase() === thread.model.toLowerCase());   // validateModelEffort is case-insensitive (models.mjs:178)
+    const entry = models.find((m) => String(m.id).toLowerCase() === thread.model.toLowerCase());   // validateModelEffort is case-insensitive
     const efforts = entry && Array.isArray(entry.efforts) && entry.efforts.length ? entry.efforts : (catalog.efforts || []);
     if (entry && efforts.includes(thread.effort)) return { model: entry.id, effort: thread.effort };
   }

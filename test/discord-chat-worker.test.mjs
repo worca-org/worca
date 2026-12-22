@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDiscordWorker, validateConfig, renderToMarkdown, renderComponents, parseCustomId, toInteraction } from '../plugins/discord-chat/channel/worker.mjs';
 import { createGatewayClient, INTENTS } from '../plugins/discord-chat/channel/gateway.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const json = (obj, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => obj });
 
@@ -30,16 +32,6 @@ class FakeWebSocket {
   }
   frame(obj) { this.dispatch('message', { data: JSON.stringify(obj) }); }
 }
-
-const waitFor = async (fn, timeoutMs = 3000) => {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error('waitFor timed out');
-};
 
 function gatewayFixtureWith(over = {}) {
   const seen = { messages: [], states: [], fatals: [], logs: [] };
@@ -101,9 +93,9 @@ test('gateway: missed heartbeat ACK closes and resumes; heartbeat carries seq', 
   const s = await waitFor(() => FakeWebSocket.instances[0]);
   s.frame({ op: 10, d: { heartbeat_interval: 30 } }); // fast beats
   s.frame({ op: 0, t: 'READY', s: 9, d: { session_id: 'x', resume_gateway_url: null, user: {} } });
-  await waitFor(() => s.sent.some((f) => f.op === 1 && f.d === 9), 2000);
+  await waitFor(() => s.sent.some((f) => f.op === 1 && f.d === 9));
   // never ACK -> next beat detects the zombie and closes -> reconnect
-  await waitFor(() => FakeWebSocket.instances.length >= 2, 2000);
+  await waitFor(() => FakeWebSocket.instances.length >= 2);
   assert.ok(seen.logs.some((l) => /ACK missed/.test(l)));
   client.stop();
 });
@@ -281,8 +273,7 @@ test('send(): every message body disables mention parsing', async () => {
 
 // Gateway timer hygiene: the INVALID_SESSION delayed close must stay bound to
 // the socket that received the frame, and the steady heartbeat interval must
-// chain after the jittered first beat instead of racing it. REAL timers here —
-// mock timers deadlock against the promise-driven connect loop.
+// chain after the jittered first beat instead of racing it.
 class RecordingWS extends FakeWebSocket {
   close(code) { this.closedWith = code ?? 1000; super.close(code); }
 }
@@ -295,10 +286,9 @@ class BeatWS extends FakeWebSocket {
   }
 }
 
-test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async () => {
-  // Two clients run concurrently, so the 1 s delayed-close timer is paid once.
-  // Each records its own sockets (FakeWebSocket.instances is shared by both) and
-  // stops in its own finally: a failing assert must not leave timers alive.
+test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async (t) => {
+  // The connect loop runs on promises: timers.settle() lets it through, a timer-based waitFor would hang here.
+  const timers = useAppTimers(t);
   const clientRun = async (body) => {
     const sockets = [];
     class OwnWS extends RecordingWS { constructor(url) { super(url); sockets.push(this); } }
@@ -306,32 +296,31 @@ test('gateway: the INVALID_SESSION delayed close hits only the socket that recei
     const { client } = gatewayFixtureWith({ WebSocketImpl: OwnWS, random: () => 0 });
     try { await body(client, sockets); } finally { await client.stop(); }
   };
-  const replacement = clientRun(async (client, sockets) => {
-    client.start();
-    const s1 = await waitFor(() => sockets[0]);
-    s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
-    s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
-    s1.frame({ op: 9, d: true });          // INVALID_SESSION arms the delayed close on s1
-    s1.close(4900);                        // client reconnects → s2
-    const s2 = await waitFor(() => sockets[1]);
-    await new Promise((r) => setTimeout(r, 1300)); // past the 1000ms timer
-    assert.equal(s2.closedWith, undefined, 'stale timer must not kill the replacement');
-  });
-  const received = clientRun(async (client, sockets) => {
-    client.start();
-    const s1 = await waitFor(() => sockets[0]);
-    s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
-    s1.frame({ op: 9, d: true });
-    await waitFor(() => s1.closedWith !== undefined);
-    assert.equal(s1.closedWith, 4901);
-  });
-  // The rows await these in order; a run that fails before its row is reached
-  // must not surface as an unhandled rejection.
-  replacement.catch(() => {});
-  received.catch(() => {});
   await checkRows([
-    { name: 'gateway: INVALID_SESSION close timer never fires on a replacement socket', run: () => replacement },
-    { name: 'gateway: INVALID_SESSION still closes the socket that received it', run: () => received },
+    { name: 'gateway: INVALID_SESSION close timer never fires on a replacement socket', run: () => clientRun(async (client, sockets) => {
+      client.start();
+      await timers.settle();
+      const s1 = sockets[0];
+      s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
+      s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
+      s1.frame({ op: 9, d: true });          // INVALID_SESSION arms the delayed close on s1
+      s1.close(4900);                        // client reconnects → s2
+      await timers.settle();
+      assert.equal(sockets.length, 2, 'the client reconnected');
+      await timers.advance(1000);
+      assert.equal(sockets[1].closedWith, undefined, 'stale timer must not kill the replacement');
+    }) },
+    { name: 'gateway: INVALID_SESSION still closes the socket that received it', run: () => clientRun(async (client, sockets) => {
+      client.start();
+      await timers.settle();
+      const s1 = sockets[0];
+      s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
+      s1.frame({ op: 9, d: true });
+      await timers.advance(999);
+      assert.equal(s1.closedWith, undefined, 'not before its delay');
+      await timers.advance(1);
+      assert.equal(s1.closedWith, 4901);
+    }) },
   ]);
 });
 
@@ -342,7 +331,7 @@ test('gateway: heartbeat interval starts AFTER the jittered first beat, not in p
   client.start();
   const s1 = await waitFor(() => FakeWebSocket.instances[0]);
   s1.frame({ op: 10, d: { heartbeat_interval: 100 } });
-  await waitFor(() => s1.beats.length >= 4, 2000);
+  await waitFor(() => s1.beats.length >= 4);
   const gaps = s1.beats.slice(1).map((t, i) => t - s1.beats[i]);
   for (const g of gaps) assert.ok(g >= 85, `beat gap ${g}ms < 85ms — the interval raced the jittered first beat (gaps: ${gaps})`);
   assert.equal(FakeWebSocket.instances.length, 1, 'no spurious ackPending self-kill / reconnect');

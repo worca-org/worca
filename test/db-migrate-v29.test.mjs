@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const V28_COLS = 'id, store_key, pipeline_id, project_key, path, old_path, side, line_no, line_text, '
   + 'body, author, resolved, resolved_at, sent_run_id, source, external_url, created_at';
 

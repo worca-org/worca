@@ -71,7 +71,7 @@ export function previewText(payload) {
 
 /**
  * How long the expectation box must be quiet before the preview is rebuilt.
- * The preview box is a FIXED height (style.css:6553), so a rebuild no longer
+ * The preview box is a FIXED height (`.report-modal #report-preview`), so a rebuild no longer
  * resizes the dialog — this is about not re-running the build on every keystroke,
  * not about layout. The FIRST build, when the modal opens, is deliberately not
  * debounced: there is nothing to wait for.

@@ -1,5 +1,5 @@
 /* ---------- Running detail: bar, glance and Details modes ---------- */
-/* One screen, two modes (`.rd[data-mode]`): the glance (status line, trail, sheet)
+/* One screen, two modes (`.rd[data-mode]`): the glance (status line, sheet)
    and Details (header card, tabs, mini bar). The bar is shared and sticky. Every
    control on it is one height so the row reads as one strip. */
 .rd-bar,.hd-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;
@@ -247,46 +247,12 @@
 @media (prefers-reduced-motion: reduce){.rd-route-dot.is-pulse{animation:none;}}
 /* The shared status block is run-status-card.mjs's (.run-status below): the run pages' state line and the chat card's. */
 
-/* The status glyph (run-glance.mjs renderOrb): colour is the state. */
-.rg-orb-bg{fill:var(--blue-bg);}
-.rg-orb-core{fill:var(--blue);transform-box:fill-box;transform-origin:center;animation:rg-breathe 2.4s ease-in-out infinite;}
-.rg-orb-start .rg-orb-bg{fill:var(--peach-bg);}
-.rg-orb-start .rg-orb-core{fill:var(--peach);}
-.rg-orb-ask .rg-orb-bg{fill:var(--amber-bg);}
-.rg-orb-ask .rg-orb-mark{stroke:var(--amber-ink);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;}
-.rg-orb-dot{fill:var(--amber-ink);}
-.rg-orb-paused .rg-orb-bg{fill:var(--amber-bg);}
-.rg-orb-fill{fill:var(--amber-ink);}
-.rg-orb-done .rg-orb-bg{fill:var(--green-bg);}
-.rg-orb-done .rg-orb-mark{stroke:var(--green-ink);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;}
-/* A finished run: one glyph per headline. Colour answers "is this mine to deal with?":
-   green good to go, amber wants you, blue with someone else, violet shipped, grey nothing to do. */
-.rg-orb-line{stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
-.rg-orb-ship .rg-orb-bg{fill:var(--green-bg);}
-.rg-orb-ship .rg-orb-line{stroke:var(--green-ink);}
-.rg-orb-review .rg-orb-bg{fill:var(--amber-bg);}
-.rg-orb-review .rg-orb-line{stroke:var(--amber-ink);stroke-width:3;}
-.rg-orb-pr-open .rg-orb-bg{fill:var(--blue-bg);}
-.rg-orb-pr-open .rg-orb-line{stroke:var(--blue-ink-strong);}
-.rg-orb-merged .rg-orb-bg{fill:var(--violet-bg);}
-.rg-orb-merged .rg-orb-line{stroke:var(--violet-ink);}
-.rg-orb-pr-closed .rg-orb-bg,.rg-orb-finished .rg-orb-bg{fill:var(--field);}
-.rg-orb-pr-closed .rg-orb-line{stroke:var(--ink-2);}
-.rg-orb-finished .rg-orb-mark{stroke:var(--ink-2);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;}
-.rg-orb-fail .rg-orb-bg,.rg-orb-stop .rg-orb-bg{fill:var(--red-bg);}
-.rg-orb-fail .rg-orb-mark{stroke:var(--red-ink);stroke-width:3.4;stroke-linecap:round;}
-.rg-orb-stop .rg-orb-mark{fill:var(--red-ink);stroke:none;}
-@keyframes rg-breathe{0%,100%{transform:scale(.78);}50%{transform:scale(1);}}
-
-/* The trail: one dot per step execution; overlapping executions stack. */
-.rg-trail{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;}
+/* A sheet row's state dot. */
 .rg-td{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);flex:none;}
 .rg-td-act{background:var(--blue);animation:wr-pulse 1.6s ease-in-out infinite;}
 .rg-td-ask{background:var(--amber);}
 .rg-td-fail{background:var(--red);}
 .rg-td-stop{background:var(--ink-3);}
-.rg-tstack{display:inline-flex;flex-direction:column;align-items:center;gap:3px;}
-.rg-tmore{font:600 var(--fs-caption)/1 var(--mono);color:var(--ink-2);}
 
 /* The sheet under the status line: the waiting question, the result, what runs now,
    and the way into Details. */
@@ -317,19 +283,6 @@ button.rd-srow:hover{background:var(--hover-on-field);}
 
 .rd-result{display:flex;flex-direction:column;gap:16px;}
 .rd-result[hidden]{display:none;}
-.rd-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;text-align:center;}
-.rd-stats > div{background:var(--field);border-radius:var(--r-ctrl);padding:var(--pad-tile) 8px;display:flex;flex-direction:column;gap:2px;min-width:0;}
-.rd-stats b{font:700 var(--fs-stat)/1.2 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;overflow-wrap:normal;}
-/* D18: the counts inside a tile are the stat face too, never mono. */
-.rd-stats b .hd-diff-counts,.rd-stats b .fc-counts{font-family:var(--sans);font-size:inherit;font-weight:700;}
-/* 18px bold is under the large-text line (18.66px), so the counts need 4.5:1 on --field: the
-   diff pane's darker count tokens, not the 4.45:1 --red-ink. */
-.rd-stats .hd-diff-counts .diff-add{color:var(--hd-count-add);}
-.rd-stats .hd-diff-counts .diff-del{color:var(--hd-count-del);}
-.rd-stats .hd-diff-counts .is-zero{color:var(--ink-2);}   /* --ink-3 is 2.58:1 on the tile */
-.rd-stats .rd-stat-link{color:inherit;text-decoration:none;}
-.rd-stats .rd-stat-link:hover b{text-decoration:underline;}
-.rd-stats > div > span{font-size:var(--fs-meta);color:var(--ink-2);}
 /* The pull request button's slot (app.js paintPrCta): one node for the screen's life, so the
    lookup's placeholder can become the button. It is as wide as its button, never the card.
    Pending: a white button with a hairline and a spinner, at the button's own size (.rd-pr-wait
@@ -426,7 +379,7 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
   .rd-details .rd-body{padding-inline:16px;}
 }
 @media (prefers-reduced-motion: reduce){
-  .rg-orb-core,.rg-td-act{animation:none;}
+  .rg-td-act{animation:none;}
 }
 
 /* ---------- Running detail: pipeline graph ---------- */

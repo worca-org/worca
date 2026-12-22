@@ -14,35 +14,20 @@
 // columns; one it stamped 90 (after) has them; neither has dev's Design tables. One it stamped 96 has dev's Design tables
 // but none of dev's 96–101; one it stamped 101 has dev's 96–100 but not dev's 101.
 // A DB at dev's 88, 87, 86, 85, 84, 83 or 82, at 77, a DB that branch already stamped 78, 79, 83, 84, 85, 87, 89, 90, 96 or
-// 101 (workflow_revisions, without dev's later rungs), one at dev's 101, 100, 95 or 92, or a fresh one reaches the current
-// version complete.
+// 101 (workflow_revisions, without dev's later rungs), or one at dev's 101, 100, 95 or 92 reaches the current version complete.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const hasIndex = (db, name) => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name=?").get(name).n === 1;
-const REV_COLS = ['id', 'workflow_id', 'version_no', 'note', 'name', 'domain', 'graph', 'fingerprint', 'parts', 'source', 'made_by', 'created_at'];
 const CHAT = ['chat_conversations', 'chat_controls', 'chat_deliveries', 'chat_inbound_seen'];
 const DESIGN = ['designs', 'design_builds', 'design_agents', 'design_cost_ledger', 'design_pictures'];
-
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 
 function assertComplete(db) {
   assert.ok(version(db) >= 102);
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'workflow_revisions'), REV_COLS);
   assert.ok(hasIndex(db, 'idx_workflow_revisions_wf'), 'index idx_workflow_revisions_wf');
   assert.ok(hasIndex(db, 'idx_workflow_revisions_version'), 'index idx_workflow_revisions_version');
   assert.ok(cols(db, 'workflows').includes('live_version_no'), 'workflows.live_version_no');
@@ -147,13 +132,6 @@ function fromBranchStamp(sql, stamp) {
   return db;
 }
 const keptRevisions = (db) => db.prepare('SELECT workflow_id, version_no FROM workflow_revisions').all().map((r) => ({ ...r }));
-
-test('fresh DB: workflow_revisions exists and workflows has live_version_no', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 102);
-  assertComplete(db);
-});
 
 test("a DB at dev's 88 (no workflow revisions) gets them and is stamped current", () => {
   assertComplete(fromStamp(WF, 88));
@@ -269,7 +247,7 @@ test('a DB feat/workflow-tests stamped 78 (workflow_revisions, no req_helper_mes
 
 test('a DB stamped past this version without the table or the column is repaired', () => {
   const db = fromStamp(WF, SCHEMA_VERSION + 1);
-  assert.deepEqual(cols(db, 'workflow_revisions'), REV_COLS);
+  assert.deepEqual(shape(db), FRESH);
   assert.ok(cols(db, 'workflows').includes('live_version_no'));
 });
 

@@ -170,6 +170,18 @@ test('a live run: the confirm comes before the overlay, Cancel stops, and confir
   host.remove();
 });
 
+test('a last run that has ended asks nothing: Start opens the overlay at once', async () => {
+  fakeApi(BASE(() => feature({ starts: [start()] })));
+  const { host, view } = make();
+  await view.show('feature/4');
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  assert.equal(ui('run-confirm-go'), null, 'no question about a run that is over');
+  assert.ok(overlay());
+  overlay()?.remove();
+  host.remove();
+});
+
 test('a server RUN_IN_PROGRESS answer stays in the overlay and the next press sends confirmRunning', async () => {
   const calls = fakeApi({ ...BASE(() => feature()),
     'POST /api/requirements/4/start': (c) => (c.body.confirmRunning ? STARTED
@@ -180,7 +192,7 @@ test('a server RUN_IN_PROGRESS answer stays in the overlay and the next press se
   await settle();
   ui('runsetup-go').click();
   await settle();
-  assert.match(overlay().textContent, new RegExp(RUN_IN_PROGRESS_TEXT));
+  assert.ok(overlay().textContent.includes(`${RUN_IN_PROGRESS_TEXT} Press Start again to start another.`), 'it says what the next press does');
   ui('runsetup-go').click();
   await settle();
   assert.deepEqual(posts(calls, 'start').map((c) => c.body), [{ workflowId: 'wf_auto' }, { workflowId: 'wf_auto', confirmRunning: true }]);

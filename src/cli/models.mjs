@@ -14,6 +14,7 @@ import {
 } from '../core/bridge/provider-ops.mjs';
 import { listModels } from '../core/config.mjs';
 import { isTranslatedApi, GEMINI_OPENAI_BASE_URL, QWEN_OPENAI_BASE_URL, QWEN_CN_OPENAI_BASE_URL } from '../core/model-env.mjs';
+import { flagArgs } from './args.mjs';
 
 export const MODELS_HELP = `worca models: the model catalog and its providers
 
@@ -59,23 +60,10 @@ const HOSTED_IMPORTS = Object.freeze({
   qwen: Object.freeze({ baseUrl: QWEN_OPENAI_BASE_URL, apiKey: '${DASHSCOPE_API_KEY}' }),
 });
 
-/** Minimal flag parser for the subcommand (mirrors worca-cc.mjs pluginArgs). */
+/** This subcommand's flags, with the words `worca` uses for a bad one. A switch counts whatever stands after its `=`. */
 export function modelsArgs(argv, valueFlags = [], boolFlags = [], fail = (m) => { throw new Error(m); }) {
-  const out = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    let a = argv[i];
-    let inline;
-    const eq = a.indexOf('=');
-    if (a.startsWith('--') && eq !== -1) { inline = a.slice(eq + 1); a = a.slice(0, eq); }
-    if (valueFlags.includes(a)) {
-      const v = inline !== undefined ? inline : argv[++i];
-      if (v === undefined) fail(`Flag ${a} requires a value.`);
-      out[a.slice(2)] = v;
-    } else if (boolFlags.includes(a)) out[a.slice(2)] = true;
-    else if (a.startsWith('-') && a !== '-') fail(`Unknown flag: ${a}`);
-    else out._.push(a);
-  }
-  return out;
+  return flagArgs(argv, { value: valueFlags, bool: boolFlags }, ({ kind, flag }) =>
+    kind === 'inline' || fail(kind === 'missing' ? `Flag ${flag} requires a value.` : `Unknown flag: ${flag}`));
 }
 
 /** One catalog line: "id  label  [bridged: copilot → gpt-5]  [needs sign-in]". Pure. */

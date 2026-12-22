@@ -1,20 +1,19 @@
 // test/dialog-layout.test.mjs — the shared dialog anatomy: the helper, cardAlert placement, every migrated
 // dialog's head/body/foot (index.html and the JS builders), and the CSS that makes .dlg-body the one scroller.
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { layoutDialog, syncDialogEdges, watchDialogEdges } from '../ui/public/dialog-layout.mjs';
 import { cardAlert } from '../ui/public/feedback.mjs';
 import { renderAddStep2 } from '../ui/public/models/add-model-dialog.mjs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const css = readStyleCss();
+// One test here reads the app, as it stands after its boot: no reset before each.
+const app = useSharedApp({ before, beforeEach: () => {}, after });
 const page = new JSDOM(readIndexHtml()).window.document;
-const ALL = cssRules(css);
+const ALL = styleRules();
 const has = (sel, re) => ALL.some((r) => r.sel === sel && re.test(r.body));
 
 const MIGRATED = ['#shipit-modal', '#publish-modal', '#export-modal', '#report-modal', '#confirm-modal',
@@ -158,8 +157,7 @@ test('CSS: the .dlg card is a clipping column, the body is the one scroller, sea
   assert.ok(phone.some((r) => r.sel === '.viewer-modal .card.dlg.ob-welcome' && /max-height:calc\(100dvh - 24px\);/.test(r.body)));
   assert.ok(phone.some((r) => r.sel === '.dlg .ob-hero' && /max-height:30vh;/.test(r.body)));
   assert.ok(ALL.some((r) => /\.dlg-head::after/.test(r.sel) && /prefers-reduced-motion/.test(r.media) && /transition:none/.test(r.body)));
-  assert.doesNotMatch(css, /top:-24px/, 'the sticky report-top hack is gone');
-  assert.doesNotMatch(css, /margin:-24px -24px 16px/);
+  assert.deepEqual(ALL.filter((r) => /top:-24px|margin:-24px -24px 16px/.test(r.body)).map((r) => r.sel), [], 'the sticky report-top hack is gone');
 });
 
 test('every migrated index.html dialog is .card.dlg > .dlg-head, .dlg-body[, .dlg-foot] and nothing else', () => {
@@ -209,12 +207,11 @@ test('already-pinned dialogs keep their own head outside their scroller', () => 
   assert.ok(has('.mk-dialog-body', /min-height:0;overflow:auto;/));
 });
 
-test('JS builders route through the shared helper', () => {
-  for (const f of ['ui/public/schedule-sheet.mjs', 'ui/public/branch-sync.mjs', 'ui/public/folder-changes.mjs', 'ui/public/modal-guard.mjs', 'ui/public/app.js'])
-    assert.match(read(f), /import \{[^}]*\blayoutDialog\b[^}]*\} from '\.\/dialog-layout\.mjs';/, f);
-  assert.match(read('ui/public/scheduled-runs/schedule-dialog.mjs'), /import \{[^}]*\blayoutDialog\b[^}]*\} from '\.\.\/dialog-layout\.mjs';/, 'the New schedule dialog');
-  assert.equal((read('ui/public/branch-sync.mjs').match(/layoutDialog\(/g) || []).length, 2, 'sync dialog + sync refusal');
-  assert.match(read('ui/public/app.js'), /watchDialogEdges\(document\)/);
+test('the app watches its own dialogs from the start: a scrolled body draws the dividers before any built dialog opened', () => {
+  const body = app.document.querySelector('#confirm-modal .dlg-body');
+  for (const [k, value] of [['scrollTop', 40], ['clientHeight', 100], ['scrollHeight', 400]]) Object.defineProperty(body, k, { value, configurable: true });
+  body.dispatchEvent(new app.window.Event('scroll'));
+  assert.deepEqual(['data-under-head', 'data-under-foot'].map((a) => body.parentElement.hasAttribute(a)), [true, true]);
 });
 
 test('the team memory seeding review is no second scroller inside #plugin-modal\'s body (only its bounded preview boxes are)', () => {

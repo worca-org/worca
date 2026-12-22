@@ -12,6 +12,7 @@ import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { TEAM, AUD, CERTS_URL, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 import { readRemoteAccessConfig, checkRemoteAccessConfig } from '../src/core/remote-access.mjs';
 
 useTempHome(after);
@@ -89,12 +90,15 @@ test('suffix entries in WORCA_ALLOWED_HOSTS keep working', async () => {
 });
 
 test('a WebSocket opened with a short-lived Access token is NOT closed at its expiry (W7 is issuer-only)', async () => {
-  const exp = Math.floor(Date.now() / 1000) + 1;
+  const exp = Date.now() / 1000 + 0.2;   // a token's time may carry a fraction
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { host: PUBLIC, origin: `https://${PUBLIC}`, ...withToken({ exp }) } });
   await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
-  let closed = null;
+  let closed = null; let answered = false;
   ws.on('close', (c) => { closed = c; });
-  await new Promise((r) => setTimeout(r, 2500));
+  ws.on('pong', () => { answered = true; });
+  await sleep(Math.max(0, exp * 1000 - Date.now()) + 50);   // real time has to pass the expiry: nothing marks it
+  ws.ping();   // a close sent at the expiry would arrive before the answer to this
+  await waitFor(() => answered || closed !== null);
   assert.equal(closed, null, 'still open after the token expired');
   ws.close();
 });

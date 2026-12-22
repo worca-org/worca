@@ -6,7 +6,6 @@ export const FALLBACK_EXEC_ENVS = Object.freeze([
 ]);
 let list = FALLBACK_EXEC_ENVS;
 const valid = (e) => e && typeof e.name === 'string' && typeof e.label === 'string';
-export const execEnvList = () => list;
 /** Tests only: null restores the fallback (the module keeps one list per page). */
 export function setExecEnvListForTests(items) { list = items === null ? FALLBACK_EXEC_ENVS : setExecEnvList(items); }
 export function setExecEnvList(items) {

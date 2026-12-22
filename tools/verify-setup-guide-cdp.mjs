@@ -1,64 +1,29 @@
 #!/usr/bin/env node
-// tools/verify-setup-guide-cdp.mjs — headless-Chrome proof of the setup guide (ui/public/setup-assistant/*.mjs; the new
-// setup guide plan, Task 13). A fresh scratch home (no project, no run, welcomeSeen unset), the server in this process
-// with the detect probes fixed and the role test held, and raw CDP drives Chrome through the first-start walk once:
-// every step is checked at 1440x900, then resized in place to 390x844 and checked again. Each check prints ok/FAIL;
-// the tool exits 1 on any failure. It writes the shots (light at both widths, one dark set) a person compares with the
-// design boards to SETUP_GUIDE_SHOTS (default a mkdtemp folder, printed). The proof checks layout and behaviour, not pixels.
-// NOT part of `npm test`: it needs Chrome. CI's cdp job runs it.
+// tools/verify-setup-guide-cdp.mjs — proves in Chrome that every step of the setup guide (ui/public/setup-assistant/) fits
+// its card, takes the keyboard and leads from Welcome to Finish, at 1440 and at 390 px.
+// The home is fresh and the server's detect probes and role test are fixed, so nothing depends on this machine. Each step is
+// checked at 1440x900, then resized in place to 390x844 and checked again. The shots (light at both widths, one dark set) are
+// for a person to look at: they go to SETUP_GUIDE_SHOTS (default: a new temp folder, printed) and stay.
 // Run: npm run verify:setup-guide [-- --root DIR] [--report-only]
 //   --root DIR     the tree whose server is used and whose ui/public is served (default: this repo)
 //   --report-only  print the failed checks but exit 0
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { auditButtons, auditType, BUTTON_SPEC, TYPE_SPEC } from './button-audit.mjs';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const arg = (k, d = null) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.url))));
-const REPORT_ONLY = process.argv.includes('--report-only');
-const fromRoot = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
-
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-const made = [];   // every temp folder this run created (removed by exact path at the end; the shots stay)
-let chrome = null; let srv = null; const failures = []; let finishing = false;
-let release = null;   // lets the held role tests answer
-async function shutdown(code) {
-  try { release?.(); } catch { /* released */ }
-  try { if (chrome) process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ }
-  try { if (srv) await new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }); } catch { /* closed */ }
-  for (const d of made) { try { await rm(d, { recursive: true, force: true }); } catch { /* kept */ } }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); else if (e && typeof e !== 'string') console.error(e); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** One check: `n` is its id (C1-C15). */
-function check(n, what, ok, detail = '') {
-  const name = `${n}. ${what}`;
-  if (ok) log(`ok   ${name}`);
-  else { failures.push(name); log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`); }
-  return !!ok;
-}
+const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 async function finish() {
-  if (finishing) return;
-  finishing = true;
-  log(failures.length ? `${failures.length} check(s) failed:\n  ${failures.join('\n  ')}` : 'all checks passed');
   console.log(`shots: ${SHOTS}`);
-  await shutdown(failures.length && !REPORT_ONLY ? 1 : 0);
+  await proof.shutdown();
 }
-const scratch = async (prefix) => { const d = await mkdtemp(path.join(tmpdir(), prefix)); made.push(d); return d; };
 
 // ---- the step titles, read from the guide's own source (its TITLES table), never retyped here.
 const TITLES = {};
@@ -71,17 +36,12 @@ const TITLES = {};
 // ---- the home: fresh (no project, no run, welcomeSeen unset). HOME holds settings.json, WORCA_HOME/.worca-cc the DB.
 const SHOTS = process.env.SETUP_GUIDE_SHOTS ? path.resolve(process.env.SETUP_GUIDE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sg-shots-'));
 await mkdir(SHOTS, { recursive: true });
-const home = await scratch('worca-sg-home-');
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, 'w');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
+const home = await proof.tempDir('worca-sg-home-');
 // /api/proxy/status and the model sources read these: none may leak in from the shell.
-for (const k of ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY']) { delete process.env[k]; delete process.env[k.toLowerCase()]; }
-for (const k of ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY']) delete process.env[k];
-
-const { server, _testing } = await import(fromRoot('ui/server.mjs'));
-srv = server;
+const UNSET = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()])
+  .concat('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY');
+const { mod: { _testing }, base } = await startProofServer({ root: ROOT, home, env: {
+  WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...Object.fromEntries(UNSET.map((k) => [k, undefined])) } });
 // The detect probes: every key set (a missing one reads "Couldn't check this."). Claude installed and signed in; git
 // ok, gh missing, direct ok, Docker down; Claude Code and Codex ready, Cursor needs a sign-in, the rest missing; no
 // proxy, no Ollama, no API key, no E2B key, no team setup.
@@ -104,49 +64,23 @@ _testing.setSetupProbes({
 });
 // The role test waits until the walk releases it, so the Applying rows stay on screen; then every test answers ok.
 let released = false; const held = []; const tested = [];
-release = () => { released = true; while (held.length) held.shift()(); };
+const release = () => { released = true; while (held.length) held.shift()(); };
+proof.atEnd(release);
 _testing.setSetupDeps({ testModel: (id) => { tested.push(id); return released ? { ok: true } : new Promise((r) => held.push(() => r({ ok: true }))); } });
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
-// The answering server is this process's and the home is fresh.
+// The home is fresh.
 {
   const r = await (await fetch(`${base}/api/onboarding`)).json();
-  if (r.fresh !== true) { console.error(`the home is not fresh: ${JSON.stringify(r)}`); await shutdown(1); }
+  if (r.fresh !== true) throw new Error(`the home is not fresh: ${JSON.stringify(r)}`);
 }
 log(`server ${base} (root ${ROOT})`);
 
 // ---- chrome + cdp
-const profile = await scratch('worca-sg-profile-');
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1440,900',
-  '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'], { stdio: 'ignore', detached: true });
-let wsUrl = null;
-for (const end = Date.now() + 60_000; !wsUrl && Date.now() < end;) {
-  try {
-    const port = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim();
-    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = [];
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 20_000 });
+const errors = [];
 let applyRequest = null;   // the requestId of the guide's POST /api/setup/apply that answered 202
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-  if (m.method === 'Network.responseReceived' && /\/api\/setup\/apply$/.test(m.params.response.url) && m.params.response.status === 202) applyRequest = m.params.requestId;
-};
-function cdp(method, params = {}, ms = 20000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
+on('Network.responseReceived', ({ requestId, response }) => { if (/\/api\/setup\/apply$/.test(response.url) && response.status === 202) applyRequest = requestId; });
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);

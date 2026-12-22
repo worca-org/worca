@@ -71,8 +71,9 @@ export function e2bClient(sdk, conn, { mock = false } = {}) {
       try {
         return handle(await sdk.Sandbox.create(environment, { ...ctl(), metadata: tags, timeoutMs, ...(network ? { network } : {}) }));
       } catch (err) {
-        // E2B checks `network` at create and answers 400 for a shape it refuses (plans/2026-10-22-e2b-kill-egress-checks.md
-        // §2): a setting to fix, never a lost sandbox. Any other 400 is not about the network and stays the SDK's.
+        // E2B checks `network` at create and answers 400 for a shape it refuses (a host name in denyOut, or a host name in
+        // allowOut without 0.0.0.0/0 in denyOut): a setting to fix, never a lost sandbox. Any other 400 is not about the
+        // network and stays the SDK's.
         if (network && err?.statusCode === 400) {
           throw Object.assign(new Error(`E2B refused the sandbox's network settings (${err.message}). Check WORCA_EGRESS_ALLOW `
             + 'and WORCA_EGRESS_DENY, or set the project\'s sandbox network back to open.', { cause: err }), { errorClass: 'config' });

@@ -11,7 +11,6 @@ import { redactLastLines } from '../ask/redact.mjs';
 
 let serverProcess = false;
 export function markServerProcess(on = true) { serverProcess = !!on; }
-export const isServerProcess = () => serverProcess;
 
 export class ExecEnvBuildError extends Error {
   constructor(message, code, status) { super(message); this.name = 'ExecEnvBuildError'; this.code = code; this.status = status; }

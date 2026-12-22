@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+import { cols } from './helpers/db-shape.mjs';
 
 test('v62 → v63 adds preset_id to schedules and scheduled_runs, keeping rows', () => {
   const db = new DatabaseSync(':memory:');

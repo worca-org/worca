@@ -67,11 +67,6 @@ export function formatShare(part, total) {
   return `${Math.round(pct)}%`;
 }
 
-/** Whole-percent change vs the previous period; null when there is nothing to compare with. */
-export function changePct(cur, prev) {
-  return prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null;
-}
-
 /** Σ over runs (+ extra units, for Ask Worca): money, hours, and cohort counts. A run that only spent in the window
  *  counts its money, not itself (D5). */
 function sum(runs, rate, extraUnits = 0) {

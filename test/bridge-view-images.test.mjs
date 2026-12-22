@@ -6,13 +6,13 @@
 // Save in the row itself, the Settings search entry, and the row's CSS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { renderImagesRow, applyImagesPreset, collectImagesRow, imagesRowProblem, showImagesTest, showImagesSaveError } from '../ui/public/bridge-view.mjs';
 import { renderProvidersTab } from '../ui/public/models/providers-tab.mjs';
 import { icon } from '../ui/public/icons.mjs';
 import { IMAGE_SERVICES } from '../src/shared/image-services.mjs';
 import { ADDON_ENTRIES } from '../ui/public/settings-index.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const win = new JSDOM('<!doctype html><body></body>').window;
 const doc = win.document;
@@ -32,7 +32,6 @@ const pick = (r, value) => { const s = pickEl(r); s.value = value; s.dispatchEve
 const ENDPOINT = (base) => `worca asks for a picture at POST ${base}/images/generations, the way OpenAI's API takes it.`;
 const KEY_PH = 'sk-…, or ${VAR} to read your shell env';
 const LOCAL_KEY_PH = 'Leave empty for a server on this machine';
-const CSS = readFileSync(new URL('../ui/public/models/model-bridge.css', import.meta.url), 'utf8');
 
 test('the row comes after Speech: no name, sentence or badge of its own; labels, services, buttons', () => {
   const tab = renderProvidersTab({ images: IM }, { doc });
@@ -254,17 +253,10 @@ test('with the broker the key field hides as Speech\'s does; the Test stays', ()
   assert.ok(r.querySelector('.mv-im-test') && !r.querySelector('.mv-pv-test'));
 });
 
-test('the Settings search finds the row, and the page wires its buttons; Save asks imagesRowProblem first', () => {
+test('the Settings search finds the row', () => {
   const e = ADDON_ENTRIES.find((x) => x.id === 'addon:providers/images');
   assert.deepEqual([e.title, e.href], ['Image generation (Design)', '#models/providers/images']);
   assert.deepEqual(e.alts, ['image', 'images', 'picture', 'pictures', 'image generation', 'gpt-image', 'grok', 'providers']);
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  for (const re of [
-    /mv-im-save[\s\S]{0,300}patchProviderFlow\('images'[\s\S]{0,200}onError:[\s\S]{0,80}showImagesSaveError/,
-    /mv-im-save'\)\)[\s\S]{0,120}const problem = imagesRowProblem\(providerRoot\(\)\);\s*if \(problem\) showImagesSaveError\(providerRoot\(\), problem\);\s*else patchProviderFlow\('images'/,
-    /mv-im-test'\)\) testImagesFlow/,
-    /mv-im-service'\)\) applyImagesPreset/,
-  ]) assert.match(app, re);
 });
 
 test('a saved row with no address renders: its stored origin is empty, never a throw', () => {
@@ -294,24 +286,29 @@ test('a saved Other row: a price of 0 shows 0; another service empties the key; 
 });
 
 test('the CSS: Service · Model · API key, the fold and its region on the same grid, Base URL over two columns · Price, the endpoint line, one column when narrow', () => {
-  const block = CSS.slice(CSS.indexOf('/* Image generation'), CSS.indexOf('/* Sound (Design)'));
-  const rules = [
-    '.mv-pv-card .mv-pv-row.mv-im-row .mv-pv-ctl,.mv-im-row .mdl-adv{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);gap:10px 14px;align-items:start;}',
-    '.mv-im-row .mdl-adv{display:grid;grid-column:1/-1;}',
-    '.mv-im-row .mdl-disc{grid-column:1/-1;justify-self:start;}',
-    '.mv-im-row .mv-im-baseurl{grid-column:span 2;}',
-    '.mv-im-row .mv-im-price{max-width:190px;}',
-    '.mv-im-row .mv-im-price .input{max-width:120px;}',
-    '.mv-im-row .mv-im-endpoint{grid-column:1/-1;margin:0;}',
-    '.mdl-model-typed{display:flex;gap:6px;align-items:center;min-width:0;}',
-    '.mdl-model-typed .input{flex:1 1 auto;min-width:0;}',
-    '.mv-im-model-list{flex:none;}',
-  ];
-  for (const rule of rules) assert.ok(block.includes(`\n${rule}\n`), rule);
-  assert.match(block, /@container drows \(max-width:560px\)\{\s*\.mv-pv-card \.mv-pv-row\.mv-im-row \.mv-pv-ctl,\.mv-im-row \.mdl-adv\{grid-template-columns:minmax\(0,1fr\);\}\s*\.mv-im-row \.mv-im-baseurl\{grid-column:auto;\}\s*\}/);
-  assert.doesNotMatch(block, /\.mv-im-key\{grid-column/, 'the key no longer spans two columns');
-  assert.doesNotMatch(block, /\.mdl-disc[^{]*\{[^}]*\b(?:height|transform|transition)\b/, 'the button keeps .btn-sm\'s height; the chevron turn is the tab\'s');
-  // The house rules for the bridge's earlier lines stay where they were.
-  assert.match(CSS, /@container drows \(max-width:560px\)\{\s*\.mv-pv-card \.mv-pv-row:not\(\.mv-sp-row\) \.mv-pv-ctl\{grid-template-columns:minmax\(0,1fr\);\}\s*\}/);
-  assert.match(CSS, /\.mv-pv-card \.mv-pv-row\.mv-so-row \.mv-pv-ctl\{grid-template-columns:minmax\(0,2fr\) minmax\(0,1fr\);/);
+  const rules = styleRules();
+  const NARROW = '@container drows (max-width:560px)';
+  const at = (sel, media = '') => rules.filter((r) => r.sel === sel && r.media === media);
+  const CTL = '.mv-pv-card .mv-pv-row.mv-im-row .mv-pv-ctl,.mv-im-row .mdl-adv';
+  for (const [sel, body, media] of [
+    [CTL, 'grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);gap:10px 14px;align-items:start;'],
+    ['.mv-im-row .mdl-adv', 'display:grid;grid-column:1/-1;'],
+    ['.mv-im-row .mdl-disc', 'grid-column:1/-1;justify-self:start;'],
+    ['.mv-im-row .mv-im-baseurl', 'grid-column:span 2;'],
+    ['.mv-im-row .mv-im-price', 'max-width:190px;'],
+    ['.mv-im-row .mv-im-price .input', 'max-width:120px;'],
+    ['.mv-im-row .mv-im-endpoint', 'grid-column:1/-1;margin:0;'],
+    ['.mdl-model-typed', 'display:flex;gap:6px;align-items:center;min-width:0;'],
+    ['.mdl-model-typed .input', 'flex:1 1 auto;min-width:0;'],
+    ['.mv-im-model-list', 'flex:none;'],
+    [CTL, 'grid-template-columns:minmax(0,1fr);', NARROW],
+    ['.mv-im-row .mv-im-baseurl', 'grid-column:auto;', NARROW],
+    // The rows without a grid of their own take one column too.
+    ['.mv-pv-card .mv-pv-row:not(.mv-sp-row) .mv-pv-ctl', 'grid-template-columns:minmax(0,1fr);', NARROW],
+  ]) assert.deepEqual(at(sel, media).map((r) => r.body), [body], `${media || ''} ${sel}`);
+  for (const sel of [CTL, '.mv-im-row .mv-im-baseurl']) assert.ok(at(sel)[0].line < at(sel, NARROW)[0].line, `${sel}: the narrow rule comes last, or it loses`);
+  assert.match(at('.mv-pv-card .mv-pv-row.mv-so-row .mv-pv-ctl')[0]?.body || '', /^grid-template-columns:minmax\(0,2fr\) minmax\(0,1fr\);/, 'the Sound row keeps its own two columns');
+  const own = (name) => rules.filter((r) => r.sel.includes(name) && r.sel.includes('.mv-im-')).map((r) => r.body).join(' ');
+  assert.doesNotMatch(own('.mv-im-key'), /grid-column/, 'the key takes one column');
+  assert.doesNotMatch(own('.mdl-disc'), /(?:height|transform|transition)\s*:/, 'the button keeps .btn-sm\'s height; the chevron turn is the tab\'s');
 });

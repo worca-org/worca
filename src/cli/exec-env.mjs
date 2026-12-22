@@ -12,6 +12,7 @@ import { setProjectEnvSpec, clearProjectEnvSpec, projectExecEnvView } from '../c
 import { projectKey as keyOfDir, PROJECT_KEY_RE } from '../core/store.mjs';
 import { listProjects } from '../core/projects.mjs';
 import { callUi } from '../core/ui-instance.mjs';
+import { flagArgs } from './args.mjs';
 
 export const EXEC_ENV_HELP = `worca exec-env: execution environments and per-project sandbox environments
 
@@ -31,17 +32,10 @@ The spec lists pinned tools (mise names) and apt packages. It holds tools only: 
 const NO_SERVER = 'No running worca server found. Environment builds run only in the server process, which holds the backend keys: start it with `worca ui`, then retry.';
 
 function parse(argv) {
-  const o = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--project' || a === '--set' || a === '--spec' || a === '--backend') {
-      if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`);
-      o[a.slice(2)] = argv[++i];
-    } else if (a === '--clear' || a === '--json' || a === '--no-wait') o[a.slice(2)] = true;
-    else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
-    else o._.push(a);
-  }
-  return o;
+  return flagArgs(argv, { value: ['--project', '--set', '--spec', '--backend'], bool: ['--clear', '--json', '--no-wait'] }, ({ kind, flag, word }) => {
+    if (kind === 'missing') throw new Error(`${flag} needs a value`);
+    if (word.startsWith('--')) throw new Error(`unknown option ${word}`);   // a single-dash word is passed over, like any other word
+  });
 }
 /** A registered project's key from a key or a directory; throws for anything else (a spec must never land under
  *  a key no project has — projectKey() hashes any directory). A key-shaped name is tried as a key first. */

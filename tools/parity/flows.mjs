@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 import { doneStatusWord } from '../../ui/public/ship-words.mjs';
 import { finishRun, SEED_PROMPT } from './seed.mjs';
 
-// Same candidates as tools/verify-theme-cdp.mjs (lines 91-93).
+// The usual install paths; the proofs look Chrome up through findChrome (assets/deck-preview/chrome.mjs).
 const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
 // The done words for a finished run, minus 'Needs you' (a finished run needs no one).
@@ -82,7 +82,7 @@ export const PAGES = [
   { name: 'live-run', view: 'runs', hash: (s) => `#running/${s.heldRunId}` },
   { name: 'history', view: 'runs', sub: '.run-state-word', hash: (s) => `#history/${s.projectKey}/${s.pipelineId}` },
   { name: 'settings', view: 'settings', hash: () => '#settings' },
-  { name: 'labs', view: 'settings', sub: '[data-flag-switch="flagsDemo"]', hash: () => '#settings/experimental' },
+  { name: 'labs', view: 'settings', sub: '[data-flag-switch]', hash: () => '#settings/experimental' },
   { name: 'stats', view: 'stats', hash: () => '#stats' },
 ];
 
@@ -156,11 +156,20 @@ export const FLOWS = [
     await post(t, '/api/settings', { theme: 'light' });
   } },
   { name: 'labs-flag', async run({ page, t }) {
-    await go(page, '#settings/experimental', 'settings', '[data-flag-switch="flagsDemo"]');
-    await page.locator('[data-flag-switch="flagsDemo"]').click();
-    await page.locator('#flags-demo-note').waitFor({ state: 'visible' });
+    await go(page, '#settings/experimental', 'settings', '[data-flag-switch]');
+    // The target's own page names the flag (the two sides can hold different ones): the first Settings element whose flag is off.
+    const gated = await page.evaluate(() => {
+      const on = (document.documentElement.dataset.flags || '').split(' ');
+      const el = [...document.querySelectorAll('.settings-pane [data-flag][data-flag-chip]')].find((n) => !on.includes(n.dataset.flag));
+      return el ? { flag: el.dataset.flag, pane: el.closest('.settings-pane').dataset.tab } : null;
+    });
+    if (!gated) throw new FlowError('no Settings element behind an off flag is left to show');
+    const shown = page.locator(`.settings-pane[data-tab="${gated.pane}"] [data-flag="${gated.flag}"][data-flag-chip]`).first();
+    await page.locator(`[data-flag-switch="${gated.flag}"]`).click();
+    await page.evaluate((pane) => { location.hash = `#settings/${pane}`; }, gated.pane);   // by its link: its tab can be hidden at this mode
+    await shown.waitFor({ state: 'visible' });
     await page.reload();
-    await page.locator('#flags-demo-note').waitFor({ state: 'visible' });
-    await post(t, '/api/flags', { flagsDemo: false }, 'PATCH');
+    await shown.waitFor({ state: 'visible' });
+    await post(t, '/api/flags', { [gated.flag]: false }, 'PATCH');
   } },
 ];

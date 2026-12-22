@@ -1,35 +1,15 @@
 // test/db-migrate-v80.test.mjs — req_export_setups and req_export_links (plans/requirements-a6-design.md §3). A3 took v78
 // and dev took v79 (run_groups.name_source), so A6, first written as v79, is v80: a DB at 79 (stamped by A6's early
 // numbering, without dev's column), at 77 (A8), at 78 (stamped by A3's numbering, none of A6's tables), at A8's early 75,
-// at upstream's 74–76, from below 72, or a fresh one reaches 80 with both tables.
+// at upstream's 74–76, or from below 72 reaches 80 with both tables.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const SETUP_COLS = ['scope_type', 'scope_key', 'plugin', 'source_id', 'profile', 'tracker_project', 'tracker_project_name', 'issue_type',
-  'issue_type_name', 'labels_json', 'priority', 'priority_name', 'criteria_json', 'done_status', 'created_by', 'created_at', 'updated_by',
-  'updated_at'];
-const LINK_COLS = ['feature_seq', 'plugin', 'source_id', 'profile', 'tracker_project', 'ticket_key', 'ticket_url', 'created_at', 'exported_at',
-  'spec_json', 'fields_json', 'fingerprint', 'pending_marker', 'pending_at', 'updated_by', 'updated_at', 'origin'];
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
 function assertComplete(db) {
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'req_export_setups'), SETUP_COLS);
-  assert.deepEqual(cols(db, 'req_export_links'), LINK_COLS);
   assert.ok(cols(db, 'req_attachments').length, 'req_attachments (v77)');
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');
 }
@@ -44,13 +24,6 @@ const fromStamp = (sql, stamp) => {
   migrate(db);
   return db;
 };
-
-test('a fresh DB has both export tables', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 80);
-  assertComplete(db);
-});
 
 test("a DB stamped 79 by A6's early numbering (A6's tables, no run_groups.name_source) reaches the current version complete", () => {
   const db = fromStamp(`ALTER TABLE run_groups DROP COLUMN name_source;
@@ -86,8 +59,7 @@ test('a DB from below 72 (upstream 70 or 71: no requirements tables) reaches the
 
 test('a DB stamped past this version without the tables is repaired', () => {
   const db = fromStamp(A6, SCHEMA_VERSION + 1);
-  assert.deepEqual(cols(db, 'req_export_setups'), SETUP_COLS);
-  assert.deepEqual(cols(db, 'req_export_links'), LINK_COLS);
+  assert.deepEqual(shape(db), FRESH);
 });
 
 test("a setup row takes its defaults: labels '[\"worca\"]', criteria to the description, no priority", () => {

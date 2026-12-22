@@ -24,7 +24,8 @@ app.post('/api/chains/:id/ship', async (req, res) => {
 
 // ── One ship flow (slice 3): a user group ships as one PR per run (separate) or one PR from a combined branch ──────
 const GROUP_SHIP_MODES = Object.freeze(['separate', 'one']);
-const GROUP_SHIPPING = new Set();const COMBINE_FILES_SHOWN = 3;
+const GROUP_SHIPPING = new Set();   // user group ids with a ship in flight
+const COMBINE_FILES_SHOWN = 3;
 /** A user group's members in position order, each with its state and PR target; null for an unknown group. */
 function userGroupMembers(groupId) {
   const group = listRunGroups().find((g) => g.id === groupId && g.kind === 'user') || null;

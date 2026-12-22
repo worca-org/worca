@@ -96,7 +96,7 @@ export function createAskModels({
    * Mirrors pluginModelsPayload() in ui/server.mjs (which ships the full
    * [{key,label,set}] for the editor); the chat only needs the missing keys.
    * Keying by id alone is safe because listPluginModels() already dedupes to one
-   * entry per id (plugin-models.mjs:64-77). Like the server, this only sees keys
+   * entry per id (plugin-models.mjs). Like the server, this only sees keys
    * the manifest DECLARES in modelSecrets — an env {secret:…} naming an
    * undeclared key is invisible here exactly as it is in the Models view.
    * Built lazily: an install with no plugin models does no extra disk reads.
@@ -164,7 +164,7 @@ export function createAskModels({
     for (const m of all) {
       if (!m || typeof m.id !== 'string') continue;
       // Legacy per-project models stay out: the chat is project-less (listModels('')
-      // never composes them anyway — config.mjs:296), and offering them needs a
+      // never composes them anyway — config.mjs), and offering them needs a
       // project-selection design first. Everything else — built-in, global,
       // plugin — is offered.
       if (m.custom === 'project') continue;
@@ -210,7 +210,7 @@ export function createAskModels({
       if (noEffort.has(m.id) || effortless) entry.noEffort = true;   // the picker skips it; validation does not (#422)
       // Only globals and plugin entries can arrive flagged: composeCatalog emits an
       // UNSHADOWED built-in as {...m, custom:false, hasEnv:false} with no
-      // ...unreliable(lc) (src/core/config.mjs:200), so a built-in in model_cost_flags
+      // ...unreliable(lc) (src/core/config.mjs), so a built-in in model_cost_flags
       // shows no ⚠cost here. Pre-existing gap, shared with the pipeline dropdown and
       // /api/config; fixing it means editing composeCatalog and its three other consumers.
       if (m.costUnreliable === true) entry.costUnreliable = true;

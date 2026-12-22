@@ -3,7 +3,7 @@
    and the Settings › Labs rows (D8). The gates themselves live in <style id="flag-gates">. */
 .flag-chip{display:inline-flex;align-items:center;height:18px;margin-left:6px;padding:0 6px;text-decoration:none;
   background:var(--slate-bg);color:var(--slate-ink);vertical-align:middle;}
-.flag-chip-beta{background:var(--blue-bg);color:var(--blue-ink-strong);}   /* --blue-ink is 3.6:1 on --blue-bg at this size (:1016) */
+.flag-chip-beta{background:var(--blue-bg);color:var(--blue-ink-strong);}   /* --blue-ink is 3.6:1 on --blue-bg at this size */
 .flag-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 /* A sidebar row wears its chip inside, after the label (flags.mjs chip()). This rule comes after the
    label's `.nav button > span:not(.nav-count)` at the same specificity, so the chip keeps its own width

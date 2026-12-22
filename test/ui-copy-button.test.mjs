@@ -1,6 +1,6 @@
 // test/ui-copy-button.test.mjs — the one copy button (docs/design-system.md › Copy button): copy-button.mjs's look and
 // feedback, and a scan that keeps every clipboard button on it.
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +10,8 @@ import { copyButton, copyFromButton, flashCopy, COPIED_MS } from '../ui/public/c
 import { createUpdateUi } from '../ui/public/update-view.mjs';
 import { renderCopilotSignIn } from '../ui/public/bridge-view.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const UI = join(ROOT, 'ui/public');
@@ -139,12 +140,11 @@ test('every static copy button carries .copy-btn and the three glyphs', () => {
   }
 });
 
-test('the caption CSS: green Copied, red reason, an icon square widens for it; no per-feature caption', () => {
-  const css = readStyleCss();
-  assert.match(css, /\.copy-btn\.copied \.copy-btn-msg\{display:inline;color:var\(--green-ink\);\}/);
-  assert.match(css, /\.copy-btn\.copy-miss \.copy-btn-msg\{display:inline;color:var\(--red-ink-strong\);\}/);
-  assert.match(css, /\.copy-btn\.btn-icon:is\(\.copied,\.copy-miss\)\{width:auto;/);
-  assert.doesNotMatch(css + readIndexHtml(), /(?:hd|rd)-copied/, 'the branch caption is the shared one now');
+test('the caption CSS: green Copied, red reason, an icon square widens for it', () => {
+  const body = (sel) => styleRules().find((r) => r.sel === sel)?.body || '';
+  assert.equal(body('.copy-btn.copied .copy-btn-msg'), 'display:inline;color:var(--green-ink);');
+  assert.equal(body('.copy-btn.copy-miss .copy-btn-msg'), 'display:inline;color:var(--red-ink-strong);');
+  assert.match(body('.copy-btn.btn-icon:is(.copied,.copy-miss)'), /^width:auto;/);
 });
 
 test('screen readers hear the outcome: one polite status region, re-said on every flash', async () => {
@@ -185,8 +185,28 @@ test('createUpdateUi hands every command copy to the injected copyFromButton; a 
   ok = false;
   await press('updateOverlayCopy');
   assert.deepEqual(reports, [['Could not copy the command: select it and copy it by hand.', 'err']]);
-  const app = readFileSync(join(UI, 'app.js'), 'utf8');
-  assert.match(app, /createUpdateUi\(\{[^}]*\bcopyFromButton\b/, 'app.js passes the shared copyFromButton in');
+});
+
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => {
+  const body = {
+    '/api/app/version': { current: '9.9.9-test', latest: '10.0.0', status: 'outdated', enabled: true, links: {} },
+    '/api/app/update': { canUpdate: false, reason: 'not-supervised', message: 'Update from a terminal:', distTags: { latest: '10.0.0', rc: null }, startCommand: 'worca ui', lastResult: null },
+  }[url];
+  return body ? Promise.resolve({ ok: true, status: 200, json: async () => body }) : null;
+} });
+
+test('in the app: the update command on the About card is copied with the shared button and its feedback', async (t) => {
+  const copied = [];
+  restoreAfter(t, app.window.navigator, 'clipboard');
+  clipboard(app.window, async (text) => { copied.push(text); });
+  app.go('settings');
+  await app.settle(8);
+  const button = app.document.getElementById('aboutUpdateCopy');
+  assert.equal(app.document.getElementById('aboutUpdateCmdRow').hidden, false);
+  button.click();
+  await app.settle(3);
+  assert.deepEqual(copied, ['npm install -g @worca/app@10.0.0 && worca ui restart']);
+  assert.ok(button.classList.contains('copied'));
 });
 
 test('the Copilot device code is its own copy button; a miss stays in the status line with the code to type', async () => {

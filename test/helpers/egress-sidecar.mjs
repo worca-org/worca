@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { readSidecarConfig, startEgressSidecar } from '../../src/egress/main.mjs';
 import { callSidecar } from '../../src/core/egress-sidecar-client.mjs';
 import { tmpDir } from './tmp.mjs';
+import { waitFor } from './wait.mjs';
 
 export const SECRET = 'e'.repeat(48);
 
@@ -54,10 +55,4 @@ export function connectVia(port, target, { timeoutMs = 5000 } = {}) {
 }
 
 /** Poll until `cond()` holds; throws after `ms`. */
-export async function until(cond, ms = 3000, step = 20) {
-  const t0 = Date.now();
-  while (!(await cond())) {
-    if (Date.now() - t0 > ms) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, step));
-  }
-}
+export const until = (cond, ms = 3000, step = 20) => waitFor(cond, { timeout: ms, step });

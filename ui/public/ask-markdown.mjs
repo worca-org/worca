@@ -4,7 +4,7 @@
 // pinned packages directly). Failure latches to plain text after three
 // attempts — the MAX_RESOURCE_FAILURES precedent of hljs-loader.mjs — never an
 // endless retry. Code blocks are highlighted only on ask-done, with the same
-// detached-staging commit rules as hdApplyHighlights (app.js:11235-11260):
+// detached-staging commit rules as app.js hdApplyHighlights:
 // text must round-trip byte-for-byte and only class-carrying SPANs may appear.
 import { SUPPORTED_LANGUAGE_IDS } from './syntax-highlight.mjs';
 import { copyButton, copyFromButton } from './copy-button.mjs';
@@ -23,7 +23,7 @@ const ADD_URI_SAFE_ATTR = Object.freeze(['type', 'align']);
 export const PURIFY_BASE = Object.freeze({ ALLOWED_TAGS, ALLOWED_ATTR, ALLOWED_URI_REGEXP, ADD_URI_SAFE_ATTR });
 const CODE_CLASS_RE = /^language-[A-Za-z0-9_+-]{1,64}$/;
 // hljs primary tokens plus the secondary `word_` scope tokens it appends — a
-// per-token variant of the attribute-level regex at syntax-highlight.mjs:49
+// per-token variant of syntax-highlight.mjs's attribute-level HLJS_CLASS_RE
 // (that one requires an hljs-* first token per attribute; this one is checked
 // per classList ENTRY, so a `word_` token may stand alone — a deliberate,
 // harmless superset: spans still carry classes only).

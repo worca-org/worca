@@ -1,6 +1,6 @@
 // ui/public/branch-sync.mjs
-// Sync-before-run UI (#527): the status pill + Sync button + Auto-sync switch under the Source
-// branch dropdown, the details dialog, the diverged/offline chooser, and the Projects chips.
+// Sync-before-run UI (#527): the words New run's Branches table, the Projects list's sync bar and the Workspaces
+// list say about a branch, the details dialog, and the diverged/offline chooser.
 // Models are pure (unit-tested without a DOM); the dialogs follow modal-guard.mjs
 // (Escape and a real outside click close them; focus returns to the opener).
 import { hx } from './dom.mjs';
@@ -51,7 +51,7 @@ export function isSyncableBranchName(s) {
   return s.split('/').every((c) => c && !c.startsWith('.') && !c.endsWith('.lock'));
 }
 
-/** The pill under Source branch. hidden:true → no remote: hide pill AND switch (edge case table). */
+/** The status pill in the details dialog's head. hidden:true → no remote: no pill (edge case table). */
 export function syncPillModel(sync, { autoSync = true } = {}) {
   if (!sync || !sync.remote) return { hidden: true };
   if (sync.stale || sync.fetchError) return { tone: 'grey', label: 'Offline', state: 'offline' };
@@ -188,12 +188,6 @@ export function chipState(b) {
   if (b.state === 'no-upstream' || b.state === 'missing') return 'local';
   return 'ok';
 }
-export function projectChipModel(b) {
-  const s = chipState(b);
-  if (!s) return null;
-  const word = s === 'behind' ? `${count(b.behind, b.shallow)} behind` : WORD[s];
-  return { state: s, tone: TONE[s], text: `${b.base} · ${word}`, action: s === 'diverged' ? 'Review…' : 'Sync' };
-}
 export function worstChip(blocks) {
   const states = (blocks || []).map(chipState).filter(Boolean).sort((a, b) => RANK[b] - RANK[a]);
   return states[0] ? { state: states[0], tone: TONE[states[0]], text: WORD[states[0]] } : null;
@@ -279,38 +273,6 @@ const questionSvg = () => svgIcon(['M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5
   'M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6', 'M12 14.9h.01']);
 
 const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : '');
-
-/** Bind the static #sync-row markup (index.html). Returns the host for chaining. */
-export function mountSyncRow(host, { onPill, onSync, onToggle } = {}) {
-  const pill = host.querySelector('.sync-pill');
-  const btn = host.querySelector('.sync-btn');
-  const sw = host.querySelector('input[type="checkbox"]');
-  if (pill && onPill) pill.addEventListener('click', (e) => onPill(e));
-  if (btn && onSync) btn.addEventListener('click', (e) => { if (!btn.disabled) onSync(e); });
-  if (sw && onToggle) sw.addEventListener('change', () => onToggle(sw.checked));
-  return host;
-}
-
-/** Paint #sync-row from a SyncBlock: hidden without a remote, tone + label on the pill,
- *  busy on the Sync button, the switch's checked state. Returns the pill model. */
-export function paintSyncRow(host, sync, { autoSync = true, busy = false } = {}) {
-  const model = syncPillModel(sync, { autoSync });
-  host.hidden = !!model.hidden;
-  if (model.hidden) return model;
-  const pill = host.querySelector('.sync-pill');
-  if (pill) {
-    pill.className = `sync-pill ${model.tone}`;
-    const txt = pill.querySelector('.sync-pill-txt');
-    if (txt) txt.textContent = model.label;
-    pill.setAttribute('aria-label', `Sync status: ${model.label}. Show details`);
-  }
-  const btn = host.querySelector('.sync-btn');
-  // Unknown = a base the server will not sync: a Sync would only be refused (400).
-  if (btn) { btn.classList.toggle('busy', !!busy); btn.disabled = !!busy || model.state === 'unknown'; }
-  const sw = host.querySelector('input[type="checkbox"]');
-  if (sw) sw.checked = !!autoSync;
-  return model;
-}
 
 /** Shared modal lifecycle: modal-guard's Escape and backdrop rules (`kind`), focus return to the opener. */
 function openModal(modal, { opener, fallbackFocus, focusEl, onClose, kind = 'decision' }) {

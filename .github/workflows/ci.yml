@@ -1,30 +1,23 @@
 name: CI
 
-# Until this file existed the repository had NO branch or pull-request CI at all:
-# the only workflow (release-npm-app.yml) triggers on `push: tags` — so `npm test`
-# gated a publish, never a merge. Tags are left to that workflow; this one gates
-# every pull request and every push to dev.
+# Gates every pull request and every push to dev. Release tags are left to release-npm-app.yml.
 #
-# Tests run in two tiers (test/tiers.json): fast on every code change, slow on dev pushes
-# and on PRs that touch what the slow tier exercises.
+# Tests run in two tiers (test/tiers.json): fast on every run, slow on dev pushes and on pull
+# requests that touch what the slow tier exercises.
 #
-# Pushes to other branches don't run: a branch with an open PR is covered by the
-# pull_request run, and running both made the later cancel the earlier, which
-# left the cancelled push run's checks red on the PR. A branch gets CI once it
-# has a PR (a draft PR is enough).
+# Pushes to other branches don't run: a branch with an open PR is covered by its pull_request
+# run. A branch gets CI once it has a PR (a draft PR is enough).
 #
-# The workflow starts on every pull request and every dev push, docs-only ones
-# included, and every run ends in one `CI gate` job, so a required gate always
-# reports (a required check that never runs would stay pending forever). A
-# docs-only pull request runs only `changes`, the fast tier (its tests read pages
-# under docs/) and `CI gate` (the `changes` job's `code` filter skips the rest);
-# a dev push runs every job.
+# The workflow starts on every pull request and every dev push, docs-only ones included, and
+# every run ends in one `CI gate` job, so a required gate always reports (a required check that
+# never runs would stay pending forever). A docs-only pull request runs only `changes`, the fast
+# tier (its tests read pages under docs/) and `CI gate` (the `changes` job's `code` filter skips
+# the rest); a dev push runs every job but `changes`, which runs for pull requests only.
 #
-# The fast tier runs on .nvmrc's Node only on a pull request, and on every supported
-# Node (22.19.0, 24, 26) on a dev push. The `full-node-matrix` label runs all three on
-# a PR from its next push (or a close and reopen), and keeps them while it stays. Adding
-# a label starts no run: a run that skipped the gate would read as Success to the
-# required check.
+# The fast tier runs on .nvmrc's Node only on a pull request, and on every supported Node
+# (22.19.0, 24, 26) on a dev push. The `full-node-matrix` label runs all three on a PR from its
+# next push (or a close and reopen), and keeps them while it stays. Adding a label starts no run:
+# a run that skipped the gate would read as Success to the required check.
 on:
   push:
     branches: [dev]
@@ -277,12 +270,10 @@ jobs:
           retention-days: 14
 
   cdp:
-    # Two runners: the theme proof alone (~5.5 min, the long pole), and every other proof
-    # together (~2.5 min in all on 2026-10-27). Three groups left two runners idle for most of
-    # the theme proof's run. Each script mints its own WORCA_HOME, its own git project, an
-    # ephemeral server port and its own CDP port (9333-9344; ticket-updates, chat-layout and tool-panel-head
-    # take a free one; design-preview and design-stage take none: Playwright drives Chrome over a pipe),
-    # distinct across both groups.
+    # The browser proofs, tools/verify-*-cdp.mjs. tools/proofs.json says which group each one
+    # runs in, or why it runs by hand; test/proofs-manifest.test.mjs holds that list and this
+    # matrix equal. Three runners: the theme proof alone (the longest), the proofs of the run
+    # and schedule screens, and the rest, which also runs the parity harness.
     name: headless-Chrome UI proofs (${{ matrix.group }})
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false') }}
@@ -296,6 +287,8 @@ jobs:
             proofs: "verify:theme"
           - group: composer + run-monitor + the rest
             proofs: "verify:composer verify:run-monitor verify:memory verify:scripts verify:ask-forms verify:workspace-map verify:flags verify:requirements verify:ticket-updates verify:chat-layout verify:design-preview verify:design-stage verify:run-page verify:tool-panel-head verify:setup-guide"
+          - group: runs + schedules
+            proofs: "verify:group-card verify:group-row verify:option-mark verify:run-line verify:runs-list verify:schedule-dialog verify:schedules verify:schedules-line"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -323,8 +316,8 @@ jobs:
       # Each script mints its own WORCA_HOME, its own git project and its own
       # server on an ephemeral port, and runs the pipeline under WORCA_MOCK=1 —
       # nothing else has to be provisioned. --no-sandbox is required whenever
-      # headless Chrome runs as root. Every proof in the group runs even after one fails
-      # (one group holds twelve), and the step fails at the end naming each failed proof.
+      # headless Chrome runs as root. Every proof in the group runs even after one fails,
+      # and the step fails at the end naming each failed proof.
       # A quarantined proof (test/quarantine.json) is skipped: it runs in quarantine.yml.
       - name: Headless-Chrome UI proofs
         env:
@@ -345,13 +338,14 @@ jobs:
 
       # #919 parity harness (docs/parity-harness.md): routes, signed-out pass, flows and
       # visuals of this tree against itself. Timings are reported, not gated, on shared runners.
+      # One group runs it: a second upload of the same name would fail.
       - name: Parity (dev against itself)
-        if: matrix.group != 'theme'
+        if: matrix.group == 'composer + run-monitor + the rest'
         env:
           CHROME_NO_SANDBOX: "1"
         run: npm run parity -- run --a tree:. --b tree:. --out "$RUNNER_TEMP/parity" --no-timing-gate
 
-      - if: failure() && matrix.group != 'theme'
+      - if: failure() && matrix.group == 'composer + run-monitor + the rest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-cdp-${{ github.run_attempt }}

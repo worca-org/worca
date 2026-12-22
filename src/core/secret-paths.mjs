@@ -1,5 +1,5 @@
 // src/core/secret-paths.mjs
-// The one owner of "which project files hold secrets" (plans/core-protection-layer-design.md §4.6). Guardrails
+// The one owner of "which project files hold secrets" (user docs: docs/e2b.md, Secret files). Guardrails
 // (NORMAL_PROTECTED), chat's show-files (CREDENTIAL_NAMES), diff anchors and the sandbox upload overlay all build
 // their lists from DEFAULT_SECRET_PATHS, plus the project's `secretPaths` setting where a project is known. Each of
 // those modules keeps its own extra entries on top. No worca imports (node built-ins only): ask/tools.mjs re-exports

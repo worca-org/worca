@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
@@ -33,12 +34,6 @@ after(async () => {
   }
   await rm(sandboxHome, { recursive: true, force: true });
 });
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 const shaper = (tag, opts = {}) => createOrchestrator({
   projectDir: gitDir(tag), workflowId: SHAPER_WORKFLOW_ID, prompt: 'Team accounts: roles, invites, billing.',

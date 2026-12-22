@@ -6,8 +6,10 @@ import { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { installAppDom } from './app-dom.mjs';
 import { confirmDialog } from './confirm-modal.mjs';
 import { useDomRelease } from './jsdom-release.mjs';
+import { settle } from './wait.mjs';
 import { proposalFor } from './auto-proposal-fixture.mjs';
 import { MAX_FILE_SECTION_CODE_UNITS } from '../../ui/public/diff-view.mjs';
 import { MAX_HIGHLIGHT_INPUT_BYTES } from '../../ui/public/syntax-highlight.mjs';
@@ -33,26 +35,7 @@ export async function boot({ fetchHandler, url = 'http://localhost:4317/', hljsL
   const dom = new JSDOM(readIndexHtml(), { url });
   trackDom(dom);
   const { window } = dom;
-
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
-  window.Element.prototype.scrollIntoView = function () {};
-
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() {
-      this.readyState = 1;
-      this._listeners = {};
-      wsBox.ws = this;
-    }
-    send() {}
-    close() {}
-    addEventListener(type, fn) {
-      (this._listeners[type] ||= []).push(fn);
-    }
-    dispatch(type, evt) {
-      (this._listeners[type] || []).forEach((fn) => fn(evt));
-    }
-  };
+  const { wsBox } = installAppDom(window);
 
   const calls = [];
   window.fetch = (u, opts) => {
@@ -88,13 +71,9 @@ export async function boot({ fetchHandler, url = 'http://localhost:4317/', hljsL
   for (const [k, v] of Object.entries(local || {})) window.localStorage.setItem(k, v);
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await settle(window, 1); // let loadProjects/loadConfig settle
 
   return { window, calls, wsBox };
-}
-
-export async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
 export function go(window, hash) {
@@ -292,7 +271,7 @@ export const fileOf = (doc, path, project = '') => filesOf(doc).find((button) =>
 ));
 export const paneOf = (doc) => doc.querySelector('#hist-detail .hd-diff-pane');
 
-export { confirmDialog, proposalFor, MAX_FILE_SECTION_CODE_UNITS, MAX_HIGHLIGHT_INPUT_BYTES };
+export { confirmDialog, settle, proposalFor, MAX_FILE_SECTION_CODE_UNITS, MAX_HIGHLIGHT_INPUT_BYTES };
 
 // ── the History family over the one shared app of a test file (test/helpers/shared-app-boot.mjs) ──
 // Neither imports the shared boot nor app.js; they take the `app` useSharedApp returned.

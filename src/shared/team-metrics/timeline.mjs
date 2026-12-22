@@ -9,7 +9,6 @@ import { lowName, personLabelOf, personOf, unionFind } from './people.mjs';
 const DAY = 86_400_000;
 /** An open pull request older than this needs attention (someone has to review it). */
 export const REVIEW_WAIT_DAYS = 2;
-export const ITEM_STATUSES = Object.freeze(['shipped', 'review', 'attention', 'stopped', 'closed', 'done']);
 const PR_RANK = { OPEN: 0, CLOSED: 1, MERGED: 2 };
 
 const ms = (iso) => { const v = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isFinite(v) ? v : null; };

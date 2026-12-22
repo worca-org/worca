@@ -8,15 +8,10 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineStateById } from '../src/core/artifacts.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 const crit = (n) => Array.from({ length: n }, (_, i) => ({ severity: 'critical', title: `bad ${i}` }));
 
 /** A run whose verifier answers with `verdicts` in order (the last repeats); counts producer runs. */

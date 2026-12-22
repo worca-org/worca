@@ -1,12 +1,12 @@
 // test/ui-settings-network-proxy.test.mjs — the Settings › Network proxy card
 // (ui/public/settings-network-proxy.mjs) mounted on the real index.html markup, with a recording fetchJson.
-import { test, mock } from 'node:test';
+import { test, mock, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { mountNetworkProxyCard, AUTH_OPTIONS, SAVED_TEXT, NOT_SAVED_TEXT, TESTING_TEXT, SIDECAR_NOTE } from '../ui/public/settings-network-proxy.mjs';
 import { BUTTON_DONE_MS } from '../ui/public/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const HTML = readIndexHtml();
 const READY_LINE = 'ready: via proxy.acme.example:8080 (NTLMv2) as ACME\\jdoe.';
@@ -133,9 +133,17 @@ test('the status line never says to restart, and an enabled setting turns the sw
   assert.equal(p.$('npEnabled').checked, true);
 });
 
-test('app.js mounts the card', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.ok(app.includes('mountNetworkProxyCard('));
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => {
+  const data = { '/api/proxy/status': STATUS, '/api/proxy/detect': { line: 'Detected: no proxy.' } }[url];
+  return data ? Promise.resolve({ ok: true, status: 200, json: async () => data }) : null;
+} });
+
+test('in the app: the card on the Settings page is live, with its status and its buttons', async () => {
+  const el = (id) => app.document.getElementById(id);
+  assert.deepEqual([el('npStatus').textContent, el('npHost').value], [READY_LINE, 'proxy.acme.example']);
+  el('npDetect').click();
+  await app.settle(4);
+  assert.deepEqual(app.calls.map((c) => c.url).filter((u) => u.startsWith('/api/proxy/')), ['/api/proxy/detect']);
 });
 
 test('Local proxy port: filled from settings, Save sends fixedPort, an empty field sends null', async (t) => {
@@ -147,8 +155,7 @@ test('Local proxy port: filled from settings, Save sends fixedPort, an empty fie
   p.$('npSave').click();
   await tick(); await tick();
   assert.equal(p.calls.find((c) => c.method === 'PUT').body.networkProxy.fixedPort, 3128);
-  p.calls.length = 0;
-  await new Promise((r) => setTimeout(r, BUTTON_DONE_MS + 20));
+  p.calls.length = 0;   // a Save still showing "Saved" takes the next press
   p.$('npFixedPort').value = '';
   p.$('npSave').click();
   await tick(); await tick();

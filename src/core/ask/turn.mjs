@@ -105,14 +105,12 @@ const ERROR_DETAIL_MAX = 2000;
 // its chat descriptor's (engines/chat.mjs); these names stay for the callers and tests that read them.
 export const CODEX_NOT_READY_CODE = chatDescriptor('codex').notReady.code;
 export const CODEX_SETUP_DOCS_URL = chatDescriptor('codex').notReady.docsUrl;
-export const CODEX_NO_LOCKDOWN_MESSAGE = chatDescriptor('codex').noLockdownMessage;
 export const CODEX_MCP_NOTE = 'Your MCP servers are available in Claude chats';
 export const CODEX_SHELL_TRIPPED_MESSAGE = chatDescriptor('codex').shellTrippedMessage;
 /** D13 fail-closed beyond the shell: a locked-down chat may call worca's own tools (mcp__…) only. */
 export const codexToolTrippedMessage = (what, engine = 'codex') => `${engineLabel(engine)} used ${what}, which a chat must not have; worca stopped the turn.`;
 export const COPILOT_NOT_READY_CODE = chatDescriptor('copilot').notReady.code;
 export const COPILOT_SETUP_DOCS_URL = chatDescriptor('copilot').notReady.docsUrl;
-export const COPILOT_SHELL_TRIPPED_MESSAGE = chatDescriptor('copilot').shellTrippedMessage;
 /** The per-engine stand-ins a test may hand a turn (`codexAskSupport`, `qwenSelfTest`, …): each replaces the descriptor's
  *  own function of that name. */
 const ENGINE_DEP_RE = /^[a-z]+(?:Preflight|AskSupport|Lockdown|ModelPriced|SelfTest)$/;
@@ -367,8 +365,7 @@ class AskTurn extends EventEmitter {
       clearPendingCardComments: deps.clearPendingCardComments ?? clearPendingCardComments,
       recordAskCost: deps.recordAskCost ?? recordAskCostDelta,
       now: deps.now ?? Date.now,
-      // Default timers unref so a 30-minute clock never holds the process open
-      // (orchestrator.mjs:2627 _backoff precedent). Tests inject both.
+      // Default timers unref so a 30-minute clock never holds the process open. Tests inject both.
       setTimeout: deps.setTimeout ?? ((fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }),
       clearTimeout: deps.clearTimeout ?? ((t) => clearTimeout(t)),
       fs: deps.fs ?? { mkdir, writeFile, unlink },
@@ -603,7 +600,7 @@ class AskTurn extends EventEmitter {
     if (this._tracked.has(r.card.pipelineId)) return;          // the hook continuations run one at a time after their await
     this._tracked.add(r.card.pipelineId);
     const block = this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'tracked', card: r.card });
-    if (!block) return;                                          // null after finish() (events.mjs:511) — _onWorkflowResult's own guard
+    if (!block) return;                                          // null after finish() (events.mjs `addBlock`) — _onWorkflowResult's own guard
     this._persistBlocks();                                       // a store write; the browser gets the reducer's ask-card frame
   }
 
@@ -1708,7 +1705,7 @@ class AskTurn extends EventEmitter {
       // One 30-minute budget for the whole turn, retry included. The timedOut
       // flag and abort() run in ONE synchronous callback, so R-C always reads
       // the flag set (the awaiting continuation resumes a microtask later);
-      // flag-first is kept as defensive style (plugin-shim.mjs:164 precedent).
+      // flag-first is kept as defensive style, as plugin-shim.mjs callSource's kill timer does.
       timer = d.setTimeout(() => { this.timedOut = true; try { this.abort.abort(); } catch { /* ignore */ } }, d.limits.turnTimeoutMs);
       // D12: read fresh every turn. The pinned project's team policy may start the limits off (team-policy §5).
       const limitsAsked = d.askLimits({ projectKey: this.pinnedScope?.projectKey || null });
@@ -1750,11 +1747,9 @@ class AskTurn extends EventEmitter {
       const isRetry = attempt === 2;
       if (isRetry) {
         this._makeReducer(); // fresh reducer; the dead attempt's reducer is discarded unfinished
-        // Deliberate deviation from §6.2.7's ordering (which posts the notice
-        // after a successful restore): the notice is added EAGERLY so it is
+        // The notice is added EAGERLY, before the restore is known to work, so it is
         // visible while the retry streams (R-A persistence below). If the retry
-        // then fails, the notice stays above the ask-error — acceptable, and
-        // recorded in the Clarifications Q&A.
+        // then fails, the notice stays above the ask-error; that is accepted.
         if (this.imageNote) this.reducer.addBlock({ kind: 'notice', text: this.imageNote });
         for (const text of this._skillsNotices) this.reducer.addBlock({ kind: 'notice', text });
         this.reducer.addBlock({ kind: 'notice', text: 'Context restored from history' });
@@ -1894,7 +1889,7 @@ class AskTurn extends EventEmitter {
     const d = this.deps;
     // Fire-and-forget: kicked off at the START of the first turn (right after
     // the scratch dir exists) and backstopped after its terminal status (§7.4).
-    // Stored for test determinism, never awaited by run() (orchestrator.mjs:3821).
+    // Stored for test determinism, never awaited by run() (like `_kickoffTitleGeneration` in run-harness.mjs).
     // NO signal: a user stop aborts this.abort mid-turn and would kill the call
     // before it spawns. permissionMode 'dontAsk' is the B-1 fix.
     const aux = this._auxCwd();

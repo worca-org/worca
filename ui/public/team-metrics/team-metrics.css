@@ -1,8 +1,7 @@
 /* ---------- Team metrics page (boards 1–3) ---------- */
-/* style.css has no global [hidden]{display:none} (see its own notes at :324 / :677): an author
-   display:flex beats the UA [hidden] rule, so every hidden-toggled flex container needs this.
-   .tm-enable-err is a .hint, and .hint{display:block} beats the UA [hidden] rule too, so without
-   it the empty error line is always visible in the Enable dialog. */
+/* The global [hidden] rule (shell/self-hosted.css) already hides each of these whatever its own
+   display: the flex containers, and .tm-enable-err, a .hint (display:block) whose empty error line
+   must never show in the Enable dialog. This list only repeats it for this page. */
 #tm-custom[hidden],#tm-sync[hidden],#tm-filters[hidden],#tm-range[hidden],#tm-body[hidden],#tm-timeline[hidden],.ws-home[hidden],#stats-tm-hint[hidden],
 .tm-enable-err[hidden],#wiz-metrics-pre[hidden]{display:none;}
 .tm-sync-error{white-space:pre-wrap;margin:0;}
@@ -215,7 +214,7 @@ button.tl-tile[aria-pressed="true"]{border-color:var(--ink);}
    wrapping under itself (the row's two-line shape is the whole point of the grid). */
 .tm-cell .tm-line .tm-dot{flex:0 0 auto;}
 .tm-cell .tm-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.tm-cell .muted,.ws-home .muted{color:var(--ink-3);}   /* scoped: a global .muted would recolour .agents-summary.muted (:599) */
+.tm-cell .muted,.ws-home .muted{color:var(--ink-3);}   /* scoped: a global .muted would recolour .agents-summary.muted */
 .tm-cell .tm-label{grid-column:1;grid-row:1;font-weight:600;color:var(--ink-2);}
 /* board 8 aligns "Metrics home" and "Members" on one column (mockup `.ws-home .lbl{width:96px}`) */
 .ws-home .tm-label{width:96px;flex:0 0 auto;font-size:11px;font-weight:600;color:var(--ink-3);}

@@ -67,6 +67,7 @@ test('script list: one tab row per registry entry, built-ins included; --json is
   assert.match(r.stdout, /^fixtureOne\tfixtureOne\tuser\tnode\t0$/m);
   assert.match(r.stdout, /^shell\t.*\tbuiltin\tshell\t/m, 'the built-in layer is listed too');
   const list = JSON.parse((await run(['script', 'list', '--json'])).stdout);
+  assert.deepEqual(JSON.parse((await run(['script', 'list', '--json=x'])).stdout), list, 'a switch counts whatever stands after its =');
   assert.ok(list.some((m) => m.key === 'fixtureOne' && m.origin === 'user'));
 });
 

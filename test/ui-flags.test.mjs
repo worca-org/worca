@@ -12,9 +12,15 @@ import { applyFlags, flagOn, onFlagChange, chip, decorateFlagChips } from '../ui
 import { createFlagsView, bindFlagSwitch } from '../ui/public/flags-view.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
 const trackDom = useDomRelease(afterEach);
-const html = readIndexHtml();
+// Any experimental flag does; found by its stage, so a flag that graduates never breaks this file.
+const FLAG = FLAGS.find((f) => f.stage === 'experimental' && !f.default);
+const KEY = FLAG.key;
+// The page's own element behind that flag, in the HTML before boot like shipped markup: the chip and the gate CSS need a real key.
+const html = readIndexHtml().replace('</body>', () => `<p id="flagged-note" data-flag="${KEY}" data-flag-chip>Shown while the flag is on.</p></body>`);
+const flagRow = (over = {}) => ({ key: KEY, title: FLAG.title, description: 'D', stage: 'experimental', on: false, source: 'default', locked: false, docs: null, docsUrl: null, requires: [], ...over });
 const css = readStyleCss();
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 // The three level-gate selectors (ui-levels.test.mjs pins them); jsdom never loads style.css.
@@ -30,37 +36,37 @@ function gated(el) {
   }
   return false;
 }
-const page = ({ level = 'expert', flags = { flagsDemo: false } } = {}) =>
+const page = ({ level = 'expert', flags = { [KEY]: false } } = {}) =>
   trackDom(new JSDOM(renderIndexHtml(html, 'system', level, flags), { url: 'http://localhost:4320/' })).window;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test('first paint, live flip, events, and flags × levels', async () => {
   await checkRows([
-    { name: 'off: the demo note is gated from the first paint; on: it is not', run: () => {
-      assert.ok(gated(page().document.getElementById('flags-demo-note')));
-      assert.ok(!gated(page({ flags: { flagsDemo: true } }).document.getElementById('flags-demo-note')));
+    { name: 'off: the flagged note is gated from the first paint; on: it is not', run: () => {
+      assert.ok(gated(page().document.getElementById('flagged-note')));
+      assert.ok(!gated(page({ flags: { [KEY]: true } }).document.getElementById('flagged-note')));
     } },
     { name: 'applyFlags (what a flags frame does) flips it without a reload; onFlagChange + worca:flags fire once per change', run: () => {
       const { document: doc } = page();
       const seen = []; const events = [];
-      const off = onFlagChange('flagsDemo', (on) => seen.push(on));
+      const off = onFlagChange(KEY, (on) => seen.push(on));
       doc.addEventListener('worca:flags', (e) => events.push(e.detail.changed));
-      applyFlags({ flagsDemo: true }, doc);
-      applyFlags({ flagsDemo: true }, doc);
-      assert.ok(flagOn('flagsDemo', doc));
-      assert.equal(doc.documentElement.dataset.flags, 'flagsDemo');
-      assert.ok(!gated(doc.getElementById('flags-demo-note')));
-      applyFlags({ flagsDemo: false, ghostFlag: true }, doc);
-      assert.ok(gated(doc.getElementById('flags-demo-note')));
+      applyFlags({ [KEY]: true }, doc);
+      applyFlags({ [KEY]: true }, doc);
+      assert.ok(flagOn(KEY, doc));
+      assert.equal(doc.documentElement.dataset.flags, KEY);
+      assert.ok(!gated(doc.getElementById('flagged-note')));
+      applyFlags({ [KEY]: false, ghostFlag: true }, doc);
+      assert.ok(gated(doc.getElementById('flagged-note')));
       assert.deepEqual(seen, [true, false]);
-      assert.deepEqual(events, [['flagsDemo'], ['flagsDemo']]);
+      assert.deepEqual(events, [[KEY], [KEY]]);
       off();
     } },
     { name: 'data-flag with data-min-level needs both', run: () => {
       for (const [level, on, hidden] of [['simple', true, true], ['expert', true, false], ['expert', false, true]]) {
-        const { document: doc } = page({ level, flags: { flagsDemo: on } });
+        const { document: doc } = page({ level, flags: { [KEY]: on } });
         const el = doc.createElement('div');
-        el.dataset.flag = 'flagsDemo'; el.dataset.minLevel = 'advanced';
+        el.dataset.flag = KEY; el.dataset.minLevel = 'advanced';
         doc.body.appendChild(el);
         assert.equal(gated(el), hidden, `${level} / ${on}`);
       }
@@ -68,14 +74,14 @@ test('first paint, live flip, events, and flags × levels', async () => {
     { name: 'chip: links to the row, gated like its host, after an interactive host, idempotent', run: () => {
       const { document: doc } = page();
       decorateFlagChips(doc);
-      const note = doc.getElementById('flags-demo-note');
+      const note = doc.getElementById('flagged-note');
       const a = note.querySelector('a.flag-chip');
-      assert.equal(a.getAttribute('href'), '#settings/experimental/flagsDemo');
+      assert.equal(a.getAttribute('href'), `#settings/experimental/${KEY}`);
       assert.equal(a.textContent, 'Labs');
-      assert.equal(a.dataset.flag, 'flagsDemo');
+      assert.equal(a.dataset.flag, KEY);
       decorateFlagChips(doc);
       assert.equal(note.querySelectorAll('a.flag-chip').length, 1);
-      const b = doc.createElement('button'); b.dataset.flag = 'flagsDemo'; doc.body.appendChild(b);
+      const b = doc.createElement('button'); b.dataset.flag = KEY; doc.body.appendChild(b);
       chip(b);
       assert.equal(b.nextElementSibling.className, 'flag-chip flag-chip-experimental');
     } },
@@ -109,7 +115,7 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
   const { document: doc } = page();
   const host = doc.getElementById('flags-host');
   const calls = []; const confirms = [];
-  let state = [{ key: 'flagsDemo', title: 'Flags demo', description: 'D', stage: 'experimental', on: false, source: 'default', locked: false, docs: null, docsUrl: null, requires: [] }];
+  let state = [flagRow()];
   const api = async (method, body) => {
     calls.push([method, body]);
     if (method === 'PATCH') state = state.map((f) => (f.key in body ? { ...f, on: body[f.key] === true, source: body[f.key] === null ? 'default' : 'settings' } : f));
@@ -120,34 +126,34 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
   await checkRows([
     { name: 'load lists the flag with its stage badge and an off switch', run: async () => {
       await view.load();
-      const row = host.querySelector('[data-flag-row="flagsDemo"]');
+      const row = host.querySelector(`[data-flag-row="${KEY}"]`);
       assert.equal(row.querySelector('.flag-stage').textContent, 'Labs');
       assert.equal(row.querySelector('[role="switch"]').getAttribute('aria-checked'), 'false');
       assert.ok(doc.getElementById('flags-reset').disabled, 'nothing stored: nothing to reset');
     } },
     { name: 'a click PATCHes { key: true }, repaints on and applies the flag to the page', run: async () => {
-      host.querySelector('[data-flag-switch="flagsDemo"]').click();
+      host.querySelector(`[data-flag-switch="${KEY}"]`).click();
       await tick(); await tick();
-      assert.deepEqual(calls.at(-1), ['PATCH', { flagsDemo: true }]);
-      assert.equal(host.querySelector('[data-flag-switch="flagsDemo"]').getAttribute('aria-checked'), 'true');
-      assert.ok(!gated(doc.getElementById('flags-demo-note')));
-      assert.equal(doc.activeElement.dataset.flagSwitch, 'flagsDemo', 'focus survives the repaint');
+      assert.deepEqual(calls.at(-1), ['PATCH', { [KEY]: true }]);
+      assert.equal(host.querySelector(`[data-flag-switch="${KEY}"]`).getAttribute('aria-checked'), 'true');
+      assert.ok(!gated(doc.getElementById('flagged-note')));
+      assert.equal(doc.activeElement.dataset.flagSwitch, KEY, 'focus survives the repaint');
     } },
     { name: 'Reset all confirms, then PATCHes null for every unlocked flag', run: async () => {
       doc.getElementById('flags-reset').click();
       await tick(); await tick();
       assert.equal(confirms.at(-1), 'Reset all Labs features?');
-      assert.deepEqual(calls.at(-1), ['PATCH', { flagsDemo: null }]);
+      assert.deepEqual(calls.at(-1), ['PATCH', { [KEY]: null }]);
     } },
     { name: 'a repaint (what a flags frame triggers) keeps focus on the switch', run: async () => {
-      host.querySelector('[data-flag-switch="flagsDemo"]').focus();
+      host.querySelector(`[data-flag-switch="${KEY}"]`).focus();
       await view.load();
-      assert.equal(doc.activeElement.dataset.flagSwitch, 'flagsDemo');
+      assert.equal(doc.activeElement.dataset.flagSwitch, KEY);
     } },
     { name: 'a locked row: disabled switch, the note, and a click does nothing', run: async () => {
       state = [{ ...state[0], on: true, source: 'env', locked: true }];
       await view.load();
-      const sw = host.querySelector('[data-flag-switch="flagsDemo"]');
+      const sw = host.querySelector(`[data-flag-switch="${KEY}"]`);
       assert.ok(sw.classList.contains('disabled'));
       assert.equal(sw.getAttribute('aria-disabled'), 'true');
       assert.match(host.textContent, /Locked by WORCA_FLAGS/);
@@ -157,8 +163,8 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
     } },
     { name: 'turning on a flag with an off prerequisite asks first, naming it', run: async () => {
       state = [
-        { key: 'flagsDemo', title: 'Flags demo', description: 'D', stage: 'experimental', on: false, source: 'default', locked: false, docs: null, docsUrl: null, requires: [] },
-        { key: 'childFlag', title: 'Child', description: 'D', stage: 'beta', on: false, source: 'default', locked: false, docs: null, docsUrl: 'https://x/blob/dev/docs/c.md', requires: ['flagsDemo'] },
+        flagRow(),
+        { key: 'childFlag', title: 'Child', description: 'D', stage: 'beta', on: false, source: 'default', locked: false, docs: null, docsUrl: 'https://x/blob/dev/docs/c.md', requires: [KEY] },
       ];
       await view.load();
       assert.equal(host.querySelector('[data-flag-row="childFlag"] .flag-row-docs').getAttribute('href'), 'https://x/blob/dev/docs/c.md');
@@ -167,7 +173,7 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
     } },
     { name: 'All: on only when every unlocked flag is on; a click turns all unlocked on, then all off, in one PATCH; locked flags untouched', run: async () => {
       state = [
-        { key: 'flagsDemo', title: 'Flags demo', description: 'D', stage: 'experimental', on: true, source: 'settings', locked: false, docs: null, docsUrl: null, requires: [] },
+        flagRow({ on: true, source: 'settings' }),
         { key: 'childFlag', title: 'Child', description: 'D', stage: 'beta', on: false, source: 'default', locked: false, docs: null, docsUrl: null, requires: [] },
         { key: 'lockedFlag', title: 'Locked', description: 'D', stage: 'beta', on: false, source: 'env', locked: true, docs: null, docsUrl: null, requires: [] },
       ];
@@ -176,12 +182,12 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
       assert.equal(host.firstElementChild.id, 'flag-row-all', 'the All row comes first');
       assert.equal(all().getAttribute('aria-checked'), 'false');
       all().click(); await tick(); await tick();
-      assert.deepEqual(calls.at(-1), ['PATCH', { flagsDemo: true, childFlag: true }]);
+      assert.deepEqual(calls.at(-1), ['PATCH', { [KEY]: true, childFlag: true }]);
       assert.equal(all().getAttribute('aria-checked'), 'true');
       all().focus();
       all().dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
       await tick(); await tick();
-      assert.deepEqual(calls.at(-1), ['PATCH', { flagsDemo: false, childFlag: false }]);
+      assert.deepEqual(calls.at(-1), ['PATCH', { [KEY]: false, childFlag: false }]);
       assert.equal(all().getAttribute('aria-checked'), 'false');
       assert.ok(doc.activeElement.hasAttribute('data-flag-all'), 'focus survives the repaint');
     } },
@@ -200,7 +206,7 @@ async function bootApp({ level, flags }) {
   class WSStub { constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; } send() {} close() {}
     addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); } emit(t, e) { (this._l[t] || []).forEach((fn) => fn(e)); } }
   window.WebSocket = WSStub;
-  const list = [{ key: 'flagsDemo', title: 'Flags demo', description: 'D', stage: 'experimental', on: !!flags.flagsDemo, source: 'default', locked: false, docs: null, docsUrl: null, requires: [] }];
+  const list = [flagRow({ on: !!flags[KEY] })];
   window.fetch = (u) => {
     const s = String(u);
     const body = s.startsWith('/api/flags') ? { flags: list } : s.startsWith('/api/settings') ? { root: '/tmp/x', default: '/tmp/x', flags } : { config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0 };
@@ -221,30 +227,30 @@ test('app: the Labs tab shows at every level; a flags frame flips the page; the 
   await checkRows([
     { name: 'the tab button is level simple and never gated, at simple, advanced and expert', run: async () => {
       for (const level of ['simple', 'advanced', 'expert']) {
-        const { doc } = await bootApp({ level, flags: { flagsDemo: false } });
+        const { doc } = await bootApp({ level, flags: { [KEY]: false } });
         const b = doc.querySelector('#settings-tabs button[data-tab="experimental"]');
         assert.equal(b.dataset.minLevel, 'simple');
         assert.ok(!gated(b), level);
         assert.ok(!doc.querySelector('.settings-pane[data-tab="experimental"]').classList.contains('hidden'), `${level}: the pane opens`);
       }
     } },
-    { name: 'a flags frame shows the demo note without a reload; hello carries flags too', run: async () => {
-      const { doc, frame } = await bootApp({ level: 'simple', flags: { flagsDemo: false } });
-      assert.ok(gated(doc.getElementById('flags-demo-note')));
-      frame({ type: 'flags', flags: { flagsDemo: true } });
-      assert.ok(!gated(doc.getElementById('flags-demo-note')));
-      frame({ type: 'hello', bootId: 'b', runs: [], flags: { flagsDemo: false } });
-      assert.ok(gated(doc.getElementById('flags-demo-note')));
+    { name: 'a flags frame shows the flagged note without a reload; hello carries flags too', run: async () => {
+      const { doc, frame } = await bootApp({ level: 'simple', flags: { [KEY]: false } });
+      assert.ok(gated(doc.getElementById('flagged-note')));
+      frame({ type: 'flags', flags: { [KEY]: true } });
+      assert.ok(!gated(doc.getElementById('flagged-note')));
+      frame({ type: 'hello', bootId: 'b', runs: [], flags: { [KEY]: false } });
+      assert.ok(gated(doc.getElementById('flagged-note')));
     } },
     { name: 'window.__np.flags.set exists; the chip deep-links to and focuses the row', run: async () => {
-      const { window, doc } = await bootApp({ level: 'expert', flags: { flagsDemo: true } });
+      const { window, doc } = await bootApp({ level: 'expert', flags: { [KEY]: true } });
       assert.equal(typeof window.__np.flags.set, 'function');
-      const a = doc.querySelector('#flags-demo-note a.flag-chip');
+      const a = doc.querySelector('#flagged-note a.flag-chip');
       window.location.hash = a.getAttribute('href').slice(1);
       window.dispatchEvent(new window.HashChangeEvent('hashchange'));
       for (let i = 0; i < 6; i++) await tick();
-      assert.ok(doc.getElementById('flag-row-flagsDemo').classList.contains('flag-row-target'));
-      assert.equal(doc.activeElement.dataset.flagSwitch, 'flagsDemo');
+      assert.ok(doc.getElementById(`flag-row-${KEY}`).classList.contains('flag-row-target'));
+      assert.equal(doc.activeElement.dataset.flagSwitch, KEY);
     } },
   ]);
 });
@@ -277,7 +283,7 @@ test('A4: a tab gets its Beta chip inside the label as plain text; other hosts k
   assert.equal(inside.textContent, 'Beta');
   assert.match(tab.textContent, /^Summaries\s*Beta$/);
   assert.equal(strip.children.length, strip.querySelectorAll('button[data-tab]').length, 'one element child per tab');
-  const b = doc.createElement('button'); b.dataset.flag = 'flagsDemo'; doc.body.appendChild(b);
+  const b = doc.createElement('button'); b.dataset.flag = KEY; doc.body.appendChild(b);
   chip(b);
   assert.equal(b.nextElementSibling.tagName, 'A', 'a non-tab button keeps the sibling link');
   const named = doc.createElement('span'); named.dataset.flagChip = 'commandSummaries'; doc.body.appendChild(named);

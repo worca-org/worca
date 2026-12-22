@@ -4,27 +4,16 @@
 // "Suggest an improvement") that about-links.mjs repaints from `app.bugsUrl`. Plus the
 // update state from GET /api/app/version (issue #841): the Latest / Update available badge,
 // the What's new / Changes since links, the update-check switch, Check now and the sidebar marker.
-import { test, afterEach } from 'node:test';
+// One app per file (test/helpers/shared-app-boot.mjs); a card nothing has painted yet and the version answer the page
+// loads with are in test/ui-settings-about-first-load.test.mjs.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { paintAboutInto, paintVersionStatusInto, paintUpdateMarkerInto } from '../ui/public/about-links.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-
-// package.json repository.url in browsable form (same normalisation as ui/server.mjs).
-const REPO_URL = pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
-// U+2014: what index.html's `&mdash;` placeholder parses to.
-const EM_DASH = '\u2014';
 
 // Fixture `app` values; deliberately not package.json's so painted and static states differ.
 const PAINTED_VERSION = '9.9.9-test';
@@ -49,10 +38,7 @@ const okSettings = () => ({
   app: { version: PAINTED_VERSION, repoUrl: PAINTED_REPO_URL, releaseUrl: PAINTED_RELEASE_URL },
 });
 
-const settingsView = () => {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  return dom.window.document.querySelector('.view[data-view="settings"]');
-};
+const settingsView = () => new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }).window.document.querySelector('.view[data-view="settings"]');
 
 // GET /api/app/version fixtures (issue #841).
 const vOutdated = () => ({ current: PAINTED_VERSION, latest: '10.0.0', status: 'outdated', enabled: true, checkedAt: '2026-10-23T00:00:00.000Z',
@@ -68,51 +54,37 @@ const uNotSupervised = { ...uEligible, canUpdate: false, reason: 'not-supervised
 const uFailed = { ...uEligible, lastResult: { state: 'failed', from: PAINTED_VERSION, to: '10.0.0', reason: 'npm could not write to /usr/local/lib/node_modules (EACCES)', output: 'npm error code EACCES', resumed: 2 } };
 const uSource = { ...uEligible, canUpdate: false, reason: 'source', message: 'Run from a git checkout: update with git pull, then worca ui restart.' };
 
-async function boot({ settings = okSettings, version = () => null, update, versions } = {}) {
+const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
+/** The server. `version`: (url) => the GET /api/app/version answer, null for a refusal. `update`: the GET /api/app/update
+ *  answer. `calls` gets { url, method, body } of every settings, version, update and health request. */
+const server = ({ version = () => null, update = uEligible, calls = [] } = {}) => (u, init) => {
+  const method = init.method || 'GET';
+  if (/\/api\/(app\/|health|settings)/.test(u)) calls.push({ url: u, method, body: init.body });
+  if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
+  if (u.includes('/api/app/update/versions')) return json({ current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
+  if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled: [] });
+  if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
+  if (u.includes('/api/app/update') && method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
+  if (u.includes('/api/app/update')) return json(update);
+  if (u.includes('/api/app/version')) { const v = version(u); return v ? json(v) : json({ error: 'off' }, 503); }
+  if (u.includes('/api/settings')) return json(method === 'POST' ? { ...okSettings(), ...JSON.parse(init.body) } : okSettings());
+  if (u.includes('/api/budget')) return json(okBudget());
+  if (u.includes('/api/projects')) return json({ projects: [] });
+  return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+};
+
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server() });
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+/** The shared app with this server's answers: the window's focus makes the page ask for the version again. */
+async function boot(answers = {}) {
   const calls = [];
-  const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  window.fetch = (url, init = {}) => {
-    const u = String(url);
-    if (u.includes('/api/app/update') || u.includes('/api/health')) calls.push({ url: u, method: init.method || 'GET', body: init.body });
-    if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
-    if (u.includes('/api/app/update/versions')) return json(versions ?? { current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
-    if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled: [] });
-    if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
-    if (u.includes('/api/app/update') && init.method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
-    if (u.includes('/api/app/update')) return update === null ? json({ error: 'off' }, 503) : json(update ?? uEligible);
-    if (u.includes('/api/app/version')) {
-      calls.push({ url: u, method: init.method || 'GET', body: init.body });
-      const v = version(u);
-      return Promise.resolve(v ? { ok: true, status: 200, json: async () => v } : { ok: false, status: 503, json: async () => ({ error: 'off' }) });
-    }
-    if (u.includes('/api/settings')) {
-      calls.push({ url: u, method: init.method || 'GET', body: init.body });
-      return Promise.resolve({ ok: true, status: 200, json: async () => (init.method === 'POST' ? { ...settings(), ...JSON.parse(init.body) } : settings()) });
-    }
-    if (u.includes('/api/budget'))
-      return Promise.resolve({ ok: true, status: 200, json: async () => okBudget() });
-    if (u.includes('/api/projects'))
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [] }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const $ = (sel) => window.document.querySelector(sel);
-  const openSettings = async () => {
-    window.location.hash = 'settings';
-    window.dispatchEvent(new window.Event('hashchange'));
-    await tick();
-  };
-  return { window, tick, $, openSettings, calls };
+  await app.fresh({ fetchHandler: server({ ...answers, calls }) });
+  const { window } = app;
+  window.dispatchEvent(new window.Event('focus'));
+  await tick();
+  const openSettings = async () => { app.go('settings'); await tick(); };
+  return { window, tick, $: (sel) => window.document.querySelector(sel), openSettings, calls };
 }
 
 test('opening Settings paints the version and repo link from the server payload', async () => {
@@ -125,33 +97,6 @@ test('opening Settings paints the version and repo link from the server payload'
   assert.equal($('#aboutRepoLink').textContent.trim(), PAINTED_REPO_TEXT, 'link text is the URL without its scheme');
   assert.equal($('#aboutRepoLink').getAttribute('target'), '_blank', 'paint never drops target');
   assert.equal($('#aboutRepoLink').getAttribute('rel'), 'noopener noreferrer', 'paint never drops rel');
-});
-
-// A table over two payloads: each row boots the page with its own GET /api/settings answer.
-test('a payload with no app block or malformed repoUrl/releaseUrl never blanks the card nor aborts the rest of the settings paint', async () => {
-  await checkRows([
-    { name: 'a payload with no `app` block leaves the static fallback alone (never blanks the card)', run: async () => {
-      const noApp = () => { const s = okSettings(); delete s.app; return s; };
-      const { $, openSettings } = await boot({ settings: noApp });
-      await openSettings();
-      assert.equal($('#aboutVersion').textContent.trim(), EM_DASH, 'placeholder kept, not emptied');
-      assert.equal($('#aboutVersion').hasAttribute('href'), false, 'placeholder still unlinked');
-      assert.equal($('#aboutRepoLink').getAttribute('href'), REPO_URL, 'static href kept');
-      // Without paintAbout's `if (!info) return` the throw would abort every later paint.
-      assert.equal($('#settingsLoadMsg').hidden, true, 'the rest of the settings paint still ran');
-      assert.equal($('#settingsLoadMsg').textContent, '');
-    } },
-    { name: 'malformed `repoUrl`/`releaseUrl` cannot abort the rest of the settings paint', run: async () => {
-      const badUrl = () => ({ ...okSettings(), app: { version: PAINTED_VERSION, repoUrl: 42, releaseUrl: null } });
-      const { $, openSettings } = await boot({ settings: badUrl });
-      await openSettings();
-      assert.equal($('#settingsLoadMsg').hidden, true, 'no throw reached the loadSettings catch');
-      assert.equal($('#settingsLoadMsg').textContent, '');
-      assert.equal($('#aboutRepoLink').getAttribute('href'), REPO_URL, 'static href kept');
-      assert.equal($('#aboutVersion').textContent.trim(), PAINTED_VERSION, 'the usable part still painted');
-      assert.equal($('#aboutVersion').hasAttribute('href'), false, 'no release link without a usable URL');
-    } },
-  ]);
 });
 
 // The feedback links: a table over three payloads through the pure about-links.mjs (no app.js),
@@ -315,7 +260,7 @@ test('Check now POSTs /api/app/version/check', async () => {
 
 test('the sidebar marker shows only while outdated and opens Settings › General', async () => {
   await checkRows([
-    { name: 'outdated at boot → visible with the version in its label; click routes to #settings', run: async () => {
+    { name: 'outdated → visible with the version in its label; click routes to #settings', run: async () => {
       const { window, $, tick } = await boot({ version: vOutdated });
       await tick();
       const m = $('#side-update');
@@ -338,7 +283,7 @@ test('the sidebar marker shows only while outdated and opens Settings › Genera
 // The pure painters (no app.js): malformed payloads never throw and always read as unknown.
 test('paintVersionStatusInto / paintUpdateMarkerInto: malformed payloads read as unknown, never throw', async () => {
   const sideFoot = () => {
-    const dom = trackDom(new JSDOM('<div id="side-foot"><a class="side-update" id="side-update" href="#settings" hidden aria-label="Update available" title="Update available"></a></div>'));
+    const dom = new JSDOM('<div id="side-foot"><a class="side-update" id="side-update" href="#settings" hidden aria-label="Update available" title="Update available"></a></div>');
     return dom.window.document;
   };
   await checkRows([
@@ -439,7 +384,7 @@ test('source build → git pull hint, no Choose version', async () => {
   assert.equal($('#aboutUpdateCmdRow').hidden, true);
 });
 
-test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async () => {
+test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async (t) => {
   const { $, openSettings, tick, calls } = await boot({ version: vOutdated, update: uEligible });
   await openSettings(); await tick(); await tick();
   $('#aboutUpdateGo').click();
@@ -449,6 +394,7 @@ test('Update to → confirm pane with "No runs are active."; Update & restart PO
   assert.equal($('#update-modal [data-pane="pick"]').hidden, true);
   assert.equal($('#updateConfirmRuns').textContent, 'No runs are active.');
   assert.equal($('#updateConfirmGo').disabled, false);
+  t.after(() => { $('#update-overlay').classList.add('hidden'); app.document.body.classList.remove('worca-updating'); });
   $('#updateConfirmGo').click();
   await tick(); await tick(); await tick();
   const posts = calls.filter((c) => c.method === 'POST' && /\/api\/app\/update$/.test(c.url));

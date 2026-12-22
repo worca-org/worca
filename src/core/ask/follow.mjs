@@ -53,7 +53,7 @@ export function attachRunFollower(orch, {
   const runName = () => title || snapshot().title || 'run';
   const finishLine = (status) => {
     // Duration/cost live on the orchestrator state, not the done payload
-    // (chat/renderers.mjs:53-74 reads them from meta the same way).
+    // (chat/renderers.mjs `renderDone` reads them from meta the same way).
     const state = snapshot();
     const name = runName();
     const parts = [`Run finished: "${name}" · ${status}`];

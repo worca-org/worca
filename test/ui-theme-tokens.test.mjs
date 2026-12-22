@@ -6,16 +6,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');            // comments stripped
 
-/** The declarations of the FIRST block opened by `selector` (the house ruleBody idiom). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = bare.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1] : null;
-}
 function declarations(body) {
   return body.split(';').map((s) => s.trim()).filter(Boolean).map((d) => {
     const i = d.indexOf(':'); return [d.slice(0, i).trim(), d.slice(i + 1).trim()];
@@ -51,7 +46,7 @@ const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|(?<![-\w])(?:white|b
 const EQUAL_ARMS = ['--green', '--peach', '--red', '--blue', '--violet', '--amber',   // D13's allowlist …
   '--teal', '--pink', '--indigo', '--lime', '--cocoa', '--slate'];                     // … + the six script-only bases (script-wizard plan S10)
 
-const rootBody = ruleBody(':root');
+const rootBody = ruleBody(bare, ':root');
 const tokens = new Map(declarations(rootBody));          // the diff counts and syntax colours live in :root too (D10)
 const arm = (name, which) => { const v = tokens.get(name); if (v == null) return null; const a = arms(v); return a ? a[which === 'dark' ? 1 : 0] : v; };
 
@@ -99,7 +94,7 @@ const PAIRS = [
   ['--ink', '--amber-wash', 4.5], ['--ink-2', '--amber-wash', 4.5], ['--ink', '--field-focus', 4.5], ['--ink', '--surface', 4.5], ['--ink-2', '--surface', 4.5],
   ['--hd-count-add', '--panel', 4.5], ['--hd-count-del', '--panel', 4.5],
   ...['comment', 'keyword', 'type', 'string', 'literal', 'title'].map((s) => [`--hd-syntax-${s}`, '--panel', 4.5]),
-  ['--chip-ink', '--field', 4.5], ['--trunc-ink', '--panel', 4.5], ['--h-blue-ink', '--blue-bg', 4.5], ['--h-peach-ink', '--peach-bg', 4.5],
+  ['--chip-ink', '--field', 4.5], ['--h-blue-ink', '--blue-bg', 4.5], ['--h-peach-ink', '--peach-bg', 4.5],
   ['--blue-ink-strong', '--blue-bg', 4.5], ['--violet-ink', '--violet-bg', 4.5],   // the PR state colours (.rd-pr-fill.pr-view / .pr-merged, .hd-pr-link)
   ['--amber-ink-strong', '--field', 4.5], ['--red-ink-strong', '--field', 4.5],   // the -strong amber and red inks on a --field ground
   ['--amber-ink-strong', '--panel', 4.5], ['--red-ink-strong', '--panel', 4.5],   // the account menu's spend card tones, flat on the --panel sheet

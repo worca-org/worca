@@ -4,8 +4,7 @@
 // `\n`-terminated JSON object per frame, stdout protocol-reserved.
 //
 // Deliberately dependency-free (no core imports): channel-worker-child.mjs
-// runs under a scrubbed env and imports THIS module and env-proxy.mjs only;
-// plugins vendor their own minimal copies (lib/message.mjs) and never import the host.
+// runs under a scrubbed env and imports THIS module and env-proxy.mjs only.
 //
 // Message contracts are ported from the pre-1.0 integrations adapter.js:
 //   NormalizedMessage = { title: string|null, body: MessageSegment[], severity }
@@ -30,9 +29,6 @@ export const CONNECTION_STATES = ['connecting', 'connected', 'degraded', 'discon
 /** Hard cap per protocol line; an oversize frame is a protocol violation and
  *  the supervisor kills + restarts the worker. */
 export const MAX_FRAME_BYTES = 1024 * 1024;
-
-/** Op/send error kinds — same vocabulary as PluginOpError (plugin spec §11). */
-export const ERROR_KINDS = ['auth', 'rate-limit', 'network', 'plugin', 'timeout', 'protocol'];
 
 export const HOST_FRAMES = ['hello', 'send', 'webhook', 'config', 'ping', 'shutdown', 'interaction-reply', 'react', 'history', 'typing', 'file'];
 export const WORKER_FRAMES = ['ready', 'status', 'inbound', 'send-result', 'webhook-result', 'state-delta', 'pong', 'log', 'interaction', 'file-chunk'];

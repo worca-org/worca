@@ -6,7 +6,7 @@
 // Lock shape: { [name]: { repo, subdir, pinnedSha, version, enabled,
 // installedAt, linked?: true, ...unknown keys preserved verbatim } }.
 // Sync IO mirrors settings.mjs: reads never throw; write is temp+rename atomic
-// (the settings.mjs:89-92 idiom, sync variant).
+// (the settings.mjs `persistSettings` idiom, sync variant).
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';

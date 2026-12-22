@@ -63,8 +63,9 @@ app). No token, SSH agent or host config of the operator reaches a target.
    raster flags (`CRAWL_CHROME_ARGS` in `tools/parity/flows.mjs`); without them anti-aliased rounded corners differed
    by 1 px dev vs dev. The flows
    get reduced motion only, because they wait on the app's own polling. The flows: open every page; send a chat message and see the reply; start a mock run from New run and see it hand
-   off to History; open that run from the Runs list and by a fresh link to it in History; change the theme and see it after a reload; turn on the Labs "Flags demo" switch and see its note
-   after a reload.
+   off to History; open that run from the Runs list and by a fresh link to it in History; change the theme and see it after a reload; turn on the
+   Labs switch of the first Settings card behind an off flag (today Tool panel, for Settings › Chat › Links in answers)
+   and see the card in its pane, also after a reload.
 
 The seed goes through the public API only (settings, onboarding, one project, one chat thread with one mock turn,
 one mock run finished to `done`, one run held at its clarify question), so it works the same in a container.

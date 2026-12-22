@@ -1,15 +1,33 @@
 // test/ui-setup-guide.test.mjs
 // ui/public/setup-assistant/guide.mjs — the setup guide's shell in jsdom with no app.js boot: the head, the 7-step nav,
-// the foot, the entries and the handle, focus, loading, and the house pins on its sources and CSS. Each step's own
-// rows sit with its painter's task (Welcome, Harness, Preferences here; Network, Models, Roles, Apply in their files).
-import { test } from 'node:test';
+// the foot, the entries and the handle, focus, loading, its look in the stylesheet, and (one app boot) where the app
+// goes when it closes. Each step's own rows sit with its painter's task (Welcome, Harness, Preferences here; Network,
+// Models, Roles, Apply in their files).
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { GUIDE_STEPS } from '../ui/public/setup-assistant/answers.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { open, reply, deferred, settle, SETTINGS, DETECT, DETECT_PROXY, STEPS3 } from './helpers/setup-guide-rig.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { importClosure } from './helpers/import-closure.mjs';
+import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { bootApp } from './helpers/onboarding-app-boot.mjs';
+import { open, reply, deferred, settle, saved, SETTINGS, DETECT, DETECT_PROXY, STEPS3, TEAM_NONE } from './helpers/setup-guide-rig.mjs';
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const trackDom = useDomRelease(afterEach);
+
+/** `sel`'s declarations outside any @media or @container, a later rule over an earlier one, as the browser reads them. */
+function styleOf(rules, sel) {
+  const own = rules.filter((r) => r.sel === sel && !r.media);
+  assert.ok(own.length, `the sheet has a rule for ${sel}`);
+  return Object.fromEntries(own.flatMap((r) => r.body.split(';')).map((d) => d.split(/:(.*)/s).map((x) => x?.trim())).filter(([k]) => k));
+}
+/** Each [selector, declarations] row holds in the sheet. */
+function checkLook(rules, rows) {
+  for (const [sel, want] of rows) {
+    const got = styleOf(rules, sel);
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want, sel);
+  }
+}
 
 /** A team entry whose home recommends the Advanced interface: Review has a change to apply. */
 const TEAM_HOME = { file: { found: false }, homes: [{ home: 'acme', hash: 'h1', keys: ['work.uiLevel'], values: { work: { uiLevel: 'advanced' } }, unmapped: [] }] };
@@ -319,100 +337,144 @@ test('load: a loading row, a failed load offers Try again', async () => {
   } finally { h.close(); }
 });
 
-test('module source: no HTML sinks, no CSS.escape; built on layoutDialog and guardModal', () => {
-  const dir = 'ui/public/setup-assistant';
-  const files = readdirSync(new URL(`../${dir}`, import.meta.url)).filter((f) => f.endsWith('.mjs'));
+test('the guide loads with every step in it, and nothing of the server', () => {
+  const { modules } = importClosure('ui/public/setup-assistant/guide.mjs');
+  // A step module that fails to load must fail the guide's own import, not leave a step with its heading only.
+  for (const m of ['copilot-flow', 'step-welcome', 'step-network', 'step-harness', 'step-models', 'step-roles', 'step-preferences', 'step-review', 'screen-apply']) {
+    assert.ok(modules.includes(`ui/public/setup-assistant/${m}.mjs`), m);
+  }
+  assert.deepEqual(modules.filter((m) => !/^(ui\/public|src\/shared)\//.test(m)), [], 'the browser gets only ui/public and src/shared');
+});
+
+// Read as text on purpose: a sink fed harmless words paints the same as textContent, so no painted step can show one.
+test('module source: no HTML sinks, no CSS.escape', () => {
+  const dir = new URL('../ui/public/setup-assistant/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.mjs'));
   assert.ok(files.includes('guide.mjs') && files.includes('ui.mjs') && files.includes('answers.mjs'), files.join(', '));
   for (const f of files) {
-    const src = read(`${dir}/${f}`);
+    const src = readFileSync(new URL(f, dir), 'utf8');
     for (const bad of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'CSS.escape']) assert.equal(src.includes(bad), false, `${f}: ${bad}`);
-    assert.equal(/from '\.\.\/\.\.\/src\//.test(src), false, `${f}: shared code is three levels up`);
-    assert.equal(/(?:from|import\()\s*'[^']*src\/core\//.test(src), false, `${f}: never src/core`);   // comments may name the server's files
   }
-  const guide = read(`${dir}/guide.mjs`);
-  assert.match(guide, /import \{ layoutDialog \} from '\.\.\/dialog-layout\.mjs'/);
-  assert.ok(guide.includes('guardModal('));
-  assert.ok(guide.includes("kind: 'form'"));
-  // Every painter and the Copilot flow are static imports: a step module that fails to load fails the guide's import
-  // instead of leaving a step with its heading only (review M2).
-  for (const m of ['copilot-flow', 'step-welcome', 'step-network', 'step-harness', 'step-models', 'step-roles', 'step-preferences', 'step-review', 'screen-apply']) {
-    assert.match(guide, new RegExp(`^import \\{ [^}]+ \\} from '\\./${m}\\.mjs';$`, 'm'), m);
-  }
-  assert.equal(/\bimport\(/.test(guide), false, 'no dynamic import');
-  assert.equal(/guideReady|optionalModule/.test(guide), false);
-  // A finished re-run goes to the welcome only when it applied something. Source check: booting app.js in jsdom is the heavy suite.
-  const app = read('ui/public/app.js');
-  assert.ok(app.includes("entry === 'rerun' && how === 'done' && applied"));
-  // The ready screen's three calls and the close rule live in app.js.
-  assert.ok(app.includes('setOnboardingPrefs({ setupFinished: true })') && app.includes('loadOnboarding({ recheck: true })'));
-  assert.ok(app.includes('if (next) location.hash = next;') && app.includes('if (readyShown || finishing) { gs.welcomeShown = true;') && app.includes('else showWelcome();'));
-  const gs = read('docs/getting-started.md');
+});
+
+test('the docs name the guide\'s buttons and its own section', () => {
+  const doc = (f) => readFileSync(new URL(`../docs/${f}`, import.meta.url), 'utf8');
+  const gs = doc('getting-started.md');
   assert.ok(gs.includes('Skip all')); assert.ok(gs.includes('Setup assistant › **Run setup**'));
-  assert.ok(read('docs/setup-assistant.md').includes('\n## The guide\n'));
-  // The old dialog's helper modules are gone with it (Reference C): nothing under ui/public may still name them.
-  assert.equal(existsSync(new URL('../ui/public/setup-where-agents-run.mjs', import.meta.url)), false);
-  assert.equal(existsSync(new URL('../ui/public/setup-vault-choice.mjs', import.meta.url)), false);
-  for (const f of files) assert.equal(/setup-where-agents-run|setup-vault-choice/.test(read(`${dir}/${f}`)), false, f);
+  assert.ok(doc('setup-assistant.md').includes('\n## The guide\n'));
+});
+
+test('closing the guide in the app: a first start ends on Chat, or where it was left with no welcome to come, a re-run on the welcome only when it applied something', async () => {
+  const { settings, proxy, providers, catalog } = saved();
+  const serves = { '/api/settings': settings, '/api/proxy/status': proxy, '/api/providers': providers, '/api/setup/detect': DETECT, '/api/setup/team': TEAM_NONE,
+    '/api/config': { config: { steps: {}, customModels: [] }, models: catalog, efforts: [] } };
+  const app = await bootApp({ trackDom, hash: 'getting-started', welcomeSeen: false, answer: (u, opts) => ((opts.method || 'GET') === 'GET' ? serves[u.split('?')[0]] : null) });
+  const { doc, window, posts, requests } = app;
+  const served = window.fetch;
+  const finished = deferred();   // the server's answer to "Setup is finished", held until the test lets it go
+  globalThis.fetch = window.fetch = (u, opts) => (u === '/api/setup/apply'
+    ? Promise.resolve({ ok: true, status: 202, json: async () => ({ id: 'stp_1', steps: STEPS3 }) })
+    : opts?.method === 'POST' && JSON.parse(opts.body).setupFinished ? finished.promise.then(() => served(u, opts)) : served(u, opts));
+  const $ = (sel) => doc.querySelector(`#setup-modal ${sel}`);
+  const until = async (what, fn) => { for (let i = 0; i < 100; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`not in time: ${what}`); };
+  const press = async (sel) => (await until(sel, () => $(`${sel}:not([disabled])`))).click();
+  const at = () => $('.sg-body')?.dataset.step;
+  const finish = async () => {   // press each step's main button; the last one closes the guide
+    for (let i = 0; i < 12 && at(); i++) { const was = at(); await press('.sg-primary'); await until(`the end of ${was}`, () => at() !== was); }
+    assert.equal(at(), undefined, 'the guide closed');
+  };
+  const welcomeIsUp = () => !doc.getElementById('welcome-modal').classList.contains('hidden');
+  const rerun = async () => { await app.show('settings/setup'); doc.getElementById('setupRunAgain').click(); await until('the guide', () => $('.sg-found-panel')); };
+
+  const firstStart = async () => {
+    (await until('the setup tile', () => doc.querySelector('.gs-setup-tile'))).click();
+    assert.equal((await until('Skip all', () => $('.sg-later'))).textContent, 'Skip all', 'the tile opens it as a first start');
+  };
+
+  // Escape while the server still answers: the person is past setup, so no welcome comes up now or on a later visit.
+  await firstStart();
+  for (let i = 0; i < 12 && at() !== 'apply'; i++) { const was = at(); await press('.sg-primary'); await until(`the end of ${was}`, () => at() !== was); }
+  assert.equal($('.sg-status').textContent, 'Working…');
+  pressEscape(window);
+  assert.equal(at(), undefined, 'the guide closed');
+  assert.equal(welcomeIsUp(), false);
+  await until('the welcome marked seen', () => posts.some((b) => b.welcomeSeen === true));
+  finished.resolve();
+  await until('the late answer', () => posts.some((b) => b.setupFinished === true));
+
+  await firstStart();
+  posts.length = 0; requests.length = 0;
+  await finish();
+  assert.equal(window.location.hash, '#chat');
+  assert.deepEqual(posts, [{ setupFinished: true }, { welcomeSeen: true }]);
+  assert.ok(requests.some((r) => r.url === '/api/onboarding?recheck=1'), 'the ready screen asks who is signed in now, not what was cached');
+  assert.equal(welcomeIsUp(), false);
+
+  await rerun();
+  assert.equal($('.sg-later').textContent, 'Cancel');
+  await finish();
+  assert.equal(welcomeIsUp(), false, 'nothing applied: back to the page it came from');
+
+  await rerun();
+  $('.sg-nav-step[data-step="prefs"]').click();
+  const limit = await until('the limit field', () => [...doc.querySelectorAll('#setup-modal [data-sa-field]')].find((n) => n.dataset.saField === 'work.pipelineCostLimitUsd'));
+  limit.value = '7'; limit.dispatchEvent(new window.Event('input', { bubbles: true }));
+  $('.sg-nav-step[data-step="review"]').click();
+  await press('.sg-primary');
+  await until('the apply request', () => at() === 'apply');
+  app.frame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
+  await press('.sg-finish');
+  await until('the welcome', welcomeIsUp);
 });
 
 test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
-  const css = readStyleCss();
-  assert.ok(css.includes('.setup-modal .card.setup-card.sg-card{width:min(920px,100%);max-height:calc(100dvh - clamp(24px,8vh,96px) - 24px);}'));
-  assert.ok(css.includes('.setup-modal.viewer-modal{place-items:start center;padding-top:clamp(24px,8vh,96px);}'), 'the card hangs from a fixed top, so steps do not move it');
-  assert.equal(css.includes('.setup-modal .card.setup-card{'), false, 'the old 640 px card rule is gone');
-  assert.equal(/\.sa-[a-z]/.test(css), false, 'no rule of the old dialog is left');
-  assert.ok(css.includes('.setup-card .sg-body{display:flex;flex-direction:column;gap:16px;min-width:0;container:sg-body / inline-size;}'));
-  assert.ok(css.includes('.setup-card.sg-card{--dlg-gap-head:20px;--dlg-gap-foot:20px;}'));   // the body's 20px 24px
-  assert.ok(css.includes('.setup-card .sg-nav{display:grid;grid-template-columns:repeat(var(--sg-steps,7),minmax(0,1fr));'));
-  assert.match(css, /\.setup-card \.sg-nav-bar\{[^}]*height:4px;[^}]*border-radius:var\(--r-xs\);[^}]*background:var\(--line-2\);/);
-  assert.ok(css.includes('.setup-card .sg-nav-step:is([data-state="done"],[data-state="current"]) .sg-nav-bar{background:var(--ink);}'));
-  assert.ok(css.includes('.setup-card .sg-nav-label{font-size:var(--fs-caption);'));
-  assert.ok(css.includes('.setup-card .sg-nav-step[aria-current="step"] .sg-nav-label{font-weight:600;color:var(--ink);}'));
-  assert.ok(css.includes('.setup-card .sg-sub{margin:0;font-size:var(--fs-body);color:var(--ink-2);}'));
-  // The right group is laid out from the right (primary, Back, second, status) and wraps upward, so on a narrow foot
-  // the status and the second button move to a row above and Back and the primary never split (CDP proof C4 at 390).
-  assert.match(css, /\.setup-card \.sg-foot-end\{[^}]*display:flex;[^}]*flex-direction:row-reverse;[^}]*flex-wrap:wrap-reverse;[^}]*margin-left:auto;/);
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-primary{order:1;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-back{order:2;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-second{order:3;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-status{order:4;}'));
-  assert.match(css, /\.setup-card \.sg-status\{[^}]*min-width:0;[^}]*overflow-wrap:anywhere;/);
-  // The way out keeps margin-right:auto (the foot's first child), and the foot wraps.
-  assert.ok(css.includes('.setup-card .dlg-foot .confirm-actions > :first-child:not(:last-child){margin-right:auto;}'));
-  assert.ok(css.includes('.setup-card .dlg-foot .confirm-actions{flex-wrap:wrap;}'));
-  // The head and foot rules always show in the guide, not only while content scrolls under them.
-  assert.ok(css.includes('.setup-card.dlg > .dlg-head::after,.setup-card.dlg > .dlg-foot::before{opacity:1;}'));
-  assert.match(css, /\.setup-card \.sg-row\{[^}]*flex-wrap:wrap[^}]*min-width:0[^}]*\}/);
-  assert.ok(css.includes('.badge.team{background:var(--blue-bg);color:var(--blue-ink-strong);}'));
-  assert.ok(css.includes('.setup-card .hint{color:var(--ink-2);}'));
-  // An error line stays red: .setup-card .hint.err comes after .setup-card .hint, with the same weight plus one class.
-  assert.ok(css.indexOf('.setup-card .hint.err{color:var(--red-ink);}') > css.indexOf('.setup-card .hint{color:var(--ink-2);}'));
-  assert.ok(css.includes('.setup-card .input::placeholder{color:var(--ink-2);}'));
-  assert.ok(css.includes('.setup-card .input[aria-invalid="true"].input::placeholder{color:var(--ink-2);}'));
-  // Never a scroller on the card: the dialog body is the one that scrolls.
-  const sgRules = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter((r) => /\.sg-/.test(r));
-  assert.ok(sgRules.length >= 12);
-  for (const r of sgRules) {
-    assert.equal(/overflow(-[xy])?:(auto|scroll)/.test(r), false, r);
-    assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(r), false, r);
+  const rules = styleRules();
+  checkLook(rules, [
+    ['.setup-modal .card.setup-card.sg-card', { width: 'min(920px,100%)', 'max-height': 'calc(100dvh - clamp(24px,8vh,96px) - 24px)' }],
+    // The card hangs from a fixed top, so steps do not move it.
+    ['.setup-modal.viewer-modal', { 'place-items': 'start center', 'padding-top': 'clamp(24px,8vh,96px)' }],
+    ['.setup-card .sg-body', { display: 'flex', 'flex-direction': 'column', gap: '16px', 'min-width': '0', container: 'sg-body / inline-size' }],
+    ['.setup-card.sg-card', { '--dlg-gap-head': '20px', '--dlg-gap-foot': '20px' }],   // the body's 20px 24px
+    ['.setup-card .sg-nav', { display: 'grid', 'grid-template-columns': 'repeat(var(--sg-steps,7),minmax(0,1fr))' }],
+    ['.setup-card .sg-nav-bar', { height: '4px', 'border-radius': 'var(--r-xs)', background: 'var(--line-2)' }],
+    ['.setup-card .sg-nav-step:is([data-state="done"],[data-state="current"]) .sg-nav-bar', { background: 'var(--ink)' }],
+    ['.setup-card .sg-nav-label', { 'font-size': 'var(--fs-caption)' }],
+    ['.setup-card .sg-nav-step[aria-current="step"] .sg-nav-label', { 'font-weight': '600', color: 'var(--ink)' }],
+    ['.setup-card .sg-sub', { margin: '0', 'font-size': 'var(--fs-body)', color: 'var(--ink-2)' }],
+    // The right group is laid out from the right (primary, Back, second, status) and wraps upward, so on a narrow foot
+    // the status and the second button move to a row above and Back and the primary never split.
+    ['.setup-card .sg-foot-end', { display: 'flex', 'flex-direction': 'row-reverse', 'flex-wrap': 'wrap-reverse', 'margin-left': 'auto' }],
+    ['.setup-card .sg-foot-end > .sg-primary', { order: '1' }],
+    ['.setup-card .sg-foot-end > .sg-back', { order: '2' }],
+    ['.setup-card .sg-foot-end > .sg-second', { order: '3' }],
+    ['.setup-card .sg-foot-end > .sg-status', { order: '4' }],
+    ['.setup-card .sg-status', { 'min-width': '0', 'overflow-wrap': 'anywhere' }],
+    // The way out keeps margin-right:auto (the foot's first child), and the foot wraps.
+    ['.setup-card .dlg-foot .confirm-actions > :first-child:not(:last-child)', { 'margin-right': 'auto' }],
+    ['.setup-card .dlg-foot .confirm-actions', { 'flex-wrap': 'wrap' }],
+    // The head and foot rules always show in the guide, not only while content scrolls under them.
+    ['.setup-card.dlg > .dlg-head::after,.setup-card.dlg > .dlg-foot::before', { opacity: '1' }],
+    ['.setup-card .sg-row', { 'flex-wrap': 'wrap', 'min-width': '0' }],
+    ['.badge.team', { background: 'var(--blue-bg)', color: 'var(--blue-ink-strong)' }],
+    ['.setup-card .hint', { color: 'var(--ink-2)' }],
+    ['.setup-card .hint.err', { color: 'var(--red-ink)' }],
+    ['.setup-card .input::placeholder', { color: 'var(--ink-2)' }],
+    ['.setup-card .input[aria-invalid="true"].input::placeholder', { color: 'var(--ink-2)' }],
+  ]);
+  const guide = rules.filter((r) => r.sel.includes('.sg-'));
+  assert.ok(guide.length >= 12);
+  for (const { sel, body, media } of guide) {
+    // Never a scroller on the card: the dialog body is the one that scrolls.
+    assert.doesNotMatch(body, /overflow(-[xy])?:(auto|scroll)/, sel);
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, sel);
+    assert.doesNotMatch(media, /@media/, `the guide follows its card's width, not the window's: ${sel}`);
+    for (const one of sel.split(/,(?![^(]*\))/)) assert.match(one.trim(), /^\.setup-(card|modal)[ .]/, 'a guide rule reaches nothing outside the guide');
   }
-  // Each @media block, braces counted: none holds a guide rule.
-  for (const m of css.matchAll(/@media[^{]*\{/g)) {
-    let depth = 1; let i = m.index + m[0].length; const from = i;
-    while (depth && i < css.length) { if (css[i] === '{') depth++; else if (css[i] === '}') depth--; i++; }
-    assert.equal(css.slice(from, i).includes('.sg-'), false, `no @media rule for the guide: ${m[0]}`);
-  }
-  const setupRules = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter((r) => /(^|\n)\s*\.setup-/.test(r));
-  for (const r of setupRules) assert.equal(r.includes('ink-3'), false, r);
-  // Every new rule starts its line with .setup-card or .setup-modal (the split-by-feature check reads line starts).
-  const part = read('ui/public/setup-assistant/setup-wizard.css');
-  for (const line of part.split('\n').filter((l) => l.includes('.sg-') && !l.trimStart().startsWith('/*'))) {
-    assert.ok(/^\s*\.setup-(card|modal)[ .]/.test(line), line);   // indented inside @container
-  }
+  assert.deepEqual(rules.filter((r) => r.sel.includes('.setup-') && r.body.includes('ink-3')).map((r) => r.sel), []);
 });
 
 // ── T4: Welcome (step-welcome.mjs) ──
-import { check as row, TEAM_NONE } from './helpers/setup-guide-rig.mjs';
+import { check as row } from './helpers/setup-guide-rig.mjs';
 
 const bodyOf = (w) => (typeof w.body === 'string' ? JSON.parse(w.body) : w.body);
 const TEAM_FILE = { file: { found: true, ok: true, path: '~/.worca-cc/team-setup.json', hash: 'aaaa', warnings: [], unmapped: [],
@@ -947,10 +1009,11 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     assert.deepEqual(notReady(h), ['codex'], 'unpicked, it is a not-ready card again: nothing to press');
   } finally { h.close(); }
   // The look (jsdom loads no stylesheet): a --line-2 border at --r-md; picked is an ink outline, never a fill.
-  const css = readStyleCss();
-  assert.match(css, /\.setup-card \.sg-tile\{[^}]*border:1px solid var\(--line-2\);[^}]*border-radius:var\(--r-md\);/);
-  assert.ok(css.includes('.setup-card .sg-tile[aria-pressed="true"]:not(:focus-visible){outline:1px solid var(--ink);outline-offset:-2px;}'));
-  assert.ok(css.includes('.setup-card .sg-hc[data-start]{border-color:var(--ink);outline:1px solid var(--ink);}'));
+  checkLook(styleRules(), [
+    ['.setup-card .sg-tile', { border: '1px solid var(--line-2)', 'border-radius': 'var(--r-md)' }],
+    ['.setup-card .sg-tile[aria-pressed="true"]:not(:focus-visible)', { outline: '1px solid var(--ink)', 'outline-offset': '-2px' }],
+    ['.setup-card .sg-hc[data-start]', { 'border-color': 'var(--ink)', outline: '1px solid var(--ink)' }],
+  ]);
 });
 
 test('Harness: Start runs here moves where runs start; dropping the run harness moves runEngine', async () => {
@@ -1433,17 +1496,17 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
 });
 
 test('Preferences CSS: level and place tiles reuse the tile, the posture rows', () => {
-  const css = readStyleCss();
-  assert.match(css, /\.setup-card \.sg-pref\{[^}]*border:1px solid var\(--line\);[^}]*border-radius:var\(--r-md\);/);
-  assert.match(css, /\.setup-card \.sg-level\{[^}]*flex:1 1 200px;/);
-  assert.match(css, /\.setup-card \.sg-places\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\);/);
-  assert.match(css, /\.setup-card \.sg-place:disabled\{/);
-  // The place tip: one box above the three tiles (the group is its containing block; under them it would run past the
-  // short card and the dialog body's bottom), on hover and on keyboard focus.
-  assert.match(css, /\.setup-card \.sg-places\{[^}]*position:relative;/);
-  assert.match(css, /\.setup-card \.sg-place\[data-tip\]::after\{content:attr\(data-tip\);[^}]*bottom:calc\(100% \+ 6px\);left:0;right:0;[^}]*white-space:pre-line;/);
-  assert.ok(css.includes('.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after{display:block;'));
-  assert.match(css, /\.setup-card \.sg-posture-row\{/);
+  checkLook(styleRules(), [
+    ['.setup-card .sg-pref', { border: '1px solid var(--line)', 'border-radius': 'var(--r-md)' }],
+    ['.setup-card .sg-level', { flex: '1 1 200px' }],
+    // The places are the tip's containing block: one box above the three tiles (under them it would run past the short
+    // card and the dialog body's bottom), on hover and on keyboard focus.
+    ['.setup-card .sg-places', { 'grid-template-columns': 'repeat(3,minmax(0,1fr))', position: 'relative' }],
+    ['.setup-card .sg-place:disabled', { cursor: 'not-allowed' }],
+    ['.setup-card .sg-place[data-tip]::after', { content: 'attr(data-tip)', display: 'none', bottom: 'calc(100% + 6px)', left: '0', right: '0', 'white-space': 'pre-line' }],
+    ['.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after', { display: 'block' }],
+    ['.setup-card .sg-posture-row', { display: 'flex' }],
+  ]);
 });
 
 // T10: the Review half of "first start skips Network when the direct route works".

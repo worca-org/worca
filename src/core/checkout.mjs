@@ -44,7 +44,7 @@ const isUnder = (child, parent) => { const c = canon(child); const p = canon(par
 export const busyRunIds = (extra = []) => new Set([
   ...busyRunIdsFromPidFile(actionsPidFile(worcaHome())), ...busyRunIdsFromPidFile(terminalPidFile(worcaHome())), ...extra]);
 
-/** The project dir of a single-project row, exactly as rowToState derives it (artifacts.mjs:2249). Workflow tests 3a
+/** The project dir of a single-project row, exactly as rowToState derives it (artifacts.mjs). Workflow tests 3a
  *  (final review C1): a test try ran in Worca's copy of the project, so its row resolves there (store.mjs runProjectDir),
  *  never to the person's folder. */
 const projectDirOfRow = (row) => projectDirOfSavedRow(row);
@@ -117,7 +117,7 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
     const want = all.filter((m) => !members || members.includes(m.projectKey));
     if (!want.length) throw cerr('no such member in this run', 'BAD_REQUEST');
     // D30: the harness sets status 'done' (DB and runs-Map entry) BEFORE its `finally` teardown commits and
-    // removes the worktree (run-harness.mjs:1366-1370 vs :1468-1478). isFinishing(id) is true while this
+    // removes the worktree (run-harness.mjs `_run()`: its done step vs its `finally`). isFinishing(id) is true while this
     // server's run()/resume() promise for the run has not settled (entry.settled, Step 10). Adopting the
     // worktree then would let teardown commit setup output (package-lock.json) into the branch and delete
     // the folder under a running `npm ci`. The worktreeRemoved stamp is NOT used: teardown can skip it.
@@ -148,9 +148,9 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
         }
       }
       // The branch exists now, so createWorktree takes its `worktree add <dir> <branch>` path.
-      // sourceBranch only has to be present and differ from the feature name (its :250 guard).
-      // The reuse path does not rev-parse sourceBranch (worktree.mjs:273-286); it only has to be
-      // non-empty and differ by sanitized name (:241, :250).
+      // sourceBranch only has to be present and differ from the feature name (its same-name guard).
+      // The reuse path does not rev-parse sourceBranch (createWorktree's `reusedExisting` arm); it only has to be
+      // non-empty and differ by sanitized name.
       const made = await createWorktree({ projectDir: m.projectDir, pipelineId: row.id,
         sourceBranch: m.br.source && m.br.source !== feature ? m.br.source : 'HEAD',
         featureBranch: feature, baseDir: dirname(target), checkoutName: basename(target) });
@@ -174,7 +174,7 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
     return { members: out, warnings };
 }
 
-/** Targeted UPDATE (pipeline-delete.mjs:388 pattern): never writeState. mutate(br, projectKey). */
+/** Targeted UPDATE (releaseRetainedTargets pattern, pipeline-delete.mjs): never writeState. mutate(br, projectKey). */
 export function updateBranchRecords(rowId, keys, mutate) {
   if (!keys.length) return;
   tx(() => {
@@ -276,7 +276,7 @@ export function discardCheckout({ id, members = null, force = false, stopService
       if (!snap.ok && !force) throw cerr(`Could not save uncommitted changes (${snap.message || snap.step}). Discard anyway to lose them.`, 'SNAPSHOT_FAILED');
       if (snap.ok && snap.file) patches.push(snap.file);                    // clean tree → file:null, no patch
       const m = membersOfRow(row).find((x) => x.projectKey === rec.projectKey);
-      // removeWorktree never throws (worktree.mjs:321-351): check ok, or the marker would be cleared
+      // removeWorktree never throws (worktree.mjs): check ok, or the marker would be cleared
       // while the folder is still on disk and no longer protected from the sweep.
       const rm = await removeWorktree({ projectDir: m.projectDir, worktreeDir: rec.worktreeDir, branch: null, force: true });
       if (!rm.ok && existsSync(rec.worktreeDir)) {

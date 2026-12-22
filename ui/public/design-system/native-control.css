@@ -59,7 +59,7 @@ input[type="radio"]:disabled:checked{background:var(--seq);border-color:var(--se
   box-shadow:inset 0 0 0 3.5px var(--panel);}
 input[type="checkbox"]:focus-visible,
 input[type="radio"]:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-/* markdown task lists (:3019 sets the gap; the blanket margin:0 above would
+/* markdown task lists (chat/ask-worca-live.css sets the gap; the blanket margin:0 above would
    otherwise win on source order) */
 .ask-md input[type="checkbox"]{margin-right:6px;}
 
@@ -70,7 +70,7 @@ input[type="radio"]:focus-visible{outline:2px solid var(--ink);outline-offset:2p
 
 
 /* ---- checkbox rows inside a .field ----
-   .check-row carried NO rule, so `.field > label` (:304) claimed it: block,
+   .check-row carried NO rule, so `.field > label` claimed it: block,
    600 weight, 13px, 8px bottom margin — which is why "No cap" rendered as a
    heading welded to its box. Equal specificity class-count, so the qualified
    selectors are what win. */
@@ -103,7 +103,7 @@ input[type="radio"]:focus-visible{outline:2px solid var(--ink);outline-offset:2p
 .opt-row .opt-sub{flex:0 0 auto;font:400 var(--fs-meta) var(--mono);color:var(--ink-3);}
 
 /* ---- chips ----
-   .chip-select (:1400) already drew the pill and never had a selected state,
+   .chip-select already drew the pill and never had a selected state,
    so the box inside was carrying it alone. */
 .chip-select label{transition:background .14s,border-color .14s;}
 .chip-select label:hover{border-color:var(--ink-3);}
@@ -138,13 +138,13 @@ input[type="search"]::-webkit-search-decoration{-webkit-appearance:none;}
   place-items:center;padding:0;}
 .field-clear:hover{background:var(--ink-3);color:var(--on-ink);}
 .field-clear[hidden]{display:none;}
-/* the OS disclosure triangle, everywhere — .advanced (:601) already did it locally */
+/* the OS disclosure triangle, everywhere — .advanced>summary already did it locally */
 .disclosure > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;}
 .disclosure > summary::-webkit-details-marker{display:none;}
 .disclosure > summary::before{content:"";width:0;height:0;flex:0 0 auto;
   border:4.5px solid transparent;border-left-color:var(--ink-3);
   transition:transform .16s;transform-origin:2px 50%;}
 .disclosure[open] > summary::before{transform:rotate(90deg);}
-/* Firefox has no ::-webkit-scrollbar, so :899 never reaches it */
+/* Firefox has no ::-webkit-scrollbar, so the rules in shell/scrollbars.css never reach it */
 html{scrollbar-color:var(--line-2) transparent;scrollbar-width:thin;}
 

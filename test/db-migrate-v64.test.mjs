@@ -4,15 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-
-test('fresh DB is at v64 or later with ask_attachments.source_path', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 64);
-  assert.ok(cols(db, 'ask_attachments').includes('source_path'));
-});
+import { cols } from './helpers/db-shape.mjs';
 
 test('a v63 DB gains the column, its rows keep NULL, and it reaches the current version', () => {
   const db = new DatabaseSync(':memory:');

@@ -46,14 +46,10 @@ test('seed: settings, onboarding, project, thread, one finished run and one run 
 
 // The first browser load shows the one-time role-defaults toast and records it seen; the shots reload the page, so
 // whether the toast is on the first shot depended on that POST beating the reload (chat-home/light: 72,592 px).
-test('seed: one-time onboarding notices are seen before any browser loads, the way the app records them', async () => {
+test('seed: one-time onboarding notices are seen before any browser loads', async () => {
   const f = fakeServer();
   await seed({ base: 'http://x', projectPath: '/p' }, { fetchImpl: f.fetchImpl, helloImpl: f.helloImpl, pollMs: 1 });
   assert.deepEqual(f.bodies['POST /api/onboarding'], { welcomeSeen: true, roleDefaultsNoticeSeen: true });
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  for (const flag of Object.keys(f.bodies['POST /api/onboarding'])) {
-    assert.ok(app.includes(`setOnboardingPrefs({ ${flag}: true })`), `app.js records ${flag} when it shows its notice`);
-  }
 });
 
 test('finishRun answers a planner clarify ask (kind clarify) like a questions ask', async () => {

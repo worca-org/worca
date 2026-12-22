@@ -9,7 +9,9 @@
 import { afterEach } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
+import { installAppDom } from './app-dom.mjs';
 import { useDomRelease } from './jsdom-release.mjs';
+import { settle as settleWindow } from './wait.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -21,24 +23,7 @@ const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url)
 export async function bootApp({ fetchHandler, hooks = null, local = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() {
-      this.readyState = 1; // OPEN — app.js gates backfill subscribes on wsReady
-      this._listeners = {};
-      wsBox.ws = this;
-    }
-    send() {}
-    close() {}
-    addEventListener(type, fn) {
-      (this._listeners[type] ||= []).push(fn);
-    }
-    dispatch(type, evt) {
-      (this._listeners[type] || []).forEach((fn) => fn(evt));
-    }
-  };
+  const { wsBox } = installAppDom(window);
 
   // Record fetch calls; default to a benign JSON 200 for the boot fetches.
   const calls = [];
@@ -68,7 +53,7 @@ export async function bootApp({ fetchHandler, hooks = null, local = null } = {})
   for (const [k, v] of Object.entries(local || {})) window.localStorage.setItem(k, v);
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
+  await settleWindow(window, 1);
 
   function dispatch(msg) {
     wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
@@ -83,9 +68,7 @@ export async function bootApp({ fetchHandler, hooks = null, local = null } = {})
     window.localStorage.removeItem('worca-cc.runs.last');
     go('runs');
   };
-  const settle = async (n = 3) => {
-    for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
-  };
+  const settle = (n) => settleWindow(window, n);
 
   return { window, dispatch, go, showRunning, settle, calls, wsBox };
 }

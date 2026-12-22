@@ -4,9 +4,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { FRESH, cols, shape } from './helpers/db-shape.mjs';
 
 useTempHome(after);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name);
 const TABLES = ['terminal_sessions', 'terminal_blocks', 'terminal_audit', 'terminal_worktrees'];
 
 test('a DB stamped 49 gains the terminal tables', () => {
@@ -17,10 +17,8 @@ test('a DB stamped 49 gains the terminal tables', () => {
   _resetForTests();
   db = getDb();
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'terminal_blocks'), ['id', 'session_id', 'seq', 'source', 'run_id', 'member', 'command', 'cwd', 'status',
-    'exit_code', 'started_at', 'ended_at', 'duration_ms', 'output', 'output_bytes', 'output_truncated', 'run_by', 'stopped_by']);
+  assert.deepEqual(shape(db), FRESH);
   assert.ok(cols(db, 'terminal_sessions').includes('created_by'));
-  assert.deepEqual(cols(db, 'terminal_audit'), ['id', 'ts', 'session_id', 'block_seq', 'run_id', 'actor', 'action', 'detail']);
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_terminal_blocks_run'").get());
 });
 

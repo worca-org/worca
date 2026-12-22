@@ -393,6 +393,46 @@ test('resume --confirm-model: refused when nothing is pending, on a mismatch, an
   assert.doesNotMatch(ok.stderr, /confirm/i, 'a matching confirmation passes the check (it stops later, at the missing work folder)');
 });
 
+// The flags of `worca resume` in both forms, a value left out, and an unknown flag. Each row stops at a refusal, and the
+// refusal shows what the CLI read.
+test('resume flags: --flag=value is read, a missing model id is refused, an unknown flag is ignored; no run starts', async () => {
+  const seed = async (point) => (await seedPipeline(noProjectWorkDir('abcd1234'), { title: 'flags run', status: 'paused',
+    branch: { workMode: 'none', runRootMode: 'detached' }, resumePoint: graphResumePoint({ pipelineDir: worcaHome(), ...point }) })).id;
+  const statusOf = (id) => getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status;
+  const unknownX = /^worca resume: unknown model "x"; add it to the catalog first$/m;
+  const reached = /work folder missing/;   // every flag was accepted: the resume stopped at the run's own missing folder
+  const rows = [
+    [['--model=x'], unknownX],
+    [['--model', 'x'], unknownX],
+    [['--nope', '--nah=1', '--model=x'], unknownX],
+    [['--engine=codex', '--model=claude-opus-5-5'], /^worca resume: model "claude-opus-5-5" runs on claude\b.*, not on codex$/m],
+    [['--confirm-model=claude-opus-5-5'], /not waiting for a model confirmation/],
+    [['--model'], /^worca resume: --model needs a model id$/m],
+    [['--model='], /^worca resume: --model needs a model id$/m],
+    [['--confirm-model'], /^worca resume: --confirm-model needs a model id$/m],
+    [['--engine=codex'], /permission rules this engine cannot enforce/, { guardrailsId: 'normal' }],
+    [['--engine=codex', '--allow-unguarded-engine'], reached, { guardrailsId: 'normal' }],
+    [['--engine=codex', '--allow-unguarded-engine=false'], /permission rules this engine cannot enforce/, { guardrailsId: 'normal' }],
+    [['--engine'], reached],
+    [['--effort'], reached],
+    [['--reason'], reached],
+  ];
+  const ids = [];
+  for (const [, , point] of rows) ids.push(await seed(point));
+  await checkRows(await Promise.all(rows.map(async ([flags, re], i) => {
+    const r = await run(['resume', ids[i], '--mock', '--yes', ...flags]);
+    return { name: flags.join(' '), run: () => {
+      assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+      assert.match(r.stderr, re);
+      if (re !== reached) assert.equal(statusOf(ids[i]), 'paused', 'refused before anything started');
+    } };
+  })));
+  const last = await seed();
+  const r = await run(['resume', '--effort', 'high', '--reason', 'why', last, '--model=x']);
+  assert.match(r.stderr, unknownX, 'the id is found after flags that take a value');
+  assert.equal(statusOf(last), 'paused');
+});
+
 test('resume refuses a workspace run whose workspace is gone: exit 1 with the app\'s reason, and the run stays paused', async () => {
   const a = await realpath(tmpDir('worca-cc-cliresume-ws-'));
   const members = [{ projectKey: projectKey(a), projectDir: a, projectName: 'a' }];

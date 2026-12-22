@@ -5,7 +5,7 @@
 // screenshots). Folders open in place and keep their state across live updates; the header's search lists every
 // match flat with a "where" caption. Pure DOM over the list the caller hands in; opening and downloading are
 // callbacks. Every string from data goes through textContent.
-import { groupArtifactsByKind, BULK_KIND_THRESHOLD } from '../artifact-view-c4.mjs';
+import { groupArtifactsByKind, BULK_KIND_THRESHOLD } from './render.mjs';
 import { relOf, baseName, displayPath, isAbsolutePath, formatBytes, midTruncate, previewKindFor } from './common.mjs';
 
 const RUN = '__run__';

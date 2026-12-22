@@ -20,7 +20,7 @@ import net from 'node:net';
 import http from 'node:http';
 import dns from 'node:dns/promises';
 import { networkInterfaces } from 'node:os';
-import { createProxy, normalizeHost, hostMatches } from '../../egress-proxy.mjs';
+import { createProxy, normalizeHost } from '../../egress-proxy.mjs';
 import { httpsProxyFor, withoutProxyLogin } from '../../env-proxy.mjs';
 import { classifyAddress } from '../../net-address.mjs';
 
@@ -162,9 +162,6 @@ export function sandboxPolicy(network) {
   for (const e of network.allowOut || []) for (const v of e.startsWith('.') ? [e, e.slice(1)] : [e]) if (v && !allow.includes(v)) allow.push(v);
   return { mode: 'allow', allow, deny: [...(network.denyOut || [])] };
 }
-
-/** Is `host` refused by the policy's deny list (for the tests and the run log)? */
-export const deniedBy = (host, policy) => (policy.deny || []).some((d) => hostMatches(host, d, { subdomainsOnly: true }));
 
 const MAX_LINE = 8 * 1024 * 1024;
 const MAX_CONNS = 256;

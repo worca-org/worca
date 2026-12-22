@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests as closeDbForTests } from '../../src/core/db.mjs';
 import { tmpDir } from './tmp.mjs';
+import { sleep, waitFor as pollFor } from './wait.mjs';
 
 const JSONH = { 'Content-Type': 'application/json' };
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_FLAGS'];
@@ -22,17 +23,6 @@ function gitInit(dir) {
   g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
   writeFileSync(join(dir, 'README.md'), '# x\n');
   g(['add', '-A']); g(['commit', '-qm', 'init']);
-}
-
-/** Polls `pred` (sync or async) every 15 ms until it returns a truthy value, which it resolves with. */
-async function poll(pred, ms, what) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await pred();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error(`${what} timed out`);
-    await new Promise((r) => setTimeout(r, 15));
-  }
 }
 
 /**
@@ -117,15 +107,15 @@ export async function bootDesignChat(after) {
     return new Promise((res, rej) => { ws.once('open', () => res(ws)); ws.once('error', rej); });
   }
 
-  const waitFrame = (frames, pred, ms = WAIT_MS) => poll(() => frames.find(pred), ms, 'waitFrame');
-  const waitFor = (fn, ms = WAIT_MS) => poll(fn, ms, 'waitFor');
+  const waitFor = (fn, ms = WAIT_MS) => pollFor(fn, { timeout: ms, step: 15 });
+  const waitFrame = (frames, pred, ms = WAIT_MS) => waitFor(() => frames.find(pred), ms);
 
   /** The thread's snapshot once no job runs on it (`inFlight` is null while a job is only reserved). */
   async function settled(threadId) {
     for (let i = 0; i < 600; i++) {
       const s = await call('GET', `/api/ask/threads/${threadId}`);
       if (!s.body?.inFlight) return s.body;
-      await new Promise((r) => setTimeout(r, 15));
+      await sleep(15);
     }
     throw new Error('the turn never settled');
   }

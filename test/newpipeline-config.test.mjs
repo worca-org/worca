@@ -1,39 +1,43 @@
-// test/newpipeline-config.test.mjs
-import { test, afterEach } from 'node:test';
+// test/newpipeline-config.test.mjs — the New run form's workflow panel (rows, loops, saves) and its guardrails picker,
+// in the real app, booted once. What the form takes from the first answer of the app's life (the agent list, the install's
+// default guardrails) is in newpipeline-config-first-load.test.mjs and newpipeline-config-upgraded-install.test.mjs.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj';
+const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+let server = null;   // the test's own answers first
+const app = useSharedApp({ before, beforeEach, after }, {
+  resetHash: 'new',
+  fetchHandler: (url, opts) => {
+    const own = server && server(url, opts);
+    if (own) return own;
+    if (url.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: PROJECT, exists: true }] });
+    if (url.includes('/api/workflows')) return ok({ workflows: [] });
+    if (url.includes('/api/agents')) return ok({ agents: AGENTS });
+    return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+  },
+  // the rows' change handler names these two without `window.`
+  setup: (window) => { for (const k of ['HTMLInputElement', 'HTMLSelectElement']) globalThis[k] = window[k]; },
+});
 
-// Boot app.js in jsdom with a controllable fetch. Mirrors test/ui-cost.test.mjs.
-async function boot({ fetchHandler } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; }
-    send() {} close() {}
-    addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
-  };
-  window.fetch = (url, opts) => {
-    if (fetchHandler) { const r = fetchHandler(String(url), opts || {}); if (r) return r; }
-    if (String(url).includes('/api/projects')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) });
-    }
-    if (String(url).includes('/api/workflows')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [] }) });
-    }
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
+/** New run as a fresh page shows it with the test's answers: the last test's project, workflow and rows dropped, then the
+ *  project list read again, whose only project is picked. */
+async function boot({ fetchHandler = null } = {}) {
+  const { window, document: doc } = app;
+  server = (url) => (url.includes('/api/config') ? ok({ config: { steps: {}, customModels: [], activeWorkflowId: 'wf_default' }, models: [], efforts: [] }) : null);
+  await app.fresh();
+  const projects = doc.getElementById('projectSelect');
+  projects.value = '';
+  projects.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await app.settle(6);
+  assert.equal(doc.getElementById('workflowSelect').value, 'wf_default');
+  server = fetchHandler;
+  app.go('new');   // a new visit reads the workflows again
+  app.recv({ type: 'projects-changed' });
+  await app.settle(6);
   return { window };
 }
 
@@ -121,12 +125,6 @@ test('buildNodeConfigRows (v1 steps): order, labels/colors, run-config overlay, 
   ]);
 });
 
-import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
 test('renderEffortSelect lists the model\'s efforts on the row\'s harness', async () => {
   const { window } = await boot();
   const effortSel = window.document.createElement('select');
@@ -160,10 +158,18 @@ const SAVED_WF = {
   ],
   feedbacks: [{ id: 'fb_0', from: 's2_0', to: 's1_0' }],
 };
+// The app reads the agent list once and keeps it, so every test of the file has the same one.
 const AGENTS = [
-  { key: 'planner', displayName: 'Plan', color: 'violet', order: 1 },
-  { key: 'implementer', displayName: 'Implement', color: 'peach', order: 3 },
-  { key: 'reviewer', displayName: 'Review', color: 'blue', order: 4 },
+  { key: 'planner', displayName: 'Plan', color: 'violet', order: 1,
+    inputs: [{ id: 'task', type: 'md', required: true }],
+    outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
+  { key: 'implementer', displayName: 'Implement', color: 'peach', order: 3,
+    inputs: [{ id: 'fix', type: 'md', required: false, loop: true },
+      { id: 'plan', type: 'md', required: true }],
+    outputs: [{ id: 'done', type: 'void', when: 'always' }] },
+  { key: 'reviewer', displayName: 'Review', color: 'blue', order: 4,
+    inputs: [{ id: 'plan', type: 'md', required: true }, { id: 'done', type: 'void', required: false }],
+    outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
 ];
 const MODELS = [
   { id: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['medium', 'high', 'max'] },
@@ -180,9 +186,6 @@ function workflowFetch(extraConfig = {}) {
     }
     if (url.includes('/api/workflows')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [{ id: 'wf_default', name: 'Default' }, SAVED_WF] }) });
-    }
-    if (url.includes('/api/agents')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: AGENTS }) });
     }
     if (url.includes('/api/config')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [], ...extraConfig }, models: MODELS, efforts: ['medium', 'high', 'max'] }) });
@@ -305,7 +308,7 @@ test('submitting posts the selected workflowId (default first, then a picked sav
     fetchHandler: (url, opts) => {
       if (url.includes('/api/run') && opts && opts.method === 'POST') {
         runs.push(JSON.parse(opts.body));
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: `r${runs.length}` }) });
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: app.uid() }) });
       }
       return base(url);
     },
@@ -503,27 +506,6 @@ test('a failing GET /api/workflows keeps the dropdown entries and the active sel
   assert.ok(window.document.querySelectorAll('#agents-rows .agent-row').length > 0, 'node rows still rendered');
 });
 
-// An empty registry is a failed /api/agents fetch, not a real state: painting
-// rows against it silently strips capability (labels degrade to raw keys, all
-// questions toggles vanish). It must paint the could-not-load hint instead.
-test('a failing GET /api/agents paints the could-not-load hint instead of capability-stripped rows', async () => {
-  const base = workflowFetch();
-  const { window } = await boot({ fetchHandler: (url, opts) => {
-    if (String(url).includes('/api/agents')) {
-      return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
-    }
-    return base(url, opts);
-  } });
-  selectProjectAnd(window);
-  await new Promise((r) => setTimeout(r, 0));
-  pickWorkflow(window, 'wf_x');
-  await new Promise((r) => setTimeout(r, 0));
-  await new Promise((r) => setTimeout(r, 0));
-  const host = window.document.querySelector('#agents-rows');
-  assert.match(host.textContent, /Could not load this workflow/, 'hint painted');
-  assert.equal(host.querySelectorAll('.step-model').length, 0, 'no capability-stripped rows');
-});
-
 // ── guardrails picker (per-run model) ────────────────────────────────────────
 
 const GR_EMPTY = { honorProjectSettings: true, envScrub: false, envAllowlist: [], protectedPaths: [], deny: [] };
@@ -551,34 +533,6 @@ const pickGuardrails = (window, id) => {
   s.value = id; s.dispatchEvent(new window.Event('change', { bubbles: true }));
 };
 
-// G13: the picker starts on the install's default (GET /api/guardrails `default`) and the
-// form always names its set, so an explicit Permissive pick is never read as "use the default".
-for (const [dflt, label] of [['normal', 'a fresh install'], ['permissive', 'an upgraded install']]) {
-  test(`default submit posts the install default (${dflt} on ${label}) and labels it in the picker`, async () => {
-    const runs = [];
-    const base = guardrailsFetch(GR_SETS, dflt);
-    const { window } = await boot({
-      fetchHandler: (url, opts) => {
-        if (url.includes('/api/run') && opts && opts.method === 'POST') {
-          runs.push(JSON.parse(opts.body));
-          return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: 'r9' }) });
-        }
-        return base(url, opts);
-      },
-    });
-    selectProjectAnd(window);
-    await new Promise((r) => setTimeout(r, 0));
-    const sel = window.document.querySelector('#guardrailsSelect');
-    assert.equal(sel.value, dflt, 'preselected');
-    assert.match(sel.selectedOptions[0].textContent, /\(default\)/);
-    window.document.querySelector('#prompt').value = 'ship it';
-    window.document.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 0));
-    assert.equal(runs.length, 1);
-    assert.equal(runs[0].guardrailsId, dflt);
-  });
-}
-
 test('picking Permissive on a Normal-default install posts guardrailsId "permissive"', async () => {
   const runs = [];
   const base = guardrailsFetch();
@@ -586,7 +540,7 @@ test('picking Permissive on a Normal-default install posts guardrailsId "permiss
     fetchHandler: (url, opts) => {
       if (url.includes('/api/run') && opts && opts.method === 'POST') {
         runs.push(JSON.parse(opts.body));
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: 'r11' }) });
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: app.uid() }) });
       }
       return base(url, opts);
     },
@@ -607,7 +561,7 @@ test('picking a set posts its guardrailsId and paints the selected-set summary h
     fetchHandler: (url, opts) => {
       if (url.includes('/api/run') && opts && opts.method === 'POST') {
         runs.push(JSON.parse(opts.body));
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: 'r10' }) });
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: app.uid() }) });
       }
       return base(url, opts);
     },
@@ -695,19 +649,6 @@ test('branch select: a slower, older /api/branches response cannot overwrite a n
 // Every stored template is a version-2 graph now (P8 retired v1), so the panel's
 // fetch wrapper, its node rows and its cycle inputs must all speak `nodes`/`wires`.
 
-const V2_AGENTS = [
-  { key: 'planner', displayName: 'Plan', color: 'violet', order: 1,
-    inputs: [{ id: 'task', type: 'md', required: true }],
-    outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
-  { key: 'implementer', displayName: 'Implement', color: 'peach', order: 3,
-    inputs: [{ id: 'fix', type: 'md', required: false, loop: true },
-      { id: 'plan', type: 'md', required: true }],
-    outputs: [{ id: 'done', type: 'void', when: 'always' }] },
-  { key: 'reviewer', displayName: 'Review', color: 'blue', order: 4,
-    inputs: [{ id: 'plan', type: 'md', required: true }, { id: 'done', type: 'void', required: false }],
-    outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
-];
-
 const graphOf = (id, name) => ({
   id, name, version: 2, domain: 'coding',
   nodes: [
@@ -743,9 +684,6 @@ function v2Fetch(extraConfig = {}, seen = []) {
     }
     if (url.includes('/api/workflows')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [DEFAULT_V2, SAVED_V2] }) });
-    }
-    if (url.includes('/api/agents')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: V2_AGENTS }) });
     }
     if (url.includes('/api/config')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [], ...extraConfig }, models: MODELS, efforts: ['medium', 'high', 'max'] }) });
@@ -798,7 +736,7 @@ test('the built-in Default paints its real graph nodes and layers the legacy per
   const host = window.document.querySelector('#agents-rows');
   const ids = [...host.querySelectorAll('.agent-row')].map((r) => r.dataset.nodeId);
   assert.deepEqual(ids, ['n_plan', 'n_impl', 'n_review'], 'the served graph, not the v1 fallback');
-  const rows = window.__np.buildNodeConfigRows(DEFAULT_V2, Object.fromEntries(V2_AGENTS.map((a) => [a.key, a])),
+  const rows = window.__np.buildNodeConfigRows(DEFAULT_V2, Object.fromEntries(AGENTS.map((a) => [a.key, a])),
     { nodes: {}, wires: {} }, { legacySteps: { planner: { model: 'claude-opus-4-8', effort: 'high' } } });
   const plan = rows.find((r) => r.nodeId === 'n_plan');
   assert.equal(plan.model, 'claude-opus-4-8', 'legacy per-role model is the effective value');
@@ -856,7 +794,7 @@ test('a loop wire that starts at a SCRIPT card gets its cycle input on a cold pa
   const ids = [...window.document.querySelectorAll('#agents-rows .agent-row')].map((r) => r.dataset.nodeId);
   assert.deepEqual(ids, ['n_plan', 'n_impl'], 'a script card has no per-project tunables: agent rows only');
   // The pure builder takes the scripts explicitly (a list or a key -> meta index); without them the wire is not a loop.
-  const reg = Object.fromEntries(V2_AGENTS.map((a) => [a.key, a]));
+  const reg = Object.fromEntries(AGENTS.map((a) => [a.key, a]));
   assert.deepEqual(window.__np.buildFeedbackRows(GATE_V2, reg, {}, [GATE_SCRIPT]).map((r) => [r.fbId, r.label, r.maxCycles]), [['w4', 'Implement ← Run tests', 5]]);
   assert.deepEqual(window.__np.buildFeedbackRows(GATE_V2, reg, { wires: { w4: { maxCycles: 2 } } }, { runTests: GATE_SCRIPT }).map((r) => r.maxCycles), [2]);
 });

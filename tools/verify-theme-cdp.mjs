@@ -1,70 +1,69 @@
 #!/usr/bin/env node
-// tools/verify-theme-cdp.mjs — headless-Chrome proof for the light + dark theme
-// (spec docs/superpowers/specs/2026-09-04-dark-mode-design.md §7.2-§7.4). NOT part
-// of `npm test`: needs Chrome. CI job `cdp` runs it (`npm run verify:theme`).
+// tools/verify-theme-cdp.mjs — proves in Chrome that every screen of the app keeps its text, icons and outlines readable
+// in light, dark and both system themes, and draws its buttons, fields and text on one button, size and type scale.
 //
-//   node tools/verify-theme-cdp.mjs                 audit both themes; exit 1 on a
-//                                                     dark violation or a light one
-//                                                     outside the committed baseline
-//   … --snapshot [FILE]     write the LIGHT computed-style identity snapshot, exit 0
-//   … --compare  [FILE]     compare the light rendering with FILE (D9); exit 1 on a
-//                           difference outside ALLOW_DRIFT; no contrast gate runs
-//   … --write-baseline      (re)write test/fixtures/contrast-baseline-light.json
-//   … --out DIR             where the per-theme JSON reports go
-//   … --states a,b          run only these state ids (debugging). Most states build on
-//                           the screen the previous one left (new-error←new, running-list-
-//                           compact←running-list, ask-*-picker←ask-sheet,
-//                           modal-*←modal-confirm): pick a CONTIGUOUS run. The identity
-//                           compare is skipped under --states (a skipped state would read
-//                           as "every row vanished").
+//   npm run verify:theme                     audit both themes; exit 1 on a dark violation or a light one
+//                                            outside the committed baseline
+//   … -- --snapshot [FILE]   write the LIGHT computed-style identity snapshot; no contrast gate runs
+//   … -- --compare  [FILE]   compare the light rendering with FILE; exit 1 on a difference outside
+//                            ALLOW_DRIFT; no contrast gate runs
+//   … -- --write-baseline    (re)write test/fixtures/contrast-baseline-light.json
+//   … -- --out DIR           where the per-theme JSON reports go
+//   … -- --states a,b        run only these state ids (debugging). Most states build on
+//                            the screen the previous one left (new-error←new, running-list-
+//                            compact←running-list, ask-*-picker←ask-sheet,
+//                            modal-*←modal-confirm): pick a CONTIGUOUS run. The identity
+//                            compare is skipped under --states (a skipped state would read
+//                            as "every row vanished").
+//   … -- --report-only       print the failed checks but exit 0
 // --snapshot and --compare are mutually exclusive (writing first would compare the file
-// with itself). Every mode exits 1 on a page error.
+// with itself). The button, size, type and stray audits, the design checks and the
+// page-error gate run in every mode.
 //
 // FILE / DIR default to <git common dir>/worca-theme/ — shared by every worktree of
 // this repo, never seen by git, created on demand (the identity snapshot is ~3 MB and
 // is never committed).
 //
 // Determinism: every sample is taken (1) under an EXPLICIT prefers-color-scheme
-// emulation (this Mac's headless Chrome defaults to dark — spec F14), (2) after the
+// emulation (headless Chrome on a Mac follows the system's dark mode), (2) after the
 // webfonts and the two mask assets have loaded (an unloaded CSS mask paints its
 // element unmasked), and (3) with every transition and animation frozen — the app
 // transitions colours over .12-.18 s and one rAF after a theme flip getComputedStyle
 // returns interpolated values (measured 2026-09-05: 478 spurious cells per run).
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { writeFile, readFile } from 'node:fs/promises';
 import { existsSync, readFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditButtons, auditSizes, auditStray, auditType, BUTTON_SPEC, SIZE_SPEC, STRAY_SPEC, TYPE_SPEC } from './button-audit.mjs';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 import { makeRecord } from '../test/fixtures/team-metrics/records.mjs';
 
-const args = process.argv.slice(2);
-// A bare flag (no value, or followed by another flag) yields '' so the caller can
-// take the default location.
-const flag = (name) => { const i = args.indexOf(name); if (i === -1) return null; const v = args[i + 1]; return v && !v.startsWith('--') ? v : ''; };
 const ROOT = new URL('..', import.meta.url);
 const REPO = fileURLToPath(ROOT);
 const COMMON = path.resolve(REPO, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO }).toString().trim());
 const SCRATCH_DIR = path.join(COMMON, 'worca-theme');
 mkdirSync(SCRATCH_DIR, { recursive: true });
 const DEFAULT_SNAPSHOT = path.join(SCRATCH_DIR, 'light-identity.json');
-const SNAPSHOT = flag('--snapshot') === '' ? DEFAULT_SNAPSHOT : flag('--snapshot');
-const COMPARE = flag('--compare') === '' ? DEFAULT_SNAPSHOT : flag('--compare');
-const WRITE_BASELINE = args.includes('--write-baseline');
-const OUT = flag('--out') || SCRATCH_DIR;
+// A bare --snapshot or --compare takes the default file; a bare --out or --states counts as not given.
+const fileArg = (name) => { const v = arg(name); return v === true ? DEFAULT_SNAPSHOT : v; };
+const textArg = (name) => { const v = arg(name); return typeof v === 'string' ? v : ''; };
+const SNAPSHOT = fileArg('--snapshot');
+const COMPARE = fileArg('--compare');
+const WRITE_BASELINE = process.argv.includes('--write-baseline');   // a switch: `--write-baseline=false` writes nothing
+const OUT = textArg('--out') || SCRATCH_DIR;
 mkdirSync(OUT, { recursive: true });
-const ONLY = (flag('--states') || '').split(',').filter(Boolean);
+const ONLY = textArg('--states').split(',').filter(Boolean);
 if (SNAPSHOT && COMPARE) { console.error('--snapshot and --compare are mutually exclusive: write the snapshot in one run, compare in the next'); process.exit(2); }
 if (COMPARE && ONLY.length) console.warn('WARN --states given: the identity compare is skipped (partial runs cannot be compared with a full snapshot)');
 const BASELINE_FILE = new URL('test/fixtures/contrast-baseline-light.json', ROOT);
-// The one-button-style gate (runs-redesign spec §5.2, known bug 4): every visible button in every state is .btn in
+// The one-button-style gate: every visible button in every state is .btn in
 // one of 3 sizes x 4 variants. auditButtons is self-contained, so its source runs in the page as is.
 const BUTTON_AUDIT = `(${auditButtons})(document.body, ${JSON.stringify(BUTTON_SPEC)}, null)`;
 const buttonReport = [];   // { state, theme, sig, rule, got, text }
 const sizeReport = [];     // { state, theme, sig, rule, got, text }
 const designChecks = [];   // { what, ok, got } from the projects-detail, kitchen and cost tags states
-// D13: per state, the view (or the open dialog) whose buttons must all be .btn or a shared control.
+// Per state, the view (or the open dialog) whose buttons must all be .btn or a shared control.
 const STRAY_ROOTS = { workflows: '[data-view="workflows"]', 'workflows-library-scripts': '[data-view="workflows"]',
   'workflows-chat-open': '[data-view="workflows"]', 'settings-plugins': '[data-view="marketplace"]', connectors: '[data-view="connectors"]',
   'settings-models': '[data-view="models"]', 'settings-models-jobs': '#models-tab-jobs', 'settings-providers': '#models-tab-providers', 'team-policy': '[data-view="team-policy"]',
@@ -84,7 +83,7 @@ const SIZE_STATES = new Set(['settings-general', 'settings-runs', 'settings-tags
   'settings-models', 'settings-models-jobs', 'projects', 'projects-detail', 'workspaces', 'schedules', 'stats', 'team-metrics']);
 const typeReport = [];   // { state, theme, sig, rule, got, text }
 const TYPE_AUDIT = `(${auditType})(document.body, ${JSON.stringify(TYPE_SPEC)}, null)`;
-// D20: the slice-1 states (Chat home is 'ask-sheet', the baseline's key). The shell is on every one of them.
+// The type-audited states (Chat home is 'ask-sheet', the baseline's key). The shell is on every one of them.
 const TYPE_STATES = new Set(['new', 'running-list', 'running-detail', 'running-detail-details', 'history-detail', 'history-detail-details', 'ask-sheet']);
 const FIXTURE_FILE = new URL('test/fixtures/theme-kitchen-sink.html', ROOT);
 
@@ -93,54 +92,26 @@ const TAB_ORDER = ['overview', 'task', 'diff', 'changes', 'artifacts', 'memory',
 function tabAt(sel, i) {
   return `[...document.querySelectorAll(${JSON.stringify(sel)})].sort((a, b) => ${JSON.stringify(TAB_ORDER)}.indexOf(a.dataset.sec) - ${JSON.stringify(TAB_ORDER)}.indexOf(b.dataset.sec))[${i}]`;
 }
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0
-  ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const PORT = Number(process.env.CDP_PORT || 9336);   // 9333 composer, 9334 run-monitor, 9335 memory, 9337 the mask generator
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let proj = null; let profile = null;
-async function shutdown(code) {
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
-  for (const d of [home, proj, profile]) { try { if (d) await rm(d, { recursive: true, force: true }); } catch {} }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a one-commit git project + the app server (env BEFORE the import) -------
-home = await mkdtemp(path.join(tmpdir(), 'worca-theme-home-'));
-// settings.json lives under defaultRoot() = HOME/USERPROFILE (src/core/settings.mjs:58), which
-// WORCA_HOME does NOT cover: without these two lines the proof reads — and the booted app can
-// write — the developer's real ~/.worca-cc/settings.json, so their STORED THEME, budget caps
-// and root would leak into every sample and the committed light baseline. Chrome, however,
-// needs the developer's real home (macOS caches, crashpad): it gets REAL_ENV back below.
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.WORCA_HOME = home;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.env.WORCA_MOCK = '1';
-proj = await mkdtemp(path.join(tmpdir(), 'worca-theme-proj-'));
-for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
-  execFileSync('git', a, { cwd: proj });
-}
-await writeFile(path.join(proj, 'README.md'), '# theme proof\n');
-execFileSync('git', ['add', '-A'], { cwd: proj });
-execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
-const { server, runs } = await import(new URL('ui/server.mjs', ROOT).href);
-srv = server;
+// ---- a one-commit git project + the app server in process ---------------------
+// settings.json lives under HOME, which WORCA_HOME does NOT cover: the proof's own home keeps the developer's STORED
+// THEME, budget caps and root out of every sample and out of the committed light baseline.
+const proj = await proof.tempDir('worca-theme-proj-');
+const { mod: { runs }, base, load } = await startProofServer({ home: await proof.tempDir('worca-theme-home-'),
+  async seed() {   // once HOME has moved: git then reads no setting of this machine
+    for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
+      execFileSync('git', a, { cwd: proj });
+    }
+    await writeFile(path.join(proj, 'README.md'), '# theme proof\n');
+    execFileSync('git', ['add', '-A'], { cwd: proj });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+  } });
 // The real server seeds the builtin marketplace at startup (ui/server.mjs), which an import skips. Seed it here, from the
-// local proof project so the Marketplace view's background refresh stays offline: the slice-3 checks measure its row.
-{ const { seedBuiltinMarketplace } = await import(new URL('src/core/marketplaces.mjs', ROOT).href); seedBuiltinMarketplace({ source: { url: proj, ref: null } }); }
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+// local proof project so the Marketplace view's background refresh stays offline: the catalogue checks measure its row.
+(await load('src/core/marketplaces.mjs')).seedBuiltinMarketplace({ source: { url: proj, ref: null } });
 // These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
 // a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
@@ -158,50 +129,12 @@ const api = async (p, opt) => {
 await api('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
 
 // ---- chrome + cdp ------------------------------------------------------------
-profile = await mkdtemp(path.join(tmpdir(), 'worca-theme-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-  '--window-size=1440,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic',
-  '--force-color-profile=srgb', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...REAL_ENV } });
-const chromeErr = [];
-chrome.stderr.on('data', (d) => { chromeErr.push(String(d)); if (chromeErr.length > 40) chromeErr.shift(); });
-let chromeExit = null;
-chrome.on('exit', (code, signal) => { chromeExit = { code, signal }; });
-let wsUrl = null;
-const targetDeadline = Date.now() + 60_000;
-while (!wsUrl && Date.now() < targetDeadline && !chromeExit) {
-  try {
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) {
-  console.error(chromeExit ? `no devtools target: chrome exited (code ${chromeExit.code}, signal ${chromeExit.signal})` : 'no devtools target after 60s');
-  if (chromeErr.length) console.error(chromeErr.join('').trim().split('\n').slice(-15).join('\n'));
-  await shutdown(1);
-}
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const listeners = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  for (const l of [...listeners]) l(m);
-};
-function cdp(method, params = {}, ms = 20000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--force-color-profile=srgb',
+  '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }), { timeoutMs: 20_000 });
 const waitEvent = (name, ms = 20000) => new Promise((res, rej) => {
   const to = setTimeout(() => { off(); rej(new Error(`timeout ${name}`)); }, ms);
-  const l = (m) => { if (m.method === name) { clearTimeout(to); off(); res(m.params); } };
-  const off = () => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); };
-  listeners.push(l);
+  const off = on(name, (params) => { clearTimeout(to); off(); res(params); });
 });
 // The Team metrics fixture (team-metrics state → layout-widths): the scopes body of test/ui-team-metrics.test.mjs and
 // 12 records with long workflow names and actors, answered at the Request stage while Fetch is enabled.
@@ -220,18 +153,15 @@ const TM_BODY = {
   humanRateUsd: 50, aggregate: null, stats: {}, sync: [],
   refresh: { requested: false, fetched: true, limited: false, retryInMs: 0 }, fetchError: null,
 };
-listeners.push((m) => {
-  if (m.method !== 'Fetch.requestPaused') return;
-  const body = m.params.request.url.includes('/api/team-metrics/scopes') ? TM_SCOPES : { ...TM_BODY, sync: [{ slug: 'acme/billing-api', pending: 0, lastSyncAt: TM_NOW, fetchedAt: TM_NOW }] };
-  cdp('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+on('Fetch.requestPaused', (params) => {
+  const body = params.request.url.includes('/api/team-metrics/scopes') ? TM_SCOPES : { ...TM_BODY, sync: [{ slug: 'acme/billing-api', pending: 0, lastSyncAt: TM_NOW, fetchedAt: TM_NOW }] };
+  cdp('Fetch.fulfillRequest', { requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
     body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {});
 });
 const pageErrors = [];
 const consoleErrors = [];   // report-only: the run-monitor proof gates on these too, but this proof visits every view (plugins, models, stats) — a benign console.error there must not fail the theme gate
-listeners.push((m) => {
-  if (m.method === 'Runtime.exceptionThrown') pageErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push((m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 200));
-});
+on('Runtime.exceptionThrown', (p) => { pageErrors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); });
+on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 200)); });
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('DOM.enable'); await cdp('CSS.enable');
 // A headless page is not "focused": without this, element.focus() sets activeElement but
 // fires no focus/focusin events, so :focus-visible outlines and focus-opened tooltips never appear.
@@ -270,7 +200,7 @@ async function go(hash) {
   await ev(`location.hash=${JSON.stringify(hash)};0`);
   await cdp('Page.reload', {});
   await waitEvent('Page.loadEventFired');
-  await until('window.__np && window.__np.getRun', 'app boot');          // the house boot marker (app.js:2344)
+  await until('window.__np && window.__np.getRun', 'app boot');          // the house boot marker
   const route = hash.split('/')[0];
   // The routed section must be the visible one. #running/… and #history/… render the Runs section.
   const view = ['running', 'history'].includes(route) ? 'runs' : route;
@@ -367,7 +297,7 @@ const WALKER = (rootSel, withStyles = false) => `(() => {
     const control = /^(BUTTON|A)$/.test(tag) || el.getAttribute('role') === 'button';
     const iconOnly = !text && control && el.querySelector('svg') && !el.textContent.trim();
     const { bg, unknown } = effectiveBg(el); const op = chainOpacity(el);
-    // D11 (report-only): disabled controls, anything the design deliberately dims with opacity
+    // Report-only: disabled controls, anything the design deliberately dims with opacity
     // (the composited colour is not the design's contrast claim) and aria-hidden decoration.
     const disabled = el.matches(':disabled,[aria-disabled="true"]') || !!el.closest(':disabled') || op < 0.999 || !!el.closest('[aria-hidden="true"]');
     const size = parseFloat(cs.fontSize); const weight = parseInt(cs.fontWeight, 10) || 400;
@@ -396,7 +326,7 @@ const WALKER = (rootSel, withStyles = false) => `(() => {
   return { samples, styles, capped };
 })()`;
 
-// Hover-only rules (a dozen Task 2 entries) are sampled with the :hover pseudo-class
+// Hover-only rules are sampled with the :hover pseudo-class
 // FORCED through the CSS domain, element by element, in every theme.
 // A selector with no element on the current screen is skipped (nodeId 0). `.field-clear` has a hover RULE but no
 // live element (it lives only in a mockup) — kept
@@ -486,7 +416,7 @@ const states = [
     await api(`/api/runs/${encodeURIComponent(pipelineId)}/tags`, { method: 'PUT', headers: json, body: JSON.stringify({ tags: ['client:northwind', 'team:docs'] }) });
     await go(`history/${projectKey}/${pipelineId}`);
     await until(`document.querySelector('#hist-detail .tag-line .tag-kv')`, 'the tag line');
-    // prepare() runs before auditCurrent's theme loop, so the line is measured in light and dark here (R-ux-5).
+    // prepare() runs before auditCurrent's theme loop, so the line is measured in light and dark here.
     for (const theme of THEMES.slice(0, 2)) for (const width of [1440, 375, 290]) {
       await setTheme(theme);
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
@@ -534,7 +464,7 @@ const states = [
   // The project page: register a folder through the API first (the proof's home has none), then
   // open it — Overview + header. The Memory tab is the Settings grid already audited above.
   ['projects-detail', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'worca-theme-proj-'));
+    const dir = await proof.tempDir('worca-theme-proj-');
     const r = await api('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'themeproof', path: dir }) });
     const p = (r.body.projects || []).find((x) => x.name === 'themeproof');
     if (!p) throw new Error(`could not register the theme project: ${JSON.stringify(r.body)}`);
@@ -547,13 +477,13 @@ const states = [
     // (THEMES[0] is light, THEMES[1] dark) and leaves the page in light, as auditCurrent expects.
     for (const theme of THEMES.slice(0, 2)) {
       await setTheme(theme);
-      // A pointer user's open: go() reloads, so app.js:32087 boots in pointer mode, but an earlier state's trusted Tab
-      // events (focusSamples) or any stray keydown would flip it to keyboard (app.js:32089). Pin pointer mode
+      // A pointer user's open: go() reloads, so the page boots in pointer mode (input-mode.mjs), but an earlier state's trusted Tab
+      // events (focusSamples) or any stray keydown would flip it to keyboard. Pin pointer mode
       // explicitly, then read, and require the mode in the check, so a keyboard-mode read can never pass or fail it.
       await ev(`document.documentElement.dataset.input='pointer';0`);
       const onOpen = await ring();
       designChecks.push({ what: `project Back (${theme[0]}): focused on open with no ring`, ok: onOpen.input === 'pointer' && onOpen.back && onOpen.outline === 'none', got: onOpen });
-      // Run 4 (D5): a modifier alone no longer flips the mode; an arrow key does and moves no focus off a button.
+      // A modifier alone no longer flips the mode; an arrow key does and moves no focus off a button.
       for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
       const afterKey = await ring();
       designChecks.push({ what: `project Back (${theme[0]}): the ring after a keydown`, ok: afterKey.input === 'keyboard' && afterKey.back && afterKey.outline === 'solid', got: afterKey });
@@ -576,7 +506,7 @@ const states = [
     await ev(`document.querySelector('#tm-view [data-tm-view="person"]').click();0`);
     await until(`document.querySelector('#tm-body .tm-breakdown')`, 'the By actor card');
   }],
-  // The five slice-2 pages and the seven slice-3 pages at 290 / 375 / 1440 (R-qa-2), and the fresh loads (R-qa-3).
+  // The settings, list and catalogue pages at 290 / 375 / 1440, and the fresh loads.
   ['layout-widths', async () => {
     const PAGES = [...['settings', 'projects', 'schedules', 'stats', 'team-metrics'],
       ...['workflows', 'marketplace', 'connectors', 'models', 'models/jobs', 'models/providers', 'team-policy', 'getting-started']];
@@ -605,13 +535,13 @@ const states = [
             return { n: ps.length, len: t.length, one: !/[.!?]\\s+\\S/.test(t.replace(/[.!?]$/, '')), t }; })()`);
           designChecks.push({ what: `page intro: #${page} shows one sentence of at most 140 characters`, ok: pi.n === 1 && pi.len <= 140 && pi.one, got: pi });
         }
-        if (page === 'stats' && width === 290) {   // R-ux-7: the range buttons really wrap, each 28px
+        if (page === 'stats' && width === 290) {   // the range buttons really wrap, each 28px
           const r = await ev(`(() => { const bs = [...document.querySelectorAll('#stats-range button')];
             return { n: bs.length, rows: new Set(bs.map((b) => b.offsetTop)).size, h: [...new Set(bs.map((b) => Math.round(b.getBoundingClientRect().height)))] }; })()`);
           designChecks.push({ what: 'stats range at 290px: six buttons wrap onto more than one row, each 28px',
             ok: r.n === 6 && r.rows > 1 && r.h.length === 1 && r.h[0] === 28, got: r });
         }
-        if (page === 'settings' && width !== 290) {   // R-ux-1: right of the label on desktop, under it on a phone
+        if (page === 'settings' && width !== 290) {   // right of the label on desktop, under it on a phone
           const st = await ev(`(() => { const inp = document.getElementById('settingsRoot'); const row = inp.closest('.drow');
             const lab = row.querySelector('.drow-label').getBoundingClientRect(), ctl = row.querySelector('.drow-control').getBoundingClientRect();
             const cs = getComputedStyle(row), inner = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
@@ -645,7 +575,7 @@ const states = [
       designChecks.push({ what: `fresh load: #${page} shows ${title}`, ok: r.hash === `#${page}` && r.shown && !r.chat && r.title === title, got: r });
     }
   }],
-  // Spec §5.2's walk: the views the matrix did not visit yet (schedules, connectors, team policy, two settings tabs).
+  // The views the matrix did not visit yet (schedules, connectors, team policy, two settings tabs).
   // One one-off ticket (a scheduled POST /api/run), so the size audit has a row to measure.
   ['schedules', async () => {
     const t = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -673,14 +603,14 @@ const states = [
   ['settings-guardrails', async () => { await go('settings/guardrails'); }],
   ['settings-models', async () => { await go('models'); }],
   ['settings-models-jobs', async () => { await go('models/jobs'); }],
-  // The catalog's model dialog (§4.10; models-menu P5): Add model › Next is the form, Add model › A provider › Next is
+  // The catalog's model dialog: Add model › Next is the form, Add model › A provider › Next is
   // step 2's list (the import). They render their own content, so the audit would never see the editor's fields or
   // the import screen from 'settings-models' alone — the same gap that let a chip's contrast regress unnoticed.
   ['settings-model-editor', async () => { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="1"]')`, 'Add model'); await clickSel('#model-editor-modal .mdl-next'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mv-editor')`, 'the editor dialog'); }, async () => { await ev(`(()=>{const c=document.querySelector('#model-editor-modal .mv-cancel');if(c)c.click();return 1;})()`); await rehide('#model-editor-modal'); }],
   ['settings-model-import', async () => { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="1"]')`, 'Add model'); await clickSel('#model-editor-modal .mdl-opt[data-where="provider"]'); await clickSel('#model-editor-modal .mdl-next'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="2"]')`, 'Add model, step 2'); }, async () => { await ev(`(()=>{const c=document.querySelector('#model-editor-modal .mdl-close');if(c)c.click();return 1;})()`); await rehide('#model-editor-modal'); }],
   ['settings-providers', async () => { await go('models/providers'); await until(`document.querySelector('#providers-list .mv-providers')`, 'the providers card'); }],
   ['settings-plugins', async () => { await go('marketplace'); }],
-  // Agent memory (§10): seed ONE file through the API and open it, so the audit samples a selected
+  // Agent memory: seed ONE file through the API and open it, so the audit samples a selected
   // row, the editor, its status line and a History row — an empty scope would paint the fresh badge
   // and nothing else. The contrast baseline is NEVER regenerated for this: a new failing pair means
   // a memory rule uses a wrong token.
@@ -699,7 +629,7 @@ const states = [
   ['modal-stop', async () => { await unhide('#stop-modal'); }, async () => { await rehide('#stop-modal'); }],
   ['modal-shipit', async () => { await unhide('#shipit-modal'); }, async () => { await rehide('#shipit-modal'); }],
   ['modal-viewer', async () => { await unhide('#viewer-card'); }, async () => { await rehide('#viewer-card'); }],
-  // D16: every index.html dialog, opened alone at 1440px: 24px card padding, 32px footer and head actions.
+  // Every index.html dialog, opened alone at 1440px: 24px card padding, 32px footer and head actions.
   ['dialog-sizes', async () => {
     await go('new');
     // .mk-layer: the Marketplace's sheet and dialog hosts are built by marketplace/layers.mjs, not index.html, and carry no .card.
@@ -794,7 +724,7 @@ const states = [
   }],
 ];
 
-// D16: what the slice makes visible, measured in Chrome (jsdom applies no stylesheet).
+// What the catalogue pages show, measured in Chrome (jsdom applies no stylesheet).
 // tok(css) resolves a token through a probe: getComputedStyle answers rgb(), never var(--x).
 const TOK = `const tok = (prop, v) => { const p = document.createElement('i'); p.style[prop] = v; document.body.append(p); const r = getComputedStyle(p)[prop]; p.remove(); return r; };`;
 const dividedRows = (what, sel, n) => async () => {
@@ -834,7 +764,7 @@ const SLICE3_CHECKS = {
   },
 };
 
-// ---- Run 1 (shared controls): measured in Chrome, light and dark (THEMES.slice(0, 2)), then back to light ------------
+// ---- shared controls: measured in Chrome, light and dark (THEMES.slice(0, 2)), then back to light ------------
 const both = async (fn) => { for (const t of THEMES.slice(0, 2)) { await setTheme(t); await fn(t[0]); } await setTheme(THEMES[0]); };
 const switchCheck = (what, scope, min = 1) => async () => both(async (theme) => {
   const s = await ev(`(() => { const lum = (c) => { const m = c.match(/[\\d.]+/g).map(Number).slice(0, 3).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
@@ -883,7 +813,7 @@ const scopeLabelCheck = async (what) => {
 };
 const showHdMenuParts = () => ev(`(() => { for (const s of ['.hd-archive', '.hd-report']) { const e = document.querySelector('#hist-detail ' + s); if (e) e.hidden = false; } return 1; })()`);
 const CONTROL_CHECKS = {
-  // Run 4 (D6, D7): the Clarify card's free-text field shows its whole 24-character placeholder, and a long recommended
+  // The Clarify card's free-text field shows its whole 24-character placeholder, and a long recommended
   // row stays inside the card, at 290, 375 and 1440px. The live mock run (phase A) is held at a Clarify question.
   'running-detail': async () => {
     for (const width of [290, 375, 1440]) {
@@ -989,128 +919,111 @@ async function auditCurrent(stateId) {
     sampleCount += samples.length + extra.length;
     for (const s of [...samples, ...extra]) {
       if (s.unknown) continue;                              // image background: not judged, listed in the JSON
-      const advisory = s.disabled || s.advisory === true;    // D11: disabled text and decorative graphics are report-only
+      const advisory = s.disabled || s.advisory === true;    // disabled text and decorative graphics are report-only
       if (s.ratio < s.need) report[theme[0]].push({ state: stateId, ...s, advisory });
     }
   }
   await setTheme(THEMES[0]);
 }
 const key = (v) => `${v.state}|${v.kind}|${v.sig}|${v.hover || ''}|${v.fg}|${v.bg}`;
-// Spec §4.3's intended light drift + the logo/chevron rewrites: excluded from the identity compare
+// The light theme's intended drift and the logo/chevron rewrites: excluded from the identity compare
 // AND from the light gates (their colours change on purpose, so their baseline keys change too).
-const ALLOW_DRIFT = [/(^|[\s.])logo($|[\s.])|logo-mark|ask-pill-logo|ask-header-logo/, /hist-pr-link|hd-pr-link/, /pal-head|pal-chip|pl-domain|mv-cost-rate-unit/,
-  /results-chip|results-narrative|origin-review|pl-setup-cmd|pl-diffstat|sp-row|sp-label|src-badge|grv-source-row/, /fanout-toggle/, /ins-select/,
+const ALLOW_DRIFT = [/(^|[\s.])logo($|[\s.])|logo-mark|ask-pill-logo|ask-header-logo/, /hist-pr-link|hd-pr-link/, /mv-cost-rate-unit/,
+  /origin-review|pl-setup-cmd|pl-diffstat|sp-row|sp-label|src-badge|grv-source-row/, /fanout-toggle/, /ins-select/,
   // 2026-12-12, the one Schedules page: the `schedules` state (same id and name) no longer draws the tabbed panes, so
   // their rows (.sched-tabs, .sched-feed*, .sched-list, .sched-item and what they hold) vanish from it.
   /sched-(tabs|feed|list|item)/];
 const isDrift = (v) => ALLOW_DRIFT.some((re) => re.test(` ${v.sig} ${v.chain} `));
 
-try {
-  // ---- seed: a mock run held at its clarify question, answered later -----------
-  const started = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ projectDir: proj, prompt: 'add a --verbose flag', workflowId: 'wf_default', mock: true }) });
-  if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status} ${JSON.stringify(started.body)}`);
-  runId = started.body.runId;
-  const entry = runs.get(runId);
-  for (let i = 0; i < 400 && !entry.pendingQuestion; i += 1) await sleep(100);
-  if (!entry.pendingQuestion) throw new Error('the mock run never reached the clarify question');
-  await cdp('Page.navigate', { url: `${base}/#new` });
-  await waitEvent('Page.loadEventFired');
-  await until('window.__np && window.__np.getRun', 'app boot');
+// ---- seed: a mock run held at its clarify question, answered later -----------
+const started = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ projectDir: proj, prompt: 'add a --verbose flag', workflowId: 'wf_default', mock: true }) });
+if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status} ${JSON.stringify(started.body)}`);
+runId = started.body.runId;
+const entry = runs.get(runId);
+for (let i = 0; i < 400 && !entry.pendingQuestion; i += 1) await sleep(100);
+if (!entry.pendingQuestion) throw new Error('the mock run never reached the clarify question');
+await cdp('Page.navigate', { url: `${base}/#new` });
+await waitEvent('Page.loadEventFired');
+await until('window.__np && window.__np.getRun', 'app boot');
 
-  // Phase A: the live run (question panel visible) — running states only.
-  const phaseA = new Set(['running-list', 'running-list-compact', 'running-detail', 'running-detail-details', 'running-detail-tabs']);
-  for (const [id, prepare, cleanup] of states) {
-    if (!phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
-    log(`state ${id}`); await prepare(); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['running-detail-tabs', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
-  }
-  // answer → finish → history has a pipeline with a diff
-  const q = entry.pendingQuestion;
-  await api('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ runId, id: q.id, payload: { answers: [] } }) });
-  for (let i = 0; i < 900 && !['done', 'error', 'stopped', 'aborted', 'failed', 'paused'].includes(entry.status); i += 1) await sleep(200);
-  if (entry.status !== 'done') throw new Error(`the mock run ended ${entry.status}, not done`);
-  const hist = await api('/api/history');
-  const rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId) || null;
-  if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
-  pipelineId = rec.id; projectKey = rec.projectKey;
-
-  // Phase B: everything else.
-  for (const [id, prepare, cleanup] of states) {
-    if (phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
-    log(`state ${id}`); await prepare(); if (SLICE3_CHECKS[id]) await SLICE3_CHECKS[id](); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['history-detail-tabs', 'history-menu', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
-  }
-
-  // ---- outputs ------------------------------------------------------------------
-  for (const t of Object.keys(report)) await writeFile(path.join(OUT, `theme-audit-${t}.json`), JSON.stringify(report[t], null, 1));
-  log(`samples ${sampleCount}; violations light ${report.light.length} dark ${report.dark.length} system-dark ${report['system-dark'].length} system-light ${report['system-light'].length}; reports in ${OUT}`);
-  if (cappedStates.length) console.warn(`WARN walker cap (8000 visible elements) hit in: ${cappedStates.join(', ')}`);
-  let failed = 0;
-  if (SNAPSHOT) { await writeFile(SNAPSHOT, JSON.stringify(identity)); log(`identity snapshot → ${SNAPSHOT}`); }
-  if (COMPARE && !ONLY.length) {
-    // Identity: every (sig, colour-tuple) the snapshot saw in a state must still exist
-    // in that state (additions and reorders are ignored); a vanished tuple is a diff
-    // unless its signature or ancestor chain is allow-listed (spec §4.3 + the logos).
-    const prev = JSON.parse(await readFile(COMPARE, 'utf8'));
-    const diffs = [];
-    for (const [state, rows] of Object.entries(prev)) {
-      const now = new Set((identity[state] || []).map((r) => r.slice(0, 1).concat(r.slice(2)).join('|')));   // sig + tuple, chain ignored
-      const seenKeys = new Set();
-      for (const row of rows) {
-        const k = row.slice(0, 1).concat(row.slice(2)).join('|');
-        if (seenKeys.has(k)) continue; seenKeys.add(k);
-        if (!now.has(k)) diffs.push({ state, sig: row[0], chain: row[1], tuple: row.slice(2) });
-      }
-    }
-    const real = diffs.filter((d) => !ALLOW_DRIFT.some((re) => re.test(` ${d.sig} ${d.chain} `)));
-    await writeFile(path.join(OUT, 'theme-identity-diff.json'), JSON.stringify(diffs, null, 1));
-    console.log(`${real.length ? 'FAIL' : 'PASS'} light identity: ${diffs.length} vanished (signature, colours) pairs, ${real.length} outside the allowed drift`);
-    if (real.length) { failed += 1; console.log(JSON.stringify(real.slice(0, 40), null, 1)); }
-  }
-  const lightHard = report.light.filter((v) => !v.advisory);
-  if (WRITE_BASELINE) {
-    await writeFile(BASELINE_FILE, JSON.stringify({ version: 2, note: 'light-theme contrast failures that pre-date the dark theme (spec D10), keyed state|kind|signature|hover|fg|bg; shrink, never grow', entries: [...new Set(lightHard.map(key))].sort() }, null, 1) + '\n');
-    log(`light baseline → ${fileURLToPath(BASELINE_FILE)} (${new Set(lightHard.map(key)).size} entries)`);
-  } else if (!SNAPSHOT && !COMPARE) {
-    const baseline = new Set(existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, 'utf8')).entries : []);
-    const newLight = lightHard.filter((v) => !baseline.has(key(v)) && !isDrift(v));
-    console.log(`${newLight.length ? 'FAIL' : 'PASS'} light: ${lightHard.length} text failures, ${newLight.length} outside the baseline`);
-    if (newLight.length) { failed += 1; console.log(JSON.stringify(newLight.slice(0, 40), null, 1)); }
-    for (const t of ['dark', 'system-dark']) {
-      const hard = report[t].filter((v) => !v.advisory);
-      console.log(`${hard.length ? 'FAIL' : 'PASS'} ${t}: ${hard.length} text/icon/placeholder/pseudo/outline failures (${report[t].length - hard.length} advisory)`);
-      if (hard.length) { failed += 1; console.log(JSON.stringify(hard.slice(0, 60), null, 1)); }
-    }
-    const sysLight = report['system-light'].filter((v) => !v.advisory && !baseline.has(key(v)) && !isDrift(v));
-    console.log(`${sysLight.length ? 'FAIL' : 'PASS'} system-light equals light: ${sysLight.length} failures outside the light baseline`);
-    if (sysLight.length) { failed += 1; console.log(JSON.stringify(sysLight.slice(0, 40), null, 1)); }
-  }
-  await writeFile(path.join(OUT, 'button-audit.json'), JSON.stringify(buttonReport, null, 1));
-  console.log(`${buttonReport.length ? 'FAIL' : 'PASS'} one button style: ${buttonReport.length} button(s) outside 3 sizes x 4 variants`);
-  if (buttonReport.length) { failed += 1; console.log(JSON.stringify(buttonReport.slice(0, 60), null, 1)); }
-  await writeFile(path.join(OUT, 'size-audit.json'), JSON.stringify(sizeReport, null, 1));
-  console.log(`${sizeReport.length ? 'FAIL' : 'PASS'} one size scale: ${sizeReport.length} field, segment or chip size(s) off the scale`);
-  if (sizeReport.length) { failed += 1; console.log(JSON.stringify(sizeReport.slice(0, 60), null, 1)); }
-  await writeFile(path.join(OUT, 'type-audit.json'), JSON.stringify(typeReport, null, 1));
-  console.log(`${typeReport.length ? 'FAIL' : 'PASS'} one type scale: ${typeReport.length} text element(s) off the scale`);
-  if (typeReport.length) { failed += 1; console.log(JSON.stringify(typeReport.slice(0, 60), null, 1)); }
-  await writeFile(path.join(OUT, 'stray-audit.json'), JSON.stringify(strayReport, null, 1));
-  console.log(`${strayReport.length ? 'FAIL' : 'PASS'} no stray clickables: ${strayReport.length} button(s) outside .btn on the catalogue, composer and dialog screens`);
-  if (strayReport.length) { failed += 1; console.log(JSON.stringify(strayReport.slice(0, 60), null, 1)); }
-  for (const c of designChecks) {
-    console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.what}`);
-    if (!c.ok) { failed += 1; console.log(JSON.stringify(c.got)); }
-  }
-  const missing = ['project Back', 'filter chip', 'table', 'divided row', 'tag line', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
-    'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog', 'Q&A count'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
-    // Run 1 (shared controls): matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
-    .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));
-  if (missing.length && !ONLY.length) { failed += 1; console.log(`FAIL design checks never ran: ${missing.join(', ')}`); }
-  console.log(`${pageErrors.length ? 'FAIL' : 'PASS'} no page errors (${pageErrors.length})`);
-  if (pageErrors.length) { failed += 1; console.log(pageErrors.slice(0, 10).join('\n')); }
-  if (consoleErrors.length) console.warn(`WARN ${consoleErrors.length} console.error call(s) (report-only):\n${consoleErrors.slice(0, 10).join('\n')}`);
-  await shutdown(failed ? 1 : 0);
-} catch (e) {
-  console.error(e && e.stack ? e.stack : String(e));
-  await shutdown(1);
+// Phase A: the live run (question panel visible) — running states only.
+const phaseA = new Set(['running-list', 'running-list-compact', 'running-detail', 'running-detail-details', 'running-detail-tabs']);
+for (const [id, prepare, cleanup] of states) {
+  if (!phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
+  log(`state ${id}`); await prepare(); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['running-detail-tabs', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
 }
+// answer → finish → history has a pipeline with a diff
+const q = entry.pendingQuestion;
+await api('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ runId, id: q.id, payload: { answers: [] } }) });
+for (let i = 0; i < 900 && !['done', 'error', 'stopped', 'aborted', 'failed', 'paused'].includes(entry.status); i += 1) await sleep(200);
+if (entry.status !== 'done') throw new Error(`the mock run ended ${entry.status}, not done`);
+const hist = await api('/api/history');
+const rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId) || null;
+if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
+pipelineId = rec.id; projectKey = rec.projectKey;
+
+// Phase B: everything else.
+for (const [id, prepare, cleanup] of states) {
+  if (phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
+  log(`state ${id}`); await prepare(); if (SLICE3_CHECKS[id]) await SLICE3_CHECKS[id](); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['history-detail-tabs', 'history-menu', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
+}
+
+// ---- outputs ------------------------------------------------------------------
+for (const t of Object.keys(report)) await writeFile(path.join(OUT, `theme-audit-${t}.json`), JSON.stringify(report[t], null, 1));
+log(`samples ${sampleCount}; violations light ${report.light.length} dark ${report.dark.length} system-dark ${report['system-dark'].length} system-light ${report['system-light'].length}; reports in ${OUT}`);
+if (cappedStates.length) console.warn(`WARN walker cap (8000 visible elements) hit in: ${cappedStates.join(', ')}`);
+const dump = (list, n) => JSON.stringify(list.slice(0, n), null, 1);
+if (SNAPSHOT) { await writeFile(SNAPSHOT, JSON.stringify(identity)); log(`identity snapshot → ${SNAPSHOT}`); }
+if (COMPARE && !ONLY.length) {
+  // Identity: every (sig, colour-tuple) the snapshot saw in a state must still exist
+  // in that state (additions and reorders are ignored); a vanished tuple is a diff
+  // unless its signature or ancestor chain is allow-listed (the intended drift and the logos).
+  const prev = JSON.parse(await readFile(COMPARE, 'utf8'));
+  const diffs = [];
+  for (const [state, rows] of Object.entries(prev)) {
+    const now = new Set((identity[state] || []).map((r) => r.slice(0, 1).concat(r.slice(2)).join('|')));   // sig + tuple, chain ignored
+    const seenKeys = new Set();
+    for (const row of rows) {
+      const k = row.slice(0, 1).concat(row.slice(2)).join('|');
+      if (seenKeys.has(k)) continue; seenKeys.add(k);
+      if (!now.has(k)) diffs.push({ state, sig: row[0], chain: row[1], tuple: row.slice(2) });
+    }
+  }
+  const real = diffs.filter((d) => !ALLOW_DRIFT.some((re) => re.test(` ${d.sig} ${d.chain} `)));
+  await writeFile(path.join(OUT, 'theme-identity-diff.json'), JSON.stringify(diffs, null, 1));
+  proof.check(`light identity: ${diffs.length} vanished (signature, colours) pairs, ${real.length} outside the allowed drift`, !real.length, dump(real, 40));
+}
+const lightHard = report.light.filter((v) => !v.advisory);
+if (WRITE_BASELINE) {
+  await writeFile(BASELINE_FILE, JSON.stringify({ version: 2, note: 'light-theme contrast failures that pre-date the dark theme (spec D10), keyed state|kind|signature|hover|fg|bg; shrink, never grow', entries: [...new Set(lightHard.map(key))].sort() }, null, 1) + '\n');
+  log(`light baseline → ${fileURLToPath(BASELINE_FILE)} (${new Set(lightHard.map(key)).size} entries)`);
+} else if (!SNAPSHOT && !COMPARE) {
+  const baseline = new Set(existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, 'utf8')).entries : []);
+  const newLight = lightHard.filter((v) => !baseline.has(key(v)) && !isDrift(v));
+  proof.check(`light: ${lightHard.length} text failures, ${newLight.length} outside the baseline`, !newLight.length, dump(newLight, 40));
+  for (const t of ['dark', 'system-dark']) {
+    const hard = report[t].filter((v) => !v.advisory);
+    proof.check(`${t}: ${hard.length} text/icon/placeholder/pseudo/outline failures (${report[t].length - hard.length} advisory)`, !hard.length, dump(hard, 60));
+  }
+  const sysLight = report['system-light'].filter((v) => !v.advisory && !baseline.has(key(v)) && !isDrift(v));
+  proof.check(`system-light equals light: ${sysLight.length} failures outside the light baseline`, !sysLight.length, dump(sysLight, 40));
+}
+await writeFile(path.join(OUT, 'button-audit.json'), JSON.stringify(buttonReport, null, 1));
+proof.check(`one button style: ${buttonReport.length} button(s) outside 3 sizes x 4 variants`, !buttonReport.length, dump(buttonReport, 60));
+await writeFile(path.join(OUT, 'size-audit.json'), JSON.stringify(sizeReport, null, 1));
+proof.check(`one size scale: ${sizeReport.length} field, segment or chip size(s) off the scale`, !sizeReport.length, dump(sizeReport, 60));
+await writeFile(path.join(OUT, 'type-audit.json'), JSON.stringify(typeReport, null, 1));
+proof.check(`one type scale: ${typeReport.length} text element(s) off the scale`, !typeReport.length, dump(typeReport, 60));
+await writeFile(path.join(OUT, 'stray-audit.json'), JSON.stringify(strayReport, null, 1));
+proof.check(`no stray clickables: ${strayReport.length} button(s) outside .btn on the catalogue, composer and dialog screens`, !strayReport.length, dump(strayReport, 60));
+for (const c of designChecks) proof.check(c.what, c.ok, JSON.stringify(c.got));
+const missing = ['project Back', 'filter chip', 'table', 'divided row', 'tag line', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
+  'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog', 'Q&A count'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
+  // The shared-control checks are matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
+  .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));
+if (missing.length && !ONLY.length) proof.check(`design checks never ran: ${missing.join(', ')}`, false);
+proof.check(`no page errors (${pageErrors.length})`, !pageErrors.length, pageErrors.slice(0, 10).join('\n'));
+if (consoleErrors.length) console.warn(`WARN ${consoleErrors.length} console.error call(s) (report-only):\n${consoleErrors.slice(0, 10).join('\n')}`);
+await proof.shutdown();

@@ -1,6 +1,6 @@
 // test/ui-composer-pointer-capture.test.mjs — MAJ-28.
-// The composer's POINTER-CAPTURE contract, which until now lived only in
-// tools/verify-composer-cdp.mjs check(4) — a script no automation runs.
+// The composer's POINTER-CAPTURE contract, also checked in a real browser by
+// tools/verify-composer-cdp.mjs check(4), which only CI's cdp job runs.
 // Two production sites are covered: composer.mjs `stage.setPointerCapture`
 // (onDown) and `stage.releasePointerCapture` (finish).
 //

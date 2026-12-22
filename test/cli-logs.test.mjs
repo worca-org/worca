@@ -302,7 +302,7 @@ test('a link or a pipe planted at the log is no log: neither printed nor waited 
       const done = collect(child);
       await printed(child, /first line/);
       rmSync(log); put(log);
-      await new Promise((r) => setTimeout(r, 600));                       // four ticks over what was planted
+      // Once the status flips the loop reads the log one more time before it says "done": that line proves a read of the plant.
       getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(id);
       await printed(child, new RegExp(`run ${id} done`));
       assert.doesNotMatch((await done).text, /canary/);

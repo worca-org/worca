@@ -193,7 +193,8 @@ test('Update runs the §4.6 field migration (a field the team dropped loses its 
   let tested = false;
   for (let i = 0; i < 100 && !tested; i++) { await new Promise((res) => setTimeout(res, 100)); try { tested = Object.hasOwn(file('tests').tests, `general|${id}`); } catch { /* not yet */ } }
   assert.ok(tested, 'the user set holding the updated definition is re-tested');
-  await new Promise((res) => setTimeout(res, 500));
+  // One more Test of it, start to end: one the Update had started for the Team member beside the first would be over by then.
+  assert.equal((await post(`/api/mcp/sets/general/members/${enc(id)}/test`)).status, 200);
   assert.equal(Object.hasOwn(file('tests').tests, `${setId}|${id}`), false, 'the switched-off Team member is not started');
 });
 

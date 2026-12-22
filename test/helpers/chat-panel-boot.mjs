@@ -6,6 +6,7 @@ import { afterEach } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './jsdom-release.mjs';
+import { settle as settleWindow } from './wait.mjs';
 import { KEY, ROW, DETAIL, TABS_DETAIL, PAUSED_DETAIL } from './history-detail-boot.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
@@ -77,9 +78,9 @@ export async function bootChat({ rows = [], detail = DETAIL, url = 'http://local
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));   // app.js's microtasks (the chat wiring) have run
+  await settleWindow(window, 1);   // app.js's microtasks (the chat wiring) have run
   wsBox.ws.dispatch('open', {});
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const settle = (n = 4) => settleWindow(window, n);
   const dispatch = (msg) => wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
   const go = (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); };
   await settle();

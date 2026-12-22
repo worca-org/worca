@@ -10,14 +10,14 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 |---|---|
 | `ui/public/shell/account-corner.css` | 127 |
 | `ui/public/shell/action-results.html` | 7 |
-| `ui/public/shell/collapsible-sidebar.css` | 79 |
+| `ui/public/shell/collapsible-sidebar.css` | 76 |
 | `ui/public/shell/main-column.html` | 91 |
 | `ui/public/shell/main.html` | 6 |
 | `ui/public/shell/responsive-nav.css` | 52 |
 | `ui/public/shell/scrollbars.css` | 27 |
 | `ui/public/shell/search-and-shortcuts.css` | 43 |
 | `ui/public/shell/self-hosted.css` | 201 |
-| `ui/public/shell/sidebar.css` | 128 |
+| `ui/public/shell/sidebar.css` | 118 |
 | `ui/public/shell/sidebar.html` | 208 |
 | `ui/public/shell/top-bar.css` | 85 |
 | `ui/public/shell/views.css` | 64 |
@@ -219,7 +219,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | File | Lines |
 |---|---|
 | `ui/public/projects/add-project.css` | 18 |
-| `ui/public/projects/confirm-add.css` | 50 |
+| `ui/public/projects/confirm-add.css` | 31 |
 | `ui/public/projects/folder-browser.css` | 19 |
 | `ui/public/projects/folder-browser.html` | 26 |
 | `ui/public/projects/list-head.css` | 7 |
@@ -354,8 +354,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `src/core/after-options.mjs` | 119 |
 | `src/core/schedule-chains.mjs` | 68 |
 | `src/core/schedule-history.mjs` | 160 |
-| `tools/verify-schedule-dialog-cdp.mjs` | 664 |
-| `ui/public/scheduled-runs/run-rows.css` | 28 |
+| `tools/verify-schedule-dialog-cdp.mjs` | 635 |
 | `ui/public/scheduled-runs/schedule-calendar.mjs` | 108 |
 | `ui/public/scheduled-runs/schedule-dialog-words.mjs` | 193 |
 | `ui/public/scheduled-runs/schedule-dialog.css` | 88 |
@@ -363,7 +362,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/scheduled-runs/schedule-links.mjs` | 34 |
 | `ui/public/scheduled-runs/schedule-model.mjs` | 544 |
 | `ui/public/scheduled-runs/schedule-words.mjs` | 307 |
-| `ui/public/scheduled-runs/scheduled-runs.css` | 89 |
+| `ui/public/scheduled-runs/scheduled-runs.css` | 78 |
 | `ui/public/scheduled-runs/schedules-page.css` | 156 |
 | `ui/public/scheduled-runs/schedules.html` | 24 |
 | `ui/routes/scheduled-runs/schedule-page.mjs` | 88 |

@@ -1,6 +1,6 @@
 // src/core/engines/session-dispatch.mjs — NEW. Task 27 writes only this part; Task 31 appends the rest below it.
 // The session host's dispatch contract (session groups, spec §5). A main agent that did not dispatch as told raises
-// SessionHostError; its stamped errorClass is what classifyError returns (recoverable-error.mjs:27: a stamp is authoritative).
+// SessionHostError; its stamped errorClass is what classifyError returns (recoverable-error.mjs: a stamp is authoritative).
 
 /** Watchdog codes (C1, C11, C20, Task 41). Every one classifies as `session_host`. */
 export const SESSION_HOST_CODES = Object.freeze(['SESSION_HOST_NO_DISPATCH', 'SESSION_HOST_MULTI_DISPATCH', 'SESSION_HOST_STRAY_TOOL',
@@ -116,7 +116,7 @@ export function hostSpawnOpts(memberOpts, { hostSessionId, hostModel, hostEffort
   if (m.pluginsOff === true || m.tryGuard) for (const k of TRY_HOST_FIELDS) if (m[k] !== undefined) out[k] = m[k];
   const agentOnly = hostToolsMode === 'agent-only';
   // v3 — agent-only: the host's --allowedTools is exactly Agent,Task. buildClaudeArgs unions mcpServerGrants into that
-  // list (claude.mjs:372-378), so the grants go; the MCP config stays (the children reach their servers through the host).
+  // list (claude.mjs), so the grants go; the MCP config stays (the children reach their servers through the host).
   if (agentOnly) delete out.mcpServerGrants;
   return Object.assign(out, {
     systemPrompt: HOST_CONTRACT,

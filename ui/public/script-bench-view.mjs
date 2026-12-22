@@ -17,7 +17,6 @@ import {
   CASE_ID_RE, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME, evaluateExpect,
 } from '../../src/shared/graph/script-cases.mjs';
 
-export const BENCH_STATUSES = ['clean', 'blocking', 'error', 'stopped', 'timeout'];
 export const SCRATCH_LABEL = 'Scratch folder';
 /** The three verdicts a case may expect (spec §3.2). `stopped` and `timeout` are
  *  outcomes, not expectations — `Use result` leaves the row alone for them. */

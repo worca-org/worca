@@ -6,16 +6,12 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const html = readIndexHtml();
 const css = readStyleCss();
 
-/** The body of the FIRST rule written exactly as `selector {…}` (house rule: no comment inside a rule body). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 /** The "Responsive nav tiers" phone block (the ≤760px one after the hamburger's base rule). */
 function phoneBlock() {
   const tiers = css.slice(css.indexOf('.mbar-menu,.nav-scrim,.side-close{display:none;}'));

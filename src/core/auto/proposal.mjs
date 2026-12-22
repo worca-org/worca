@@ -29,14 +29,14 @@ export function buildProposal({ round, shape, template, match = null, tunables =
   const name = shape?.name || template?.name || 'Auto workflow';
   // D-W6: a node keeps its AUTHORED key (the row's key — sanitize and Save read it);
   // what a workspace run substitutes (`runKey`) and forces (`fanOutLocked`) are
-  // display facts mirroring resolveGraph (workflows.mjs:686, :722).
+  // display facts mirroring resolveGraph (workflows.mjs).
   const variants = isWorkspace ? workspaceVariants(registry) : {};
   const agentsByKey = {};
   for (const n of template.nodes || []) if (n.kind === 'agent' && registry[n.key]) agentsByKey[n.key] = registry[n.key];
-  // B1 (2026-09-07 review): paint what resolveGraph will RUN (workflows.mjs:664) — an overlay
+  // Paint what resolveGraph will RUN (workflows.mjs) — an overlay
   // model without an effort suppresses the row's authored effort, so a matched twin's "high"
   // must not be shown next to a classifier-picked model that carries none. The manifest (the
-  // graph's band chips, manifest.mjs:145) and the table below read the SAME effective pair:
+  // graph's band chips, manifest.mjs `buildGraphManifest`) and the table below read the SAME effective pair:
   // an explicit `effort: ''` overlay is what makes the manifest agree.
   const nodes = {};
   const overlays = {};

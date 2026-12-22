@@ -9,7 +9,7 @@ import {
   filesWord, changesCounts, folderDoneWords, applyBarModel, renderCountsNode, renderApplyBar, paintApplyBar,
   runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD,
 } from '../ui/public/folder-changes.mjs';
-import { glanceCopy } from '../ui/public/run-glance.mjs';
+import { doneHeadline } from '../ui/public/run-glance.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -54,28 +54,12 @@ test('counts and words read like the canvas', () => {
   assert.deepEqual([...n.children].map((c) => c.className), ['fc-add', 'fc-upd', 'fc-del']);
 });
 
-test('glanceCopy: a finished folder run is Finished / Applied / Discarded, never a pull request word', () => {
-  const done = { status: 'done', steps: [] };
-  const pick = (c) => [c.lead, c.sub, c.icon];
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, pr: 'PENDING', checks: 0, changes: { state: 'pending' } })), ['Finished', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, changes: { state: 'applied' } })), ['Applied', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, changes: { state: 'discarded' } })), ['Discarded', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 0, changes: { state: 'discarded' } })), ['Finished', 'No files changed', 'finished'], 'a run that changed nothing');
-  assert.equal(glanceCopy(done, { files: 14, pr: 'NONE', checks: 0 }).lead, 'Ready to ship', 'a git run keeps its words');
-  assert.equal(glanceCopy({ status: 'stopped', steps: [] }, { changes: { state: 'pending' } }).lead, 'Stopped');
-});
-
-test('glanceCopy: a git run while git is missing names no hidden control (gitChrome false)', () => {
-  const done = { status: 'done', steps: [] };
-  const pick = (c) => [c.lead, c.sub];
-  assert.deepEqual(pick(glanceCopy(done, { files: null, pr: 'UNAVAILABLE', gitChrome: false })), ['Finished', '']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 3, pr: 'PENDING', checks: null, gitChrome: false })), ['Finished', '3 files changed']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 0, pr: 'NONE', checks: 0, gitChrome: false })), ['Finished', 'No files changed']);
-  assert.equal(glanceCopy(done, { pr: 'MERGED', gitChrome: false }).lead, 'Merged', 'a PR fact stays a fact');
-  assert.equal(glanceCopy(done, { files: null, pr: 'UNAVAILABLE' }).sub, 'Review the changes in Diff', 'with git it is unchanged');
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, { workMode: 'folder' }).sub, 'Copying the folder');
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, { workMode: 'none' }).sub, '');   // S29: P3's 'none' run reads no worktree words
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, {}).sub, 'Setting up the worktree');
+test('doneHeadline: a finished folder run is Finished / Applied / Discarded, never a pull request word', () => {
+  assert.equal(doneHeadline({ files: 14, pr: 'PENDING', checks: 0, changes: { state: 'pending' } }), 'Finished');
+  assert.equal(doneHeadline({ files: 14, pr: 'MERGED', changes: { state: 'applied' } }), 'Applied');
+  assert.equal(doneHeadline({ files: 14, changes: { state: 'discarded' } }), 'Discarded');
+  assert.equal(doneHeadline({ files: 0, changes: { state: 'discarded' } }), 'Finished', 'a run that changed nothing');
+  assert.equal(doneHeadline({ files: 14, pr: 'NONE', checks: 0 }), 'Ready to ship', 'a git run keeps its words');
 });
 
 test('applyBarModel: a finished run with changes on its copy; only the state word once it is settled', () => {

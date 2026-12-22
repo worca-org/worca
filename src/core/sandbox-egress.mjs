@@ -4,7 +4,7 @@
 // settings, whose module loads the exec-env registry and so the backend — an import cycle.
 import { parseAllow, parseHostList, hostMatches } from './egress-proxy.mjs';
 
-// ── Sandbox egress (plans/core-protection-layer-design.md §4.6, plans/2026-10-22-e2b-kill-egress-checks.md §2-3) ──
+// ── Sandbox egress (user docs: docs/e2b.md, Outbound network) ──
 // An E2B project whose `egress` is `allow` starts its sandboxes with `network: { allowOut, denyOut }` built from the
 // same list as docker/compose.egress.yml: WORCA_EGRESS_ALLOW (empty: DEFAULT_ALLOW), ".x" meaning x and its
 // subdomains, minus WORCA_EGRESS_DENY. E2B matches names on TLS SNI / the HTTP Host header, so an allowed name can be

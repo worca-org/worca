@@ -141,7 +141,7 @@ export const isLoopbackHost = (h) => LOOPBACK.test(String(h || ''));
 /** True when `url` parses and its host is loopback. */
 export const isLoopbackUrl = (url) => { try { return isLoopbackHost(new URL(String(url)).hostname); } catch { return false; } };
 const GITHUB_TOKEN_RE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/;
-const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g;   // the registry writes `${NAME}` (mcp/registry.mjs:92)
+const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g;   // the registry writes `${NAME}` (mcp/registry.mjs `materializeCopy`)
 
 /** The --mcp-config a sandbox gets: remote url servers only (stdio commands and loopback
  *  urls point at the host), and none with a literal secret (a GitHub token, or any value the
@@ -194,7 +194,7 @@ export function remotePreflight({ title, engine, isWorkspace, workMode = 'git', 
   const engineRefusal = engine ? remoteEngineRefusal(title, engine) : null;
   if (engineRefusal) errors.push(engineRefusal);
   if (isWorkspace) errors.push(`${title} execution runs single-project runs only; this is a workspace run. Pick Local for workspace runs.`);
-  // Legacy puts the worktree inside the user's real checkout (worktree.mjs:30), with no run root, run-root
+  // Legacy puts the worktree inside the user's real checkout (worktree.mjs `WORKTREES_DIRNAME`), with no run root, run-root
   // CLAUDE.md or mcp.json: none of the mirroring was designed or tested for it. It is the §10 rollback.
   if (runRootMode === 'legacy') errors.push(`${title} execution needs the detached run-root mode, but WORCA_RUN_ROOT (or the runRootMode setting) is "legacy". Unset it, or pick Local.`);
   if (platform === 'win32') errors.push(`${title} execution needs a macOS or Linux worca host (it mirrors POSIX paths into the sandbox).`);

@@ -229,16 +229,6 @@ test('the team steps are listed at every mode, solo or not', () => {
   assert.ok(host.querySelector('.gs-tile[data-step="teamPolicy"]'));
 });
 
-test('VIEW_MIN_LEVEL for team pages unchanged (R-po-37)', () => {
-  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(src, /'team-metrics': 'expert', 'team-policy': 'expert'/);
-});
-
-test('app wiring: the shelf opens setup for step 0', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(app, /id === 'setup'\s*\?\s*openSetup\(\{ entry: 'first' \}\)/);
-});
-
 test('docs keep "Skip all"', () => {
   assert.match(readFileSync(new URL('../docs/getting-started.md', import.meta.url), 'utf8'), /Skip all/);
 });

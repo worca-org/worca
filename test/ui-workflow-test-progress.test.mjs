@@ -1,11 +1,13 @@
 // test/ui-workflow-test-progress.test.mjs — While the test runs, stopped, done (canvas boards 20, 27, 28; C7, C9, G8, D39).
-import { test } from 'node:test';
+// The last rows open the page in the real app: what its buttons send and what a frame does there is app.js's part.
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { renderTestProgress } from '../ui/public/workflows/test-progress.mjs';
 import { PAUSE_REFUSED_TEXT, PAUSE_REFUSED_OTHER } from '../src/core/workflow-tests/runner.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { lastToast } from './helpers/feedback.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const progress = (over = {}, run = {}) => ({
@@ -190,21 +192,6 @@ test('a repaint keeps the focus on the same control and announces the new state 
   assert.equal(doc.activeElement, b.root, 'the button went away: the page holds the focus, never <body>');
 });
 
-test('app.js: the WS frame reaches wftChanged; Task 10\'s "comes in a later step" toast is gone', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');   // the Tests page's controller
-  // assert.ok, not assert.match: a failure would print all of app.js.
-  assert.ok(/if \(msg\.type === 'workflow-tests-changed'\) \{\s*wfvTests\.changed\(msg\);\s*return;\s*\}/.test(app), 'the WS dispatcher hands the frame to the controller');
-  assert.ok(/changed: wftChanged\b/.test(ctl), 'the controller\'s changed is wftChanged');
-  for (const src of [app, ctl]) {
-    assert.ok(!/detail: 'This page comes in a later step\.'/.test(src), 'Task 10\'s temporary toast is gone');
-    assert.ok(!/title: 'Test a version', detail: 'This comes in a later step\.'/.test(src), 'Test a version opens the dialog');
-  }
-  assert.ok(/title: msg\.status === 'done' \? 'Test results are ready' : 'Test stopped'/.test(ctl), 'C13: the results-ready toast');
-  assert.ok(/continue: async \(capUsd\) => \{\s*if \(Number\.isNaN\(capUsd\)\) \{ notify\(\{ tone: 'err', title: 'The rest did not start', detail: 'Give the cost limit in dollars, such as \$15\.' \}\); return; \}/.test(ctl),
-    'I2: a cost limit that is not a number is refused with the start dialog\'s sentence, before anything is sent');
-});
-
 test('the cost limit is exact (never rounded like an estimate); Try it once now shows a bare cost, as board 28\'s one-try panel', () => {
   const capped = boot(progress({ costUsd: 12.9, capUsd: 12.5, estimateUsd: 9.4 }, { status: 'stopped', stopReason: 'cap' }));
   assert.equal(capped.root.querySelector('.wft-stopped').textContent, 'Stopped: the cost went over $12.50.');
@@ -327,27 +314,9 @@ test('U-T8 (F19): a stop that answers while the page still runs gives the button
     'the latest data, not the click\'s');
 });
 
-test('tests-app.mjs (U-T8, F19): Stop testing waits for the stopped page before it gives the button back (no "Stop testing" flash)', () => {
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
-  assert.ok(/stop: async \(\) => \{\s*const r = await wftCall\('POST', `\$\{wftBase\(id\)\}\/runs\/\$\{runId\}\/stop`, \{\}\);\s*if \(!r\.ok\) notify\(\{ tone: 'err', title: 'Not stopped', detail: r\.error \}\);\s*if \(still\(\)\) await wftRefresh\(\);/.test(ctl),
-    'the stop action awaits the repaint');
-});
-
-test('app.js + tests-app.mjs (Task 13 review): frames repaint only the shown Tests page, re-entry repaints it, a failed versions read is said', () => {
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
-  // A top-level function of app.js ends at "\n}\n"; one inside the controller's factory at "\n  }\n".
-  const body = (name, src = app, end = '\n}\n') => { const i = src.indexOf(`function ${name}(`); return i < 0 ? '' : src.slice(i, src.indexOf(end, i)); };
-  assert.ok(/currentView\(\) !== 'workflows'/.test(body('wftChanged', ctl, '\n  }\n')), 'wftChanged repaints only inside the Workflows view');
-  assert.ok(/wfvTests\.refresh\(\)/.test(body('enterWorkflowsView')), 'entering the Workflows view again repaints a shown Tests page');
-  assert.ok(/async function wftRefresh\(\) \{\s*const els = wfvEls\(\);\s*if \(!els\.tests \|\| els\.tests\.hidden\) return;/.test(ctl), '… only a shown one');
-  const tv = body('wftTestVersion', ctl, '\n  }\n');
-  assert.ok(/if \(!versions\) \{ notify\(\{ tone: 'err', title: 'Could not open Test a version'/.test(tv), 'no versions read: a toast, never "No saved version yet"');
-});
-
-test('style.css: the stopped page\'s cost limit sits inline beside Finish the rest, at the board\'s width (M2)', () => {
-  const css = readStyleCss();
-  assert.ok(/\.wft-acts \.wft-cap\{[^}]*width:96px/.test(css), 'beats input[type="text"]{width:100%}');
+test('the stopped page\'s cost limit sits inline beside Finish the rest, at the board\'s width (M2)', () => {
+  const cap = styleRules().find((r) => r.sel === '.wft-acts .wft-cap' && /width:96px/.test(r.body));
+  assert.ok(cap && !cap.media, 'beats input[type="text"]{width:100%}');
 });
 
 test('U-T14 (F52, board UfMockNote): the progress page has the mock-mode note under the title only in mock mode, also after a tick repaint', () => {
@@ -391,4 +360,121 @@ test('final review M1: stopped because Worca could not run the command before th
   assert.equal(stoppedLine('worca-before', 'EBUSY: resource busy'), 'Worca could not run the command before the change: EBUSY: resource busy. No more tries were made.');
   assert.equal(boot(progress({ done: 0 }, { status: 'stopped', stopReason: 'worca-before', stopDetail: null })).root.querySelector('.wft-stopped').textContent,
     'Worca could not run the command before the change. No tries were made.');
+});
+
+// ---- The page in the app ----
+const WF = { id: 'wf_g', name: 'Graph one', version: 2, domain: 'coding', wires: [],
+  nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }] };
+const TESTS = '/api/workflows/wf_g/tests';
+const RUN = `GET ${TESTS}/runs/9`;
+const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+let answers = {};   // 'METHOD path' -> what the server answers
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  flags: { workflowTests: true },
+  fetchHandler: (url, opts) => {
+    const path = url.split('?')[0];
+    const answer = answers[`${opts.method || 'GET'} ${path}`];
+    if (answer) return answer();
+    if (path === '/api/workflows/wf_g') return json(WF);
+    if (path === '/api/workflows') return json({ workflows: path === url ? [WF] : [] });
+    if (path === '/api/agents') return json({ agents: [] });
+    if (path === '/api/scripts') return json({ scripts: [] });
+    return path.startsWith(TESTS) ? json({ error: 'not here' }, 404) : null;
+  },
+});
+const sent = (key) => app.calls.filter((c) => `${c.opts.method || 'GET'} ${c.url.split('?')[0]}` === key);
+const page = () => app.document.getElementById('wfv-tests');
+const button = (text) => [...page().querySelectorAll('.wft-acts button')].find((b) => b.textContent === text);
+const said = () => { const { tone, title, detail } = lastToast(app.document) || {}; return [tone, title, detail]; };
+async function openPage(shown, over = {}) {
+  answers = { [RUN]: () => json(shown), ...over };
+  app.go('workflows/wf_g/tests/run/9');
+  await app.settle(12);
+  assert.equal(page().querySelector('.wft-title').textContent, 'Your v5 draft compared with v4');
+}
+const STOPPED = progress({}, { status: 'stopped', stopReason: 'person' });
+
+test('in the app: a frame repaints the page while it shows; behind another view it only says the test ended, and the page catches up on the way back', async () => {
+  await openPage(progress());
+  const reads = () => sent(RUN).length;
+  const frame = async (over = {}) => {
+    app.recv({ type: 'workflow-tests-changed', workflowId: 'wf_g', testRunId: 9, ...over });
+    await app.settle(6);
+  };
+  const first = reads();
+  await frame();
+  assert.deepEqual([reads(), lastToast(app.document)], [first + 1, null]);
+  await frame({ testRunId: 8 });
+  await frame({ workflowId: 'wf_b' });
+  assert.equal(reads(), first + 1, 'another test, another workflow: not this page');
+
+  app.go('history');
+  await app.settle(6);
+  await frame({ finished: true, status: 'done', title: 'Your v5 draft compared with v4' });
+  assert.deepEqual(said(), ['ok', 'Test results are ready', 'Your v5 draft compared with v4']);
+  await frame({ testRunId: 8, finished: true, status: 'stopped', title: 'Another test' });
+  assert.deepEqual(said(), ['info', 'Test stopped', 'Another test']);
+  assert.equal(reads(), first + 1, 'nothing is read behind another view');
+  app.window.location.hash = 'workflows/agents';
+  await app.settle(12);
+  assert.equal(reads(), first + 2, 'one read on the way back');
+
+  page().ownerDocument.querySelector('#wfv-pages [data-page="canvas"]').click();
+  await app.settle(6);
+  await frame();
+  app.go('history');
+  await app.settle(6);
+  app.go('workflows/agents');
+  await app.settle(12);
+  assert.equal(reads(), first + 2, 'the canvas shows: the Tests page is not read');
+});
+
+test('in the app: a cost limit that is not a number is refused before anything is sent', async () => {
+  const POST = `POST ${TESTS}/runs/9/continue`;
+  await openPage(STOPPED, { [POST]: () => json({ run: {} }) });
+  for (const typed of ['abc', '-2', '0', '']) {
+    app.document.getElementById('wft-pg-cap').value = typed;
+    button('Finish the rest').click();
+    await app.settle(6);
+    assert.deepEqual(said(), ['err', 'The rest did not start', 'Give the cost limit in dollars, such as $15.'], `"${typed}"`);
+    app.document.querySelectorAll('#toasts > .toast').forEach((n) => n.remove());
+  }
+  assert.equal(sent(POST).length, 0);
+  app.document.getElementById('wft-pg-cap').value = '$25';
+  button('Finish the rest').click();
+  await app.settle(6);
+  assert.deepEqual(sent(POST).map((c) => JSON.parse(c.opts.body)), [{ capUsd: 25 }]);
+});
+
+test('in the app: Stop testing reads the stopped page before it gives the button back; a refused stop says why', async () => {
+  const POST = `POST ${TESTS}/runs/9/stop`;
+  const actions = () => [...page().querySelectorAll('.wft-acts button')].map((b) => [b.textContent, b.disabled]);
+  await openPage(progress(), { [POST]: () => json({ run: {} }) });
+  let release;
+  answers[RUN] = () => new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => STOPPED }); });
+  button('Stop testing').click();
+  await app.settle(6);
+  assert.deepEqual(actions(), [['Stopping…', true]], 'the stop answered, the page is still being read: no "Stop testing" again');
+  release();
+  await app.settle(6);
+  assert.ok(button('Finish the rest'));
+
+  await openPage(progress(), { [POST]: () => json({ error: 'the test ended' }, 409) });
+  const reads = sent(RUN).length;
+  button('Stop testing').click();
+  await app.settle(6);
+  assert.deepEqual(said(), ['err', 'Not stopped', 'The test ended.']);
+  assert.equal(sent(RUN).length, reads + 1, 'the page is read again all the same');
+});
+
+test('in the app: a failed read of the versions is said, never shown as "No saved version yet"', async () => {
+  await openPage(progress({}, { status: 'stopped', stopReason: 'changed', stopDetail: 'Your draft changed.' }), {
+    [`GET ${TESTS}`]: () => json({ workflowId: 'wf_g', name: 'Graph one', ctx: { liveVersionNo: 1, latestVersionNo: 1 }, columns: [], examples: [], pastRuns: [] }),
+    'GET /api/workflows/wf_g/versions': () => json({ error: 'the file is locked' }, 500),
+  });
+  button('Start a new test').click();
+  await app.settle(8);
+  assert.deepEqual(said(), ['err', 'Could not open Test a version', 'The file is locked.']);
+  assert.equal(app.document.querySelector('#mk-dialog'), null);
 });

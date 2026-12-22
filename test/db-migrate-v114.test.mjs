@@ -4,21 +4,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, shape, version } from './helpers/db-shape.mjs';
 
-const SEQ_COLS = ['id', 'title', 'project_key', 'project_dir', 'source_branch', 'pr_open', 'pr_mode', 'pr_url', 'stop_key',
-  'ended_at', 'canceled_at', 'ask_thread_id', 'ask_card_id', 'created_by', 'created_at', 'updated_at',
-  'grow'];   // v117 (chat flow C15): last, as the incremental column lands on an older table
-const MEMBER_COLS = ['sequence_id', 'position', 'title', 'depends_on', 'request', 'ticket_id', 'pipeline_id', 'skipped_at', 'attempts'];
 const INDEXES = ['idx_run_sequence_members_ticket', 'idx_run_sequence_members_pipeline'];
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const indexes = (db, t) => db.prepare(`PRAGMA index_list(${t})`).all().map((i) => i.name);
 const rows = (db, t, order) => db.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all().map((r) => ({ ...r }));
 const schema = (db) => db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE '%run_sequence%' ORDER BY name").all().map((r) => ({ ...r }));
 
 const assertTables = (db) => {
-  assert.deepEqual(cols(db, 'run_sequences'), SEQ_COLS);
-  assert.deepEqual(cols(db, 'run_sequence_members'), MEMBER_COLS);
+  assert.deepEqual(shape(db), FRESH);
   for (const i of INDEXES) assert.ok(indexes(db, 'run_sequence_members').includes(i), i);
 };
 
@@ -42,9 +36,9 @@ test('v114: a database at 113 gains run_sequences and run_sequence_members with 
   assert.deepEqual({ ...s }, { pr_open: 'none', pr_mode: 'one' });
   const m = db.prepare('SELECT depends_on, attempts FROM run_sequence_members').get();
   assert.deepEqual({ ...m }, { depends_on: '[]', attempts: '[]' });
-  const shape = schema(db);
+  const opened = schema(db);
   migrate(db);
-  assert.deepEqual(schema(db), shape, 'a second open changes nothing');
+  assert.deepEqual(schema(db), opened, 'a second open changes nothing');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM run_sequence_members').get().n, 1);
 });
 

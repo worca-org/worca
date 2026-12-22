@@ -27,12 +27,6 @@ const sessionOf = (r) => (r ? {
   exitCode: r.exit_code, pid: r.pid, createdBy: r.created_by, createdAt: r.created_at, endedAt: r.ended_at, closedBy: r.closed_by,
 } : null);
 export const getSession = (id) => sessionOf(prepare('SELECT * FROM terminal_sessions WHERE id = ?').get(id));
-export function listSessions({ runId = null, limit = 50 } = {}) {
-  const rows = runId
-    ? prepare('SELECT * FROM terminal_sessions WHERE run_id = ? ORDER BY created_at DESC LIMIT ?').all(runId, limitOf(limit, 50))
-    : prepare('SELECT * FROM terminal_sessions ORDER BY created_at DESC LIMIT ?').all(limitOf(limit, 50));
-  return rows.map(sessionOf);
-}
 
 /**
  * Boot: a session still 'running' that is not live in this server, and whose owner is not another live

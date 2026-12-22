@@ -1,5 +1,5 @@
-// ui/public/feature-pull/modal.mjs — the document modal adapter the run-setup overlay and the feature picker open on
-// where the page has no modal of its own (New Run, Chat). `createDocumentModal({ document })` returns
+// ui/public/feature-pull/modal.mjs — the document modal adapter the feature picker and the chat's two-choice dialogs
+// open on where the page has no modal of its own (New Run, Chat). `createDocumentModal({ document })` returns
 // `{ open(card, { trigger, first, canClose, onClose }), close(restore) }`: the card goes into a
 // `.viewer-modal.req-dlg-wrap` wrapper on `document.body` under a 'form' guard, so a backdrop click never closes it
 // (a refusal or a stray double-click keeps the overlay up), Escape closes it unless `canClose()` says a submit is out,

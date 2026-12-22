@@ -1,5 +1,5 @@
 // src/core/workflows.mjs
-// node:sqlite migration: now persisted in the `workflows` table; path helpers vestigial.
+// Persisted in the `workflows` table.
 // Global workflow-template store + the built-in GRAPH_DEFAULT_WORKFLOW + resolveGraph.
 //
 // Templates are TOPOLOGY + PER-NODE DEFAULTS (steps + feedbacks by node-instance
@@ -15,7 +15,6 @@ import { effortOn } from '../shared/connections.mjs';
 
 import { getDb, prepare, tx } from './db.mjs';
 import { runnableOf, readRunnableWorkflow, readRunTemplate, rowChanges, snapshotBeforeWrite } from './workflow-tests/runnable.mjs';
-import { worcaHome } from './projects.mjs';
 import { resolveRunConfig, readConfig, EFFORTS, stepSlotDefaults, modelForEngine, projectRolesFor, modelConnection, modelHasBaseUrlRouting, resolveModelEnv, listModels } from './config.mjs';
 import { claudeAuthFromEnv } from './preflight.mjs';
 import { factoryNodePick, factoryRolePick, needsClaudeSignIn, variedEffort } from './factory-models.mjs';
@@ -192,11 +191,6 @@ export function workflowNodeDefaults(tpl) {
     }
   }
   return out;
-}
-
-/** Absolute path to ~/.worca-cc/workflows (honors WORCA_HOME via projects.mjs). */
-export function workflowsDir() {
-  return join(worcaHome(), 'workflows');
 }
 
 /** A workflow id is a stem; reject anything that could escape a path-built store

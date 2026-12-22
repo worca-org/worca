@@ -7,8 +7,8 @@
 //
 // Engines subclass it and implement six hooks (bottom of the class):
 // _resolveTopology, _engineRun, _enginePrePausePoint, _engineRehydrate,
-// _bookend (implemented here), _initRunners (no-op here). The v1 engine is
-// src/core/orchestrator.mjs (class Orchestrator extends RunHarness).
+// _bookend (implemented here), _initRunners (no-op here). The graph engine is
+// src/core/orchestrator.mjs (class GraphOrchestrator extends RunHarness).
 //
 // It is an EventEmitter. Consumers (CLI, UI) subscribe to events and drive
 // interaction via answer()/stop().
@@ -253,28 +253,27 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
  * had, because these git/graphify lines are worca's own summaries of a failure,
  * not raw stderr echoes. Frozen and shared: `_log` only reads from `attr`.
  */
-export const ERR_STREAM = Object.freeze({ stream: 'err' });
+const ERR_STREAM = Object.freeze({ stream: 'err' });
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 export { WORKTREE_STAGE };
 
-/** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
- *  nothing. runGraphifyUpdate already returns its child's stderr and the log
- *  line used to drop it — tagging a line as stderr-derived while discarding the
- *  stderr would make the tag a lie. Clipped: a build failure can be verbose. */
-
 /** Consecutive failed state writes that pause a running run (3.6). */
 const PERSIST_FAILURE_PAUSE = 3;
 
 /** A consumed resume point as a RUNNING row keeps it (E5): the position, minus the pause's own fields. */
-export function runningPoint(rp) {
+function runningPoint(rp) {
   if (!rp || typeof rp !== 'object') return null;
   // confirmedModels stays: a confirmation is run-scoped (#1450).
   const { pauseReason, pauseDetail, lastAction, limitEngine, limitResetAt, pausedBy, modelConfirm, limitModel, limitScope, ...kept } = rp;   // eslint-disable-line no-unused-vars
   return kept;
 }
 
+/** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
+ *  nothing. runGraphifyUpdate already returns its child's stderr and the log
+ *  line used to drop it — tagging a line as stderr-derived while discarding the
+ *  stderr would make the tag a lie. Clipped: a build failure can be verbose. */
 function errDetail(res, max = 200) {
   const text = (res?.stderr || '').trim().replace(/\s+/g, ' ');
   return text ? `: ${clip(text, max)}` : '';
@@ -438,7 +437,7 @@ export function isPause(err) {
 }
 
 /** Fail-safe JSON.parse for nullable DB text columns; null on absent/bad JSON. */
-export function safeParse(text) {
+function safeParse(text) {
   try {
     return text ? JSON.parse(text) : null;
   } catch {
@@ -472,11 +471,6 @@ export function clip(text, n) {
 }
 
 // ── shared pure helpers (agent-event/telemetry block) ─────────────────────────
-
-export function numOr(v, d) {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : d;
-}
 
 /** JSON round-trip clone; drops functions/undefined. Bus channels and resolved
  *  plan nodes are plain data, so this is lossless for them. */
@@ -1098,7 +1092,7 @@ export class RunHarness extends EventEmitter {
     // MCP registry (design §6.2, D16): the run's per-membership opt-out ('<setId>|<serverId>'),
     // validated by POST /api/run; rides the resume point, restored beside guardrailsId.
     this.mcpOptOut = Array.isArray(this.opts.mcpOptOut) ? this.opts.mcpOptOut : [];
-    // Engine hook: the v1 runner registry (see Orchestrator._initRunners).
+    // Engine hook: the engine's runner registry (see GraphOrchestrator._initRunners).
     this._initRunners(this.opts);
 
     // Worktree isolation: workDir is the per-pipeline checkout. Until
@@ -4727,7 +4721,7 @@ export class RunHarness extends EventEmitter {
     // Written HERE because runRoot exists only on detached runs and this is the
     // one site where this.guardrails and the FINAL (post-lift) rule set are both
     // in scope on run() AND resume(). updateRunManifest merges the patch
-    // (run-manifest.mjs:79-82), and a resume re-writes the same values
+    // (run-manifest.mjs), and a resume re-writes the same values
     // idempotently. denyCount includes the lifted repo deny rules, whose exact
     // list Task 6 already persisted as run.json.projectPermissions. Legacy runs
     // have no run.json, so no audit record — run.json is a detached-run artifact.
@@ -7002,16 +6996,6 @@ export class RunHarness extends EventEmitter {
   }
 
   /**
-   * §9.4 preflight gate: every workflow node key must resolve in the MERGED
-   * registry (builtin+user+plugin) BEFORE any node executes. This deliberately
-   * supersedes the silent empty-prompt degradation for ALL origins (it was a
-   * bug, not a feature) — resolveWorkflow keeps `reg[key] || {}` for library
-   * callers; runs are gated HERE, covering run() and resume(). The thrown plain
-   * Error lands in the caller's catch => status 'error' + message; the
-   * recoverable-error gate surfaces it cleanly.
-   * @param {Iterable<string>} agentKeys the run's distinct agent keys, in launch order
-   */
-  /**
    * Credential-broker preflight (docs/credential-broker.md): the models in the manifest
    * (plus the step defaults and the run's own model, which an empty node model falls back
    * to) mapped to broker slots, checked against the paying person's keys. Throws a
@@ -7042,6 +7026,16 @@ export class RunHarness extends EventEmitter {
     }
   }
 
+  /**
+   * §9.4 preflight gate: every workflow node key must resolve in the MERGED
+   * registry (builtin+user+plugin) BEFORE any node executes. This deliberately
+   * supersedes the silent empty-prompt degradation for ALL origins (it was a
+   * bug, not a feature) — resolveWorkflow keeps `reg[key] || {}` for library
+   * callers; runs are gated HERE, covering run() and resume(). The thrown plain
+   * Error lands in the caller's catch => status 'error' + message; the
+   * recoverable-error gate surfaces it cleanly.
+   * @param {Iterable<string>} agentKeys the run's distinct agent keys, in launch order
+   */
   _preflightAgentKeys(agentKeys) {
     const reg = this.registry || {};
     const missing = [];
@@ -7066,9 +7060,8 @@ export class RunHarness extends EventEmitter {
    *  (_remainingPipelineBudgetUsd, C10) never disagree. Reads settings + DB fresh. */
   _pipelineCaps() {
     const teamFields = this.policyRun?.fields || {};
-    // resume() rehydrates state.steps but not state.totalCostUsd, so the row
-    // total reads $0 until the first cost event of the resumed run. Take the
-    // larger of the two so a resumed over-cap pipeline cannot run one free step.
+    // resume() rehydrates state.totalCostUsd from the step costs, so the two agree after a
+    // resume; the larger is taken so an over-cap pipeline cannot run one free step if they differ.
     const spentHere = Math.max(this.state.totalCostUsd || 0, sumStepCosts(this.state.steps));
     // Team policy (design §7): the tighter of the developer's cap and a soft team cap applies;
     // a team default only starts the developer off. `binding` says whose number tripped.
@@ -8436,11 +8429,11 @@ export class RunHarness extends EventEmitter {
       // Nothing changed under the checkpoint. Persisting here would index a 0-byte
       // diff-patch.patch plus an all-zero results.json, and every downstream
       // "does this run have a diff?" test is an EXISTENCE test, not an emptiness
-      // one: /diff answers 200-empty instead of 404 (ui/server.mjs:1994 tests
-      // `text == null`), /recovery-patch serves an empty attachment (:1690), the
-      // comments routes report patchAvailable:false and then 409 every create (:1882),
-      // and History detail opens on the Diff tab to render "(no files changed)"
-      // (app.js:11110 tests `d.results`). Write nothing — absent IS the truth, and
+      // one: /diff answers 200-empty instead of 404 (GET /api/history/:key/:id/diff tests
+      // `text == null`), /recovery-patch serves an empty attachment, the
+      // comments routes report patchAvailable:false and then 409 every create,
+      // and History detail's Diff tab renders "(no files changed)"
+      // (app.js tests `d.results`). Write nothing — absent IS the truth, and
       // it is the state the UI's empty state already describes.
       const noPatch = patches.every((p) => !p.patch);
       // An EMPTY patch while name-status lists changes is a failed `git diff`
@@ -8479,7 +8472,7 @@ export class RunHarness extends EventEmitter {
    * (-> 'failed'; chat-connectivity design PR12 closed the old success-only gap),
    * and error-pauses (-> 'needs-human', from _completePaused).
    * So the payload is the same SHAPE on all three: retryWriteback reads
-   * results.json (sources.mjs:215), and a stopped/error run that persisted one now
+   * results.json (sources.mjs `terminalBundle`), and a stopped/error run that persisted one now
    * carries the diffstat and "Key things to check" lines too. Only a run with
    * nothing to persist — no checkpoint, or an empty diff under it — falls back to
    * the thin status-only summary. NEVER throws and
@@ -8727,6 +8720,16 @@ export class RunHarness extends EventEmitter {
     return this._git(args, opts);
   }
 
+  /** Workflow tests: the env Worca's own git runs with in a try's copy (its config is written by the
+   *  try's setup and agent): the outward guard (no token, no sign-in) and no hook, fsmonitor or signing program of the copy.
+   *  null for every other run, so their git is unchanged. */
+  _tryGitEnv() {
+    if (!this._isTestTry()) return null;
+    const logFile = this.pipeline?.dir ? join(this.pipeline.dir, CONNECTOR_CALLS_FILE) : null;
+    if (this._tryGitEnvOf?.logFile !== logFile) this._tryGitEnvOf = { logFile, env: tryGitEnv({ logFile }) };
+    return this._tryGitEnvOf.env;
+  }
+
   /**
    * Run a git command in the project dir. Never throws; returns
    * { ok, code, stdout, stderr }. Honors the abort signal. Bounded by
@@ -8741,16 +8744,6 @@ export class RunHarness extends EventEmitter {
    * Repository-local hooks and config commands never run (git-guard.mjs, security G2), except the
    * project's hooks for `hooks: true` (the end-of-run commit), with every host credential stripped.
    */
-  /** Workflow tests 3a (final review I2): the env Worca's own git runs with in a try's copy (its config is written by the
-   *  try's setup and agent): the outward guard (no token, no sign-in) and no hook, fsmonitor or signing program of the copy.
-   *  null for every other run, so their git is unchanged. */
-  _tryGitEnv() {
-    if (!this._isTestTry()) return null;
-    const logFile = this.pipeline?.dir ? join(this.pipeline.dir, CONNECTOR_CALLS_FILE) : null;
-    if (this._tryGitEnvOf?.logFile !== logFile) this._tryGitEnvOf = { logFile, env: tryGitEnv({ logFile }) };
-    return this._tryGitEnvOf.env;
-  }
-
   async _git(args, { cwd, ignoreAbort = false, timeoutMs = HARNESS_GIT_TIMEOUT_MS, hooks = false, env: extraEnv = null } = {}) {
     if (!gitAvailable()) return gitMissingResult();
     const tryEnv = this._tryGitEnv();   // final review I2: a try's git runs none of the copy's hooks, under the guard
@@ -10718,7 +10711,7 @@ export class RunHarness extends EventEmitter {
     this._metricsIv.pauses += 1;
     this._metricsIv.pausedAt = new Date().toISOString();   // resume() measures the parked time from here
     this._metricsIv.lastPauseReason = this.pauseReason || null;
-    // _setPauseReason (run-harness.mjs:820) always stores a string or null.
+    // _setPauseReason always stores a string or null.
     this._metricsIv.lastPauseDetail = this.pauseDetail == null ? null : redactAskText(this.pauseDetail).slice(0, 400);
     if (rp && typeof rp === 'object') {
       if (this._setupDone) { delete rp.setupIncomplete; delete rp.titleProvisional; }
@@ -11419,9 +11412,8 @@ export class RunHarness extends EventEmitter {
     if (row && row.status === 'start') this._bookend('preflight', 'done');
   }
 
-  /** Constructor seam for the v1 runner registry (v1 only; the graph engine
-   *  injects its runners through the executor). Called from the constructor at
-   *  the exact position the assignment had. */
+  /** Constructor seam for an engine's runner registry: GraphOrchestrator keeps the runners a caller
+   *  passes (`opts.runners`, the test seam); the base has none. Called once from the constructor. */
   _initRunners(_opts) { /* base: no runner registry */ }
 }
 

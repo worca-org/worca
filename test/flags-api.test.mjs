@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { checkRows } from './helpers/rows.mjs';
 import { createFlags, FlagError } from '../src/core/flags.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const fx = { title: 'T', description: 'D', owner: 'o', since: '1.0.0', added: '2026-10-11', reviewBy: '2026-12-01' };
@@ -96,7 +97,11 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
 });
 
 // Part 2 — GET/PATCH /api/flags, POST /api/settings {flags}, the `flags` frame, `flags` in hello and
-// GET /api/settings. HOME is sandboxed (settings.json lives under it).
+// GET /api/settings. HOME is sandboxed (settings.json lives under it). The rows use the first experimental flag of the
+// real registry, and the whole-registry maps are built from it, so a flag that comes or goes changes nothing here.
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
+const flagMap = (changed = {}) => ({ ...Object.fromEntries(FLAGS.map((f) => [f.key, f.default])), ...changed });
+const onKeys = (map) => FLAGS.map((f) => f.key).filter((k) => map[k]).join(' ');
 let home, srv, base, prev, settingsFile;
 before(async () => {
   home = tmpDir('worca-cc-flags-');
@@ -131,24 +136,24 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
     await checkRows([
       { name: 'hello carries flags', run: async () => {
         await waitFor(() => msgs.some((m) => m.type === 'hello'));
-        assert.deepEqual(msgs.find((m) => m.type === 'hello').flags, { flagsDemo: false, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false });
+        assert.deepEqual(msgs.find((m) => m.type === 'hello').flags, flagMap());
       } },
       { name: 'GET /api/flags: the documented shape, plus docsUrl', run: async () => {
         const j = await (await fetch(`${base}/api/flags`)).json();
-        const row = j.flags.find((f) => f.key === 'flagsDemo');
+        const row = j.flags.find((f) => f.key === KEY);
         assert.deepEqual(Object.keys(row).sort(), ['description', 'docs', 'docsUrl', 'key', 'locked', 'on', 'requires', 'source', 'stage', 'title']);
         assert.deepEqual([row.on, row.source, row.locked], [false, 'default', false]);
         assert.equal(j.flags.find((f) => f.key === 'shaperSmallRuns'), undefined, 'the old Shaper\'s flag left the list (08-12a)');
       } },
       { name: 'PATCH true stores it, answers the GET shape and broadcasts one flags frame', run: async () => {
-        const r = await patch({ flagsDemo: true });
+        const r = await patch({ [KEY]: true });
         assert.equal(r.status, 200);
-        assert.equal((await r.json()).flags.find((f) => f.key === 'flagsDemo').on, true);
-        assert.deepEqual(await stored(), { flagsDemo: true });
+        assert.equal((await r.json()).flags.find((f) => f.key === KEY).on, true);
+        assert.deepEqual(await stored(), { [KEY]: true });
         await waitFor(() => msgs.some((m) => m.type === 'flags'));
-        assert.deepEqual(msgs.filter((m) => m.type === 'flags').at(-1), { type: 'flags', flags: { flagsDemo: true, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false } });
-        assert.match(await (await fetch(`${base}/`)).text(), /data-flags="flagsDemo commandSummaries design"/);
-        assert.equal((await (await fetch(`${base}/api/settings`)).json()).flags.flagsDemo, true);
+        assert.deepEqual(msgs.filter((m) => m.type === 'flags').at(-1), { type: 'flags', flags: flagMap({ [KEY]: true }) });
+        assert.ok((await (await fetch(`${base}/`)).text()).includes(`data-flags="${onKeys(flagMap({ [KEY]: true }))}"`));
+        assert.equal((await (await fetch(`${base}/api/settings`)).json()).flags[KEY], true);
       } },
       { name: 'a beta flag on by default (commandSummaries): a stored false is respected; null restores it', run: async () => {
         const row = () => fetch(`${base}/api/flags`).then((r) => r.json()).then((j) => j.flags.find((f) => f.key === 'commandSummaries'));
@@ -162,14 +167,14 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
         assert.deepEqual(await row().then((f) => [f.on, f.source]), [true, 'default']);
       } },
       { name: 'PATCH false and null both leave nothing stored (default false)', run: async () => {
-        assert.equal((await patch({ flagsDemo: false })).status, 200);
+        assert.equal((await patch({ [KEY]: false })).status, 200);
         assert.equal(await stored(), undefined);
-        await patch({ flagsDemo: true });
-        assert.equal((await patch({ flagsDemo: null })).status, 200);
+        await patch({ [KEY]: true });
+        assert.equal((await patch({ [KEY]: null })).status, 200);
         assert.equal(await stored(), undefined);
       } },
       { name: '400 for an unknown key or a non-boolean value; nothing written', run: async () => {
-        for (const body of [{ ghostFlag: true }, { flagsDemo: 'on' }]) {
+        for (const body of [{ ghostFlag: true }, { [KEY]: 'on' }]) {
           const r = await patch(body);
           assert.equal(r.status, 400);
           assert.match((await r.json()).error, /unknown flag|must be true, false or null/);
@@ -177,27 +182,27 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
         assert.equal(await stored(), undefined);
       } },
       { name: '409 { code: "locked" } for a WORCA_FLAGS key; GET shows it locked', run: async () => {
-        process.env.WORCA_FLAGS = 'flagsDemo';
+        process.env.WORCA_FLAGS = KEY;
         try {
-          const r = await patch({ flagsDemo: false });
+          const r = await patch({ [KEY]: false });
           assert.equal(r.status, 409);
           assert.equal((await r.json()).code, 'locked');
-          const row = (await (await fetch(`${base}/api/flags`)).json()).flags[0];
+          const row = (await (await fetch(`${base}/api/flags`)).json()).flags.find((f) => f.key === KEY);
           assert.deepEqual([row.on, row.source, row.locked], [true, 'env', true]);
         } finally { delete process.env.WORCA_FLAGS; }
       } },
       { name: 'POST /api/settings {flags} goes through the same setter (and a bad key is a 400 on field flags)', run: async () => {
         const post = (b) => fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-        assert.equal((await post({ flags: { flagsDemo: true } })).status, 200);
-        assert.deepEqual(await stored(), { flagsDemo: true });
+        assert.equal((await post({ flags: { [KEY]: true } })).status, 200);
+        assert.deepEqual(await stored(), { [KEY]: true });
         const bad = await post({ flags: { ghostFlag: true } });
         assert.equal(bad.status, 400);
         assert.equal((await bad.json()).field, 'flags');
-        assert.deepEqual(await stored(), { flagsDemo: true }, 'the bad body wrote nothing');
-        const mixed = await post({ uiLevel: 'advanced', flags: { flagsDemo: 'yes' } });
+        assert.deepEqual(await stored(), { [KEY]: true }, 'the bad body wrote nothing');
+        const mixed = await post({ uiLevel: 'advanced', flags: { [KEY]: 'yes' } });
         assert.equal(mixed.status, 400);
         assert.equal(JSON.parse(await readFile(settingsFile(), 'utf8')).uiLevel, undefined, 'pre-asserted: uiLevel was not half-applied');
-        await patch({ flagsDemo: null });
+        await patch({ [KEY]: null });
       } },
       { name: 'POST /api/settings {flags: {}} is a no-op: no frame, root kept', run: async () => {
         const n = msgs.filter((m) => m.type === 'flags').length;

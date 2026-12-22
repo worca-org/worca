@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 // Static, so its afterEach (each test's jsdom window released, its timers stopped) is a file-level hook.
 import { bootChat, ok } from './chat-panel-boot.mjs';
+import { sleep } from './wait.mjs';
 
 export const PK = 'app-0000aaaa';
 export const TID = 'ask_0000c11c';
 export const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 export const ANSWER = 'See src/a.js:12, [the docs](https://docs.example.org/x), [repo](https://github.com/a/b), [dev](http://localhost:5173/), [home](http://localhost:4317/#runs), [pdf](http://localhost:4317/api/x/file.pdf) and [mail](mailto:a@b.c).';
 export const TEXT40 = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export const wait = sleep;
 export const until = async (fn, tries = 200) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await wait(5); } return false; };
 
 export async function boot({ url = `http://localhost:4317/#chat/${TID}`, settings = () => ({}), settingsDelay = 0, frame = () => ({ framable: null }),

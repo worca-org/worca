@@ -7,6 +7,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
 
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -186,27 +187,30 @@ test('the sidebar\'s unread badge drops after Mark all read', async () => {
   assert.equal(doc().querySelector('#schedules-page .sx-mark-read'), null);
 });
 
-test('a pipelines-changed frame reloads the open page once, a second later (Done follows a finished run)', async () => {
+test('a pipelines-changed frame reloads the open page once, a second later (Done follows a finished run)', async (t) => {
   await openSchedules();
   const loads = () => app.calls.filter((c) => c.url.split('?')[0] === '/api/schedules').length;
   const before = loads();
-  app.recv({ type: 'pipelines-changed' });
-  await app.settle(2);
-  app.recv({ type: 'pipelines-changed' });
-  await app.settle(2);
-  assert.equal(loads(), before, 'not at once');
-  await new Promise((r) => setTimeout(r, 1100));
-  await app.settle(6);
-  assert.equal(loads(), before + 1, 'two frames, one reload');
-  assert.ok(app.calls.some((c) => c.url.startsWith('/api/schedules/history')), 'with the past starts');
-  // Off the page, a frame reloads nothing.
-  app.go('new');
-  await app.settle(6);
-  const off = loads();
-  app.recv({ type: 'pipelines-changed' });
-  await new Promise((r) => setTimeout(r, 1100));
-  await app.settle(4);
-  assert.equal(loads(), off);
+  const timers = useAppTimers(t);
+  try {
+    app.recv({ type: 'pipelines-changed' });
+    await timers.advance(500);
+    app.recv({ type: 'pipelines-changed' });
+    await timers.advance(999);
+    assert.equal(loads(), before, 'not before a second without a frame');
+    await timers.advance(1);
+    assert.equal(loads(), before + 1, 'two frames, one reload');
+    await timers.advance(1100);
+    assert.equal(loads(), before + 1, 'and no more');
+    assert.ok(app.calls.some((c) => c.url.startsWith('/api/schedules/history')), 'with the past starts');
+    // Off the page, a frame reloads nothing.
+    app.go('new');
+    await timers.settle(6);
+    const off = loads();
+    app.recv({ type: 'pipelines-changed' });
+    await timers.advance(1100);
+    assert.equal(loads(), off);
+  } finally { t.mock.timers.reset(); }
 });
 
 test('a run-groups load repaints the page\'s sequences', async () => {

@@ -10,6 +10,7 @@ import { JSDOM } from 'jsdom';
 import { cssRules as rules } from './helpers/css-rules.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { prChip } from '../ui/public/runs-list.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -844,8 +845,9 @@ test('Runs list: a member\'s PR icon never shrinks and its right column gives wa
   assert.match(right, /flex:0 100 auto/, 'after the status (1000), before the title (1)');
   assert.match(right, /overflow:hidden/);
   // The floor is the icon's box: the size prChip draws it at.
-  const size = readFileSync(join(ROOT, 'ui/public/runs-list.mjs'), 'utf8').match(/icon\(doc, pr\.icon, (\d+)\)/)[1];
-  assert.match(right, new RegExp(`min-width:${size}px`));
+  const { document: doc } = new JSDOM('').window;
+  const glyph = prChip(doc, { id: 'open', icon: 'git-pull-request', title: 'PR open', word: 'PR open' }).querySelector('svg');
+  assert.match(right, new RegExp(`min-width:${glyph.getAttribute('width')}px`));
   assert.match(bodyOf('.runs-members .runs-row-right:empty'), /min-width:0/, 'a member with no chip reserves no room');
   assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status still goes first');
 });
@@ -1037,19 +1039,19 @@ test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () =
   assert.deepEqual(raw.map(([h]) => h), []);
 });
 
-// F-13: violet is Labs-only (docs/design-system.md colour table). The merged status dot and the merged run orb are the
-// two named exceptions (slice 1 shipped them as the shipped-state colour), plus the Smart run naming Labs chip and shimmer, and the
+// Violet is Labs-only (docs/design-system.md colour table). The merged status dot is the named exception
+// (violet is the shipped-state colour), plus the Smart run naming Labs chip and shimmer, and the
 // Marketplace kind colours give the chat kind its violet tile and facet dot (docs/design-system.md › Marketplace exceptions). Exact selectors, no substring match.
-const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet', '.rg-orb-merged .rg-orb-bg', '.rg-orb-merged .rg-orb-line',
+const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet',
   '.sn-chip', '.sn-adorn.sn-loading .input', '.mk-t-chat', '.mk-dot-chat', '.rd-route-dot.is-merged',
   '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact',   // workflow tests Part 4 (board 2): violet = an exact check, without AI
   '.rl[data-tone="merged"] .rl-ink', '.rl-runs[data-tone="merged"] .rl-runs-fill', '.rl-runs[data-tone="merged"] .rl-runs-dot.is-cur',   // the run status line's merged fill (its only violet)
   '.status-ring.is-merged .ring-glyph', '.runs-pr.is-word.is-merged']);   // a list row's merged glyph (the ring's form of the merged dot) and the word beside it
-test('violet only inside Labs selectors and the merged dot and orb (F-13)', () => {
+test('violet only inside Labs selectors and the merged dot', () => {
   const bad = ALL.filter((r) => r.sel !== ':root' && /var\(--violet/.test(r.body) && !splitTop(r.sel).every((s) => VIOLET_OK.has(s.trim())))
     .map((r) => where(r, 'violet'));
   assert.deepEqual(bad, []);
-  assert.equal(VIOLET_OK.has('.rg-orb-merged-foo'), false);
+  assert.equal(VIOLET_OK.has('.status-dot.is-violet-foo'), false);
   const js = scan(/\b(?:badge|pill-run) violet\b|\bn-violet\b|tone: 'violet'|var\(--violet/, FILES.filter((f) => /\.m?js$/.test(f)));
   assert.deepEqual(js, []);
 });
@@ -1065,17 +1067,6 @@ test('a project card sync bar is not a bordered block (F-16)', () => {
   const r = ALL.filter((x) => splitTop(x.sel).includes('.proj-sync'));
   assert.ok(r.length);
   for (const x of r) assert.deepEqual(decls(x.body, 'border|border-radius|border-style|background'), [], where(x, 'box'));
-});
-
-test('slice 3 (D18): the run page tiles read in the stat face, 22px sans with tabular figures', () => {
-  const r = ALL.filter((x) => splitTop(x.sel).map((t) => t.trim()).includes('.rd-stats b'));
-  assert.ok(r.length);
-  const body = r.map((x) => x.body).join(';');
-  assert.match(body, /var\(--fs-stat\)/);
-  assert.match(body, /var\(--sans\)/);
-  assert.match(body, /tabular-nums/);
-  const tile = ALL.filter((x) => splitTop(x.sel).map((t) => t.trim()).includes('.rd-stats > div')).map((x) => x.body).join(';');
-  assert.match(tile, /padding:var\(--pad-tile\) 8px/);
 });
 
 test('list section head (Runs and Chats): a 12px/600 --ink-2 meta label; its count is an 11px caption', () => {
@@ -1133,14 +1124,12 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
 
 // #959: a chat graph well that clips its graph (overflow:hidden) is fitted by its host, so no node is cut at an edge.
 // (The large run card's well, .chat-rc-well, left with the card in chat flow plan C18.)
-const WELL_HOSTS = {
-  'ask-wfcard-graph': ['ui/public/auto-proposal.mjs', /mountProposalGraph\(graphHost,/],
-};
+// ui-auto-proposal.test.mjs mounts the proposal's well, ui-proposal-host.test.mjs fits and refits it.
+const WELL_HOSTS = ['ask-wfcard-graph'];
 test('chat graph wells: every well that clips its graph is fitted by its host (#959)', () => {
   const clipped = new Set(ALL.filter((r) => decls(r.body, 'overflow(?:-x)?').some(([, v]) => v === 'hidden'))
     .flatMap((r) => [...r.sel.matchAll(/\.((?:chat|ask)-[\w-]*-well|ask-wfcard-graph)(?![\w-])/g)].map((m) => m[1])));
-  assert.deepEqual([...clipped].filter((c) => !WELL_HOSTS[c]), [], 'a new clipped well names its host here');
-  for (const [cls, [file, re]] of Object.entries(WELL_HOSTS)) assert.match(readFileSync(join(ROOT, file), 'utf8'), re, `${cls}: ${file}`);
+  assert.deepEqual([...clipped], WELL_HOSTS, 'a new clipped well comes with a test that its host fits it');
   assert.equal(ALL.some((r) => /\.chat-rc-well\b/.test(r.sel)), false, 'no rule for the large card\'s well');
 });
 
@@ -1197,49 +1186,6 @@ test('the green check: 16px, --green, the glyph in --on-signal, no animation', (
   const glyph = ALL.find((x) => x.sel === '.status-sym > g' && !x.media);
   assert.match(glyph.body, /stroke:\s*var\(--on-signal\)/, 'the check is dark on --green (D5)');
   assert.equal(ALL.some((x) => /is-done-check/.test(x.sel) && /animation/.test(x.body)), false, 'no animation');
-});
-
-// ---- Stat tiles (R-arch-3): the shared builder's guide entry ----------------------------------------------------------
-const TILES_MODULE = 'ui/public/stat-tiles.mjs';
-const TILES_HEADING = '### Stat tiles (checked)';
-const TILES_OWN = ['rd-stats', 'rd-stat-link'];
-
-test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${TILES_HEADING}\n`);
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
-  else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
-  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  // M5: every file the section names exists (the feature page's Overview card left with the old Shaper).
-  for (const [, file] of section.matchAll(/`((?:ui|src|test)\/[\w./-]+\.mjs)`/g)) {
-    if (!existsSync(join(ROOT, file))) missing.push(`guide: ${file} is named but does not exist`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  for (const [what, re] of [['numbers only', /numbers only/i], ['the label under the value', /label[^.]*under[^.]*value/i],
-    ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['no cost tile before there is a cost', /no cost tile/i]]) {
-    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
-  }
-  // The classes the real builder emits: a plain tile and a tile wrapped as a link (no page passes one since run 06).
-  const emitted = new Set();
-  try {
-    const { statTiles } = await import(`../${TILES_MODULE}`);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const row = statTiles(doc, [{ value: '3 of 5', label: 'runs done' }, { value: '2', label: 'files', href: '#d' }]);
-    for (const el of [row, ...row.querySelectorAll('*')]) {
-      for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
-    }
-  } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  // (.gpage-tiles, the feature card's host, left with the feature page in plan 08, slice 08-7a.)
-  for (const c of new Set([...TILES_OWN, ...emitted])) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
 });
 
 test('gallery: Tags (checked): tag-line.mjs and tag-picker.mjs have their guide entry', async () => {

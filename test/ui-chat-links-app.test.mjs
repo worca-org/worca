@@ -119,9 +119,9 @@ test('row 11 + 11b: a focus frame brings the chat\'s tab forward at the new line
   await a.settle(8);
   assert.equal(a.model().tabs.find((t) => t.id === id).state.line, 44);
   assert.notEqual(a.doc.querySelector('.tool-panel .tool-tab[aria-selected="true"]')?.closest('.tool-tab-item')?.dataset.tabId, id);
-  await wait(600);
-  const put = a.rec.puts.findLast((p) => p.q.includes(`threadId=${TID}`) && p.tabs.some((t) => t.id === id));   // another window's debounced PUT can land here (global fetch)
-  assert.ok(put, 'a PUT for the chat');
+  const putOf = () => a.rec.puts.findLast((p) => p.q.includes(`threadId=${TID}`) && p.tabs.some((t) => t.id === id));   // another window's debounced PUT can land here (global fetch)
+  assert.ok(await until(putOf), 'a PUT for the chat');   // debounced: MIRROR_DEBOUNCE_MS (400)
+  const put = putOf();
   assert.ok(put.tabs.find((t) => t.id === id), JSON.stringify({ id, puts: a.rec.puts, model: a.model().tabs.map((t) => [t.id, t.kind, t.scope]) }));
   assert.deepEqual(put.tabs.find((t) => t.id === id).target, { path: 'src/a.js', line: 44 });
 });

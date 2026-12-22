@@ -7,9 +7,9 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { sleep } from './helpers/wait.mjs';
 
 const SERVER = fileURLToPath(new URL('../ui/server.mjs', import.meta.url));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); s.on('error', rej); });
 
 function startServer(env, port) {
@@ -55,9 +55,10 @@ test('a live run is paused by a restart and resumes on the next start', { skip: 
   process.env.WORCA_HOME = worcaHome;   // this process reads the same DB once the child is gone / beside it
   const { getDb } = await import('../src/core/db.mjs');
   const row = () => getDb().prepare('SELECT id, status, owner_pid, resume_point FROM pipelines ORDER BY started_at DESC LIMIT 1').get();
-  const asking = () => getDb().prepare("SELECT 1 AS ok FROM pipeline_steps WHERE pipeline_id = ? AND node_id = 'n_clarify'").get(row()?.id);
+  // The clarify step's row alone comes too early. Its open question stops the run's clock (elapsed_since goes null).
+  const asking = () => getDb().prepare(`SELECT 1 AS ok FROM pipelines p JOIN pipeline_steps s ON s.pipeline_id = p.id AND s.node_id = 'n_clarify'
+    WHERE p.id = ? AND p.elapsed_ms > 0 AND p.elapsed_since IS NULL`).get(row()?.id);
   await until(() => row()?.status === 'running' && asking(), 60000, `the run waits on clarify:\n${child.log}`);
-  await sleep(1000);   // the clarify execution is past its start and asking
 
   child.kill('SIGTERM');
   await child.exited;

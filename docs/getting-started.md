@@ -205,6 +205,6 @@ made-up examples; opening it never changes anything in your workspace or project
 
 `test/onboarding-status.test.mjs` (probes), `test/api-onboarding.test.mjs`
 (routes), `test/ui-getting-started.test.mjs` (shelf, pill, welcome bindings),
-`test/ui-guide-spot.test.mjs` (attach, exits, re-acquire, fallbacks) and
-`test/ui-onboarding-shell.test.mjs` (shell markup, boot wiring, Hide / Show
-again, guides across views).
+`test/ui-guide-spot.test.mjs` (attach, exits, re-acquire, fallbacks),
+`test/ui-onboarding-shell.test.mjs` (shell markup, the first visit) and
+`test/ui-onboarding-shell-shared.test.mjs` (Hide / Show again, guides across views).

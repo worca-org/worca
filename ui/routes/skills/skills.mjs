@@ -20,7 +20,8 @@ export function register(app) {
 
 const SKILL_STAGE_RE = /^[0-9a-f]{16}$/;
 const SKILL_SOURCE_KINDS = ['dir', 'paste', 'home', 'git'];
-const skillStageDir = (stage) => skLibrary.stageDirOf(stage);// An update stage → the library hash it was checked against: Update refuses a stage checked before the copy changed. In
+const skillStageDir = (stage) => skLibrary.stageDirOf(stage);   // checks the id again: a bad one is a 400 inside the routes' try
+// An update stage → the library hash it was checked against: Update refuses a stage checked before the copy changed. In
 // memory, like the "update available" badge: after a restart a stage applies as before.
 const skillUpdateBases = new Map();
 // One Update per skill at a time (name → the tail of its queued Updates): the base check and applyUpdate run back to

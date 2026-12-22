@@ -741,8 +741,7 @@ test('Escape while the ready screen is still being asked reports finishing', asy
   } finally { release({ missing: [] }); h.close(); }
 });
 
-// :2556
-test('AC-5.6: Share as team setup downloads the draft as team-setup.json; it is disabled while fetching', async () => {
+test('Share as team setup downloads the draft as team-setup.json; it is disabled while fetching', async (t) => {
   const held = deferred();
   const h = await open({ entry: 'rerun', routes: { ...APPLY, '/api/setup/team/draft': () => held.promise } });
   try {
@@ -754,6 +753,7 @@ test('AC-5.6: Share as team setup downloads the draft as team-setup.json; it is 
     await h.click('.sg-share');
     assert.equal(h.status().textContent, 'Preparing the team setup…');
     assert.equal(h.$('.sg-share').disabled, true);           // a double click cannot download twice
+    t.mock.timers.enable({ apis: ['setTimeout'] });   // jsdom's window timers are Node's; settle() runs on setImmediate
     held.resolve(reply({ doc: { schema: 1, fields: {} }, text: '{"schema":1}\n', warnings: ['models.roles.deep: a custom model — left out'] }));
     await settle();
     assert.deepEqual(clicks, ['team-setup.json']);
@@ -763,9 +763,9 @@ test('AC-5.6: Share as team setup downloads the draft as team-setup.json; it is 
     assert.equal(h.status().getAttribute('role'), 'status');
     assert.equal(h.log.filter((r) => r.url === '/api/setup/team/draft').length, 1);
     assert.deepEqual(revoked, []);            // not at once: Firefox can cancel a download whose URL is revoked at once
-    await new Promise((r) => setTimeout(r, 1100));
+    t.mock.timers.tick(1000);
     assert.deepEqual(revoked, ['blob:x']);
-  } finally { h.close(); }
+  } finally { t.mock.timers.reset(); h.close(); }
 });
 
 // :2588

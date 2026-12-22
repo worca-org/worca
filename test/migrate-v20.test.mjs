@@ -14,12 +14,12 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, _resetForTests, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, shape } from './helpers/db-shape.mjs';
 import { createThread, appendMessage, finishMessage, deleteThread } from '../src/core/ask/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const indexNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
 
@@ -78,8 +78,7 @@ test('v19 -> v20 creates ask_cost_ledger, backfills costed messages, and a re-ru
       assert.equal(db2.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       assert.ok(tableNames(db2).includes('ask_cost_ledger'));
       assert.ok(indexNames(db2).includes('idx_ask_cost_ledger_ts'));
-      assert.deepEqual(cols(db2, 'ask_cost_ledger'),
-        ['id', 'thread_id', 'message_id', 'amount_usd', 'tokens', 'model', 'ts']);
+      assert.deepEqual(shape(db2), FRESH);
 
       // The backfill SELECT has no ORDER BY — key the assertions by message_id,
       // never by position.

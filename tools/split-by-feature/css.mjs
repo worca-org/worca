@@ -1,7 +1,7 @@
 // tools/split-by-feature/css.mjs
 // Cuts ui/public/style.css into per-feature parts at its section markers (#919), one part per section, named by its
 // heading (file-names.mjs). Parts concatenate to the original bytes; order is source order (the cascade depends on
-// it, style.css:2261).
+// it: of two rules of equal weight, the later one wins).
 // scanLines is its own scanner: test/helpers/css-rules.mjs and tools/extension-css.mjs cutPiece do not
 // handle strings and keep no per-line depth, and a cut must land only on a depth-0 line.
 import { featureForCss } from './plan.mjs';

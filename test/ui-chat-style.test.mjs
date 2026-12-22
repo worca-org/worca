@@ -6,16 +6,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const P1 = '/* ===== Chat P1: shell ===== */';
 
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('the floating Ask mode left no rule behind: no dock, pill, tooltip, sheet, header or resize grip; no launcher keyframes', () => {
   assert.doesNotMatch(bare, /\.ask-(?:dock|pill|tip|sheet|header|resize)\b/);

@@ -27,8 +27,6 @@
   --sess-head:light-dark(#E9E9E8,#1C1C1C);
   --sess-line:light-dark(#D4D4D2,#333333);
   --panel:light-dark(#FFFFFF,#151515);
-  /* A card's head band (the run proposal): slate in light, the neutral head-band step in dark. */
-  --card-head:light-dark(#E8ECF0,#1C1C1C);
   /* Menus and popovers: one step above the panel in dark; white like the panel in light. */
   --menu:light-dark(#FFFFFF,#1C1C1C);
   --side-bg:light-dark(#FAFAFA,#0D0D0D);
@@ -172,15 +170,13 @@
   --solid-hover:light-dark(rgba(255,255,255,.14),rgba(0,0,0,.14));
   --on-ink-wash-2:light-dark(rgba(255,255,255,.22),rgba(0,0,0,.22));
   --on-ink-code:light-dark(rgba(255,255,255,.14),rgba(0,0,0,.14));
-  --panel-wash:light-dark(rgba(255,255,255,.7),rgba(237,237,237,.12));
   --knob:light-dark(#FFFFFF,#EDEDED);
   --scrim:light-dark(rgba(25,25,27,.42),rgba(0,0,0,.62));
   --scrim-soft:light-dark(rgba(25,25,27,.34),rgba(0,0,0,.55));
   --selection:light-dark(rgba(25,25,27,.16),rgba(237,237,237,.22));
-  --ava-a:light-dark(#CFCFCA,#4A4A4A); --ava-b:light-dark(#A8A8A2,#6A6A6A);
+  --ava-a:light-dark(#CFCFCA,#4A4A4A);
   --h-blue-ink:light-dark(#2E6E8E,#9FD3EE); --h-green-ink:light-dark(#3B7C3B,#9BD69B); --h-peach-ink:light-dark(#8A5A16,#F2C27A);
   --drop-ring:light-dark(#D8EFD6,#2A4A2C);
-  --trunc-ink:light-dark(#994466,#E39BBE);
   --chip-ink:light-dark(#555555,#B4B4B4);
   /* The Models page's brand marks (models/models-page.css): a mark's tile is light in both themes, and the own/plugin
      tiles, the Best chip and their white text keep one look in both. Six gradients, a then b, picked by name. */
@@ -236,7 +232,7 @@
   --blue-clear:color-mix(in srgb,var(--blue) 0%,transparent);
   --panel-veil:color-mix(in srgb,var(--panel) 88%,transparent);
   --red-ink-soft:color-mix(in srgb,var(--red-ink) 85%,var(--ink));
-  /* Diff counts and syntax (moved from .rd-stats,.hd-diff and .hd-diff-pane,.ask-md,.code-editor,.apv). */
+  /* Diff counts and syntax (moved from .hd-diff and .hd-diff-pane,.ask-md,.code-editor,.apv). */
   --hd-count-add:light-dark(#176B4D,#6CCB93);--hd-count-del:light-dark(#B31D28,#F0868E);
   --hd-syntax-comment:light-dark(#5B6167,#8B949E);--hd-syntax-keyword:light-dark(#B31D28,#FF7B72);
   --hd-syntax-type:light-dark(#9A3E00,#FFA657);--hd-syntax-string:light-dark(#176B4D,#7EE787);

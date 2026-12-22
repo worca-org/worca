@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody } from './helpers/css-rules.mjs';
 import { groupKindWord, pageModel, runCrumbs, paintCrumbs, buildFacts, syncFacts, setFactText, RUN_FACTS, GROUP_FACTS }
   from '../ui/public/run-page-head.mjs';
 
@@ -63,11 +64,6 @@ test('facts block: one row per fact, hidden while empty', () => {
 const INDEX = readIndexHtml();
 const CSS = readStyleCss();
 const tpl = (id) => new JSDOM(INDEX).window.document.getElementById(id).content;
-const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const ruleBody = (sel) => {
-  const m = CSS.match(new RegExp('^' + reEsc(sel) + '\\{([^}]*)\\}', 'm'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-};
 
 test('run head: no kind chip in either template; the h1 stays the focus target', () => {
   for (const id of ['run-detail-tpl', 'hist-detail-tpl']) {
@@ -110,11 +106,11 @@ test('facts block: one divider between shown rows in every hidden/shown combinat
 });
 
 test('the run title is one line cut with "…": no clamp, same type', () => {
-  const b = ruleBody('.rd-page-title');
+  const b = ruleBody(CSS, '.rd-page-title', { collapse: true });
   for (const d of ['white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis', 'min-width:0', 'font:700 var(--fs-page)/var(--lh-title) var(--sans)']) {
     assert.ok(b.includes(d), `.rd-page-title has ${d}`);
   }
   assert.doesNotMatch(b, /line-clamp|-webkit-box|overflow-wrap/);
   // The group page's title shares the class: it sits in its own head block, so it keeps the one-line cut as it is.
-  assert.equal(ruleBody('.gpage .gpage-title'), null, 'the group title adds no rule of its own');
+  assert.equal(ruleBody(CSS, '.gpage .gpage-title'), null, 'the group title adds no rule of its own');
 });

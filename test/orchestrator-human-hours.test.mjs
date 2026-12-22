@@ -13,6 +13,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -34,12 +35,6 @@ const G = {
   ],
 };
 
-/** The v2 executor ABI: one entry per declared output port (the scheduler routes `res.outputs[port].path`). */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 const ok = (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: 'x' });
 const codeFile = (ctx, n = 200) => writeFile(join(ctx.projectDir, 'feature.js'), Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n', 'utf8');
 const codeExpect = (files, lines) => Math.round((0.5 + 0.1 * files + Math.pow(lines, 0.85) / 25) * 100) / 100;

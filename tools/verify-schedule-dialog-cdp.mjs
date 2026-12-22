@@ -1,90 +1,54 @@
 #!/usr/bin/env node
-// tools/verify-schedule-dialog-cdp.mjs — headless-Chrome proof of the New schedule dialog (docs/scheduled-runs.md; the
-// new schedule dialog plan, Task 8). One scratch home is seeded in process with every kind of schedule, the server runs
-// in this process, and raw CDP drives Chrome at 720 (boards 6-8: 720x880, 720x1060, 720x860), 1440x900 and 390x844 in
-// the light scheme, then once in dark for the shots. Each of the plan's 20 checks prints ok/FAIL; the tool exits 1 on
-// any failure. It writes the shots a person compares with boards 6-8 of "Schedules, reimagined" to
-// SCHEDULE_DIALOG_SHOTS (default a mkdtemp folder, printed). The proof checks the plan's values, not pixels.
-// NOT part of `npm test`: it needs Chrome. CI's cdp job does not run it.
+// tools/verify-schedule-dialog-cdp.mjs — proves in Chrome that the New schedule dialog is laid out as its mockup boards say,
+// writes the schedule it describes, and works with the keyboard and at 390 px (docs/scheduled-runs.md).
+// One home is seeded with every kind of schedule. The checks run in the light scheme at 720 (boards 6-8: 720x880, 720x1060,
+// 720x860), 1440x900 and 390x844; the dark one is only shot. The shots go to SCHEDULE_DIALOG_SHOTS (default: a new temp
+// folder, printed) and stay, for a person to compare with boards 6-8, which are not in the repository: the proof checks
+// values, not pixels.
 // Run: npm run verify:schedule-dialog [-- --root DIR] [--report-only]
 //   --root DIR     the tree whose server and store are used and whose ui/public is served (default: this repo)
-//   --report-only  print the failed checks but exit 0 (the "before" pass on the checkpoint)
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+//   --report-only  print the failed checks but exit 0
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { auditButtons, auditType, BUTTON_SPEC, TYPE_SPEC } from './button-audit.mjs';
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const arg = (k, d = null) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.url))));
-const REPORT_ONLY = process.argv.includes('--report-only');
-const fromRoot = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
-
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-const made = [];   // every temp folder this run created (removed by exact path at the end; the shots stay)
-let chrome = null; let srv = null; const failures = []; let finishing = false;
-async function shutdown(code) {
-  try { if (chrome) process.kill(-chrome.pid, 'SIGKILL'); } catch { /* gone */ }
-  try { if (srv) await new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }); } catch { /* closed */ }
-  for (const d of made) { try { await rm(d, { recursive: true, force: true }); } catch { /* kept */ } }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); else if (e && typeof e !== 'string') console.error(e); shutdown(1); });
-}
+const proof = createProof({ checks: proofChecks(import.meta.url) });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** One of the plan's checks: `n` is its number (1-20). */
-function check(n, what, ok, detail = '') {
-  const name = `${n}. ${what}`;
-  if (ok) log(`ok   ${name}`);
-  else { failures.push(name); log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`); }
-  return !!ok;
-}
+/** One check: `n` is its number (1-21). */
+const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 async function finish() {
-  if (finishing) return;
-  finishing = true;
-  log(failures.length ? `${failures.length} check(s) failed:\n  ${failures.join('\n  ')}` : 'all checks passed');
   console.log(`shots: ${SHOTS}`);
-  await shutdown(failures.length && !REPORT_ONLY ? 1 : 0);
+  await proof.shutdown();
 }
-const scratch = async (prefix) => { const d = await mkdtemp(path.join(tmpdir(), prefix)); made.push(d); return d; };
 
 // ---- the home: HOME holds settings.json, WORCA_HOME/.worca-cc the DB.
 const SHOTS = process.env.SCHEDULE_DIALOG_SHOTS ? path.resolve(process.env.SCHEDULE_DIALOG_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-ns-shots-'));
 await mkdir(SHOTS, { recursive: true });
-const home = await scratch('worca-ns-home-');
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, 'w');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
+const home = await proof.tempDir('worca-ns-home-');
 const code = path.join(home, 'code');
 const PROJ = {};
-for (const name of ['nimbus-crm', 'nimbus-web', 'lumen-docs']) {
-  const dir = path.join(code, name);
-  await mkdir(dir, { recursive: true });
-  for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: dir });
-  await writeFile(path.join(dir, 'README.md'), `# ${name}\n`);
-  execFileSync('git', ['add', '-A'], { cwd: dir });
-  execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir });
-  PROJ[name] = dir;
-}
-
-const { server } = await import(fromRoot('ui/server.mjs'));
-const db = await import(fromRoot('src/core/db.mjs'));
-const { projectKey } = await import(fromRoot('src/core/store.mjs'));
-const sched = await import(fromRoot('src/core/scheduler.mjs'));
-srv = server;
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${srv.address().port}`;
+const { base, load } = await startProofServer({ root: ROOT, home,
+  env: { WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  async seed() {   // once HOME has moved: git then reads no setting of this machine
+    for (const name of ['nimbus-crm', 'nimbus-web', 'lumen-docs']) {
+      const dir = path.join(code, name);
+      await mkdir(dir, { recursive: true });
+      for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: dir });
+      await writeFile(path.join(dir, 'README.md'), `# ${name}\n`);
+      execFileSync('git', ['add', '-A'], { cwd: dir });
+      execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir });
+      PROJ[name] = dir;
+    }
+  } });
+const db = await load('src/core/db.mjs');
+const { projectKey } = await load('src/core/store.mjs');
+const sched = await load('src/core/scheduler.mjs');
 
 // ---- time words, computed here from the local clock (Chrome runs in the same zone), never from the page's modules.
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
@@ -97,8 +61,11 @@ const atLocal = (now, days, hh, mm) => { const d = new Date(now); d.setDate(d.ge
 
 // ---- seed (all times relative to the real now). Pipelines rows: a copy of seedPipelineRow's shape
 // (test/helpers/db-seed.mjs; tools never import test/).
+/** A running row gets a live owner (this process, a fresh heartbeat), as a working run has: the server marks a running row
+ *  nobody owns as interrupted when its run list is read. */
 function seedPipelineRow(row) {
   const { id, projectKey: pk, title = null, status = 'done', startedAt = null, updatedAt = startedAt, elapsedMs = 0, prompt = null } = row;
+  const owner = status === 'running' ? [process.pid, hostname(), new Date().toISOString()] : [null, null, null];
   db.tx(() => {
     db.getDb().prepare(`
       INSERT INTO pipelines (id, project_key, workspace_key, target, title, base_name,
@@ -107,7 +74,7 @@ function seedPipelineRow(row) {
         owner_pid, owner_host, heartbeat_at, elapsed_ms, elapsed_since)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(id, pk, null, 'project', title, null, null, status, status, 0, startedAt, updatedAt, 0, elapsedMs, prompt,
-      null, null, null, null, null, null, null, elapsedMs, null);
+      null, null, null, null, ...owner, elapsedMs, null);
   });
 }
 const iso = (ms) => new Date(ms).toISOString();
@@ -170,7 +137,7 @@ const seed = {};
     rule: { freq: 'daily', time: '02:00', tz, anchor }, overlap: 'skip', maxFailures: 3 }).schedule;
   const missed = sched.createTicket({ title: 'Migrate settings page', projectDir: crm, request: request(crm, 'Migrate the settings page.'), runAtMs: NOW - 7 * HOUR, now: NOW - 8 * HOUR });
   setMissed(missed.id, 'Worca was not running.', NOW - 25 * MIN);
-  // On nimbus-web (so they do not sit above the plan's first three options on nimbus-crm): a one-off in 1 h 40 min,
+  // On nimbus-web (so they do not sit above the board's first three options on nimbus-crm): a one-off in 1 h 40 min,
   // a paused run and an interrupted run with a resume point.
   seed.oneOff = sched.createTicket({ title: 'Release notes draft', projectDir: web, request: request(web, 'Draft the release notes.'), runAtMs: NOW + HOUR + 40 * MIN });
   pipeline({ dir: web, title: 'Paused landing page run', at: NOW - 3 * HOUR, status: 'paused' });
@@ -181,7 +148,7 @@ const seed = {};
 {
   const r = await (await fetch(`${base}/api/schedules`)).json();
   const titles = (r.schedules || []).map((s) => s.title);
-  if (!titles.includes('Nightly dependency audit')) { console.error(`the server at ${base} is not this proof's: ${JSON.stringify(titles)}`); await shutdown(1); }
+  if (!titles.includes('Nightly dependency audit')) throw new Error(`the server at ${base} is not this proof's: ${JSON.stringify(titles)}`);
   for (const [url, body] of [['/api/settings', { uiLevel: 'expert' }], ['/api/onboarding', { welcomeSeen: true, hidden: true }],
     ...Object.entries(PROJ).map(([name, dir]) => ['/api/projects', { name, path: dir }])]) {
     const res = await fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -191,35 +158,10 @@ const seed = {};
 log(`server ${base} (root ${ROOT})`);
 
 // ---- chrome + cdp
-const profile = await scratch('worca-ns-profile-');
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1440,900',
-  '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'], { stdio: 'ignore', detached: true });
-let wsUrl = null;
-for (const end = Date.now() + 60_000; !wsUrl && Date.now() < end;) {
-  try {
-    const port = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim();
-    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-};
-function cdp(method, params = {}, ms = 20000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 20_000 });
+const errors = [];
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
@@ -233,12 +175,23 @@ async function waitFor(expr, what, ms = 15000) {
 const tryWait = (expr, ms = 15000) => waitFor(expr, '', ms).then(() => true, () => false);
 const settle = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 60))))');
 const q = (css) => `document.querySelector(${JSON.stringify(css)})`;
+/** The box of the element `expr` evaluates to, scrolled into view, once five reads in a row agree: a menu or a page that
+ *  just opened still moves, and a click at an old place lands beside the element. */
+async function boxOf(expr) {
+  let last = null; let same = 0;
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {
+    const now = await ev(`(() => { const e = ${expr}; if (!e || !e.getClientRects().length) return null; e.scrollIntoView({ block: 'center' });
+      const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+    same = now && String(now) === String(last) ? same + 1 : 0;
+    last = now;
+    if (same === 4) return now;
+  }
+  throw new Error(`nothing to click: ${expr}`);
+}
 /** A real click (mouse moved, pressed, released) at the middle of the element `expr` evaluates to. */
 async function click(expr) {
-  const p = await ev(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'center' });
-    const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-  if (!p) throw new Error(`nothing to click: ${expr}`);
-  await clickAt(p.x, p.y);
+  const [x, y, w, h] = await boxOf(expr);
+  await clickAt(x + w / 2, y + h / 2);
 }
 async function clickAt(x, y) {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });

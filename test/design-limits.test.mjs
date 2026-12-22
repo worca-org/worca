@@ -312,11 +312,14 @@ async function mountChat(answer) {
     if (method === 'PATCH') return reply(200, { ...design, ...JSON.parse(init.body) });
     return reply(404, { error: 'no route' });
   };
-  made.push(createDesignChat({ doc, host, design, fetch, renderMarkdown: (text, el) => { el.textContent = text; } }));
+  const chat = createDesignChat({ doc, host, design, fetch });
+  made.push(chat);
+  const gear = chat.composer.endNodes[0];   // the chat's composer holds it, not the dock
+  doc.body.appendChild(gear);
   for (let i = 0; i < 4; i += 1) await new Promise((res) => setTimeout(res, 0));
-  const cap = () => host.querySelector('.dsc-fast-cap').textContent;
+  const cap = () => gear.querySelector('.dsc-fast-cap').textContent;
   const toggle = async () => {
-    host.querySelector('.dsc-fast input').click();
+    gear.querySelector('.dsc-fast input').click();
     for (let i = 0; i < 4; i += 1) await new Promise((res) => setTimeout(res, 0));
   };
   return { urls, cap, toggle };

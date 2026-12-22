@@ -47,6 +47,7 @@ import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag,
 import { SCHEDULE_VALUE_FLAGS, wantsSchedule, readScheduleFlags, createFromFlags, waitAndRun, cmdSchedule, resolveAfterId, assertExtrasReadable } from './schedule.mjs';
 import { applyTagRules } from '../core/tag-dimensions.mjs';
 import { inheritedTagsAtCreation } from '../core/scheduler.mjs';
+import { flagArgs } from './args.mjs';
 import { cmdRuns } from './runs.mjs';
 import { cmdLogs } from './logs.mjs';
 import { cmdSessions } from './sessions.mjs';
@@ -1672,30 +1673,31 @@ async function cliWorkMode(projectDir) {
 
 /** `worca resume <pipelineId>` — continue a paused pipeline from its resume point. */
 async function cmdResume(argv) {
-  const id = (argv.find((a, i) => !a.startsWith('--') && !['--reason', '--engine', '--model', '--effort', '--confirm-model'].includes(argv[i - 1])) || '').trim();
+  // An unknown flag is ignored, and so is a switch with a value (`--ignore-cost-cap=false` must not lift the cap). A flag
+  // given without its value keeps its key, so the two model checks below can refuse it.
+  const a = flagArgs(argv, {
+    value: ['--reason', '--engine', '--model', '--effort', '--confirm-model'],
+    bool: ['--mock', '--yes', '--non-interactive', '--ignore-cost-cap', '--past-team-cap', '--allow-unguarded-engine'],
+  }, () => {});
+  const id = (a._[0] || '').trim();
   if (!id) {
     process.stderr.write('usage: worca resume <pipelineId> [--mock] [--yes] [--engine <name>] [--model <id> [--effort <e>]] [--confirm-model <id>] [--allow-unguarded-engine] [--ignore-cost-cap] [--past-team-cap [--reason "<why>"]]\n');
     return 1;
   }
-  const mock = argv.includes('--mock');
-  const auto = argv.includes('--yes') || argv.includes('--non-interactive');
-  const ignoreCap = argv.includes('--ignore-cost-cap');
-  const pastTeamCap = argv.includes('--past-team-cap');
-  const reasonAt = argv.indexOf('--reason');
-  const policyReason = reasonAt !== -1 ? argv[reasonAt + 1] ?? null : null;
-  const engineAt = argv.indexOf('--engine');
-  const engine = engineAt !== -1 ? argv[engineAt + 1] ?? null : null;
-  const allowUnguardedEngine = argv.includes('--allow-unguarded-engine');
+  const mock = !!a.mock;
+  const auto = !!(a.yes || a['non-interactive']);
+  const ignoreCap = !!a['ignore-cost-cap'];
+  const pastTeamCap = !!a['past-team-cap'];
+  const policyReason = a.reason ?? null;
+  const engine = a.engine ?? null;
+  const allowUnguardedEngine = !!a['allow-unguarded-engine'];
   // --model: every remaining step runs on it (a usage limit spent on the provider the steps were on).
-  const modelAt = argv.indexOf('--model');
-  const model = modelAt !== -1 ? (argv[modelAt + 1] ?? '').trim() : '';
-  const effortAt = argv.indexOf('--effort');
-  const effort = effortAt !== -1 ? (argv[effortAt + 1] ?? '').trim() : '';
-  if (modelAt !== -1 && !model) { process.stderr.write('worca resume: --model needs a model id\n'); return 1; }
+  const model = (a.model ?? '').trim();
+  const effort = (a.effort ?? '').trim();
+  if ('model' in a && !model) { process.stderr.write('worca resume: --model needs a model id\n'); return 1; }
   // #1450 --confirm-model: "Continue on <model>" for a run paused waiting to confirm a premium model (POST /api/resume confirmModel).
-  const confirmAt = argv.indexOf('--confirm-model');
-  const confirmModel = confirmAt !== -1 ? (argv[confirmAt + 1] ?? '').trim() : '';
-  if (confirmAt !== -1 && !confirmModel) { process.stderr.write('worca resume: --confirm-model needs a model id\n'); return 1; }
+  const confirmModel = (a['confirm-model'] ?? '').trim();
+  if ('confirm-model' in a && !confirmModel) { process.stderr.write('worca resume: --confirm-model needs a model id\n'); return 1; }
   if (mock) process.env.WORCA_MOCK = '1';
 
   const { readPipelineForResume, reconcileStaleRunning } = await import('../core/artifacts.mjs');
@@ -1931,35 +1933,11 @@ of an unchanged workflow is an all-no-op. Exit codes: 0 ok, 1 failure, 2 usage/v
 `;
 
 /** Tiny per-verb arg parser: positionals plus declared --value / --bool flags.
- *  A `repeatFlags` entry keeps EVERY occurrence, as an array (`--param`, `--input`). */
+ *  A `repeatFlags` entry keeps EVERY occurrence, as an array (`--param`, `--input`).
+ *  A switch counts whatever stands after its `=`. */
 function pluginArgs(argv, valueFlags = [], boolFlags = [], repeatFlags = []) {
-  const out = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    let a = argv[i];
-    let inline;
-    const eq = a.indexOf('=');
-    if (a.startsWith('--') && eq !== -1) {
-      inline = a.slice(eq + 1);
-      a = a.slice(0, eq);
-    }
-    if (repeatFlags.includes(a)) {
-      const v = inline !== undefined ? inline : argv[++i];
-      if (v === undefined) fail(`Flag ${a} requires a value.`);
-      const name = a.slice(2);
-      (out[name] || (out[name] = [])).push(v);
-    } else if (valueFlags.includes(a)) {
-      const v = inline !== undefined ? inline : argv[++i];
-      if (v === undefined) fail(`Flag ${a} requires a value.`);
-      out[a.slice(2)] = v;
-    } else if (boolFlags.includes(a)) {
-      out[a.slice(2)] = true;
-    } else if (a.startsWith('-') && a !== '-') {                 // a lone '-' is the stdin positional
-      fail(`Unknown flag: ${a}`);
-    } else {
-      out._.push(a);
-    }
-  }
-  return out;
+  return flagArgs(argv, { value: valueFlags, bool: boolFlags, repeat: repeatFlags }, ({ kind, flag }) =>
+    kind === 'inline' || fail(kind === 'missing' ? `Flag ${flag} requires a value.` : `Unknown flag: ${flag}`));
 }
 
 /** y/N confirm via readline; --yes short-circuits to true (scripting contract). */

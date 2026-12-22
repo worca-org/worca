@@ -83,7 +83,6 @@
     "runs/run-page-sessions.css",
     "history/history-detail-agents.css",
     "history/history-detail-pr.css",
-    "scheduled-runs/run-rows.css",
     "runs/running-redesign.css",
     "runs/running-detail-header.css",
     "runs/running-detail-bar.css",

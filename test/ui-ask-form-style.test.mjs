@@ -6,15 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = bare.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1] : null;
-}
 /** Every `{ … }` body whose selector mentions an .af- class. */
 function afBodies() {
   const out = [];
@@ -33,7 +29,7 @@ test('[hidden] is guarded blanket-wide AND per class (W19)', () => {
   assert.ok(/\.af-form\[hidden\]/.test(bare), 'the root itself is guarded too');
   assert.ok(!/\.af-[^{}]*!important/.test(bare), 'specificity, not !important');
   for (const sel of ['.af-err[hidden]', '.af-rv-note[hidden]', '.af-pane[hidden]', '.af-open[hidden]']) {
-    const body = ruleBody(sel);
+    const body = ruleBody(bare, sel);
     assert.ok(body, `${sel} rule missing`);
     assert.match(body, /display:\s*none/);
   }

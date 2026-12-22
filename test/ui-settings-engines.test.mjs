@@ -1,11 +1,11 @@
 // test/ui-settings-engines.test.mjs — engine-settings-view.mjs, the cards Project settings, the setup assistant and
 // Settings › Chat still draw: the setting-id mappers (Claude's helper jobs are its legacy settings keys: titleModel,
-// autoWorkflowModel, prDescriptionModel, memoryDefrag, …), renderEngineSection's cards, renderAskEngineSection and
-// renderRolesSection. The Models page's Jobs tab (models-menu P6) is test/ui-models-jobs-app.test.mjs.
+// autoWorkflowModel, prDescriptionModel, memoryDefrag, …), renderEngineSection's cards and renderAskEngineSection.
+// The Models page's Jobs tab (models-menu P6) is test/ui-models-jobs-app.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { renderEngineSection, renderAskEngineSection, enginePatchToSettingsBody, ENGINE_EFFORTS, utilityId, renderRolesSection } from '../ui/public/engine-settings-view.mjs';
+import { renderEngineSection, renderAskEngineSection, enginePatchToSettingsBody, ENGINE_EFFORTS, utilityId } from '../ui/public/engine-settings-view.mjs';
 import { EFFORTS, CODEX_EFFORTS } from '../src/core/model-env.mjs';
 
 const CATALOG = [
@@ -163,25 +163,6 @@ test('renderEngineSection: one card at a time, only the changed steps, one-line 
   assert.equal(host.querySelector('.engine-card[data-engine="claude"] .engine-slot-rest').textContent, 'Every step follows your settings.');
 });
 
-// --- renderRolesSection (setup-assistant-design.md slice 1): the role rows the setup assistant draws ---------------
-const ROLE_CATALOG = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
-  { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'], custom: false, builtin: true },
-];
-
-test('renderRolesSection: painting one host twice binds its listeners once', () => {
-  const { window } = new JSDOM('<!doctype html><div id="h"></div>');
-  const host = window.document.getElementById('h');
-  let calls = 0;
-  renderRolesSection(host, { catalog: ROLE_CATALOG, onChange: () => { calls += 1; } });
-  renderRolesSection(host, { catalog: ROLE_CATALOG, onChange: () => { calls += 1; } });
-  const sel = host.querySelector('[data-setting="models.claude.roles.deep"] .inherit-model');
-  sel.value = 'claude-opus-5-5'; sel.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(calls, 1);
-});
-
 test('enginePatchToSettingsBody: the Second-opinion reviewer saves onto secondOpinionModel (Claude) and utilityModels (Codex)', () => {
   assert.equal(utilityId('claude', 'secondOpinion'), 'models.claude.secondOpinion');
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.secondOpinion': { model: 'claude-opus-5-5', effort: 'high' } }),
@@ -189,60 +170,4 @@ test('enginePatchToSettingsBody: the Second-opinion reviewer saves onto secondOp
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.secondOpinion': null }), { secondOpinionModel: null });
   assert.deepEqual(enginePatchToSettingsBody({ 'models.codex.secondOpinion': { model: 'gpt-5.5', effort: 'low' } }),
     { utilityModels: { codex: { secondOpinion: { model: 'gpt-5.5', effort: 'low' } } } });
-});
-
-test('#1450 renderRolesSection: an empty role reads as its Worca default, offers "Let Claude Code decide", and reads it back as { cliDecides: true }', async () => {
-  const { readRolesValues } = await import('../ui/public/engine-settings-view.mjs');
-  const doc = new JSDOM('<!doctype html><div id="h"></div>').window.document;
-  const host = doc.getElementById('h');
-  const catalog = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', harnesses: ['claude'], efforts: ['medium'] }];
-  const roleDefaults = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-opus-5-5' }, quick: { model: 'claude-opus-5-5' } } };
-  renderRolesSection(host, { roles: { claude: { everyday: { cliDecides: true } } }, catalog, engines: ['claude'], roleDefaults });
-  const sel = (r) => host.querySelector(`.inherit-field[data-setting="models.claude.roles.${r}"] .inherit-model`);
-  assert.equal(sel('deep').options[0].textContent, 'Worca\'s default (Opus 5.5)');
-  assert.equal(sel('deep').options[1].textContent, 'Let Claude Code decide');
-  assert.deepEqual(readRolesValues(host).claude.everyday, { cliDecides: true }, 'a saved cliDecides is selected');
-  assert.equal(readRolesValues(host).claude.deep, null);
-  sel('deep').value = '__cli__';
-  assert.deepEqual(readRolesValues(host).claude.deep, { cliDecides: true });
-});
-
-test('#1450 renderRolesSection: signed out, a saved "Let Claude Code decide" stays selected and survives a change elsewhere', async () => {
-  const { readRolesValues } = await import('../ui/public/engine-settings-view.mjs');
-  const { window } = new JSDOM('<!doctype html><div id="h"></div>');
-  const host = window.document.getElementById('h');
-  const catalog = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', harnesses: ['claude'], efforts: ['medium'] }];
-  const roleDefaults = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-opus-5-5' }, quick: { model: 'claude-opus-5-5' } } };
-  let last = null;
-  renderRolesSection(host, { roles: { claude: { everyday: { cliDecides: true } } }, catalog, engines: ['claude'], roleDefaults,
-    claudeAuth: 'signed-out', onChange: (next) => { last = next; } });
-  const sel = (r) => host.querySelector(`.inherit-field[data-setting="models.claude.roles.${r}"] .inherit-model`);
-  assert.equal(sel('everyday').value, '__cli__');
-  assert.equal(sel('deep').options[0].textContent, 'None: its jobs stop until you sign in or pick one', 'signed out, an empty role has no model: its jobs refuse');
-  assert.ok(sel('deep').querySelector('option[value="__cli__"]'), 'signed out, "Let Claude Code decide" is still offered');
-  sel('deep').value = 'claude-opus-5-5'; sel('deep').dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(last.claude.everyday, { cliDecides: true });
-  assert.deepEqual(last.claude.deep, { model: 'claude-opus-5-5' });
-});
-
-test('renderRolesSection: a role\'s effort needs its model, so an effort is never saved alone', async () => {
-  const { readRolesValues } = await import('../ui/public/engine-settings-view.mjs');
-  const { window } = new JSDOM('<!doctype html><div id="h"></div>');
-  const host = window.document.getElementById('h');
-  const catalog = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', harnesses: ['claude'], efforts: ['medium', 'high'] }];
-  const roleDefaults = { claude: { deep: { model: 'claude-opus-5-5' } } };
-  renderRolesSection(host, { catalog, engines: ['claude'], roleDefaults, claudeAuth: 'signed-out' });
-  const field = host.querySelector('.inherit-field[data-setting="models.claude.roles.deep"]');
-  const model = field.querySelector('.inherit-model'); const effort = field.querySelector('.inherit-effort');
-  assert.equal(effort.disabled, true, 'no model: no effort to pick');
-  assert.equal(effort.options.length, 1);
-  model.value = 'claude-opus-5-5'; model.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(effort.disabled, false);
-  effort.value = 'high';
-  assert.deepEqual(readRolesValues(host).claude.deep, { model: 'claude-opus-5-5', effort: 'high' });
-  model.value = '__cli__'; model.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(effort.disabled, true, '"Let Claude Code decide" takes no effort');
-  assert.deepEqual(readRolesValues(host).claude.deep, { cliDecides: true });
-  model.value = ''; model.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(readRolesValues(host).claude.deep, null, 'back to empty: nothing, never { effort } alone');
 });

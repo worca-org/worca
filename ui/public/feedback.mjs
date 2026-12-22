@@ -320,8 +320,8 @@ const gated = (btn, idleDisabled) => !!idleDisabled() || !!btn._fbIsClean?.();
 function toIdle(btn, idleDisabled) {
   clearTimeout(btn._fbTimer);
   btn._fbTimer = null;
-  // (v4) Re-attach the ORIGINAL nodes, never clones: app.js caches children (el.startBtnLabel,
-  // app.js:284) and keeps writing to them; a write made while busy lands on the held node.
+  // (v4) Re-attach the ORIGINAL nodes, never clones: app.js caches children (el.startBtnLabel)
+  // and keeps writing to them; a write made while busy lands on the held node.
   if (btn._fbIdle) { btn.replaceChildren(...btn._fbIdle); btn._fbIdle = null; }
   btn.classList.remove('is-busy', 'is-done');
   btn.removeAttribute('aria-busy');
@@ -433,7 +433,7 @@ export function clearFieldErrors(root) {
 
 const ACTION_ROW = '.add-project-actions, .ac-foot, [data-card-actions]';
 // (v5) The card's OWN row first: #run-form holds the hidden inline add-project panel, whose
-// .add-project-actions (index.html:209) comes before the form's div.actions in document order.
+// .add-project-actions (new-run/new.html) comes before the form's div.actions in document order.
 const OWN_ROW = ACTION_ROW.split(', ').map((s) => `:scope > ${s}`).join(', ');
 const actionRowOf = (card) => card.querySelector(OWN_ROW) || card.querySelector(ACTION_ROW);
 

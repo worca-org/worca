@@ -261,12 +261,14 @@ test('a booking writes the agent row\'s cost with its ledger row and sends fresh
     atResult = agentOf(built, 'hero').costUsd;
     sessionAtResult = agentOf(built, 'hero').tokens?.sessionUsd;
     buildAtResult = getBuild(built.id).costUsd;
-    // Past the 2 Hz window, so a throttled frame has gone out; the process has not ended yet.
-    await new Promise((r) => setTimeout(r, 600));
-    framed = {
-      agent: framesOf(frames, 'design-agent').some((f) => f.sectionId === 'hero' && f.status !== 'done' && near(f.costUsd, 0.01)),
-      build: framesOf(frames, 'design-build').some((f) => near(f.stats.costUsd, 0.01)),
-    };
+    // The 2 Hz window holds a frame back for a moment; the process has not ended yet.
+    await waitUntil(() => {
+      framed = {
+        agent: framesOf(frames, 'design-agent').some((f) => f.sectionId === 'hero' && f.status !== 'done' && near(f.costUsd, 0.01)),
+        build: framesOf(frames, 'design-build').some((f) => near(f.stats.costUsd, 0.01)),
+      };
+      return framed.agent && framed.build;
+    }).catch(() => {});   // the assert below says which one is missing
   } });
   built = build;
   assert.deepEqual(await build.run(), { status: 'done', reason: null });

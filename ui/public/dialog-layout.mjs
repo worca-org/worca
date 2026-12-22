@@ -64,7 +64,7 @@ export function watchDialogEdges(root = globalThis.document) {
       if (t?.classList?.contains('dlg-body')) syncDialogEdges(t);
     }, true);
   }
-  // Same guard as ask-panel.mjs:1514 — jsdom has no ResizeObserver; tests drive syncDialogEdges directly.
+  // Same guard as the composer row's ResizeObserver in ask-panel.mjs — jsdom has no ResizeObserver; tests drive syncDialogEdges directly.
   const RO = doc.defaultView && doc.defaultView.ResizeObserver;
   const bodies = root.classList?.contains('dlg-body') ? [root] : [...root.querySelectorAll('.dlg-body')];
   for (const body of bodies) {
