@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T14:20:31.930Z
+updated: 2026-12-22T16:22:53.886Z
 author: Denislav Prinov
 ---
 
@@ -42,3 +42,6 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   of the plan named. Before a move, grep the guides for the file and move `file` / `find` with the text.
 - **Route layers of `tools/split-by-feature/equivalence.mjs` hold a hash of the handler's source**: compare kind, path, methods and
   handler count when a move rewrites handlers.
+- **Code that leaves `ui/server.mjs` for `src/core` also leaves the scans of the server's text, and they stay green.** `route-errors` (a 5xx
+  with an error's own text) and `ui-ship-words` (PR wording) list `ui/server.mjs` by name: add the new module to both lists when it
+  returns `{ status, body }` or sentences a person reads, and prove it with one planted line in a scratch copy.
