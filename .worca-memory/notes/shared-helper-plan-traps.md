@@ -1,12 +1,12 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T05:47:48.148Z
+updated: 2026-12-22T08:05:29.977Z
 author: Denislav Prinov
 ---
 
-Found 2026-12-22 on the cleanup plan 3 of 4 (12 tasks, two refine cycles). The second cycle still found majors in 10 tasks the
-first had already corrected, nearly all of two kinds.
+Found 2026-12-22 on the cleanup plan 3 of 4 (12 tasks). A second refine cycle still found majors in 10 tasks, nearly all of the
+first two kinds.
 
 **A "Close:" test list checked only for "does the file exist" is not checked.** Every name resolved, and most tasks still lacked
 the DIRECT test of a file they changed (`ui-run-proposal-card` for `run-proposal-card.mjs`, `ask-turn` for `turn.mjs`,
@@ -53,9 +53,12 @@ copies that skipped nothing. `spanToClose` (detectors/lib/code.mjs) handles both
   every source file of src, ui, test, tools and node_modules (16,700 files, about 30 s) and print only the differing facts. Drive
   `det.detect({ rel, text }, ctx)` and `det.finish(ctx)` directly, with `ctx = { member, members, files, state: {} }`.
 
-**In a decomposed run a sibling's half-edited hub file reds test files whole.** Fourteen files died at load with `SyntaxError:
-Invalid or unexpected token` over a placeholder line in `graph/scheduler.mjs`, gone two minutes later. Read the lines above the
-SyntaxError in the log for the file, `node --check` it, then rerun only the red files.
+**In a decomposed run a sibling's half-edited hub file reds test files whole** (`SyntaxError` at load, gone two minutes later). Read
+the lines above the SyntaxError for the file, `node --check` it, then rerun only the red files.
+
+**The helper's test does not hold the places that call it.** Breaking 35 replaced call sites one at a time left 8 green with the
+helper fully tested: the copies never had a test (the env strip of `marketplace-publish`, the queue of `makeGitProject`, a masked
+key in "Edit a copy", the failure class of `automation-azure`). After the merge, break each call site, not the helper.
 
 **Path checks that look alike answer differently.** Twenty copies of "is p inside root" moved to `pathInside` (fs-scope.mjs):
 - One built on `path.relative` ignores case on Windows without saying so; a prefix compare does not. The first kind needs
