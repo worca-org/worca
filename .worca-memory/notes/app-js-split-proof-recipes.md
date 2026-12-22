@@ -2,7 +2,7 @@
 name: app-js-split-proof-recipes
 description: Before moving code out of ui/public/app.js into a feature module, writing a fake-host test for one, or claiming in a row's name or a report that a guard is pinn
 paths: ui/public/**, test/ui-*-modules.test.mjs, test/helpers/fake-host.mjs
-updated: 2026-12-22T22:40:15.604Z
+updated: 2026-12-22T23:37:58.264Z
 author: Denislav Prinov
 ---
 
@@ -32,6 +32,16 @@ app.js handed to a module is a getter in `deps`, and no `const { x } = module` t
 **Fakes go quiet when `fetch(url)` becomes `jsonFetch` / `jsonResult`:** they send an explicit `method: 'GET'`. A fake that
 spots a read by `!opts.method` or `!opts` answers nothing (red) or counts nothing (green for the wrong reason). Write `(opts?.method || 'GET') === 'GET'`.
 In jsdom `addEventListener(..., { signal })` refuses Node's own signal: make it with `new window.AbortController()`.
+
+**The same change loses the `catch` of an unreadable body.** `await r.json()` threw on a cut-off 200 and the old code went to its error
+path; `jsonResult` answers `{ ok: true, data: {} }`, which reads as "there are none". Five moved readers had it after 0 differences in
+the side-by-side walk: held run groups dropped ("This group no longer exists"), comment cards emptied, an answer without its list
+cached for good. For each list or lookup compare the old `catch`, then ask for the field (`ok && Array.isArray(data.groups)`) before
+painting or caching. Pin it with `CUT_OFF` of `test/helpers/fake-host.mjs` after a good answer. A lost READ also needs its method:
+`refusalText(status, data, 'GET')`, or the person is told to check what was changed.
+Such a guard reds app tests whose fake leaves the list out: `shared-app-boot.mjs` answers any unknown address with `{ projects: [], … }`,
+which used to WIPE the groups of the row before. Make the fake answer `{ groups: [] }` as the server does, and run every `useSharedApp`
+file: the files that name the changed module do not show it.
 
 **Old and new app.js side by side:** one mock server with a scratch home, two Playwright pages, one of them with `route.fulfill` giving
 the old `app.js`. Compare the text per address, then the text and the refused writes per button press; load the page again only when it
