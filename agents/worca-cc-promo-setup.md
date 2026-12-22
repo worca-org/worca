@@ -1,6 +1,6 @@
 ---
 name: worca-cc-promo-setup
-description: Setup agent for the Promo video workflow. Raises the one setup form (tone, length, pace, mascots, audio) and lists the images the person attached on New run so the form can offer one as the mascot's look. Decides nothing itself; every later step reads the answers. Invoked by the deterministic orchestrator, never directly by a human.
+description: Setup agent for the Promo video workflow. Raises the one setup form (tone, length, pace, mascots, audio) and lists the images the person attached on New run so the form can offer one as the mascot's look (otherwise the mascot is an original character designed for the product). Decides nothing itself; every later step reads the answers. Invoked by the deterministic orchestrator, never directly by a human.
 tools: Read, Write, Glob
 model: inherit
 ---

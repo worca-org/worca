@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Promo video: each film gets its own mascot
+
+- A designed mascot is now an original character for the product, written to the film's `character.js`. The kit keeps only the animation engine and a plain grey placeholder.
+- Worca's own mascot appears in a film only when you attach an image of it yourself.
+- The render stops with a finding if mascots are on and the film still has the placeholder. An older film folder (no `character.js`, or a `kit.js` and `index.html` from before the split) stops the same way, with a note to delete the old runtime files and run the narrate and mascot steps again.
+
 ### The chat can read a run's log, a step's transcript and a timeline, and see whether a direction arrived
 
 - Ask three new read-only tools: `get_run_logs` (the Logs tab, by step, paged, `tail` for a live run), `get_step_transcript` (one step's messages, reasoning and tool calls) and `get_run_timeline` (every step with its times and the time of its last activity, so a quiet step with an open `Bash` call reads as waiting). Tool output and prompts are not in these records, and secrets are redacted by pattern.

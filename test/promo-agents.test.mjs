@@ -149,9 +149,9 @@ test('every prompt carries its contract paths and the rules that made the worca 
     promoExplorer: ['promo/product.md', 'promo/runbook.json', '"ui": false', 'temporary HOME', 'argv', 'Not claims'],
     promoWriter: ['promo-kit/CONTRACT.md', 'promo/script.json', 'promo/storyboard.md', 'hook', 'title', 'close', 'approve-script', 'words per second', 'minSec', 'Shot list', 'no arms', 'product.md'],
     promoCapture: ['promo-kit/CONTRACT.md', 'promo-kit/capture/lib.mjs', 'runbook.ui === false', 'promo/plates/manifest.json', 'temporary HOME', 'own port', 'leak', 'Stop', 'chrome', 'clip', 'demo data'],
-    promoMascot: ['promo-kit/film/mascot.js', 'promo/film/mascot.js', 'promo/mascot.md', 'NO arms', 'nose', 'mascotAmount', 'Cameo', 'Star of the show', 'Use my attached image', 'contact sheet'],
+    promoMascot: ['promo-kit/film/mascot.js', 'promo/film/character.js', 'Mascot.register', 'prop point', 'promo/mascot.md', 'NO arms', 'round clay', 'one eye', 'antennae', 'recolour', 'mascotAmount', 'Cameo', 'Star of the show', 'Use my attached image', 'contact sheet', 'mascots: true'],
     promoScenes: ['promo-kit/CONTRACT.md', 'promo/film/scenes/', 'S.word', 'build-data', 'snap', 'fluency', 'sub-agent', 'every ~2 s', '1.2 s', 'Fix cycle', 'ui: false'],
-    promoReview: ['promo-kit/CONTRACT.md', 'fluency', 'snap', 'full-res', '±0.5 s', '1080p', 'arms', 'humans', 'product.md', 'critical', 'major'],
+    promoReview: ['promo-kit/CONTRACT.md', 'fluency', 'snap', 'full-res', '±0.5 s', '1080p', 'arms', 'humans', 'product.md', 'critical', 'major', 'recolour', 'attached'],
   };
   await checkRows([
     ...Object.entries(must).map(([key, needles]) => ({ name: `${key}: names its paths and rules`, run: () => {
@@ -159,6 +159,26 @@ test('every prompt carries its contract paths and the rules that made the worca 
       const missing = needles.filter((n) => !text.includes(n));
       assert.deepEqual(missing, [], `${key} lost: ${missing.join(' | ')}`);
     } })),
+    { name: 'the review blocks Worca\'s own mascot in its critical row, unless attached', run: () => {
+      assert.match(body('promoReview'), /\*\*critical\*\*[^\n]*Worca's own mascot[^\n]*unless the person attached/);
+      assert.match(body('promoReview'), /\*\*critical\*\*[^\n]*`mascot-character:`/);
+    } },
+    { name: 'no promo prompt or meta outside the mascot and review prompts names a crew role or puts props on a nose', run: () => {
+      // The writer's one ban sentence names the roles so they can be avoided; every other use is a defect.
+      const ban = (t) => t.split('\n').filter((l) => !l.startsWith('(only when mascots are on')).join('\n');
+      const texts = [];
+      for (const key of ['promoWriter', 'promoScenes', 'promoSetup', 'promoExplorer']) texts.push([`${key} body`, ban(body(key))]);
+      for (const key of ['promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoWriter']) {
+        texts.push([`${key} description`, REGISTRY[key].description], [`${key} promptHints`, REGISTRY[key].promptHints]);
+      }
+      for (const [what, text] of texts) {
+        // The role names are checked in backticks (the way a crew list is written): "builder" and "reviewer" are also plain words.
+        assert.doesNotMatch(text, /`(clarifier|planner|refiner|builder|reviewer|boss)`/, what);
+        assert.doesNotMatch(text, /nose/i, what);
+        assert.doesNotMatch(text, /like worca/i, what);
+        assert.doesNotMatch(text, /\bclay\b/i, what);
+      }
+    } },
     { name: 'every promo prompt: inherit model, a tools line, no absolute or home paths, and the product is "worca", never "worca-cc"', run: () => {
       for (const key of KEYS) {
         const text = body(key);
