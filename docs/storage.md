@@ -100,6 +100,12 @@ project's working tree, so nothing is ever committed to your repo.
                          a workspace run's Folder member: folder-manifest.json, changes.json,
                          changes.patch, skipped/ (its own Changes; Apply to folder / Discard per member)
       skipped/           the run's version of files Apply to folder skipped
+      memory-loads/      per-execution hook files of path-triggered memory loads, until that execution's sync
+      memory-loads.ndjson
+                         one row per path-triggered memory load (execution, note, bytes, trigger, role) plus
+                         one drain row per hook file; capped at 8 MiB of load rows plus a 256 KiB reserve for
+                         drain rows; indexed as `memory-loads`, hidden from the Artifacts list (docs/memory.md
+                         "Measuring path-scoped loads")
       skills/            the run's set skills (docs/skills.md): one generated plugin per set, passed
                          with --plugin-dir; rebuilt on resume, never inside a checkout
       extras/            any optional extra files you attached (a Requirements start's switched-on files too)
@@ -226,7 +232,8 @@ project's working tree, so nothing is ever committed to your repo.
   memory-usage/                         memory note usage counts (collect-only; local, never shared): hit / read / edit per
     projects/<projectKey>.json          note and day (90 days), last 5 repo-relative trigger paths; global.json for global
     global.json                         notes. Written once per sync-back; a run's hook files sit in
-                                        <pipeline>/memory-loads/<execution>.jsonl until then
+                                        <pipeline>/memory-loads/<execution>.jsonl until their execution's
+                                        sync, and each raw load is then kept in <pipeline>/memory-loads.ndjson
   mcp/                                  the MCP registry: servers for worca only, never written to
                                         ~/.claude.json or .mcp.json; every file mode 0600, written
                                         atomically under mcp/.lock; a file with schema > 1 stops the

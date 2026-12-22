@@ -480,6 +480,7 @@ test('downloads refuse paths outside the synced roots', POSIX, async () => {
   assert.equal(await env._acceptDownload('/etc/passwd'), false);
   assert.equal(await env._acceptDownload(join(f.pipelineDir, '..', 'x')), false);
   assert.equal(await env._acceptDownload(join(f.pipelineDir, 'live-log.ndjson')), false);
+  assert.equal(await env._acceptDownload(join(f.pipelineDir, 'memory-loads.ndjson')), false, 'host-only: the harness is its one writer');
   assert.equal(await env._acceptDownload(join(f.pipelineDir, 'out.md')), true);
 });
 

@@ -12,6 +12,7 @@ import { START_KINDS } from '../src/shared/run-card.mjs';
 import { DIRECTIONS_KIND } from '../src/core/directions.mjs';
 import { RUN_LOG_KIND } from '../src/core/run-log.mjs';
 import { WORK_ARTIFACT_KIND } from '../src/core/no-project-work.mjs';
+import { MEMORY_LOADS_KIND } from '../src/core/memory-usage.mjs';
 
 test('viewerKindFor: one case per extension family, dotfiles and unknowns fall to text', () => {
   const cases = {
@@ -63,7 +64,7 @@ test('isBrowsableKind hides transient markers and the subresources an artifact l
   for (const k of ['deck', 'deck-shot', 'plan', 'review', 'prompt', 'result', 'extra']) {
     assert.equal(isBrowsableKind(k), true, k);
   }
-  for (const k of ['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset']) {
+  for (const k of ['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset', 'memory-loads']) {
     assert.equal(isBrowsableKind(k), false, k);
   }
   assert.equal(isBrowsableKind(''), true, 'an unknown kind stays browsable');
@@ -117,8 +118,8 @@ test('readsLikeDocument: Markdown, HTML, PDF, Office and plain text read like a 
 });
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const REST = new Set(['live-log', 'plan', 'extra', 'work', 'pipeline']);
-const CONSTS = { DIRECTIONS_KIND, RUN_LOG_KIND, WORK_ARTIFACT_KIND };
+const REST = new Set(['live-log', 'plan', 'extra', 'work', 'pipeline', 'memory-loads']);
+const CONSTS = { DIRECTIONS_KIND, RUN_LOG_KIND, WORK_ARTIFACT_KIND, MEMORY_LOADS_KIND };
 
 function sources(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

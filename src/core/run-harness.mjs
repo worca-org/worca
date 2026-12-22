@@ -673,6 +673,8 @@ export class RunHarness extends EventEmitter {
     this._memoryWrites = new Map();
     this._toolCallText = new Map();
     this._memoryUsage = new Map();
+    this._memoryLoads = { indexed: false, full: false, drained: new Set(), errors: new Set(), lockBusy: false };
+    this._memoryLedgerLoaded = null;
     this._pendingAudits = [];
     this.toolInstruction = '';
     const _gt = Number(this.opts.graphBuildTimeoutMs ?? process.env.WORCA_GRAPH_TIMEOUT_MS);
@@ -1722,6 +1724,7 @@ export class RunHarness extends EventEmitter {
     const cwd = this.runCwd || null;
     const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
     const ledger = await this._checkedMemoryLedger({ cwd, mount: memoryWorkPath(this.pipeline.dir), dirs });
+    this._memoryLedgerLoaded = ledger?.loaded ?? null;
     if (!ledger) return;
     const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
       : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
@@ -2434,6 +2437,8 @@ export class RunHarness extends EventEmitter {
   _memoryScoped(rules) { return runMemory.memoryScoped(this, rules); }
   _memoryLoadLogFor(executionId) { return runMemory.memoryLoadLogFor(this, executionId); }
   _recordMemoryUsage(opts) { return runMemory.recordUsageOfSync(this, opts); }
+  _memoryLoadsRetain(opts) { return runMemory.memoryLoadsRetain(this, opts); }
+  _noteMemoryLoadsDrain(executionId, drained) { return runMemory.noteMemoryLoadsDrain(this, executionId, drained); }
   _putBackRulesCopy() { return runMemory.putBackRulesCopy(this); }
   _recordFailedWrites(failed, now, dirs) { return runMemory.recordFailedWrites(this, failed, now, dirs); }
   _memoryWriteKey(p) { return runMemory.memoryWriteKey(this, p); }

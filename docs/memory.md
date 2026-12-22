@@ -158,6 +158,123 @@ runs later.
 The model every defragment run uses is a helper job: change it under **Models ›
 Jobs › Helper jobs** for an engine that has that job, or under **Roles** for the others (see [models.md](models.md)).
 
+## Measuring path-scoped loads
+
+A note with `paths:` loads only when an agent touches a matching file. Each such
+load is kept, one row per load, in the run's `memory-loads.ndjson` (in its
+pipeline folder, see [storage.md](storage.md)). The file is indexed as kind
+`memory-loads`. It is not in the run's Artifacts list, but it can still be opened
+by its exact path. It is removed with the run (Archive, or `runLimits.keepRunsDays`).
+
+### What a row is
+
+A `load` row is one `path_glob_match` event from Claude Code's
+`InstructionsLoaded` hook. It holds:
+
+- the execution: `executionId`, `execFile` (the hook file's name), `nodeId`, `role`;
+- the note: `path`, `note` (`project:billing`), `scope`, `projectKey`;
+- its size: `bytes` and the first 12 hex of its `sha256`, from the run's frozen set
+  (`bytesFrom: frozen-set`), or from `memory.json` on a resume (`ledger`), else
+  `bytes: null` and `bytesFrom: unknown`;
+- the trigger path relative to the run's folder (`trigger`), or `null` with
+  `triggerState` `absent` or `refused`;
+- `thread` (`main`, `sub-agent` or `unknown`), `agentType` (the sub-agent type)
+  and `agentInstance: unknown`;
+- `claim`, `n`, `drain` (`execution`, `run-end` or `resume`), `late` and `drainedAt`.
+
+A `drain` row follows each hook file. It counts the lines read, the rows kept,
+`duplicates`, `overCap` (rows the size cap dropped), `refused` (oversize,
+malformed, another load reason, an unsafe path), `truncatedBytes` and
+`bytesUnknown`. An execution whose hook was on but loaded nothing gets a `drain`
+row with `hookFile: absent`. The file holds at most 8 MiB of load rows plus
+256 KiB for drain rows. Rows past the cap are counted only, and the run log
+says so once.
+
+### Caveats
+
+- A row says Claude Code loaded the note into a session. It does not say the
+  model used it. Copying or scoping a note is not a load. The usage counts are
+  one `hit` per note per drain, not per load.
+- `bytes` is the size of the note file, frontmatter included. It is not tokens.
+- No load time is kept. `drainedAt` is the time of the drain.
+- Sub-agents of the same type cannot be told apart.
+- Only Claude Code steps produce rows. Codex, Copilot, Cursor, Gemini, Goose,
+  OpenCode and Qwen have no such signal: read their absence as unsupported, not
+  as zero.
+- Steps in a sandbox (E2B or Docker) are unverified: the hook command names paths
+  on the host.
+- A run with no `paths:` note mounted, and a defragment run, keep nothing.
+- Rows that arrive after the run's last drain stay in `memory-loads/*.jsonl` and
+  are not in the file.
+- A drain that cannot take `memory-loads/.retain.lock` (held, or left by a
+  harness that died) still counts the loads, but keeps no rows for them; one
+  debug line in the run log says `memory loads not retained: lock busy`. A hook file that could
+  not be drained stays in `memory-loads/` for a later drain.
+- The file is in the pipeline folder, which agents can write. It is a measurement,
+  not a tamper-proof record. The same holds for the bytes a resume reads from
+  `memory.json`.
+
+### Collecting five runs after deployment
+
+Use five ordinary runs that people start anyway. Do not start paid runs only to
+reach five.
+
+1. Check that the deployed Worca includes this change, and note the deploy time.
+2. Find the runs with the file, newest first, with a read-only query. Run it
+   while Worca is running: on a stopped server, add `&immutable=1` after
+   `mode=ro`.
+
+   ```bash
+   sqlite3 "file:$HOME/.worca-cc/worca-cc.db?mode=ro" "select p.id, p.started_at from artifacts a join pipelines p on p.id=a.pipeline_id where a.kind='memory-loads' and p.status='done' and p.archived_at is null order by p.started_at desc limit 5"
+   ```
+
+   Keep only runs started after the deploy time. A run's folder is
+   `ls -d ~/.worca-cc/store/*/pipelines/*-<id>`.
+3. For each run, set `D=<the run's folder>` and `F="$D/memory-loads.ndjson"`,
+   then run these read-only commands. Each prints tab-separated lines and skips
+   lines it cannot parse.
+
+   Per execution and thread: execution, thread, sub-agent type, load rows,
+   distinct notes, known bytes, rows with unknown bytes.
+
+   ```bash
+   node -e 'const r=require("fs").readFileSync(process.argv[1],"utf8").split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).filter(x=>x.type==="load");const g=new Map();for(const x of r){const k=[x.executionId||x.execFile,x.thread,x.agentType||"-"].join("\t");const v=g.get(k)||{n:0,notes:new Set(),b:0,u:0};v.n++;v.notes.add(x.path);if(x.bytes==null)v.u++;else v.b+=x.bytes;g.set(k,v)}for(const [k,v] of g)console.log([k,v.n,v.notes.size,v.b,v.u].join("\t"))' "$F"
+   ```
+
+   Per run: load rows, known bytes, and the largest bytes of one execution and
+   sub-agent type (compare it with the 34 notes / 152,034 B seen once).
+
+   ```bash
+   node -e 'const r=require("fs").readFileSync(process.argv[1],"utf8").split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).filter(x=>x.type==="load");let b=0;const g=new Map();for(const x of r){if(x.bytes==null)continue;b+=x.bytes;const k=(x.executionId||x.execFile)+" "+(x.agentType||x.thread);g.set(k,(g.get(k)||0)+x.bytes)}const top=[...g].sort((a,c)=>c[1]-a[1])[0]||["-",0];console.log([r.length,b,top[0],top[1]].join("\t"))' "$F"
+   ```
+
+   The 10 triggers with the most bytes:
+
+   ```bash
+   node -e 'const r=require("fs").readFileSync(process.argv[1],"utf8").split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).filter(x=>x.type==="load"&&x.bytes!=null);const g=new Map();for(const x of r){const k=x.trigger||"("+x.triggerState+")";g.set(k,(g.get(k)||0)+x.bytes)}for(const [k,v] of [...g].sort((a,c)=>c[1]-a[1]).slice(0,10))console.log(k+"\t"+v)' "$F"
+   ```
+
+   Data quality: the drain rows' sums and the late rows. Then list the hook files
+   no drain took (`ls "$D/memory-loads"`: anything there is undrained).
+
+   ```bash
+   node -e 'const a=require("fs").readFileSync(process.argv[1],"utf8").split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}});const d=a.filter(x=>x.type==="drain");const s=k=>d.reduce((n,x)=>n+(Number(x[k])||0),0);const f=k=>d.reduce((n,x)=>n+(Number((x.refused||{})[k])||0),0);console.log(["overCap",s("overCap"),"oversize",f("oversize"),"malformed",f("malformed"),"reason",f("reason"),"unsafePath",f("unsafePath"),"truncatedBytes",s("truncatedBytes"),"bytesUnknown",s("bytesUnknown"),"late",a.filter(x=>x.type==="load"&&x.late===true).length].join("\t"))' "$F"
+   ```
+
+   Engine join: each execution in `executions.ndjson` with its role, engine and
+   load rows. An execution on another engine reads `unsupported`.
+
+   ```bash
+   node -e 'const fs=require("fs"),p=require("path");const rd=f=>fs.readFileSync(f,"utf8").split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}});const D=process.argv[1];const ex=new Map();for(const x of rd(p.join(D,"executions.ndjson")))ex.set(x.executionId,{key:x.key,engine:x.engine});const n=new Map();for(const x of rd(p.join(D,"memory-loads.ndjson")))if(x.type==="load")n.set(x.executionId,(n.get(x.executionId)||0)+1);for(const [id,e] of ex)console.log([id,e.key,e.engine,e.engine==="claude"?(n.get(id)||0):"unsupported"].join("\t"))' "$D"
+   ```
+
+4. Record for each run: run id, workflow, executions, load rows, known bytes,
+   rows with unknown bytes, and the largest bytes of one sub-agent. Then record
+   the totals across the five runs.
+5. Report the measured bytes that path triggers loaded per execution. Do not turn
+   them into a saving: a claim that scoping saves something needs a paired
+   comparison, which this measurement does not make.
+
 ## Related
 
 - [ui-levels.md](ui-levels.md): which controls show at which level.

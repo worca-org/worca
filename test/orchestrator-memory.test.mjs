@@ -648,7 +648,10 @@ test('C8: the checked ledger\'s one exception is the run\'s own rules folder, pr
   assert.ok(existsSync(rules), 'a pause keeps the read-only copy in the checkout');
   await writeFile(ledgerPath, JSON.stringify({ ...real, mount: rules }));
   assert.deepEqual(await orch._checkedMemoryLedger({ cwd, mount, dirs }),
-    { mount: rules, legacyMount: true, dirs, dropped: [], baseline: real.baseline, changes: real.changes }, 'a run paused before the write split');
+    { mount: rules, legacyMount: true, dirs, dropped: [], baseline: real.baseline, changes: real.changes, loaded: real.loaded }, 'a run paused before the write split');
+  assert.ok(real.loaded?.files?.length, 'the ledger names the frozen set, passed on raw for the resume drain\'s bytes');
+  await writeFile(ledgerPath, JSON.stringify({ ...real, mount: rules, loaded: undefined }));
+  assert.equal('loaded' in await orch._checkedMemoryLedger({ cwd, mount, dirs }), false, 'a ledger without one keeps the old shape');
   assert.deepEqual(await check({ mount: rules }, null), [mount, false], 'a stop without a cwd');
   assert.deepEqual(await check({ mount: memoryLoadedPath(pdir) }), [mount, false], 'another folder that exists');
   for (const [why, forged] of [['no baseline', { baseline: undefined }], ['a baseline that is a list', { baseline: [] }], ['dirs that are no list', { dirs: {} }]]) {

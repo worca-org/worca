@@ -16,6 +16,7 @@ import {
 import { captureProposals } from './memory-proposals.mjs';
 import {
   rulesHaveScopedNote, memoryLoadLogPath, createUsageTally, drainMemoryLoads, noteOfMemoryRel, recordMemoryUsage,
+  noteBytesIndex, MEMORY_LOADS_FILE, MEMORY_LOADS_KIND,
 } from './memory-usage.mjs';
 import {
   memoryRoot, listMemory, renderMemoryBlock, SANDBOX_SOURCE_PREFIX, isHeldSource, readScopeState, bumpScopeState,
@@ -26,6 +27,7 @@ import {
   queueTeamChanges, teamClientText,
 } from './memory-team.mjs';
 import { updateRunManifest } from './run-manifest.mjs';
+import { recordArtifact } from './runs/artifact-index.mjs';
 import { realDirsBelow } from './run-context.mjs';
 import {
   ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, projectFileState, removableEntry, worcaOwnsProjectFile,
@@ -36,6 +38,10 @@ import { isObj } from '../shared/is.mjs';
 const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 const MEMORY_READ_TOOLS = new Set(['Read']);
+
+// Why: Once a drain found memory-loads/.retain.lock busy (held, planted or left by a dead harness), later drains of this
+// harness wait this long for it, not 10 s: they still count, without retaining, when it stays busy.
+const MEMORY_LOADS_BUSY_LOCK_MS = 250;
 
 const RULES_COPY_PUT_BACK = 'changed in the read-only copy and put back; write into the memory directories instead';
 
@@ -64,7 +70,9 @@ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
   const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
   const rules = cwd ? memoryRulesPath(cwd) : null;
   const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-  return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [] };
+  // `loaded` (the frozen set the run started with) is passed on raw: its readers validate it (noteBytesIndex).
+  return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [],
+    ...(ledger.loaded !== undefined ? { loaded: ledger.loaded } : {}) };
 }
 
 export async function mountRunMemory(host, { resume = false } = {}) {
@@ -105,6 +113,7 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   let keep = null;
   if (resume) {
     const ledger = await host._checkedMemoryLedger({ cwd, mount, dirs });
+    host._memoryLedgerLoaded = ledger?.loaded ?? null;
     let synced = null;
     if (ledger) {
       host.memoryChanges = ledger.changes;
@@ -348,7 +357,7 @@ export function memoryDirect(host) { return !!host.memoryScope || host.execEnvKi
 
 export function ordinaryLocalRun(host) { return !host.memoryScope && host.execEnvKind === 'local'; }
 
-export async function proposeMemoryWith(host, { mount, dirs, baseline, nodeId, executionId, agentKey, label, failed = [] }) {
+export async function proposeMemoryWith(host, { mount, dirs, baseline, nodeId, executionId, agentKey, label, failed = [], manifest = null }) {
   const now = new Date().toISOString();
   const entries = host.memory?.mount === mount && host.memory.entries ? host.memory.entries
     : await readFrozenSet(memoryLoadedPath(host.pipeline.dir), { onError: (p, err) => host._memoryReadWarn(p, err) });
@@ -368,7 +377,7 @@ export async function proposeMemoryWith(host, { mount, dirs, baseline, nodeId, e
     await appendAudit(host.pipeline.dir, `${head}: ${details.join('; ')}`);
     await host._recordFailedWrites(failed, now);
   }
-  await host._recordMemoryUsage({ res: null, dirs, executionId });
+  await host._recordMemoryUsage({ res: null, dirs, executionId, nodeId, agentKey, manifest });
   if (host.memory && host.memory.mount === mount) await host._writeMemoryLedger();
   return { ...res, total: res.proposed.length, added: [], modified: [], deleted: [] };
 }
@@ -422,7 +431,7 @@ export async function syncMemoryWith(host, o) {
       host._log('memory', 'warn', `memory: the rules copy could not be refreshed: ${err?.message || err}`);
     }
   }
-  await host._recordMemoryUsage({ res, dirs, executionId });
+  await host._recordMemoryUsage({ res, dirs, executionId, nodeId, agentKey, manifest: o.manifest ?? null });
   if (host.memory && host.memory.mount === mount) await host._writeMemoryLedger();
   return res;
 }
@@ -436,18 +445,68 @@ export function memoryLoadLogFor(host, executionId) {
   return host.memory?.scoped && !host.memoryScope && executionId && host.pipeline?.dir ? memoryLoadLogPath(host.pipeline.dir, executionId) : null;
 }
 
-export async function recordUsageOfSync(host, { res, dirs, executionId }) {
+// Why: The drain runs on its own: its failure loses only the hook file's hits, never this sync's reads and edits.
+// Retention (memory-loads.ndjson) never changes what is counted.
+export async function recordUsageOfSync(host, { res, dirs, executionId, nodeId = null, agentKey = null, manifest = null }) {
   const pending = executionId == null ? [...host._memoryUsage.values()] : [host._memoryUsage.get(executionId)].filter(Boolean);
   if (executionId == null) host._memoryUsage.clear(); else host._memoryUsage.delete(executionId);
   const tally = createUsageTally();
   try {
-    await drainMemoryLoads(host.pipeline?.dir, executionId, dirs, tally);
+    const retain = !host.memoryScope && host.pipeline?.id ? host._memoryLoadsRetain({ executionId, nodeId, agentKey, manifest }) : null;
+    const drained = await drainMemoryLoads(host.pipeline?.dir, executionId, dirs, tally, {
+      ...(retain ? { retain } : {}), ...(host._memoryLoads.lockBusy ? { lockTimeoutMs: MEMORY_LOADS_BUSY_LOCK_MS } : {}),
+    });
+    if (drained?.lockBusy) host._memoryLoads.lockBusy = true;
+    if (retain) host._noteMemoryLoadsDrain(executionId, drained);
+  } catch (err) {
+    host._log('memory', 'debug', `memory loads not drained: ${err?.message || err}`);
+  }
+  try {
     if (host.memoryScope) return;
     for (const t of pending) for (const e of t.events()) tally.add(e, e.signal);
     for (const r of [...(res?.added || []), ...(res?.modified || [])]) tally.add(noteOfMemoryRel(`${r.scope}/${r.name}.md`, dirs), 'edit');
     if (tally.size) await recordMemoryUsage(tally.events());
   } catch (err) {
     host._log('memory', 'debug', `memory usage not recorded: ${err?.message || err}`);
+  }
+}
+
+export function memoryLoadsRetain(host, { executionId, nodeId, agentKey, manifest }) {
+  const frozen = manifest ?? host.memory?.manifest ?? null;
+  const source = frozen ?? host._memoryLedgerLoaded ?? null;
+  const drain = executionId != null ? 'execution' : nodeId === 'resume' ? 'resume' : 'run-end';
+  // Why: A hook file is named after its execution; a name two ids share resolves to none.
+  const executions = new Map();
+  for (const s of host.state?.steps || []) {
+    if (typeof s?.executionId !== 'string' || !s.executionId) continue;
+    const base = basename(memoryLoadLogPath(host.pipeline.dir, s.executionId)).replace(/\.jsonl$/, '');
+    const known = executions.get(base);
+    if (known === undefined) executions.set(base, { executionId: s.executionId, nodeId: s.nodeId ?? null, role: s.agentKey ?? null });
+    else if (known && known.executionId !== s.executionId) executions.set(base, null);
+  }
+  return {
+    bytes: noteBytesIndex(source), bytesFrom: frozen ? 'frozen-set' : source ? 'ledger' : 'unknown', executions,
+    ...(executionId != null ? { execution: { executionId, nodeId, role: agentKey } } : {}),
+    drain, hook: executionId != null ? !!host._memoryLoadLogFor(executionId) : null, execEnv: host.execEnvKind || 'local',
+    ...(drain === 'resume' ? {} : { drainedExecutions: host._memoryLoads.drained }),
+    onAppended: () => {
+      if (host._memoryLoads.indexed) return;
+      recordArtifact(host.pipeline.id, MEMORY_LOADS_KIND, MEMORY_LOADS_FILE);
+      host._memoryLoads.indexed = true;
+    },
+  };
+}
+
+export function noteMemoryLoadsDrain(host, executionId, drained) {
+  if (executionId != null) host._memoryLoads.drained.add(executionId);
+  const err = drained?.retainError;
+  if (err && !host._memoryLoads.errors.has(err)) {
+    host._memoryLoads.errors.add(err);
+    host._log('memory', 'debug', `memory loads not retained: ${err}`);
+  }
+  if (drained?.full && !host._memoryLoads.full) {
+    host._memoryLoads.full = true;
+    host._log('memory', 'info', `${MEMORY_LOADS_FILE} reached its size cap; further load rows are counted only`);
   }
 }
 
