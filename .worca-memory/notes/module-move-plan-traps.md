@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T16:33:12.854Z
+updated: 2026-12-22T17:39:07.952Z
 author: Denislav Prinov
 ---
 
@@ -49,3 +49,14 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
 - **Code that leaves `ui/server.mjs` for `src/core` also leaves the scans of the server's text, and they stay green.** `route-errors` (a 5xx
   with an error's own text) and `ui-ship-words` (PR wording) list `ui/server.mjs` by name: add the new module to both lists when it
   returns `{ status, body }` or sentences a person reads, and prove it with one planted line in a scratch copy.
+- **Methods of a class into functions `name(host, …)` with one-line forwards** (172 of RunHarness, 2026-12-22):
+  - A method `_x` that calls an imported `x` becomes a function `x` that calls itself: no error at load, a stack overflow at the first
+    call. List the names that equal an import of the old file first and give those functions another name.
+  - `import * as teardown` is hidden inside a method with a parameter or destructured option `teardown`. Check namespace names against
+    every parameter of the class.
+  - Source scans look for `this._artifact(`, `this._persist(` (`artifact-kinds`, `gate-audit-actor`) or list files by name
+    (`v1-remnants-removed`): they go blind on `host._x(` and stay green. A moved function also calls siblings through
+    `host._x()`, never directly: subclasses and tests replace the method. That needs its own row; a mutant stayed green without one.
+  - Proof: tokenise each old method and its function with acorn, map `this` to `host`, compare; then record the events of about 30 runs before and after.
+- **A row that waits on a fake timer hangs to the 300 s file cap when the timer was never armed.** Race the awaited promise against
+  `setImmediate`, so it goes red at once with the reason.
