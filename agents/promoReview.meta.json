@@ -2,7 +2,7 @@
   "key": "promoReview",
   "metaVersion": 2,
   "mockRole": "generic-verifier",
-  "promptHints": "Run fluency and snap, read full-res frames at every narrated beat, and judge sync (\u00b10.5 s), legibility at 1080p, mascots (never over narrated text, no arms, never Worca's own mascot unless attached), no humans, no real identities or paths, and truthfulness against promo/product.md. Only critical and major findings block. Pipeline directory: {pipelineDir}. Cycle: {cycle}.",
+  "promptHints": "Run the opening check (promo-kit/tools/opening.mjs) and fluency and snap, read full-res frames at every narrated beat, and judge the opening (product on the first frame, motion by 1.5 s, hook readable by 2 s, payoff by 5 s), sync (\u00b10.5 s), legibility at 1080p, approved elements only (promo/brand.md), mascots (never over narrated text, a designed mascot never with arms, never Worca's own mascot unless it is Worca's own film and attached), no humans, no real identities or paths, and truthfulness against promo/product.md. Name the plate of a plate defect. Only critical and major findings block. Pipeline directory: {pipelineDir}. Cycle: {cycle}.",
   "verdict": {
     "filename": "promo-review-cycle{cycle}.json"
   },
@@ -45,13 +45,17 @@
         {
           "kind": "promo-sheet",
           "glob": "promo/review-sheet-*.jpg"
+        },
+        {
+          "kind": "promo-sheet",
+          "glob": "promo/review-opening-cycle*.jpg"
         }
       ]
     }
   ],
   "domain": "video",
   "displayName": "Promo: review",
-  "description": "Watches the film frame by frame: the narrated feature on screen on its word, text legible at 1080p, no pops, flashes or frozen holds, mascots never over the text being read, never Worca's own mascot unless you attached it, no humans, no real names or paths, and nothing the product does not do. Only critical and major findings send it back.",
+  "description": "Watches the film frame by frame: a strong opening, the narrated feature on screen on its word, text legible at 1080p, no pops, flashes or frozen holds, only the elements the brand step approved, mascots never over the text being read, a designed mascot never with arms, never Worca's own mascot outside Worca's own film, no humans, no real names or paths, and nothing the product does not do. Only critical and major findings send it back.",
   "color": "blue",
   "icon": "<circle cx=\"10.5\" cy=\"10.5\" r=\"6\"/><path d=\"M15 15l5 5\" stroke-linecap=\"round\"/><path d=\"M8 10.6l1.8 1.8 3.3-3.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
   "agentFile": "worca-cc-promo-review.md",

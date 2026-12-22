@@ -1,0 +1,34 @@
+{
+  "key": "prerequisites",
+  "metaVersion": 2,
+  "mockRole": "generic-producer",
+  "promptHints": "Pipeline directory: {pipelineDir}. The steps of this run's workflow (read each Definition file for what that step uses):\n{workflowSteps}",
+  "inputs": [
+    {
+      "id": "task",
+      "type": "md"
+    },
+    {
+      "id": "answers",
+      "type": "json",
+      "required": false
+    }
+  ],
+  "outputs": [
+    {
+      "id": "requirements",
+      "type": "json",
+      "filename": "prerequisites-needs.json",
+      "artifactKind": "prerequisites-needs"
+    }
+  ],
+  "domain": "shared",
+  "displayName": "Prerequisites",
+  "description": "Put first in any workflow. Works out what this run needs before it starts (API keys and the permissions its steps use, programs, running services, files) from the workflow's steps, the request, the project's instructions and memory, and writes the list the Prerequisites check tests. Reads no secret values and runs nothing.",
+  "color": "green",
+  "icon": "<path d=\"M10 6h10M10 12h10M10 18h10\" stroke-linecap=\"round\"/><path d=\"M3.5 6l1.4 1.4L7.5 4.8M3.5 12l1.4 1.4 2.6-2.6M3.5 18l1.4 1.4 2.6-2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+  "agentFile": "worca-cc-prerequisites.md",
+  "runnerType": "producer",
+  "fanOut": false,
+  "order": 78
+}

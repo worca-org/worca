@@ -92,7 +92,7 @@ test('the character is the film\'s own: headwear and props move with its points,
 
 test('the kit placeholder: grey, flagged, one variant', () => {
   const { Mascot } = boot({ character: 'kit' });
-  assert.deepEqual(plain(Mascot.character()), { name: 'placeholder', placeholder: true, variants: ['plain'] });
+  assert.deepEqual(plain(Mascot.character()), { name: 'placeholder', placeholder: true, variants: ['plain'], source: null });
   assert.ok(Object.isFrozen(Mascot.character()));
   assert.ok(!/worca/i.test(SOURCES.kit), 'the kit placeholder names no product');
 });
@@ -214,6 +214,8 @@ test('rendering is a pure function of time: two boots agree, and seek order does
 });
 
 // ── the kit's check (step 2) ──
+// The check fires only when a scene created a mascot (D13): every row below creates one.
+const ONE = 'F.scene({ id: "s", build(S) { S.mascot(Mascot.variants[0] || "plain", { x: 300, y: 800 }); } });';
 const CHECK = [
   ['true', { mascots: true, character: 'none' }, [/registered no character/]],
   ['true', { mascots: true, character: 'kit' }, [/kit placeholder/]],
@@ -224,10 +226,43 @@ const CHECK = [
 ];
 for (const [label, opts, expected] of CHECK) {
   test(`the character check, mascots ${label}, ${typeof opts.character === 'string' ? opts.character : 'a refused character'}: ${expected.length ? 'one violation' : 'none'}`, () => {
-    const { F } = boot({ ...opts, scene: null });
+    const { F } = boot({ ...opts, scene: ONE });
     const got = warns(F, 'mascot-character: ');
     assert.equal(got.length, expected.length, got.join('|'));
     expected.forEach((re, i) => assert.match(got[i], re));
+  });
+}
+
+for (const character of ['kit', 'none']) {
+  test(`mascots on with no mascot created (none found): no violation, ${character} character`, () => {
+    const { F, Mascot } = boot({ mascots: true, character, scene: 'F.scene({ id: "s", build(S) {} });' });
+    assert.equal(Mascot.all.length, 0);
+    assert.deepEqual(plain(warns(F, 'mascot-character: ')), []);
+  });
+}
+
+test('source: product, attached and designed are accepted and returned; any other value is refused', () => {
+  for (const source of ['product', 'attached', 'designed']) {
+    const { Mascot } = boot({ character: 'none', scene: null });
+    assert.equal(Mascot.register(goodDef({ source })), true, source);
+    assert.equal(Mascot.character().source, source);
+  }
+  const { Mascot: none } = boot({ character: 'none', scene: null });
+  assert.equal(none.register(goodDef()), true);
+  assert.equal(none.character().source, null, 'no source: null');
+  for (const source of ['owner', '', 7, null]) {
+    const { F, Mascot } = boot({ character: 'none', scene: null });
+    assert.equal(Mascot.register(goodDef({ source })), false, JSON.stringify(source));
+    assert.deepEqual(plain(warns(F, 'mascot: character ')), ['mascot: character source is invalid']);
+  }
+});
+
+for (const tag of ['image', 'feImage', 'foreignObject']) {
+  test(`a build that draws <${tag}> is refused: the art is traced as paths`, () => {
+    const { F, Mascot } = boot({ character: 'none', scene: null });
+    const def = goodDef({ build(ctx) { ctx.S('rect', { width: 5, height: 5 }, ctx.layer('body')); ctx.S(tag, { href: 'x.png' }, ctx.layer('body')); return {}; } });
+    assert.equal(Mascot.register(def), false);
+    assert.deepEqual(plain(warns(F, 'mascot: character ')), ['mascot: character build draws an <image>: trace the art as paths']);
   });
 }
 

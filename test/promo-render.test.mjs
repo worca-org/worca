@@ -308,7 +308,7 @@ test('the shipped cases pass through the real bench (silent paths only, a scratc
   const r = await runPluginScriptCases(root, { home });
   assert.deepEqual(r.problems, []);
   const mine = r.scripts.filter((s) => s.key.startsWith('promo'));
-  assert.deepEqual(mine.map((s) => s.key).sort(), ['promoNarrate', 'promoRender', 'promoVoices']);
+  assert.deepEqual(mine.map((s) => s.key).sort(), ['promoBrandFetch', 'promoNarrate', 'promoRender', 'promoVoices']);
   for (const s of mine) for (const c of s.cases) assert.ok(c.pass && c.checked, `${s.key}/${c.caseId}: ${c.diffs.join('; ')}`);
   t.diagnostic(mine.map((s) => `${s.key}: ${s.cases.map((c) => c.caseId).join(', ')}`).join(' · '));
 });
@@ -322,7 +322,8 @@ const criticalAtCharacter = (r) => {
   assert.equal(c.length, 1);
   assert.equal(c[0].location, 'promo/film/character.js');
   assert.match(c[0].detail, /kit placeholder/);
-  assert.match(c[0].detail, /scenes cannot fix this/);
+  assert.match(c[0].detail, /The mascot step writes promo\/film\/character\.js\. If promo\/mascot\.md says "No mascot", remove every mascot from the scenes instead\.$/);
+  assert.doesNotMatch(c[0].detail, /\u2014/, 'no em dash');
 };
 
 test('the prefix is the kit.js literal', () => {
@@ -376,6 +377,14 @@ test('silent film, mascots on, a clean film: buildData, then dumpCues, then the 
   assert.deepEqual(r.verdict.issues.map((i) => i.severity), ['minor']);
   assert.equal(dump.html, join(fx.p, 'promo', 'film', 'index.html'));
   assert.equal(dump.chrome, '/fake/chrome');
+});
+
+test('narrated film, mascots on, no mascot created (none found): no violation, so no block, and the film is exported', async () => {
+  const fx = fixture(NARRATED);
+  const { tools, names } = stubTools({ buildData: () => ({ mascots: true }), dumpCues: async () => ({ cues: [], violations: [] }) });
+  const r = await promoRender(apiFor(fx.p, fx), { tools, cpus: 4 });
+  assert.deepEqual(r.verdict.issues.filter((i) => i.severity === 'critical'), []);
+  assert.ok(names().includes('exportFilm'));
 });
 
 test('silent film, mascots on, the check throws: a major "could not be checked", no export', async () => {

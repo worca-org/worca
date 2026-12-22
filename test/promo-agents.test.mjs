@@ -26,16 +26,16 @@ const PORTS = {
     inputs: [['task', 'md', true, 'file'], ['answers', 'json', false, 'answers']],
     outputs: [['product', 'md', 'always', 'promo-product.md'], ['runbook', 'json', 'always', 'promo-runbook.json']] },
   promoWriter: { runnerType: 'producer', mockRole: 'generic-producer',
-    inputs: [['task', 'md', true, 'file'], ['product', 'md', true, 'file'], ['answers', 'json', true, 'answers']],
+    inputs: [['task', 'md', true, 'file'], ['product', 'md', true, 'file'], ['answers', 'json', true, 'answers'], ['brand', 'md', false, 'file']],
     outputs: [['script', 'json', 'always', 'promo-script.json'], ['storyboard', 'md', 'always', 'promo-storyboard.md']] },
   promoCapture: { runnerType: 'producer', mockRole: 'generic-producer',
-    inputs: [['runbook', 'json', true, 'file'], ['storyboard', 'md', true, 'file'], ['product', 'md', false, 'file']],
+    inputs: [['runbook', 'json', true, 'file'], ['storyboard', 'md', true, 'file'], ['product', 'md', false, 'file'], ['brand', 'md', false, 'file']],
     outputs: [['plates', 'json', 'always', 'promo-plates.json']] },
   promoMascot: { runnerType: 'producer', mockRole: 'generic-producer',
-    inputs: [['answers', 'json', true, 'answers'], ['storyboard', 'md', true, 'file'], ['product', 'md', false, 'file'], ['timeline', 'json', false, 'file']],
+    inputs: [['answers', 'json', true, 'answers'], ['storyboard', 'md', true, 'file'], ['product', 'md', false, 'file'], ['timeline', 'json', false, 'file'], ['brand', 'md', false, 'file']],
     outputs: [['mascot', 'md', 'always', 'promo-mascot.md']] },
   promoScenes: { runnerType: 'producer', mockRole: 'generic-producer',
-    inputs: [['storyboard', 'md', true, 'file'], ['timeline', 'json', true, 'file'], ['plates', 'json', true, 'file'], ['mascot', 'md', false, 'file'], ['fixes', 'md', false, 'fix-review']],
+    inputs: [['storyboard', 'md', true, 'file'], ['timeline', 'json', true, 'file'], ['plates', 'json', true, 'file'], ['mascot', 'md', false, 'file'], ['fixes', 'md', false, 'fix-review'], ['brand', 'md', false, 'file']],
     outputs: [['film', 'md', 'always', 'promo-film-cycle{cycle}.md']] },
   promoReview: { runnerType: 'verifier', mockRole: 'generic-verifier',
     inputs: [['film', 'md', true, 'file'], ['storyboard', 'md', false, 'file'], ['timeline', 'json', false, 'file']],
@@ -152,17 +152,85 @@ test('every prompt carries its contract paths and the rules that made the worca 
       const missing = needles.filter((n) => !text.includes(n));
       assert.deepEqual(missing, [], `${key} lost: ${missing.join(' | ')}`);
     } })),
-    { name: 'the review blocks Worca\'s own mascot in its critical row, unless attached', run: () => {
-      assert.match(body('promoReview'), /\*\*critical\*\*[^\n]*Worca's own mascot[^\n]*unless the person attached/);
-      assert.match(body('promoReview'), /\*\*critical\*\*[^\n]*`mascot-character:`/);
+    { name: 'the review: a designed mascot with arms or hands, and Worca\'s own mascot unless Worca\'s film with the attached image, are critical', run: () => {
+      const critical = body('promoReview').split('\n').find((l) => l.startsWith('| **critical**'));
+      assert.ok(critical, 'the review has a critical row');
+      assert.match(critical, /a human anywhere \(person, face, human hand/);
+      assert.match(critical, /a designed mascot \(`Source: designed`\) with arms or hands/);
+      assert.match(critical, /Worca's own mascot[^|]*unless product\.md says `Worca itself: yes` and the source is the attached image/);
+      assert.match(critical, /`mascot-character:`/);
+      assert.match(critical, /`Source:`[^|]*`source`/, 'a Source/source mismatch is critical');
+      assert.match(critical, /`No mascot`/);
+      assert.doesNotMatch(critical, /a human anywhere \(person, face, hand\b/);
     } },
-    { name: 'no promo prompt or meta outside the mascot and review prompts names a crew role or puts props on a nose', run: () => {
+    { name: 'the explorer writes a ## Mascot section: the art file or none found, its looks, and whether this is Worca itself', run: () => {
+      const text = body('promoExplorer');
+      assert.match(text, /^## Mascot\nMascot: <repo-relative path of the art file> \| none found$/m);
+      assert.match(text, /^Worca itself: yes \| no$/m);
+      assert.match(text, /The `## Mascot` section\*\* is always written/);
+      assert.match(text, /it is image art \(`\.svg`, `\.png`, `\.jpg`, `\.jpeg`, `\.webp`, `\.gif`\), never code/);
+      assert.match(text, /it is not under `assets\/promo-kit\/` or any `promo\/` folder/);
+      assert.match(text, /A logo is never a mascot/);
+      assert.match(text, /`Worca itself:` is `yes` only when the project's `package\.json` names `@worca\/app`/);
+      assert.match(REGISTRY.promoExplorer.description, /the product's own mascot and the file it came from/);
+    } },
+    { name: 'the mascot step: five Source values, the source table, design only when chosen, real anatomy for the own and attached art', run: () => {
+      const text = body('promoMascot');
+      assert.ok(text.includes("Source: the product's own (<path>) | attached (extras/<file>) | designed for <product> | none found | not used, <reason>"));
+      assert.match(text, /"Design one for me" is the only way to a designed mascot\. It is never a fallback/);
+      // "Design one for me" appears only where the person chose it, never as what happens by default.
+      for (const line of text.split('\n').filter((l) => l.includes('Design one for me'))) {
+        assert.doesNotMatch(line, /\bdefault\b|\bfall back\b|\botherwise\b/i, line);
+      }
+      assert.match(text, /\| `the product's own mascot \(product: "<path>"\)` \| the product's own, from that repo file \| [^|]*anatomy \(arms, hands and legs it really has stay\)/);
+      assert.match(text, /\| `the attached mascot \(setup: "extras\/<file>"\)` \| attached \| the person's image, faithfully, with its real anatomy/);
+      assert.match(text, /\| `a designed mascot \(setup: "Design one for me"\)` \| designed \| [^|]*\*\*NO arms, NO hands\*\*/);
+      assert.match(text, /Set `source` to `'product'`, `'attached'` or `'designed'`, matching the report's `Source:` line/);
+      assert.match(text, /Never an `<image>`, `<feImage>` or `<foreignObject>`/);
+      assert.match(text, /No mascot\*\*: write `# Mascot\\n\\nNo mascot: <reason>\.\\n\\nSource: none found\\n`/);
+    } },
+    { name: 'Worca\'s own mascot: only with Worca itself: yes and the attached image; the mascot step opens the art and drops a human or a disallowed Worca look', run: () => {
+      const mascot = body('promoMascot');
+      assert.match(mascot, /\*\*Worca's own mascot\*\* is allowed only when product\.md says `Worca itself: yes` \*\*and\*\* the source is the attached image[^\n]*In any other film it is refused, even when attached/);
+      assert.match(mascot, /\*\*You make the final call\.\*\*[^\n]*open the art itself/);
+      assert.match(mascot, /- it is a human: a person, a human face or a photo of one;\n- it is Worca's own look \(below\) and the film is not Worca's own film with the attached image\./);
+      const brand = body('promoBrand');
+      assert.match(brand, /Worca's own mascot is allowed only when product\.md says `Worca itself: yes` and the source is the attached image/);
+      assert.match(brand, /A mascot that breaks a rule is dropped, never replaced by a designed one/);
+    } },
+    { name: 'no promo prompt or meta makes an "original character" the default mascot', run: () => {
+      for (const key of [...KEYS, 'promoBrand']) {
+        for (const [what, text] of [['body', body(key)], ['description', REGISTRY[key].description], ['promptHints', REGISTRY[key].promptHints || '']]) {
+          assert.doesNotMatch(text, /original character/i, `${key} ${what}`);
+        }
+      }
+    } },
+    { name: 'brand: one Approved elements line per mascot source (no em dash form), and the mascots switch beats a request or a guide', run: () => {
+      const text = body('promoBrand');
+      assert.ok(text.includes('## Approved elements    — one line each: `- <element> (<source>: "<detail>")`; "none"'));
+      for (const line of ['`- the product\'s own mascot (product: "<path>")`', '`- the product\'s own mascot (guide: "<saved copy under promo/brand/>")`',
+        '`- a designed mascot (setup: "Design one for me")`', '`- the attached mascot (setup: "extras/<file>")`']) assert.ok(text.includes(line), line);
+      assert.ok(text.includes('no mascot line; under Source: `Mascot: none found (looked in <places>)`'));
+      assert.doesNotMatch(text, /`<element> — <source>/, 'the October em dash form is gone');
+      assert.match(text, /with it off there is no mascot, even when the request, the guide or a direction asks for one/);
+      assert.match(text, /A mascot is never approved by the request, the guide or the person's `adjust` words/);
+      assert.match(text, /always pass Glob a `path` inside the pipeline directory/);
+      assert.doesNotMatch(text, /\bcrew\b/i);
+    } },
+    { name: 'scenes and writer follow the mascot rule: "No mascot" means no mascot, and its mascot-character: finding is the scenes step\'s', run: () => {
+      const scenes = body('promoScenes');
+      assert.match(scenes, /With "Skipped" or "No mascot", create no mascot at all/);
+      assert.match(scenes, /The one exception: when mascot\.md says `No mascot`, the finding IS yours/);
+      assert.match(body('promoWriter'), /A designed mascot \(one the setup asked to design\) has \*\*no arms or hands\*\*/);
+      assert.match(body('promoMascot'), /No humans and no human faces, ever/);
+    } },
+    { name: 'no promo prompt or meta outside the mascot and review bodies names a crew role, puts props on a nose, or re-skins', run: () => {
       // The writer's one ban sentence names the roles so they can be avoided; every other use is a defect.
       const ban = (t) => t.split('\n').filter((l) => !l.startsWith('(only when mascots are on')).join('\n');
       const texts = [];
-      for (const key of ['promoWriter', 'promoScenes', 'promoSetup', 'promoExplorer']) texts.push([`${key} body`, ban(body(key))]);
-      for (const key of ['promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoWriter']) {
-        texts.push([`${key} description`, REGISTRY[key].description], [`${key} promptHints`, REGISTRY[key].promptHints]);
+      for (const key of ['promoWriter', 'promoScenes', 'promoSetup', 'promoExplorer', 'promoCapture', 'promoVoice', 'promoBrand', 'prerequisites']) texts.push([`${key} body`, ban(body(key))]);
+      for (const key of [...KEYS, 'promoBrand', 'prerequisites']) {
+        texts.push([`${key} description`, REGISTRY[key].description], [`${key} promptHints`, REGISTRY[key].promptHints || '']);
       }
       for (const [what, text] of texts) {
         // The role names are checked in backticks (the way a crew list is written): "builder" and "reviewer" are also plain words.
@@ -170,6 +238,7 @@ test('every prompt carries its contract paths and the rules that made the worca 
         assert.doesNotMatch(text, /nose/i, what);
         assert.doesNotMatch(text, /like worca/i, what);
         assert.doesNotMatch(text, /\bclay\b/i, what);
+        assert.doesNotMatch(text, /re-?skin/i, what);
       }
     } },
     { name: 'every promo prompt: inherit model, a tools line, no absolute or home paths, and the product is "worca", never "worca-cc"', run: () => {

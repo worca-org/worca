@@ -26,6 +26,9 @@ import { roleChecklistOf, genericRoleBrief, roleTargetOf } from '../../shared/gr
 import { requirementConcernBlock } from '../../shared/review/plan-concern.mjs';
 import { criterionIds } from '../../shared/review/coverage.mjs';
 import { runScriptExecution } from './script-runner.mjs';
+import { applyLockdown, lockdownFor } from './agent-lockdown.mjs';
+import { worcaHome } from '../projects.mjs';
+import { cleanText } from '../../shared/graph/assemble.mjs';
 import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { initVerdict } from '../model-guard.mjs';
@@ -315,7 +318,44 @@ function substituteHints(raw, ctx) {
   return hints
     .replace(/\{pipelineDir\}/g, String(ctx.runCtx?.pipelineDir || ctx.pipelineDir || ''))
     .replace(/\{cycle\}/g, String(ctx.ordinal ?? ctx.cycle ?? 1))
-    .replace(/\{diffInstruction\}/g, () => changesInstruction(ctx));
+    .replace(/\{diffInstruction\}/g, () => changesInstruction(ctx))
+    .replace(/\{workflowSteps\}/g, () => workflowStepsText(ctx.workflowSteps, ctx.node?.id));
+}
+
+/** Generic script steps whose program lives in the node's settings, not in a definition file. */
+const INLINE_SCRIPT_KEYS = new Set(['shell', 'js', 'py']);
+
+/** The agent and script steps of a resolved graph, in template order, as plain data a prompt renders: id, kind, key,
+ *  display name, description and the absolute path of the step's definition (the agent's .md, the script's program), so
+ *  an agent can read what each step uses. `resolved` is the orchestrator's `this.resolved` (`nodeCtx`/`nodes` keyed
+ *  by node id) or any `{ template, nodes }` of that shape. */
+export function workflowStepsOf(resolved) {
+  const cells = resolved?.nodeCtx || resolved?.nodes || {};
+  return (resolved?.template?.nodes || [])
+    .filter((n) => n && (n.kind === 'agent' || n.kind === 'script'))
+    .map((n) => {
+      const m = (Object.hasOwn(cells, n.id) && cells[n.id]?.meta) || {};
+      return {
+        id: n.id,
+        kind: n.kind,
+        key: n.key || '',
+        name: m.displayName || n.key || n.id,
+        description: typeof m.description === 'string' ? m.description : '',
+        // Inline js/py/shell steps point at the shared runner, not the step's program (that is in the node's settings).
+        source: n.kind === 'script' && INLINE_SCRIPT_KEYS.has(n.key) ? null : (m.agentPath || m.scriptPath || null),
+      };
+    });
+}
+
+/** `{workflowSteps}`: one line per step; `selfId` marks the step reading it. Names and descriptions can come from a
+ *  plugin, so they are cleaned (one line, no control or escape characters) like Auto's cards. */
+export function workflowStepsText(steps, selfId) {
+  if (!Array.isArray(steps) || !steps.length) return '(the steps of this run\'s workflow are not available; work from the request alone)';
+  return steps.map((s) => {
+    const about = s.description ? `: ${cleanText(s.description, 300)}` : '';
+    const src = s.source ? ` Definition: \`${s.source}\`.` : '';
+    return `- \`${s.id}\` ${s.kind} \`${s.key}\` · ${cleanText(s.name, 80)}${s.id === selfId ? ' (this step)' : ''}${about}${src}`;
+  }).join('\n');
 }
 
 const joinHints = (a, b) => [a, b].map((s) => String(s || '').trim()).filter(Boolean).join('\n\n');
@@ -436,6 +476,9 @@ async function readPriorAnswers(ports, bindings = {}) {
 }
 
 export function toolsForMeta(meta) {
+  // A locked-down agent (agent-lockdown.mjs): exactly its own set, never the side-effect default.
+  const lock = lockdownFor(meta?.key);
+  if (lock) return [...lock.tools];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
   if (meta?.sideEffect === 'memory') return MEMORY_TOOLS;
   return READ_WRITE_TOOLS;
@@ -486,7 +529,9 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
-  const opts = runOpts(full, { role, prompt, systemPrompt, allowedTools });
+  // A locked-down agent (agent-lockdown.mjs): the exact built-in set, its denies on every engine, the write and read
+  // guards, no MCP server, plugin or extra dir. Every spawn (a run, a form repair, a clarifier) passes here.
+  const opts = applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
   let sessionId = null;
   let sawInit = false;
   const said = [];

@@ -54,6 +54,16 @@ data you must supply:
     "defaultImage": {
       "type": "string",
       "maxLength": 300
+    },
+    "defaultBrand": {
+      "type": "string",
+      "enum": [
+        "My brand guide or reference"
+      ]
+    },
+    "defaultReference": {
+      "type": "string",
+      "maxLength": 2000
     }
   }
 }
@@ -99,17 +109,36 @@ answer you will receive:
       ],
       "default": "Lively"
     },
+    "brand": {
+      "type": "string",
+      "enum": [
+        "Creative freedom",
+        "My brand guide or reference"
+      ],
+      "default": "Creative freedom",
+      "defaultFrom": "data.defaultBrand"
+    },
+    "brandReference": {
+      "type": "string",
+      "maxLength": 2000,
+      "defaultFrom": "data.defaultReference"
+    },
+    "brandNotes": {
+      "type": "string",
+      "maxLength": 4000
+    },
     "mascots": {
       "type": "boolean",
-      "default": true
+      "default": false
     },
     "mascotSource": {
       "type": "string",
       "enum": [
+        "The product's own mascot",
         "Design one for me",
         "Use my attached image"
       ],
-      "default": "Design one for me"
+      "default": "The product's own mascot"
     },
     "mascotImage": {
       "type": "string",

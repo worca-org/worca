@@ -17,7 +17,9 @@ const deepFreeze = (o) => {
   }
   return o;
 };
-const promo = (specs, active) => ({ stepper: shipped('wf_promo_video'), status: 'running', steps: ledger(specs), active });
+const PROMO_GATES = [{ node: 'n_needs' }, { node: 'n_brandfetch' }, { node: 'n_prereq' }];
+const promo = (specs, active) => ({ stepper: shipped('wf_promo_video'), status: 'running',
+  steps: ledger(specs.flatMap((s) => (s.node === 'n_setup' ? [s, ...PROMO_GATES] : [s]))), active });
 
 test('fixtures: the pipeline ledger and its cuts', () => {
   const p = pipeline();
@@ -154,16 +156,16 @@ test('state by the latest run', () => {
 test('steps side by side', () => {
   const a = line(promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices', status: 'start' }],
     act('x:n_explore:1', 'x:n_voices:1')));
-  assert.equal(a.cur, 1);
-  assert.deepEqual(a.also, [2]);
-  assert.deepEqual(states(a).slice(0, 3), ['done', 'running', 'running']);
+  assert.equal(a.cur, 4);
+  assert.deepEqual(a.also, [5]);
+  assert.deepEqual(states(a).slice(0, 6), ['done', 'done', 'done', 'done', 'running', 'running']);
   assert.deepEqual(a.headline, { title: 'Promo: explore', sub: '2 steps at once', href: '' });
   const b = line(promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices' },
     { node: 'n_voice', status: 'start' }], act('x:n_voice:1', 'x:n_explore:1')));
-  assert.equal(b.cur, 1);
-  assert.deepEqual(b.also, [4]);
-  assert.equal(b.steps[2].state, 'done', 'voices finished right of the bubble');
-  assert.equal(b.steps[4].state, 'running');
+  assert.equal(b.cur, 4);
+  assert.deepEqual(b.also, [6]);
+  assert.equal(b.steps[5].state, 'done', 'voices finished right of the bubble');
+  assert.equal(b.steps[6].state, 'running');
 });
 
 test('asking', () => {
@@ -171,9 +173,9 @@ test('asking', () => {
   const a = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices', status: 'start' }],
     act('x:n_explore:1', 'x:n_voices:1')), pendingQuestion: clarify });
   assert.equal(a.tone, 'asking');
-  assert.equal(a.cur, 2, 'the asking step, not the leftmost running one');
-  assert.deepEqual(states(a).slice(0, 3), ['done', 'running', 'asking']);
-  assert.deepEqual(a.also, [1]);
+  assert.equal(a.cur, 5, 'the asking step, not the leftmost running one');
+  assert.deepEqual(states(a).slice(0, 6), ['done', 'done', 'done', 'done', 'running', 'asking']);
+  assert.deepEqual(a.also, [4]);
   const gate = line(at(pipeline(), 'x:n_reviewer:1', { row: 'done', active: [],
     pendingQuestion: { kind: 'gate', nodeId: 'n_reviewer', wireId: 'w8' } }));
   assert.equal(gate.cur, 3);
@@ -231,13 +233,13 @@ test('paused, failed, stopped', () => {
   assert.deepEqual([paused.tone, paused.cur, paused.steps[2].state], ['paused', 2, 'paused']);
   const both = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'paused' },
     { node: 'n_voices', status: 'paused' }], []), status: 'paused' });
-  assert.equal(both.cur, 1, 'the leftmost paused step');
+  assert.equal(both.cur, 4, 'the leftmost paused step');
   const failed = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'error' },
     { node: 'n_voices', status: 'error' }], []), status: 'error' });
-  assert.deepEqual([failed.tone, failed.cur], ['failed', 2]);
+  assert.deepEqual([failed.tone, failed.cur], ['failed', 5]);
   const late = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'error' }, { node: 'n_voices' }], []),
     status: 'error' });
-  assert.deepEqual([late.tone, late.cur, late.headline.title], ['failed', 1, 'Failed at Promo: explore']);
+  assert.deepEqual([late.tone, late.cur, late.headline.title], ['failed', 4, 'Failed at Promo: explore']);
   const noError = line(at(pipeline(), 'x:n_implementer:2', { status: 'error', active: [] }));
   assert.deepEqual([noError.tone, noError.cur], ['failed', 2], 'no error row: the newest row\'s step');
   const stopped = line({ stepper: chain(3), status: 'stopped', active: [], steps: ledger([{ node: 'n_s1' },
@@ -762,7 +764,7 @@ test('footer, text and sentence', () => {
     'Implementation · running, round 3, last allowed round');
   const side = line(promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices', status: 'start' }],
     act('x:n_explore:1', 'x:n_voices:1')));
-  assert.equal(side.steps[2].text, 'Promo: voices · running');
+  assert.equal(side.steps[5].text, 'Promo: voices · running');
   const asking = line({ ...moment(4), pendingQuestion: { kind: 'gate', nodeId: 'n_reviewer' } });
   assert.equal(asking.steps[3].text, 'Review Implementation · asking');
   assert.equal(failed.steps[2].text, 'Implementation · failed');
@@ -784,7 +786,7 @@ test('footer, text and sentence', () => {
   assert.equal(line(at(pipeline(), 'x:n_implementer:3')).say, 'Step 3 of 4: Implementation, running, round 3, last allowed '
     + 'round. Sent back by Review Implementation. Waiting under the line: Review Implementation');
   assert.equal(asking.say, 'Step 4 of 4: Review Implementation, waiting for you');
-  assert.equal(side.say, 'Step 2 of 11: Promo: explore, running. Also running: Promo: voices');
+  assert.equal(side.say, 'Step 5 of 15: Promo: explore, running. Also running: Promo: voices');
   assert.equal(line(at(nested(), 'x:n_impl:3')).say, 'Step 4 of 6: Implementation, running, round 3. Sent back by Review '
     + 'Implementation. Waiting under the line: Review Implementation, Verifier');
   assert.equal(failed.say, 'Step 3 of 4: Implementation, failed, task 2 of 3');

@@ -259,3 +259,21 @@ test('a session whose members sit on two harnesses runs separately; one wholly o
   assert.equal(codex._sessionDecisions.get(SID).engine, 'codex');
   assert.match(lines[0], new RegExp(`^session ${SID}: sub-agents on OpenAI Codex \\(2 steps: Implementation, Review Implementation;`));
 });
+
+test('a locked-down step never joins a session host: it is left out of the specs, and a group left too small is not formed', async () => {
+  const lock = (o, id) => { o.resolved.nodeCtx[id] = { ...o.resolved.nodeCtx[id], key: 'prerequisites' }; return o; };
+  const pair = lock(gateFor(), 'n_review');
+  assert.deepEqual(await pair._sessionGate(), []);
+  assert.deepEqual(pair._sessionSpecs, []);
+  const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_quick-fix'));
+  for (const id of ['n_plan', 'n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
+  const reg = loadAgentRegistry();
+  const trio = createOrchestrator({ projectDir: join(tmpdir(), 'worca-sess-gate'), claude: { mock: true, engine: 'claude' } });
+  trio._adoptResolvedGraph(resolvedFromManifest(buildGraphManifest(t, reg), reg));
+  await trio._sessionGate();
+  const before = trio._sessionSpecs.map((x) => x.members);
+  assert.ok(before.flat().includes('n_plan'), `the unlocked trio forms with n_plan: ${JSON.stringify(before)}`);
+  lock(trio, 'n_plan');
+  await trio._sessionGate();
+  assert.deepEqual(trio._sessionSpecs.map((x) => [x.sid, x.members]), [[SID, before[0].filter((id) => id !== 'n_plan')]]);
+});

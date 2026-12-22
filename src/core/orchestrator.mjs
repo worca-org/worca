@@ -36,7 +36,7 @@ import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflic
 import { criterionIds } from '../shared/review/coverage.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/dataflow.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
-import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, _testing as executorTesting } from './graph/executor.mjs';
+import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, workflowStepsOf, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
@@ -1278,6 +1278,7 @@ export class GraphOrchestrator extends RunHarness {
       bindings: args.bindings || {},
       trigger: args.trigger || { wireIds: [], freshPorts: [] },
       template: this.resolved.template,
+      workflowSteps: (this._workflowSteps ??= workflowStepsOf(this.resolved)),
       portsFn: this.resolved.ports,
       ports,
       meta: nc.meta || {},

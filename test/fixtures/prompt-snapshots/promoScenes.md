@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Build promo/film/scenes/<id>.js (and .css) for every timeline scene against promo-kit/CONTRACT.md, drafted by one sub-agent per scene group; rebuild data.js, then fix every snap violation and fluency problem. Pipeline directory: <PIPELINE_DIR>. Cycle: 2.
+Build promo/film/scenes/<id>.js (and .css) for every timeline scene against promo-kit/CONTRACT.md, drafted by one sub-agent per scene group; rebuild data.js, then fix every snap violation and fluency problem. Pipeline directory: <PIPELINE_DIR>. Cycle: 2. Build the storyboard's ## Opening exactly and check it with promo-kit/tools/opening.mjs; use only brand.md's approved elements; create no mascot when mascot.md has none; on a fix cycle re-capture only the plates a finding names (capture.mjs --only).
 
 ## Fan-out ENABLED — parallelize your research
 

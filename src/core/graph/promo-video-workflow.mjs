@@ -24,6 +24,14 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
     { id: 'n_voice', kind: 'agent', key: 'promoVoice', x: 880, y: 430, config: { askQuestions: true } },
     { id: 'n_mascot', kind: 'agent', key: 'promoMascot', x: 1440, y: 430, config: { awaitAll: true } },
     { id: 'n_or', kind: 'or', x: 2140, y: 430, config: { arity: 2 } },
+    // Gate 0: what the run needs, from the setup answers and the steps' definitions (no shell, no web, no secret reads).
+    // Its hint keeps out what worca checks itself; without it the agent would list Chrome as a PATH program and stop the run.
+    { id: 'n_needs', kind: 'agent', key: 'prerequisites', x: 320, y: 660, config: { promptHints: 'Promo video: leave out Chrome or Edge, ffmpeg, Playwright and the H.264 encoder (worca checks them before this run starts), and the app the capture step starts itself. A silent video needs no ElevenLabs key; a narrated one needs ELEVENLABS_API_KEY with voices_read and text_to_speech, plus sound_generation and music_generation when music is on, and voices_write when the picked voice may come from the shared library (narration adds it to the account).' } },
+    { id: 'n_prereq', kind: 'script', key: 'prerequisitesCheck', x: 600, y: 660, config: {} },
+    // The brand guide or reference: fetched by a script, read by an agent with no shell and no web.
+    { id: 'n_brandfetch', kind: 'script', key: 'promoBrandFetch', x: 460, y: 890, config: {} },
+    // Gate 1b (creative freedom): pick one of 2–4 directions. awaitAll: answers + refs + product (V18).
+    { id: 'n_brand', kind: 'agent', key: 'promoBrand', x: 740, y: 890, config: { askQuestions: true, awaitAll: true } },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_setup', port: 'task' } },
@@ -54,7 +62,25 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
     { id: 'w28', from: { node: 'n_scenes', port: 'film' }, to: { node: 'n_render', port: 'film' } },
     { id: 'w30', from: { node: 'n_render', port: 'findings' }, to: { node: 'n_or', port: 'in2' }, config: { maxCycles: 1 } },
     { id: 'w31', from: { node: 'n_render', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w32', from: { node: 'n_task', port: 'task' }, to: { node: 'n_needs', port: 'task' } },
+    { id: 'w33', from: { node: 'n_setup', port: 'answers' }, to: { node: 'n_needs', port: 'answers' } },
+    { id: 'w34', from: { node: 'n_needs', port: 'requirements' }, to: { node: 'n_prereq', port: 'requirements' } },
+    { id: 'w35', from: { node: 'n_task', port: 'task' }, to: { node: 'n_prereq', port: 'task' } },
+    { id: 'w36', from: { node: 'n_prereq', port: 'report' }, to: { node: 'n_explore', port: 'await' } },
+    { id: 'w37', from: { node: 'n_prereq', port: 'report' }, to: { node: 'n_voices', port: 'await' } },
+    { id: 'w38', from: { node: 'n_setup', port: 'answers' }, to: { node: 'n_brandfetch', port: 'answers' } },
+    { id: 'w39', from: { node: 'n_task', port: 'task' }, to: { node: 'n_brand', port: 'task' } },
+    { id: 'w40', from: { node: 'n_setup', port: 'answers' }, to: { node: 'n_brand', port: 'answers' } },
+    { id: 'w41', from: { node: 'n_brandfetch', port: 'refs' }, to: { node: 'n_brand', port: 'refs' } },
+    { id: 'w42', from: { node: 'n_explore', port: 'product' }, to: { node: 'n_brand', port: 'product' } },
+    { id: 'w43', from: { node: 'n_brand', port: 'brand' }, to: { node: 'n_write', port: 'brand' } },
+    { id: 'w44', from: { node: 'n_brand', port: 'brand' }, to: { node: 'n_capture', port: 'brand' } },
+    { id: 'w45', from: { node: 'n_brand', port: 'brand' }, to: { node: 'n_mascot', port: 'brand' } },
+    { id: 'w46', from: { node: 'n_brand', port: 'brand' }, to: { node: 'n_scenes', port: 'brand' } },
   ],
 });
 
-export const PROMO_VIDEO_SHIPPED_FINGERPRINTS = Object.freeze([]);
+export const PROMO_VIDEO_SHIPPED_FINGERPRINTS = Object.freeze([
+  'n_capture,n_end,n_explore,n_mascot,n_narrate,n_or,n_render,n_review,n_scenes,n_setup,n_task,n_voice,n_voices,n_write'
+    + '|w1,w10,w11,w12,w13,w14,w15,w16,w17,w18,w19,w2,w20,w21,w22,w25,w26,w27,w28,w3,w30,w31,w4,w5,w6,w7,w8,w9',
+]);

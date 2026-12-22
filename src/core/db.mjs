@@ -28,7 +28,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
-export const SCHEMA_VERSION = 119;
+export const SCHEMA_VERSION = 120;
 
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
 

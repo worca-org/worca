@@ -444,6 +444,7 @@
     points() { return { prop: [30, -35, 0], head: [0, -70], eye: [14, -48], feet: [0, 0] }; },
   };
 
+  const SOURCES = ['product', 'attached', 'designed'];
   /** why a character definition is refused, or null when it is good */
   function checkDef(def) {
     if (!def || typeof def !== 'object') return 'is not an object';
@@ -454,10 +455,14 @@
     const b = def.box;
     if (!b || !finite(b.w) || !finite(b.h) || b.w <= 0 || b.h <= 0 || b.h > 100) return 'box needs a finite w and an h from 1 to 100';
     if ((b.legs != null && (!finite(b.legs) || b.legs < 0)) || (b.headW != null && (!finite(b.headW) || b.headW <= 0))) return 'box legs or headW is invalid';
+    // Where the art came from: the product's own, the person's attached image, or designed for the film.
+    if (def.source !== undefined && !SOURCES.includes(def.source)) return 'source is invalid';
     let pts;
     try {
       const probe = document.createElementNS(SVGNS, 'svg'), g = S('g', {}, probe);
       def.build({ svg: probe, layer: () => g, S, id: 'probe', variant: 'plain', color: def.variants.plain.color || '#9A9AA0', def: def.variants.plain, rnd: prng(1), grad: (n) => `url(#probe-${n})` });
+      // An <image> is not waited for (F.pending), so a seeked export frame could come out blank: paths only.
+      if (probe.querySelector('image, feImage, foreignObject')) return 'build draws an <image>: trace the art as paths';
     } catch (e) { return 'build throws: ' + (e && e.message); }
     try { pts = def.points({ ...BASE }, restFrame()); } catch (e) { return 'points throws: ' + (e && e.message); }
     if (!pts || !isPt(pts.prop, 3)) return 'points() has no finite prop [x, y, angle]';
@@ -1443,8 +1448,8 @@
 
   window.Mascot = {
     create, register, stub: false,
-    /** null until a valid register(); { name, placeholder, variants } after */
-    character: () => (CHARACTER ? Object.freeze({ name: CHARACTER.name, placeholder: CHARACTER.placeholder === true, variants: Object.keys(CHARACTER.variants) }) : null),
+    /** null until a valid register(); { name, placeholder, variants, source } after (source null when unset) */
+    character: () => (CHARACTER ? Object.freeze({ name: CHARACTER.name, placeholder: CHARACTER.placeholder === true, variants: Object.keys(CHARACTER.variants), source: CHARACTER.source || null }) : null),
     get variants() { return CHARACTER ? Object.keys(CHARACTER.variants) : []; },
     get props() { return [...new Set([...PROP_NAMES, ...Object.keys((CHARACTER && CHARACTER.props) || {})])]; },
     get hats() { return [...new Set([...Object.keys(HAT_SLOT), ...Object.keys((CHARACTER && CHARACTER.wear) || {})])]; },

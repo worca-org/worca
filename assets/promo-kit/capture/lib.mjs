@@ -11,6 +11,11 @@
 //   await p.seq('spinner', { frames: 30, fps: 30 });         // steps the page's own CSS/WAAPI animations
 //   p.save();                                                // merges into <promo>/plates/manifest.json
 //   await close(); await app.stop();
+//   // Several plates at once (one browser, a fresh context per plate, at most 3 at a time; a plate that changes the
+//   // app's own data runs alone, after the others). `--only a,b` on the command line re-captures just those plates.
+//   // `storageState` (saved by a seeding page) gives every plate the data the app keeps in the browser.
+//   await capturePlates([{ name: 'hook-inbox', run: async ({ page, go }) => { await go('/inbox'); const p = await Plate.begin(page, 'hook-inbox', {…}); await p.shot('default'); p.save(); } }],
+//     { url: app.url, promoDir: '<run>/promo', only: onlyFromArgv(process.argv), storageState });
 //
 // Every state of a plate shares ONE clip (fixed at begin), so crossfades line up. Only the target's subtree is
 // painted (everything else visibility:hidden, page backgrounds transparent), so the PNG has alpha and no app chrome.
@@ -68,16 +73,9 @@ export function launchOptions(exe, env = process.env) {
     args: ['--force-color-profile=srgb', '--hide-scrollbars', ...CHROME_SAFE_ARGS], ...(proxy ? { proxy } : {}) };
 }
 
-/**
- * Launch headless Chrome (playwright-core, system browser) and load `url`. Returns { browser, ctx, page, go, close, url }.
- * `promoDir` is remembered for Plate.begin(page, …) so plates land in <promoDir>/plates/.
- */
-export async function open({ url, dsf = 3, width = 1600, height = 1000, chrome, promoDir, colorScheme = 'light' } = {}) {
-  const exe = chrome || findChrome();
-  if (!exe) throw new Error('no Chrome-family browser found: ' + toolHints().chrome);
-  const { chromium } = loadDep('playwright-core');
-  const browser = await chromium.launch(launchOptions(exe));
-  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dsf, colorScheme, reducedMotion: 'no-preference' });
+/** A fresh context and page in `browser`, with go() bound to `url`. Every plate in capturePlates gets its own. */
+async function pageIn(browser, { url, dsf = 3, width = 1600, height = 1000, promoDir, colorScheme = 'light', storageState = null } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dsf, colorScheme, reducedMotion: 'no-preference', ...(storageState ? { storageState } : {}) });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.warn('[page error]', e.message));
   if (promoDir) promoDirOf.set(page, resolve(promoDir));
@@ -96,9 +94,101 @@ export async function open({ url, dsf = 3, width = 1600, height = 1000, chrome, 
     await page.evaluate(() => document.fonts.ready);
     if (wait) await page.waitForTimeout(wait);
   }
+  return { ctx, page, go };
+}
+
+/**
+ * Launch headless Chrome (playwright-core, system browser) and load `url`. Returns { browser, ctx, page, go, close, url }.
+ * `promoDir` is remembered for Plate.begin(page, …) so plates land in <promoDir>/plates/.
+ */
+export async function open({ url, dsf = 3, width = 1600, height = 1000, chrome, promoDir, colorScheme = 'light' } = {}) {
+  const exe = chrome || findChrome();
+  if (!exe) throw new Error('no Chrome-family browser found: ' + toolHints().chrome);
+  const { chromium } = loadDep('playwright-core');
+  const browser = await chromium.launch(launchOptions(exe));
+  const { ctx, page, go } = await pageIn(browser, { url, dsf, width, height, promoDir, colorScheme });
   const close = async () => { await browser.close().catch(() => {}); };
   if (url) { try { await go(url); } catch (e) { await close(); throw e; } }
   return { browser, ctx, page, go, close, url };
+}
+
+/** Run `fn` over `items` with at most `limit` at once; results in item order. */
+export async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const lane = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(limit) || 1, items.length)) }, lane));
+  return out;
+}
+
+/** The plate names after `--only` (`--only a,b` or `--only=a,b`); null when absent (capture everything). An `--only`
+ *  with no name throws, so the capture script exits 1 instead of capturing nothing. The names
+ *  are only compared with the specs' names, never used as paths: one that names no plate comes back as `unknown`. */
+export function onlyFromArgv(argv = process.argv) {
+  const i = argv.findIndex((a) => a === '--only' || a.startsWith('--only='));
+  if (i < 0) return null;
+  const next = argv[i + 1];
+  const raw = argv[i].includes('=') ? argv[i].slice(argv[i].indexOf('=') + 1) : typeof next === 'string' && !next.startsWith('--') ? next : '';
+  const names = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  // An empty --only would capture nothing and still exit 0: a fix cycle would think the plates were redone.
+  if (!names.length) throw new Error('--only needs at least one plate name');
+  return names;
+}
+
+export const CAPTURE_CONCURRENCY = 3;
+
+/**
+ * Capture plates in parallel: one browser, a fresh context per plate, at most `concurrency` at once. A spec that
+ * changes the app's own data (`mutates: true` — a click that creates a record, a setting it saves) runs alone, after
+ * the others, so no parallel plate sees another one's state. `only` limits the run to those names (a fix cycle).
+ * spec: { name, mutates?, width?, height?, dsf?, run: async ({ page, go, ctx }) => void } — run() takes the plate
+ * itself (Plate.begin / shot / save). The context's pixel density is `spec.dsf` (default 3): pass the same `dsf` to
+ * Plate.begin, which only records it. Each plate starts from `storageState` (the cookies, localStorage and IndexedDB
+ * a seeding page saved: `await seed.ctx.storageState({ indexedDB: true })`), else with no cookies or storage: data an
+ * app keeps in the browser reaches every plate only this way. Writes <promoDir>/plates/capture.json: per plate ok, ms, error.
+ * @returns {{ done: string[], failed: {name:string,error:string}[], skipped: string[], unknown: string[] }}
+ */
+export async function capturePlates(specs, { url, promoDir, concurrency = CAPTURE_CONCURRENCY, only = null, chrome, colorScheme = 'light', storageState = null, log = console.log } = {}) {
+  for (const s of specs) if (!SAFE_NAME.test(String(s?.name)) || typeof s.run !== 'function') throw new Error(`capturePlates: bad spec ${JSON.stringify(s?.name)}`);
+  if (new Set(specs.map((s) => s.name)).size !== specs.length) throw new Error('capturePlates: two specs share a name');
+  const want = only ? new Set(only) : null;
+  const unknown = only ? only.filter((n) => !specs.some((s) => s.name === n)) : [];
+  if (unknown.length) log(`capturePlates: --only names no plate: ${unknown.join(', ')}`);
+  const todo = specs.filter((s) => !want || want.has(s.name));
+  const skipped = specs.filter((s) => want && !want.has(s.name)).map((s) => s.name);
+  const exe = chrome || findChrome();
+  if (!exe) throw new Error('no Chrome-family browser found: ' + toolHints().chrome);
+  const { chromium } = loadDep('playwright-core');
+  const browser = await chromium.launch(launchOptions(exe));
+  const record = {};
+  const one = async (s) => {
+    const t0 = Date.now();
+    let ctx = null;
+    try {
+      const pg = await pageIn(browser, { url, dsf: s.dsf ?? 3, width: s.width ?? 1600, height: s.height ?? 1000, promoDir, colorScheme, storageState });
+      ctx = pg.ctx;
+      if (url) await pg.go(url);
+      await s.run({ page: pg.page, go: pg.go, ctx });
+      record[s.name] = { ok: true, ms: Date.now() - t0 };
+      log(`plate ${s.name}: captured in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    } catch (e) {
+      record[s.name] = { ok: false, ms: Date.now() - t0, error: String(e?.message || e).slice(0, 500) };
+      log(`plate ${s.name}: FAILED: ${record[s.name].error}`);
+    } finally { await ctx?.close().catch(() => {}); }
+  };
+  try {
+    await pool(todo.filter((s) => !s.mutates), concurrency, one);
+    for (const s of todo.filter((x) => x.mutates)) await one(s);
+  } finally { await browser.close().catch(() => {}); }
+  if (promoDir) {
+    const file = join(resolve(promoDir), 'plates', 'capture.json');
+    let prev = {};
+    try { prev = JSON.parse(readFileSync(file, 'utf8')).plates || {}; } catch { /* first run */ }
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ version: 1, concurrency, plates: { ...prev, ...record } }, null, 1));
+  }
+  const failed = Object.entries(record).filter(([, r]) => !r.ok).map(([name, r]) => ({ name, error: r.error }));
+  return { done: Object.keys(record).filter((n) => record[n].ok), failed, skipped, unknown };
 }
 
 /** Rect of a selector (first match, or the union of all matches with all:true) in page CSS px. */

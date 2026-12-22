@@ -46,14 +46,14 @@ function outPaths(pipelineDir) {
 test('readSetup: defaults when nothing is on disk; the setup form wrapper and a flat object both normalize', () => {
   const p = tmp('worca-promo-setup-');
   assert.deepEqual(readSetup(p), {
-    tone: 'Playful', lengthSec: 60, pace: 'Lively', mascots: true, mascotSource: 'design', mascotImage: null,
-    mascotAmount: 40, narrated: false, voiceGender: 'either', music: true,
+    tone: 'Playful', lengthSec: 60, pace: 'Lively', mascots: false, mascotSource: 'own', mascotImage: null,
+    mascotAmount: 40, narrated: false, voiceGender: 'either', music: true, brand: 'freedom', brandReference: '', brandNotes: '',
   });
   writeSetup(p, { tone: 'Calm', length: '2.5 min', pace: 'Fast', mascots: false, mascotSource: 'Use my attached image',
     mascotImage: 'img-2', mascotAmount: 140, audio: 'Narrated (ElevenLabs)', voiceGender: 'Male', music: false });
   assert.deepEqual(readSetup(p), {
     tone: 'Calm', lengthSec: 150, pace: 'Fast', mascots: false, mascotSource: 'attached', mascotImage: 'img-2',
-    mascotAmount: 100, narrated: true, voiceGender: 'male', music: false,
+    mascotAmount: 100, narrated: true, voiceGender: 'male', music: false, brand: 'freedom', brandReference: '', brandNotes: '',
   });
   const q = tmp('worca-promo-setup-');
   mkdirSync(join(q, 'promo'));

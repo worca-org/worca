@@ -2,7 +2,7 @@
   "key": "promoMascot",
   "metaVersion": 2,
   "mockRole": "generic-producer",
-  "promptHints": "Skip with a one-line report when mascots are off. Otherwise write promo/film/character.js for the kit engine (promo-kit/film/mascot.js): drawn from the attached image, or an original character designed for the product; never Worca's mascot or a recolour of it; no arms or hands; props at the character's prop point; check it on a contact sheet. Pipeline directory: {pipelineDir}",
+  "promptHints": "Skip with a one-line report when mascots are off. Otherwise read promo/brand.md's Approved elements and write promo/film/character.js for the kit engine (promo-kit/film/mascot.js): the product's own mascot drawn faithfully, the attached image, or a character designed for the product only when the setup asks for one; with none found, no character and a \"No mascot\" report. Never Worca's mascot or a recolour of it outside Worca's own film; a designed mascot has no arms or hands; props at the character's prop point; check it on a contact sheet. Pipeline directory: {pipelineDir}",
   "inputs": [
     {
       "id": "answers",
@@ -23,6 +23,11 @@
       "type": "json",
       "required": false,
       "as": "file"
+    },
+    {
+      "id": "brand",
+      "type": "md",
+      "required": false
     }
   ],
   "outputs": [
@@ -41,7 +46,7 @@
   ],
   "domain": "video",
   "displayName": "Promo: mascot",
-  "description": "Gives the film its own mascot character, designed for the product or drawn from your attached image. Never Worca's mascot. No arms or hands, sized to how much mascot you asked for. Skips itself when mascots are off.",
+  "description": "Gives the film its mascot when mascots are on: the product's own mascot, your attached image, or one designed for the product when you ask for that. With none found, the film has no mascot. Never Worca's mascot in another product's film. A designed mascot has no arms or hands. Sized to how much mascot you asked for. Skips itself when mascots are off.",
   "color": "peach",
   "icon": "<circle cx=\"11\" cy=\"13.5\" r=\"5.5\"/><path d=\"M9 8.5L7.5 4.5M12.5 8.3l1.2-4M16.2 14.5h3.8M9 19v2M13 19v2\" stroke-linecap=\"round\"/><circle cx=\"13\" cy=\"12.5\" r=\"0.9\" fill=\"currentColor\" stroke=\"none\"/>",
   "agentFile": "worca-cc-promo-mascot.md",

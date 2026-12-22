@@ -27,7 +27,7 @@ const chainLine = (n = 6, labels = SHEET) => L(at({ stepper: chain(n, labels), s
 const skipLine = () => L(at({ stepper: fixerFirst(), steps: ledger([{ node: 'n_task' }, { node: 'n_impl' }, { node: 'n_review' }]) },
   'x:n_review:1'));
 function alsoLine(narrate = false) {
-  const specs = [{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' },
+  const specs = [{ node: 'n_setup' }, { node: 'n_needs' }, { node: 'n_brandfetch' }, { node: 'n_prereq' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' },
     ...(narrate ? [{ node: 'n_narrate', status: 'start' }] : [])];
   return L({ stepper: shipped('wf_promo_video'), status: 'running', steps: ledger(specs),
     active: act('x:n_voice:1', 'x:n_explore:1', ...(narrate ? ['x:n_narrate:1'] : [])) });
@@ -259,15 +259,15 @@ test('Q1 on the line: another running step shows the knob\'s look on its dot, a 
   const m = mount();
   paintRunLine(m.host, alsoLine(), WIDE);
   const dots = cls(m.host, '.rl-dot');
-  assert.equal(dots[4], 'rl-dot is-run', 'Promo: voice');
-  assert.equal(dots[2], 'rl-dot is-ahead', 'Promo: voices');
-  assert.equal(dots[3], 'rl-dot is-todo', 'Promo: script');
-  assert.deepEqual(dots.slice(0, 2), ['rl-dot is-on', 'rl-dot is-on']);
-  assert.equal(has(all(m.host, '.rl-name')[4], 'is-also'), true);
+  assert.equal(dots[6], 'rl-dot is-run', 'Promo: voice');
+  assert.equal(dots[5], 'rl-dot is-ahead', 'Promo: voices');
+  assert.equal(dots[8], 'rl-dot is-todo', 'Promo: script');
+  assert.deepEqual(dots.slice(0, 5), Array(5).fill('rl-dot is-on'));
+  assert.equal(has(all(m.host, '.rl-name')[6], 'is-also'), true);
   assert.equal(all(m.host, '.rl-pill.is-cur').length, 1, 'one bubble');
   paintRunLine(m.host, alsoLine(true), WIDE);
-  assert.equal(cls(m.host, '.rl-dot')[5], 'rl-dot is-run', 'Promo: narrate');
-  assert.equal(has(all(m.host, '.rl-name')[5], 'is-also'), true);
+  assert.equal(cls(m.host, '.rl-dot')[9], 'rl-dot is-run', 'Promo: narrate');
+  assert.equal(has(all(m.host, '.rl-name')[9], 'is-also'), true);
 });
 
 test('a finished line: every dot on the ink, every name done (the model\'s cur -1 read as n)', async () => {

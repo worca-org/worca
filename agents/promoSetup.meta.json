@@ -19,7 +19,7 @@
   ],
   "domain": "video",
   "displayName": "Promo: setup",
-  "description": "Asks how the promo video should feel and sound: tone, length, pace, mascots (designed, or from an attached image, and how much of them) and audio (silent, or narrated with ElevenLabs: key, voice, music). One Ask form; every later step reads the answers.",
+  "description": "Asks how the promo video should feel and sound: tone, length, pace, look and feel (your brand guide or reference, or creative freedom), mascots (off unless you switch them on: the product's own, a designed one, or an attached image) and audio (silent, or narrated with ElevenLabs: key, voice, music). One Ask form; every later step reads the answers.",
   "color": "red",
   "icon": "<rect x=\"3\" y=\"9\" width=\"18\" height=\"11\" rx=\"1.5\"/><path d=\"M3 9l2.2-5h15.6L21 9M8.5 4l-2 5M13.5 4l-2 5M18.5 4l-2 5\" stroke-linejoin=\"round\"/>",
   "agentFile": "worca-cc-promo-setup.md",
@@ -66,6 +66,16 @@
             "defaultImage": {
               "type": "string",
               "maxLength": 300
+            },
+            "defaultBrand": {
+              "type": "string",
+              "enum": [
+                "My brand guide or reference"
+              ]
+            },
+            "defaultReference": {
+              "type": "string",
+              "maxLength": 2000
             }
           }
         },
@@ -107,17 +117,36 @@
               ],
               "default": "Lively"
             },
+            "brand": {
+              "type": "string",
+              "enum": [
+                "Creative freedom",
+                "My brand guide or reference"
+              ],
+              "default": "Creative freedom",
+              "defaultFrom": "data.defaultBrand"
+            },
+            "brandReference": {
+              "type": "string",
+              "maxLength": 2000,
+              "defaultFrom": "data.defaultReference"
+            },
+            "brandNotes": {
+              "type": "string",
+              "maxLength": 4000
+            },
             "mascots": {
               "type": "boolean",
-              "default": true
+              "default": false
             },
             "mascotSource": {
               "type": "string",
               "enum": [
+                "The product's own mascot",
                 "Design one for me",
                 "Use my attached image"
               ],
-              "default": "Design one for me"
+              "default": "The product's own mascot"
             },
             "mascotImage": {
               "type": "string",
@@ -184,15 +213,48 @@
             "style": "segmented"
           },
           {
+            "widget": "select",
+            "field": "brand",
+            "label": "Look and feel",
+            "style": "cards",
+            "descriptions": {
+              "Creative freedom": "Pick one of 2 to 4 directions once the product has been explored",
+              "My brand guide or reference": "A style guide, a reference video, colours, fonts, tone, do's and don'ts"
+            }
+          },
+          {
+            "widget": "textarea",
+            "field": "brandReference",
+            "label": "Guide or reference",
+            "placeholder": "One per line: an https link, a path, or the name of a file you attached",
+            "rows": 3,
+            "help": "Links are fetched over https only; a YouTube or Vimeo link is kept as a link. A signed or very long download link is refused: download the file and attach it.",
+            "when": {
+              "brand": "My brand guide or reference"
+            }
+          },
+          {
+            "widget": "textarea",
+            "field": "brandNotes",
+            "label": "Brand notes",
+            "placeholder": "Colours, fonts, tone, do's and don'ts the guide does not say…",
+            "rows": 3,
+            "when": {
+              "brand": "My brand guide or reference"
+            }
+          },
+          {
             "widget": "toggle",
             "field": "mascots",
-            "label": "Mascots"
+            "label": "Mascots",
+            "help": "Off unless you switch it on."
           },
           {
             "widget": "select",
             "field": "mascotSource",
             "label": "Mascot look",
             "style": "segmented",
+            "help": "Worca looks for the product's own mascot in its repository, brand guide or attachments. If there is none, the film has no mascot.",
             "when": {
               "mascots": true
             }
@@ -252,6 +314,7 @@
             "widget": "toggle",
             "field": "music",
             "label": "Music",
+            "help": "Music and sound effects: both come with this switch.",
             "when": {
               "audio": "Narrated (ElevenLabs)"
             }

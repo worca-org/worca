@@ -28,7 +28,7 @@ export function characterBlock(violations) {
   const hits = (Array.isArray(violations) ? violations : []).map(String).filter((v) => v.startsWith(MASCOT_CHARACTER_PREFIX));
   if (!hits.length) return null;
   return issue('critical', "The film's mascot is not the film's own character",
-    `${hits.map((h) => h.slice(MASCOT_CHARACTER_PREFIX.length)).join('; ')}. The mascot step writes promo/film/character.js; scenes cannot fix this.`,
+    `${hits.map((h) => h.slice(MASCOT_CHARACTER_PREFIX.length)).join('; ')}. The mascot step writes promo/film/character.js. If promo/mascot.md says "No mascot", remove every mascot from the scenes instead.`,
     'promo/film/character.js');
 }
 

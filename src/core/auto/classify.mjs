@@ -56,6 +56,18 @@ export function summarizeTools(tools) {
   return [...(plain.length ? [plain.join(', ')] : []), ...folded].join('; ');
 }
 
+/** Library agents Auto never offers. Prerequisites works only beside its check SCRIPT, and an Auto shape holds agents
+ *  only: alone it would hand its requirement list to the next stage's optional input. Both run locked down
+ *  (graph/agent-lockdown.mjs), and Auto adopts its graph after the engine gates, so a locked step stays out whatever its
+ *  domain (Promo brand is kept out of `coding` by its domain alone otherwise). The Workflows chat (ask/catalog.mjs) still
+ *  offers them. */
+export const AUTO_SKIPPED_AGENTS = new Set(['prerequisites', 'promoBrand']);
+
+/** Auto's vocabulary: agentVocabulary without AUTO_SKIPPED_AGENTS. */
+export function autoAgentVocabulary(registry, opts) {
+  return agentVocabulary(Object.fromEntries(Object.entries(registry || {}).filter(([k]) => !AUTO_SKIPPED_AGENTS.has(k))), opts);
+}
+
 export function agentVocabulary(registry, { domain = null, limit = VOCAB_LIMITS.maxAgents } = {}) {
   const domainOk = (m) => !domain || m.domain === domain || m.domain === 'shared' || m.domain === 'general';
   return Object.values(registry || {})
@@ -255,7 +267,7 @@ export async function classifyTask(input, deps = {}) {
   const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
   const run = deps.run || runClaude;
   const usage = { input_tokens: 0, output_tokens: 0 };
-  const agents = agentVocabulary(registry, { domain });
+  const agents = autoAgentVocabulary(registry, { domain });
   if (givenPlan === true) {
     return { shape: withCardsSignal(normalizeShape(givenPlanShape()), agents.length), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
   }

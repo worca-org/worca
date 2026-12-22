@@ -21,10 +21,7 @@ const NARRATED = 'Narrated (ElevenLabs)';
 const SILENT = 'Silent video';
 const ENVKEY = 'env-SECRET-promo-123456';
 
-const SETUP_DEFAULTS = {
-  tone: 'Playful', length: '60 s', pace: 'Lively', mascots: true,
-  mascotSource: 'Design one for me', mascotAmount: 40, audio: SILENT,
-};
+const SETUP_DEFAULTS = { tone: 'Playful', length: '60 s', pace: 'Lively', brand: 'Creative freedom', mascots: false, audio: SILENT };
 
 const dirs = [];
 after(async () => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 }))));
@@ -85,7 +82,7 @@ test('promo-setup: gate 1, the unattended answer is the defaults, and silent hid
       assert.equal(REGISTRY.promoSetup.outputs[0].filename, 'promo-setup.json');
       assert.equal(REGISTRY.promoSetup.outputs[0].artifactKind, 'promo-setup');
     } },
-    { name: 'the unattended answer is Playful · 60 s · Lively · mascots on at 40 · silent, no key', run: () => {
+    { name: 'the unattended answer is Playful · 60 s · Lively · no mascots · silent, no key', run: () => {
       for (const data of [SETUP.example, { images: [] }, {}]) {
         assert.equal(checkAskData(SETUP, data).ok, true, JSON.stringify(checkAskData(SETUP, data).errors));
         const auto = autoAnswer(SETUP, data);
@@ -99,7 +96,9 @@ test('promo-setup: gate 1, the unattended answer is the defaults, and silent hid
       assert.deepEqual(p.tone.enum, ['Playful', 'Professional', 'Bold', 'Calm']);
       assert.deepEqual(p.length.enum, ['30 s', '60 s', '90 s', '2.5 min']);
       assert.deepEqual(p.pace.enum, ['Relaxed', 'Lively', 'Fast']);
-      assert.deepEqual(p.mascotSource.enum, ['Design one for me', 'Use my attached image']);
+      assert.deepEqual(p.mascotSource.enum, ["The product's own mascot", 'Design one for me', 'Use my attached image']);
+      assert.equal(p.mascotSource.default, "The product's own mascot", 'the product\'s own mascot is the default, never a designed one');
+      assert.equal(p.mascots.default, false);
       assert.deepEqual(p.audio.enum, [NARRATED, SILENT]);
       assert.deepEqual(p.voiceGender.enum, ['Female', 'Male', 'Either']);
       assert.equal(p.voiceGender.default, 'Either');
@@ -141,9 +140,9 @@ test('promo-setup: `when` hides the mascot fields when mascots are off and the a
     } },
     { name: 'the visible fields follow the answers', run: () => {
       assert.deepEqual(visibleFields(SETUP.layout, SETUP_DEFAULTS).sort(),
-        ['audio', 'length', 'mascotAmount', 'mascotSource', 'mascots', 'pace', 'tone']);
+        ['audio', 'brand', 'length', 'mascots', 'pace', 'tone']);
       assert.deepEqual(visibleFields(SETUP.layout, { ...SETUP_DEFAULTS, mascots: false, audio: NARRATED }).sort(),
-        ['apiKey', 'audio', 'length', 'mascots', 'music', 'pace', 'tone', 'voiceGender']);
+        ['apiKey', 'audio', 'brand', 'length', 'mascots', 'music', 'pace', 'tone', 'voiceGender']);
     } },
   ]);
 });
@@ -233,10 +232,10 @@ test('promo-setup: attached images become a gallery the person can pick from', a
   assert.deepEqual(r.ask.fileRefs.map((f) => f.path), ['data.images[0].file', 'data.images[1].file']);
   assert.deepEqual(r.ask.files.map((f) => f.mime), ['image/png', 'image/png']);
   assert.equal(r.ask.answerSchema.properties.mascotImage.default, 'extras/mascot.png', 'the first image is preselected');
-  const picked = collect(SETUP, data, { ...SETUP_DEFAULTS, mascotSource: 'Use my attached image', mascotImage: 'extras/logo.png' });
+  const picked = collect(SETUP, data, { ...SETUP_DEFAULTS, mascots: true, mascotSource: 'Use my attached image', mascotImage: 'extras/logo.png' });
   assert.deepEqual(picked.errors, []);
   assert.equal(picked.values.mascotImage, 'extras/logo.png');
-  const bad = collect(SETUP, data, { ...SETUP_DEFAULTS, mascotSource: 'Use my attached image', mascotImage: 'extras/elsewhere.png' });
+  const bad = collect(SETUP, data, { ...SETUP_DEFAULTS, mascots: true, mascotSource: 'Use my attached image', mascotImage: 'extras/elsewhere.png' });
   assert.ok(bad.errors.some((e) => e.path === 'mascotImage'), 'only an attached image can be picked');
 });
 
@@ -307,4 +306,58 @@ test('promo-voice through the real clarifier (mock) raises the real form; unatte
   assert.equal(file.form, 'promo-voice');
   assert.equal(typeof file.values.voiceId, 'string');
   assert.equal(file.values.voiceId, seen[0].autoValues.voiceId);
+});
+
+test('the brand guide fields show only for "My brand guide or reference"; nothing is approved by default', () => {
+  const vis = (values) => visibleFields(SETUP.layout, values);
+  assert.ok(!vis({ ...SETUP_DEFAULTS }).includes('brandReference'));
+  assert.ok(vis({ ...SETUP_DEFAULTS, brand: 'My brand guide or reference' }).includes('brandReference'));
+  assert.ok(vis({ ...SETUP_DEFAULTS, brand: 'My brand guide or reference' }).includes('brandNotes'));
+  assert.equal(autoAnswer(SETUP, {}).mascots, false);
+});
+
+test('promo-setup: a guide attached on New run or named in the request is the default reference, unattended and Away too', async () => {
+  const dir = await scratch();
+  const data = { images: [], defaultBrand: 'My brand guide or reference', defaultReference: 'extras/brand-guide.pdf\nhttps://acme.example/brand' };
+  const r = await prepareFormAsk({ agentMeta: REGISTRY.promoSetup, payload: { form: 'promo-setup', data }, cwd: dir, pipelineDir: dir, askId: 'clarify-n_setup-1', env: {} });
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.ask.answerSchema.properties.brand.default, 'My brand guide or reference', 'the form opens on the guide');
+  const auto = autoAnswer(SETUP, data);
+  assert.equal(auto.brand, 'My brand guide or reference');
+  assert.equal(auto.brandReference, 'extras/brand-guide.pdf\nhttps://acme.example/brand');
+  assert.equal(auto.mascots, false);
+  const none = autoAnswer(SETUP, { images: [] });
+  assert.deepEqual([none.brand, none.brandReference], ['Creative freedom', undefined]);
+  assert.equal(checkAskData(SETUP, { images: [], defaultBrand: 'Creative freedom' }).ok, false, 'defaultBrand only ever names the guide');
+});
+
+test('promo-setup: the mascot switch says it is off unless switched on, and the source says what happens with none', () => {
+  assert.equal(item(SETUP, 'mascots').help, 'Off unless you switch it on.');
+  assert.equal(item(SETUP, 'mascotSource').help,
+    "Worca looks for the product's own mascot in its repository, brand guide or attachments. If there is none, the film has no mascot.");
+  assert.deepEqual(item(SETUP, 'mascotSource').when, { mascots: true });
+  const on = autoAnswer(SETUP, {});
+  assert.equal(on.mascotSource, undefined, 'hidden while mascots are off, so an unattended answer leaves it out');
+  for (const f of ['brand', 'brandReference', 'brandNotes', 'mascots', 'mascotSource', 'music']) {
+    const it = item(SETUP, f);
+    assert.doesNotMatch(JSON.stringify(it), /\u2014/, f);
+  }
+});
+
+test('normalizeSetup: the mascot source maps the three answers, and absent is the product\'s own; mascots default off', async () => {
+  const { normalizeSetup, DEFAULT_SETUP } = await import('../scripts/promo-common.mjs');
+  assert.equal(DEFAULT_SETUP.mascots, false);
+  assert.equal(DEFAULT_SETUP.mascotSource, 'own');
+  assert.deepEqual([DEFAULT_SETUP.brand, DEFAULT_SETUP.brandReference, DEFAULT_SETUP.brandNotes], ['freedom', '', '']);
+  const src = (v) => normalizeSetup({ mascots: true, mascotSource: v }).mascotSource;
+  assert.equal(src("The product's own mascot"), 'own');
+  assert.equal(src('Design one for me'), 'design');
+  assert.equal(src('Use my attached image'), 'attached');
+  assert.equal(src(undefined), 'own');
+  assert.equal(src(''), 'own');
+  assert.equal(src(42), 'own');
+  assert.equal(normalizeSetup({}).mascots, false);
+  assert.equal(normalizeSetup({ mascots: true }).mascotSource, 'own');
+  assert.equal(normalizeSetup({ brand: 'My brand guide or reference' }).brand, 'guide');
+  assert.equal(normalizeSetup({ brand: 'Creative freedom' }).brand, 'freedom');
 });

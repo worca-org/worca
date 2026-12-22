@@ -2,6 +2,9 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The write guard imports this module's path helpers; this one takes its quoting and its segment-bounded `below` back.
+// Both are used only at call time, so the import cycle is harmless.
+import { q as quoteFailClosed, below } from './design/write-guard.mjs';
 
 // Why: Backslashes of a Windows path may not survive the hook's shell, and a hook that cannot start blocks nothing.
 const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
@@ -48,6 +51,58 @@ export function evaluateFileRead(payload, allowedPath, { platform = process.plat
   let candidateReal;
   try { candidateReal = lexicalPath(real(nativeOf(fp, platform)), { platform }); } catch { return ONLY; }
   return candidateReal && candidateReal === allowedReal ? null : ONLY;
+}
+
+// ---- Folder-roots mode: a locked-down step (graph/agent-lockdown.mjs) may Read and Glob only inside its roots. ----
+
+const rootsValid = (roots) => Array.isArray(roots) && roots.length > 0
+  && roots.every((r) => typeof r === 'string' && path.isAbsolute(r) && lexicalPath(r) !== null);
+
+/** The PreToolUse entry of a locked step's reads: matcher `Read|Glob`, the CLI in `--roots` mode given every root. It is
+ *  fail-closed like the write guard (` || exit 2`, `$` and backtick escaped). Throws on an empty or non-absolute list:
+ *  an empty list never means "no read guard". */
+export function readRootsHookEntry(roots) {
+  if (!rootsValid(roots)) throw new Error('readRootsHookEntry: roots must be a non-empty array of absolute paths');
+  const args = [process.execPath, cliPath(), '--roots', ...roots];
+  return { matcher: 'Read|Glob', hooks: [{ type: 'command', command: `${args.map(quoteFailClosed).join(' ')} || exit 2` }] };
+}
+
+const inside = (p, root) => p === root || below(p, root) !== null;
+
+/**
+ * The pure decision of the roots mode: null allows; a string refuses. A Read's `file_path`, or a Glob's `path` (absent:
+ * the payload's `cwd`), followed through links, must be inside a root's real path (so either spelling of a root works,
+ * macOS /var and /private/var, and a link inside a root that points out is refused). A Glob pattern that is absolute,
+ * holds `..` anywhere, or holds a brace or bracket group with a dot or a slash in it (`.{.,}` and `[.][.]` spell a `..`
+ * step) is refused: it could walk out of the path it is given. A path that cannot be resolved is refused.
+ */
+export function evaluateReadRoots(payload, roots, { platform = process.platform, real = defaultReal } = {}) {
+  const names = Array.isArray(roots) ? roots.filter((r) => typeof r === 'string' && r) : [];
+  const no = names.length ? `file-read guard: reads may go only inside ${names.join(', ')}.` : 'file-read guard: no folder is open for reading here, so this read is refused.';
+  if (!payload || typeof payload !== 'object') return no;
+  const tool = typeof payload.tool_name === 'string' ? payload.tool_name : '';
+  const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : null;
+  if (!input) return no;
+  let fp;
+  if (tool === 'Read') fp = input.file_path;
+  else if (tool === 'Glob') {
+    const pattern = typeof input.pattern === 'string' ? input.pattern : '';
+    if (/^([/\\~]|[a-zA-Z]:)/.test(pattern) || pattern.includes('..') || /[{[][^}\]]*[./\\]/.test(pattern)) return no;
+    fp = input.path === undefined || input.path === null || input.path === '' ? payload.cwd : input.path;
+  } else return no;
+  const candidate = lexicalPath(fp, { platform });
+  if (!candidate) return no;
+  const spellings = [];
+  for (const r of names) {
+    if (!lexicalPath(r, { platform })) continue;
+    let realRoot;
+    try { realRoot = lexicalPath(real(nativeOf(r, platform)), { platform }); } catch { continue; }
+    if (realRoot) spellings.push({ realRoot });
+  }
+  if (!spellings.length) return no;
+  let target;
+  try { target = lexicalPath(real(nativeOf(fp, platform)), { platform }); } catch { return no; }
+  return target && spellings.some(({ realRoot }) => inside(target, realRoot)) ? null : no;
 }
 
 const str = (v) => (typeof v === 'string' ? v : null);

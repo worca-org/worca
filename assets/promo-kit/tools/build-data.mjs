@@ -78,19 +78,24 @@ const flag = (v, dflt) => {   // the same on/off words as scripts/promo-common.m
   return dflt;
 };
 
+const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
 /**
  * Are mascots on for this film? Reads the setup (`<promoDir>/../promo-setup.json`, then `<promoDir>/setup.json`), as
- * `{values:{…}}` or a flat object. Off only when `mascots` is false or the amount is 0. Fails closed: with no readable
- * setup the answer is true, the shipped default, so a missing file never lets a placeholder character through.
+ * `{values:{…}}` or a flat object. On only when `mascots` is on and the amount is not 0; a setup with no `mascots` key
+ * is off, as the setup form's default is. Fails closed: with no readable setup (no file, bad JSON, or a value that is
+ * not a plain object) the answer is true. The kit checks the character only when a scene created a mascot, so that is
+ * harmless for a film with none.
  */
 export function readMascots(promoDir) {
   const dir = resolve(promoDir);
   for (const file of [join(dir, '..', 'promo-setup.json'), join(dir, 'setup.json')]) {
     let doc;
     try { doc = readJson(file); } catch { continue; }
-    if (!doc || typeof doc !== 'object') continue;
-    const v = doc.values && typeof doc.values === 'object' ? doc.values : doc;
-    if (flag(v.mascots, true) === false) return false;
+    if (!plainObject(doc)) continue;
+    const v = plainObject(doc.values) ? doc.values : doc;
+    // A readable setup without a mascots key is off, as normalizeSetup({}) is.
+    if (flag(v.mascots, false) === false) return false;
     const amount = Number(v.mascotAmount);
     if (Number.isFinite(amount) && Math.max(0, Math.min(100, Math.round(amount))) === 0) return false;
     return true;

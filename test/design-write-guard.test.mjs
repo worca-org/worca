@@ -215,3 +215,60 @@ test('the lookups: /c/ is looked up as c:/, only ENOENT/ENOTDIR walk up, a missi
   assert.match(evaluateWrite(W(`${HERO}/sub/`), [HERO], o), NO, 'a folder path, not a file');
   assert.match(evaluateWrite(W('C:\\w\\con .txt'), ['C:\\w'], { platform: 'win32', real: same, lstat: () => ({}) }), NO, 'a device name before a space');
 });
+
+// Exact-file mode (agent lockdown, agent-lockdown.mjs): a locked step may write only the files the engine names.
+const STORE = '/h/.worca-cc/store/p/pipelines/run-1';
+const F = (o2 = {}) => ({ ...o, allowedFiles: [`${STORE}/promo-brand.md`, `${STORE}/promo/brand.md`], ...o2 });
+
+test('exact files: the named file passes under a .worca-cc folder; a sibling, a .. step, a dot name or another tool is refused', () => {
+  assert.equal(evaluateWrite(W(`${STORE}/promo-brand.md`), [], F()), null);
+  assert.equal(evaluateWrite(W(`${STORE}/promo/brand.md`, 'Edit'), [], F()), null);
+  assert.equal(evaluateWrite(W(`${STORE}/./promo/brand.md`), null, F()), null, 'a . step is the same file');
+  for (const p of [`${STORE}/promo-brand.md.bak`, `${STORE}/other.md`, `${STORE}/promo/brand.md/x`, `${STORE}/promo/../promo-brand.md`,
+    `${STORE}/promo`, 'promo-brand.md', '/etc/passwd']) assert.match(evaluateWrite(W(p), [], F()), NO, p);
+  assert.match(evaluateWrite(W(`${STORE}/.env`), [], F({ allowedFiles: [`${STORE}/.env`] })), NO, 'a dot basename is never allowed');
+  assert.match(evaluateWrite(W(`${STORE}/CLAUDE.md`), [], F({ allowedFiles: [`${STORE}/CLAUDE.md`] })), NO, 'an instruction file is never allowed');
+  assert.match(evaluateWrite(W(`${STORE}/promo-brand.md`, 'Bash'), [], F()), NO);
+  assert.equal(evaluateWrite(W(`${STORE}/promo-brand.md`), [], o), refusalOf([]), 'no files, no dirs: nothing is open');
+});
+const refusalOf = (dirs) => evaluateWrite(W('/nowhere/x'), dirs, o);
+
+test('exact files: the refusal names only the files', () => {
+  const r = evaluateWrite(W(`${STORE}/x.md`), [], F());
+  assert.equal(r, `design write guard: writes may go only to ${STORE}/promo-brand.md, ${STORE}/promo/brand.md.`);
+});
+
+test('exact files: a folder that does not exist yet and the macOS /var spelling pass; a link at the file is refused', POSIX, () => {
+  const d = realpathSync.native(tmpDir('dwg-files-'));
+  const outside = join(d, 'outside'); mkdirSync(outside);
+  const want = join(d, 'promo', 'brand.md');
+  assert.equal(evaluateWrite(W(want), [], { allowedFiles: [want] }), null, 'promo/ is not there yet');
+  mkdirSync(join(d, 'promo'));
+  symlinkSync(join(outside, 'x.md'), want);
+  assert.match(evaluateWrite(W(want), [], { allowedFiles: [want] }), NO, 'a dangling link at the file');
+  rmSync(want); writeFileSync(join(outside, 'x.md'), 'x'); symlinkSync(join(outside, 'x.md'), want);
+  assert.match(evaluateWrite(W(want), [], { allowedFiles: [want] }), NO, 'a live link at the file');
+  rmSync(d, { recursive: true, force: true });
+  const real = (p) => p.replace(/^\/var\//, '/private/var/');
+  const m = { platform: 'darwin', real, lstat: () => ({}) };
+  assert.equal(evaluateWrite(W('/var/f/run/brand.md'), [], { ...m, allowedFiles: ['/private/var/f/run/brand.md'] }), null);
+  assert.equal(evaluateWrite(W('/private/var/f/run/brand.md'), [], { ...m, allowedFiles: ['/var/f/run/brand.md'] }), null);
+});
+
+test('exact files: writeGuardHookEntry carries --file and ends || exit 2; the CLI allows only the file', () => {
+  const d = realpathSync.native(tmpDir('dwg-files-'));
+  const file = join(d, 'out.md');
+  const { command } = writeGuardHookEntry({ allowedFiles: [file] }).hooks[0];
+  assert.match(command, /" "--file" "[^"]*out\.md" \|\| exit 2$/);
+  const both = writeGuardHookEntry({ allowedDirs: [d], allowedFiles: [file] }).hooks[0].command;
+  assert.ok(both.indexOf(JSON.stringify(d)) < both.indexOf('"--file"'), both);
+  for (const bad of [{ allowedFiles: [] }, { allowedDirs: [], allowedFiles: [] }, { allowedFiles: ['rel.md'] }, { allowedFiles: [file, 'rel'] }, { allowedDirs: [d], allowedFiles: ['rel'] }]) {
+    assert.throws(() => writeGuardHookEntry(bad), /allowedDirs or allowedFiles must be a non-empty array of absolute paths/, JSON.stringify(bad));
+  }
+  assert.equal(runHook(['--file', file], W(file)).status, 0);
+  const no = runHook(['--file', file], W(join(d, 'other.md')));
+  assert.equal(no.status, 2); assert.match(no.stderr, NO);
+  for (const bad of ['not json', '', 'null']) assert.equal(runHook(['--file', file], bad).status, 2, bad);
+  assert.equal(runHook(['--file'], W(file)).status, 2, 'a --file with no path allows nothing');
+  rmSync(d, { recursive: true, force: true });
+});

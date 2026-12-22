@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { createScheduler } from '../../src/core/graph/dataflow.mjs';
 import {
   runExecution, allocateOutputs, allocateVerdict, expandsOutputPort,
-  readDecomposition, publishable,
+  readDecomposition, publishable, workflowStepsOf,
 } from '../../src/core/graph/executor.mjs';
 import { scriptNodeCtx } from '../../src/shared/graph/script-meta.mjs';
 import { realRegistryIndex, realPortsFn } from './graph-ports.mjs';
@@ -20,6 +20,8 @@ export async function runGraphOffline({
   for (const n of template.nodes || []) {
     if (n.kind === 'agent' || n.kind === 'script') keyCount.set(n.key, (keyCount.get(n.key) || 0) + 1);
   }
+  // The {workflowSteps} data, the way _execCtx builds it from this.resolved.
+  const workflowSteps = workflowStepsOf({ template, nodes: Object.fromEntries((template.nodes || []).map((n) => [n.id, { meta: (n.kind === 'script' ? scripts[n.key] : registry[n.key]) || {} }])) });
 
   const execute = async (args) => {
     const node = args.node;
@@ -57,7 +59,7 @@ export async function runGraphOffline({
       },
       nodeId: node.id, executionId: args.executionId, ordinal: args.ordinal, cycle: args.ordinal,
       bindings: args.bindings, trigger: args.trigger, signal: args.signal, slice: args.slice ?? null,
-      template, portsFn, ports, meta, outputs, verdict,
+      template, portsFn, ports, meta, outputs, verdict, workflowSteps,
       expandsPort: expandsOutputPort(template, portsFn, node.id),
       runCtx, taskArtifact: { text: taskText },
       projectDir, pipelineDir, taskPrompt: 'BUILD IT', toolInstruction: 'TOOLS',

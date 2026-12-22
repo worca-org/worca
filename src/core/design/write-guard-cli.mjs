@@ -9,14 +9,20 @@ const refuse = (reason) => {
 process.on('uncaughtException', () => { refuse(UNREADABLE); process.exit(2); });
 setTimeout(() => { refuse(UNREADABLE); process.exit(2); }, 20_000).unref();
 
-const dirs = process.argv.slice(2);
+// `<dir>... --file <f> --file <f>...`: every `--file` takes the next argument as an allowed file (exact-file mode, a
+// locked-down step); a `--file` with nothing after it allows nothing more.
+const dirs = []; const files = [];
+for (let i = 2; i < process.argv.length; i++) {
+  if (process.argv[i] === '--file') { if (i + 1 < process.argv.length) files.push(process.argv[++i]); }
+  else dirs.push(process.argv[i]);
+}
 let raw = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('error', () => refuse(UNREADABLE));
 process.stdin.on('data', (d) => { raw += d; });
 process.stdin.on('end', () => {
   let reason;
-  try { reason = evaluateWrite(JSON.parse(raw), dirs); } catch { reason = UNREADABLE; }
+  try { reason = evaluateWrite(JSON.parse(raw), dirs, { allowedFiles: files }); } catch { reason = UNREADABLE; }
   if (reason) refuse(reason);
   else process.exitCode = 0;
 });

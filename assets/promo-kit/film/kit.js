@@ -325,9 +325,10 @@
     // keep the master exactly the film's length
     F.master.set({}, {}, F.DUR);
     for (const d of defs) if (!D.layout.scenes.find((s) => s.id === d.id)) violation('scene file for unknown id ' + d.id);
-    // Mascots are on (FILM_DATA.mascots, from the setup): the film needs its own character, not the kit placeholder.
-    // A page whose data has no `mascots` key (the demo) is not checked.
-    if (D.mascots === true) {
+    // Mascots are on (FILM_DATA.mascots, from the setup) and a scene created a mascot: the film needs its own character,
+    // not the kit placeholder. With none created (the product has no mascot) nothing is checked. Scenes create their
+    // mascots in build(), which has run by now. A page whose data has no `mascots` key (the demo) is not checked.
+    if (D.mascots === true && window.Mascot && window.Mascot.all && window.Mascot.all.length > 0) {
       const ch = window.Mascot && window.Mascot.character ? window.Mascot.character() : null;
       if (!ch) violation(F.MASCOT_CHARACTER + 'mascots are on but film/character.js registered no character');
       else if (ch.placeholder === true) violation(F.MASCOT_CHARACTER + 'mascots are on but film/character.js is still the kit placeholder');

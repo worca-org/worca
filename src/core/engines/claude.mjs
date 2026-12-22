@@ -7,7 +7,7 @@ import { CLAUDE_CLI } from './cli-specs.mjs';
 import { cliNotInstalled } from '../cli-resolve.mjs';
 import { hostGuardEnabled, hostGuardHookEntry, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { memoryUsageHookEntry } from '../memory-usage.mjs';
-import { readGuardHookEntry, readGuardDecisions } from '../file-read-guard.mjs';
+import { readGuardHookEntry, readGuardDecisions, readRootsHookEntry } from '../file-read-guard.mjs';
 import { writeGuardHookEntry } from '../design/write-guard.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,6 +62,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   }
   const read = readGuard != null ? readGuardHookEntry(readGuard, { log: readGuardLog }) : null;
   const write = writeGuard != null ? writeGuardHookEntry(writeGuard) : null;
+  const readRoots = writeGuard?.readRoots != null ? readRootsHookEntry(writeGuard.readRoots) : null;
   const hostOnly = Array.isArray(mainThreadGuard?.hooks?.PreToolUse) && mainThreadGuard.hooks.PreToolUse.length
     ? mainThreadGuard.hooks.PreToolUse : null;
   if (!hook && !hasRules && !guard && !extra && !usage && !read && !t.tg && !t.signIn && !t.safety && !hostOnly && !write) return null;
@@ -89,7 +90,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   }
   if (write) {
     settings.hooks = settings.hooks ?? {};
-    settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), write];
+    settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), write, ...(readRoots ? [readRoots] : [])];
     settings.disableAllHooks = false;
   }
   if (hasRules) settings.permissions = t.rules;

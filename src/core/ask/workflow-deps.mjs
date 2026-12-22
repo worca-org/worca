@@ -7,7 +7,7 @@ import { listModels, resolveRunConfig } from '../config.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
 import { assembleShape, ShapeError, cleanText, normalizeShape } from '../../shared/graph/assemble.mjs';
 import { fingerprintProject, fingerprintWorkspace } from '../auto/fingerprint.mjs';
-import { classifyTask, checkShapeModels, ClassifierError } from '../auto/classify.mjs';
+import { classifyTask, checkShapeModels, ClassifierError, AUTO_SKIPPED_AGENTS } from '../auto/classify.mjs';
 import { autoCandidates, findEquivalentWorkflow } from '../auto/match.mjs';
 import { openRepoLook, openWorkspaceRepoLook } from '../auto/repo-look.mjs';
 import { buildProposal, remapTunables } from '../auto/proposal.mjs';
@@ -152,7 +152,9 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
         const target = ws
           ? { workspaceId: ws.id, workspaceName: flat(ws.name, 120), projectKey: null, projectName: null }
           : { projectKey: project.key, projectName: flat(project.name, 120), workspaceId: null, workspaceName: null };
-        const registry = loadAgentRegistry();
+        // A propose_workflow shape holds agents only, so Auto's skipped agents are unknown here too (D13): Prerequisites
+        // would hand its list to the next stage, and no check would run.
+        const registry = Object.fromEntries(Object.entries(loadAgentRegistry()).filter(([k]) => !AUTO_SKIPPED_AGENTS.has(k)));
         const all = await listModels('');
         const models = modelsOfEngine(all, chatEngine);
         const fingerprint = ws

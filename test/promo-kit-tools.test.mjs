@@ -17,6 +17,7 @@ import { readMP4, encodePNG } from '../assets/promo-kit/tools/analyze.mjs';
 import { findChrome, findFfmpeg } from '../assets/promo-kit/tools/find-tools.mjs';
 import { initFilm } from '../assets/promo-kit/tools/init-film.mjs';
 import { buildData } from '../assets/promo-kit/tools/build-data.mjs';
+import { openingStats, openingVerdict, openingCheck } from '../assets/promo-kit/tools/opening.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const CHROME = findChrome();
@@ -248,8 +249,12 @@ test('dumpCues loads the scene files listed in data.js and returns its cues, no 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-test('dumpCues with mascots on: the kit placeholder is a mascot-character violation; snap exits 2 on it', { skip: noChrome }, async () => {
-  const promo = fixtureFilm(1, SLIDE, { mascots: true });
+// The same slide with one mascot: the character check fires only when a scene created a mascot.
+const SLIDE_MASCOT = SLIDE.replace("S.sfx(0.05, 'whoosh');", "S.mascot('plain', { x: 300, y: 800 }); S.sfx(0.05, 'whoosh');");
+
+test('dumpCues with mascots on and a scene mascot: the kit placeholder is a mascot-character violation; snap exits 2 on it', { skip: noChrome }, async () => {
+  assert.notEqual(SLIDE_MASCOT, SLIDE);
+  const promo = fixtureFilm(1, SLIDE_MASCOT, { mascots: true });
   try {
     const r = await dumpCues({ html: join(promo, 'film', 'index.html'), chrome: CHROME });
     {
@@ -260,6 +265,17 @@ test('dumpCues with mascots on: the kit placeholder is a mascot-character violat
       assert.equal(cli.status, 2, cli.stderr);
       assert.match(cli.stdout, /mascot-character:/);
     }
+  } finally { rmSync(promo, { recursive: true, force: true }); }
+});
+
+test('dumpCues with mascots on and no mascot created (none found): no violation; snap exits 0', { skip: noChrome }, async () => {
+  const promo = fixtureFilm(1, SLIDE, { mascots: true });
+  try {
+    const r = await dumpCues({ html: join(promo, 'film', 'index.html'), chrome: CHROME });
+    assert.deepEqual(r.violations, []);
+    const cli = spawnSync(process.execPath, [join(KIT_TOOLS, 'snap.mjs'), '--promo', promo, '--cues', join(promo, 'c.json')],
+      { encoding: 'utf8', env: { ...process.env, WORCA_CHROME: CHROME } });
+    assert.equal(cli.status, 0, cli.stderr);
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
@@ -314,6 +330,26 @@ test('exportFilm stops at its signal with an AbortError and no file; every brows
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
+test('openingCheck renders the first 3 s of a film to one sheet and rules on it', { skip: noChrome }, async () => {
+  const good = fixtureFilm(3, SLIDE);
+  const LATE = `F.scene({ id: 'hook', build(S) {
+    const b = S.el('div', { cls: 'box' });
+    S.tl.set(b, { x: 200, y: 440, autoAlpha: 0 }, 0).set(b, { autoAlpha: 1 }, 2.0);
+  }});`;
+  const late = fixtureFilm(3, LATE);
+  try {
+    const sheet = join(good, 'review', 'opening.jpg');
+    const r = await openingCheck({ html: join(good, 'film', 'index.html'), sheet, chrome: CHROME });
+    assert.deepEqual(r.frames.map((f) => f.t), [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75]);
+    assert.ok(existsSync(sheet) && readFileSync(sheet)[0] === 0xff, 'a JPEG sheet');
+    assert.deepEqual(r.weak, [], JSON.stringify(r.frames));
+    assert.equal(r.firstChangeAt, 0.25);
+    const w = await openingCheck({ html: join(late, 'film', 'index.html'), sheet: null, chrome: CHROME });
+    assert.match(w.weak.join(' '), /nothing moves by 1\.5 s/);
+    assert.match(w.weak.join(' '), /first frame is blank/, 'an empty stage at 0.0 s is blank on the real film too');
+  } finally { rmSync(good, { recursive: true, force: true }); rmSync(late, { recursive: true, force: true }); }
+});
+
 test('checkFluency flags a one-frame pop, paper-only frames and a frozen hold', { skip: noChrome }, async () => {
   const POP = `F.scene({ id: 'hook', build(S) {
     const b = S.el('div', { cls: 'box', style: { width: '640px', height: '400px' } });   // big enough to read as a pop
@@ -353,4 +389,38 @@ test('contactSheet renders labelled thumbnails into one JPEG with headless Chrom
     assert.deepEqual(size, { w: 480, h: 180 });
     assert.ok(!readdirSync(dir).some((f) => f.endsWith('.html')), 'no temp page left next to the sheet');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('opening: a blank first frame, no motion by 1.5 s and a fade in are each weak; product-on-screen with early motion is strong', () => {
+  const W = 64 * 36;
+  const flat = (v) => new Uint8Array(W).fill(v);
+  const card = () => { const a = flat(240); for (let i = 0; i < W; i += 7) a[i] = 30; return a; };   // a screen with content
+  const moved = (base, n) => { const a = Uint8Array.from(base); for (let i = 0; i < n; i++) a[i] = 255 - a[i]; return a; };
+  const strong = [card(), moved(card(), 40), moved(card(), 80), ...Array(9).fill(0).map(() => moved(card(), 120))];
+  assert.deepEqual(openingVerdict(openingStats(strong, 0.25)), []);
+  const blankStart = [flat(241), ...strong.slice(1)];
+  assert.match(openingVerdict(openingStats(blankStart, 0.25)).join(' '), /first frame is blank/);
+  const still = Array(12).fill(0).map(() => card());
+  assert.match(openingVerdict(openingStats(still, 0.25)).join(' '), /nothing moves by 1\.5 s/);
+  const fade = Array(12).fill(0).map((_, i) => { const a = flat(240); const k = Math.min(1, i / 6); for (let j = 0; j < W; j += 7) a[j] = 240 - Math.round(210 * k); return a; });
+  assert.match(openingVerdict(openingStats(fade, 0.25)).join(' '), /fades in/);
+  const at = (k) => Array(12).fill(0).map((_, i) => (i >= k ? moved(card(), 120) : card()));   // first change at k × 0.25 s
+  assert.deepEqual(openingVerdict(openingStats(at(6), 0.25)), [], 'a first change at 1.5 s is in time');
+  assert.deepEqual(openingVerdict(openingStats(at(7), 0.25)), ['nothing moves by 1.5 s (first change: 1.75)']);
+});
+
+test('opening: a light plate pushed in from 0.0 s, then a bold card at 2 s, is no fade in (the later card sets the peak)', () => {
+  const w = 480; const h = 270;
+  const frame = (t) => {
+    const d = new Uint8Array(w * h).fill(240);
+    const pw = Math.round(w * (0.30 + 0.25 * Math.min(t, 1.5))); const ph = Math.round(pw * 0.6);
+    const x0 = (w - pw) >> 1; const y0 = (h - ph) >> 1;
+    for (let y = y0; y < y0 + ph; y++) for (let x = x0; x < x0 + pw; x++) d[y * w + x] = ((x * 7 + y * 13) % 33 === 0) ? 40 : 255;
+    if (t >= 2) for (let y = 160; y < 230; y++) for (let x = 60; x < 420; x++) d[y * w + x] = 30;
+    return d;
+  };
+  const stats = openingStats(Array.from({ length: 12 }, (_, i) => frame(i * 0.25)), 0.25);
+  assert.ok(stats.frames[0].contrast > 10 && stats.frames.at(-1).contrast > 80, JSON.stringify(stats.frames));
+  assert.equal(stats.fadeIn, false);
+  assert.deepEqual(openingVerdict(stats), []);
 });

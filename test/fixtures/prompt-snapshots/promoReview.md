@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a verifier. Inspect the inputs below exactly as your role instructions describe, then write a human-readable review markdown AND a machine-readable review JSON.
 
-Run fluency and snap, read full-res frames at every narrated beat, and judge sync (±0.5 s), legibility at 1080p, mascots (never over narrated text, no arms, never Worca's own mascot unless attached), no humans, no real identities or paths, and truthfulness against promo/product.md. Only critical and major findings block. Pipeline directory: <PIPELINE_DIR>. Cycle: 2.
+Run the opening check (promo-kit/tools/opening.mjs) and fluency and snap, read full-res frames at every narrated beat, and judge the opening (product on the first frame, motion by 1.5 s, hook readable by 2 s, payoff by 5 s), sync (±0.5 s), legibility at 1080p, approved elements only (promo/brand.md), mascots (never over narrated text, a designed mascot never with arms, never Worca's own mascot unless it is Worca's own film and attached), no humans, no real identities or paths, and truthfulness against promo/product.md. Name the plate of a plate defect. Only critical and major findings block. Pipeline directory: <PIPELINE_DIR>. Cycle: 2.
 
 ## Fan-out ENABLED — parallelize your research
 
