@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
-description: Planning, refining or reviewing a plan that merges copies into one helper: which behaviour gets lost, and why Close lists miss tests
-updated: 2026-12-22T02:06:32.135Z
+description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name breaks
+updated: 2026-12-22T03:21:17.230Z
 author: Denislav Prinov
 ---
 
@@ -22,3 +22,9 @@ not run. Check the other way round: for each changed file that is not a hub, `gi
 - defaults the callers rely on without passing them (`pushHint`'s hint), and a default the helper newly turns on (`guard: true`
   makes a plain git reader refuse some repositories).
 - clean-up made half-way: a `close` returned by `prepare()` does not exist when `prepare()` throws. Register each clean-up as it is made.
+
+**A short import name (`h`, `el`, `svg`) can be hidden inside the function that calls it.** Replacing a closure `make` by the
+imported `h` in `chat/branch-tree.mjs` met a `const h = el.offsetHeight` further down the same function: a ReferenceError at the
+first call, while `node --check` stays quiet. After a scripted change, run ESLint (`no-undef`, `no-unused-vars`,
+`no-use-before-define`, `no-shadow`) over old and new copies and read only the new findings; import under another name where one
+hits.
