@@ -1,8 +1,8 @@
 ---
 name: dialog-guard-traps
 description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
-paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
-updated: 2026-12-22T12:56:28.990Z
+paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, ui/public/design-system/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
+updated: 2026-12-22T13:59:45.448Z
 author: Denislav Prinov
 ---
 
