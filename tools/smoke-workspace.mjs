@@ -10,7 +10,8 @@
 // wf_workspace_scan pipeline run (the hybrid map pipeline; test/orchestrator-workspace-scan.test.mjs
 // runs it end to end in mock mode); here a fixed description stands in for its output.
 //
-// ISOLATION (mirrors `npm run smoke`): runs under WORCA_HOME=.worca-cc-smoke and uses
+// ISOLATION (mirrors `npm run smoke`): runs under WORCA_HOME=.worca-cc-smoke (the npm script preloads
+// tools/isolated-home-preload.mjs, which also points HOME at it) and uses
 // THROWAWAY git repos created in an OS temp dir (never sandbox/, never this
 // repo) — the orchestrator makes real worktrees + branches INSIDE each member repo, so
 // pointing at a real repo would pollute it. Temp repos + the smoke home are removed in

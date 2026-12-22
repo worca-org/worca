@@ -24,6 +24,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -294,7 +295,7 @@ async function main() {
   const mock = process.env.WORCA_MOCK ?? process.env.ORCH_MOCK;
   if (mock && mock !== '0' && mock.toLowerCase() !== 'false') throw new Error('refusing to capture under WORCA_MOCK — this script needs the real claude CLI');
   const base = mkdtempSync(join(tmpdir(), 'worca-ask-capture-'));
-  process.env.WORCA_HOME = base;                                   // before the first getDb() — the core reads it lazily
+  applyIsolatedHome(base, { keepHome: true });                                   // before the first getDb() — the core reads it lazily
   const { resolveModelEnv } = await import('../src/core/config.mjs');
   const { worcaHome, addProject } = await import('../src/core/projects.mjs');
   const { seedPipeline } = await import('../test/helpers/db-seed.mjs');

@@ -289,6 +289,7 @@ function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, 
 // folder and allowlist the server clones with (neither is a secret; no credential is ever forwarded).
 // The engines' binary overrides: a locked-down chat's classifier runs its own engine from the child (workflow-deps.mjs).
 export const MCP_FORWARD_ENV = Object.freeze(['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW',
+  'WORCA_SETTINGS_FILE', // a scratch UI's settings file: the child reads the same file as the server
   'WORCA_FLAGS',   // a WORCA_FLAGS lock (propose_run's flag checks) reaches the child too
   'WORCA_BOX',     // the hardened box's mode (security-posture.mjs isHardenedBox): its add-project card offers clone only
   'WORCA_CODEX_BIN', 'WORCA_COPILOT_BIN', 'WORCA_GEMINI_BIN', 'WORCA_AGY_BIN', 'WORCA_GOOSE_BIN', 'WORCA_OPENCODE_BIN', 'WORCA_QWEN_BIN']);
