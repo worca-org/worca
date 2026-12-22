@@ -45,6 +45,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LIST_W_KEY } from '../ui/public/runs-resize.mjs';
 import { auditButtons, BUTTON_SPEC } from './button-audit.mjs';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 // Chrome is overridable so this proof also runs on a Linux CI runner: CHROME_BIN
 // picks the binary, and headless Chrome refuses to start as root (containers)
@@ -79,7 +80,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the import). `server` — NOT http.createServer(app) — because the run monitor
 // is fed by the WebSocket the app opens on the SAME port.
 home = await mkdtemp(path.join(tmpdir(), 'worca-rm-home-'));
-process.env.WORCA_HOME = home;
+applyIsolatedHome(home);   // HOME too: the settings file is <HOME>/.worca-cc/settings.json
 process.env.WORCA_MOCK = '1';
 proj = await mkdtemp(path.join(tmpdir(), 'worca-rm-proj-'));
 for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {

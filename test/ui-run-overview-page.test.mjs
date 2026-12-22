@@ -1606,7 +1606,8 @@ test('saved, a run in this tab: Now and Result follow the run the head reads, an
 });
 
 test('saved, a parked run in this tab under a row that ended: Now reads the row\'s end', async () => {
-  // A stop from another tab or the CLI reaches only the row; the tab's paused run never hears of it (hdShownStatus).
+  // A stop from another tab or the CLI reaches only the row; no frame of this server ends the tab's paused run, so the
+  // next History list does (#1659).
   const paused = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
   const late = { pid: '', detail: null };
   const { ctx, pid, rec } = await saved(paused, {}, {
@@ -1623,7 +1624,7 @@ test('saved, a parked run in this tab under a row that ended: Now reads the row\
   late.detail = { ...DETAIL, state: { ...DETAIL.state, id: pid, ...paused, status: 'stopped' } };
   app.dispatch({ type: 'pipelines-changed' });
   await app.settle(12);
-  assert.equal(app.window.__np.getRun(runId).status, 'paused', 'the tab\'s run never heard of the stop');
+  assert.equal(app.window.__np.getRun(runId).status, 'stopped', 'settled from the History list: ended is final');
   assert.deepEqual(nowFacts(savedScreen()), { title: 'Where it stopped', count: ['', true], rows: [['Implementation', null, 'Stopped', false]] });
   noErrors();
 });

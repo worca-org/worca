@@ -731,15 +731,15 @@ function checkoutOf(porcelain, branch) {
   return null;
 }
 
-/** `dir` is inside <worcaHome>/runs/<pipelineId> (or <worcaHome>/runs without one): by path, and by realpath when both exist. */
+/** `dir` is strictly inside <worcaHome>/runs/<pipelineId> (or <worcaHome>/runs without one): by realpath when both exist, else by path. */
 function insideRunFolder(dir, pipelineId) {
   const runs = join(worcaHome(), 'runs');
   if (pipelineId != null && !/^[A-Za-z0-9._-]+$/.test(String(pipelineId))) return false;
   const base = pipelineId ? join(runs, String(pipelineId)) : runs;
-  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const within = (child, parent) => { const c = fold(resolve(child)); const b = fold(resolve(parent)); return c !== b && c.startsWith(b.endsWith(sep) ? b : b + sep); };
-  if (!within(dir, base)) return false;
-  try { return within(realpathNative(dir), realpathNative(base)); } catch { return true; }   // the path test held; a base that is gone has nothing to follow
+  const realDir = realOrNull(dir);
+  const realBase = realOrNull(base);
+  if (realDir && realBase) return within(realDir, realBase);
+  return within(resolve(dir), resolve(base));
 }
 
 /**

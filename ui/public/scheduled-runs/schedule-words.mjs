@@ -151,7 +151,7 @@ export function ruleLines(item, { chainHead = false } = {}) {
   return chainHead ? [offlineLine(item), 'Row stops if a run fails'] : [offlineLine(item)];
 }
 
-const LAST_RESULT = { error: 'ended with an error', stopped: 'was stopped', running: 'is running', paused: 'is paused', failed: 'could not start' };
+const LAST_RESULT = { error: 'ended with an error', stopped: 'was stopped', running: 'is running', paused: 'is paused', interrupted: 'was interrupted', failed: 'could not start' };
 /** A series' "Last run" line: 'Today at 02:00, finished in 14 min'; '' when it never ran (the block is not drawn). */
 export function lastRunLine(lastRun, now, tz) {
   const at = lastRun ? toMs(lastRun.at) : NaN;
@@ -168,7 +168,7 @@ export function lastRunLine(lastRun, now, tz) {
 
 const OUTCOME = {
   error: ['Ended with an error', 'red'], failed: ['Could not start', 'red'], stopped: ['Stopped', 'muted'],
-  paused: ['Paused', 'amber'], running: ['Running now', 'ink'], gone: ['Started', 'muted'], skipped: ['Skipped', 'muted'],
+  paused: ['Paused', 'amber'], interrupted: ['Interrupted', 'amber'], running: ['Running now', 'ink'], gone: ['Started', 'muted'], skipped: ['Skipped', 'muted'],
   canceled: ['Did not start, canceled', 'muted'],
 };
 /** A past start's result and its dot tone ('green' | 'red' | 'amber' | 'muted' | 'ink'). A missed start that was dealt

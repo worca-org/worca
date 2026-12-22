@@ -128,7 +128,7 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow, endedByRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -1790,8 +1790,9 @@ function handleServerMessage(msg) {
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
-    conn.back();
-    onHello(msg);
+    const asked = historyLoadToken;
+    conn.back();   // after a visible outage, off the Runs page, this reads History itself
+    onHello(msg, { historyAsked: historyLoadToken !== asked });
     refreshRunningActions();
     void refreshUsage();
     if (terminalTool) terminalTool.onHello(msg);
@@ -1916,11 +1917,13 @@ function handleServerMessage(msg) {
     refreshAllCounts();
     refreshBudget();
     void refreshUsage();
-    // An archive / delete names the parked live runs the server evicted; every tab drops its copies of them.
-    if (Array.isArray(msg.removedRunIds) && msg.removedRunIds.length) {
-      const gone = new Set(msg.removedRunIds);
-      dropParkedRuns((e) => gone.has(e.runId));
-    }
+    // An archive / delete names the parked live runs the server evicted, and the pipelines: every tab drops its copies
+    // of them, also one from before a server restart that the server holds no entry for.
+    const goneRuns = new Set(Array.isArray(msg.removedRunIds) ? msg.removedRunIds : []);
+    const gonePipelines = new Set(Array.isArray(msg.removedPipelineIds) ? msg.removedPipelineIds : []);
+    // Read before the drop: a dropped copy uncovers the History row it hid.
+    const outdated = historyMayBeOutdated(gonePipelines);
+    if (goneRuns.size || gonePipelines.size) dropParkedRuns((e) => goneRuns.has(e.runId) || gonePipelines.has(e.pipelineId));
     // A resume that lost the claim never ran: the server withdrew its entry, so the card (still `starting`) goes too.
     if (Array.isArray(msg.withdrawnRunIds) && msg.withdrawnRunIds.length) {
       const lost = new Set(msg.withdrawnRunIds);
@@ -1930,7 +1933,10 @@ function handleServerMessage(msg) {
     // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
     // there, so neither may decide a remembered run is gone until it is (#1566).
     if (inRunsView()) reloadRunsHistory();
-    else { historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null; }
+    else {
+      historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null;
+      if (outdated) reloadParkedHistory();   // the badge, Activity and the Chats column show here too (#1659)
+    }
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
@@ -2285,7 +2291,7 @@ function handleServerMessage(msg) {
 // hello greeting carries the server's authoritative run list. We upsert each
 // into our map, backfill-subscribe to non-terminal runs whose buffer we don't
 // yet have, and refresh whatever view is showing.
-function onHello(msg) {
+function onHello(msg, { historyAsked = false } = {}) {
   const ws = state.ws;
   const list = Array.isArray(msg.runs) ? msg.runs : [];
   const rebooted = !!(msg.bootId && state.serverBootId && state.serverBootId !== msg.bootId);
@@ -2304,7 +2310,7 @@ function onHello(msg) {
     helloSeeded = true;
     for (const r0 of list) {
       if (!r0 || !r0.runId) continue;
-      const terminal = isTerminalStatus(r0.status) && !r0.pendingQuestion;
+      const terminal = isTerminalStatus(r0.status) && !openQuestion(r0);
       if (terminal && !lingering.has(r0.runId)) acknowledged.add(r0.runId);
     }
     persistIdSet(ACK_RUNS_KEY, acknowledged);
@@ -2314,12 +2320,15 @@ function onHello(msg) {
     if (!r0 || !r0.runId) continue;
     const prev = runs.get(r0.runId);
     const prevQuestion = prev?.pendingQuestion || null;
+    const question = openQuestion(r0);
+    // A pause settled elsewhere while this tab's socket was down (a CLI stop): no done frame will close its alert.
+    const pauseEnded = prev?.status === 'paused' && RD_TERMINAL.includes(r0.status);
     // A finish this tab MISSED (socket down, laptop asleep, a throttled tab): a reconnect hello lists the run already
     // terminal, and no done frame will ever come (terminal runs are never subscribed below). Only a run the tab held
     // as live, or a new copy that supersedes a paused one it held (a scheduled resume, #792) — never a finished run
     // the tab never knew, and never on the first hello, which acknowledges every finished run above.
     // Read BEFORE the upsert: it overwrites prev's status and drops the superseded copy.
-    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !r0.pendingQuestion
+    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !question
       && (prev ? isLive(prev) : supersedesParkedCopy(r0.runId, r0.pipelineId));
     const rr = upsertRun({
       runId: r0.runId,
@@ -2327,7 +2336,7 @@ function onHello(msg) {
       projectDir: r0.projectDir,
       status: r0.status,
       startedAt: r0.startedAt,
-      pendingQuestion: r0.pendingQuestion || null,
+      pendingQuestion: question,
       kind: r0.kind || 'run',
       pipelineId: r0.pipelineId || null,
       pauseReason: r0.pauseReason || null,
@@ -2365,15 +2374,19 @@ function onHello(msg) {
     // Already pending when the page loaded: it counts on the badge but never notifies. A reconnect
     // hello can list a wait raised while the socket was down, so it notifies; one this tab has
     // already seen is deduplicated by tag, and so is the subscribe replay below.
-    if (r0.pendingQuestion) alerts.onQuestion(alertRun(rr), r0.pendingQuestion, { backfill: firstHello });
+    if (question) alerts.onQuestion(alertRun(rr), question, { backfill: firstHello });
     // Answered while the socket was down: the upsert cleared it without a question-resolved frame.
     else if (prevQuestion && prevQuestion.id != null) alerts.onResolved(alertRun(rr), { id: prevQuestion.id });
     // A pause is a wait too, under the same backfill rule.
-    if (r0.status === 'paused' && !r0.pendingQuestion) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    if (r0.status === 'paused' && !question) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    else if (pauseEnded) {
+      alerts.onResolved(alertRun(rr));
+      rr.finishedAtMs = null;   // the time of the pause, not of the end
+    }
 
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
-      r0.status === 'paused' || (r0.pendingQuestion != null);
+      r0.status === 'paused' || (question != null);
     // Backfill that run's buffered events exactly once per socket. (A paused run
     // is included so a reload replays its buffered log + last state snapshot —
     // otherwise its card shows no logs, no branch, and no frontier until resume.)
@@ -2423,6 +2436,9 @@ function onHello(msg) {
   // when boot lands on another view (e.g. New pipeline). Reconnects
   // skip this; an open Runs view still re-loads to refresh its data.
   if (inRunsView(cur) || !historyBooted) { loadHistoryView(); void loadRunGroups(); }
+  // Elsewhere only when its rows can be outdated: only a saved row can say a parked run has since ended (#1659). Read
+  // at once: a hello comes once a connection, never in a burst.
+  else if (!historyAsked && historyMayBeOutdated()) { loadHistoryView({ force: true }); void loadRunGroups(); }
   historyBooted = true;
 }
 
@@ -2626,13 +2642,15 @@ function dropSupersededPaused(r) {
 // keeps its glance/Details mode and tab and REPLACES the dead address, so Back never lands on it (replaceRoute
 // rewrites the hash at once, so the bounce check in renderRunningView already sees the new id). The Chat run
 // panel follows in place, on a microtask: never remount it in the middle of upsertRun / onHello.
-// An archived or deleted run's parked (paused / interrupted) live copies leave this tab's runs Map, as the server's
-// leave its (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in
-// Running as a ghost card. `drop(e)` picks the entries; the caller repaints.
+// An archived or deleted run's live copies leave this tab's runs Map, as the server's parked ones leave its
+// (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in the list as a
+// ghost card. Parked (paused / interrupted) copies and ended ones, which a finish or a settle from History leaves
+// lingering (#1659); never a copy that is still working, unless `anyStatus` (a withdrawn resume's `starting` card).
+// `drop(e)` picks the entries; the caller repaints.
 function dropParkedRuns(drop, { anyStatus = false } = {}) {
   let n = 0;
   for (const [id, e] of runs) {
-    if ((!anyStatus && e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
+    if (!(anyStatus || e.status === 'paused' || e.status === 'interrupted' || RD_TERMINAL.includes(e.status)) || !drop(e)) continue;
     alerts.onResolved(alertRun(e));
     runs.delete(id);
     if (state.selectedRunId === id) state.selectedRunId = '';
@@ -2640,6 +2658,62 @@ function dropParkedRuns(drop, { anyStatus = false } = {}) {
   }
   if (n) { renderPipelineTabs(); updateNavCounts(); }
   return n;
+}
+
+// The question a run still asks, or null. An ended status is final (#1659): a run that is done, stopped or in error is
+// asked nothing (the server refuses an answer), so a question left on it is not read.
+function openQuestion(r) {
+  const s = r && r.status;
+  return s === 'done' || s === 'stopped' || s === 'error' ? null : (r && r.pendingQuestion) || null;
+}
+
+// A parked copy whose run ended where no frame of this server reaches it (this tab's own stop, or a saved ended row):
+// end it here. `endedAtMs`: the row's own end time, so an older stop never reads as finished now.
+function endParkedCopy(r, status, endedAtMs = 0, { reload = true } = {}) {
+  alerts.onResolved(alertRun(r));   // the pause no longer waits on anyone
+  r.pauseReason = null;
+  r.pauseDetail = null;
+  r._finished = false;
+  finishRun(r, status, undefined, { reload });
+  if (endedAtMs > 0) r.finishedAtMs = endedAtMs;
+}
+
+// A run this tab holds from before a server restart, still paused or interrupted: the new server sends no frame for it.
+function hasStaleParked() {
+  return [...runs.values()].some((r) => r.staleBoot && r.pipelineId && (r.status === 'paused' || r.status === 'interrupted'));
+}
+
+// A History row read as parked. The badge, Activity and the Chats column count these on every page, with or without a
+// copy of the run in this tab.
+const isParkedRow = (p) => !!p && (p.status === 'paused' || p.status === 'interrupted');
+
+// Whether a change can have outdated the History rows in hand: a parked row (only a new read says whether its run has
+// since ended), a row of a removed pipeline (`gone`), a stale parked copy, or a load still on its way, whose answer may
+// predate the change.
+function historyMayBeOutdated(gone = new Set()) {
+  return !!historyInFlight || hasStaleParked() || state.historyAll.some((p) => isParkedRow(p) || gone.has(p.id));
+}
+
+// Settle this tab's parked copies of the runs a fresh History list reads as ended. A run the list does not name
+// settles nothing: absence proves nothing. Returns how many copies were settled.
+function settleParkedFromHistory(rows) {
+  const byId = new Map(rows.map((p) => [p && p.id, p]));
+  const ended = [];
+  for (const r of runs.values()) {
+    const row = r.pipelineId && !r.resumePending ? byId.get(r.pipelineId) : null;
+    const status = row ? endedByRow(r.status, row.status) : '';
+    if (status) ended.push({ r, status, at: Number(row.mtime) || 0 });
+  }
+  for (const { r, status, at } of ended) {
+    endParkedCopy(r, status, at, { reload: false });
+    pokeAskRuns(r.runId, 'state');   // the chat's run lines and cards read the copy
+  }
+  if (ended.length) {
+    scheduleGroupPagePaint();
+    rdHandOffOpen();                  // an open #running page moves to the saved run
+    if (inRunsView()) loadHistoryView({ force: true });   // as any finish does, once for the batch
+  }
+  return ended.length;
 }
 
 function followSupersedingRun(fromId, r) {
@@ -6400,7 +6474,7 @@ function onQuestion(r, msg) {
   r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
   // A new question supersedes any half-finished answer attempt.
   r._answering = false;
-  alerts.onQuestion(alertRun(r), msg);
+  if (openQuestion(r)) alerts.onQuestion(alertRun(r), msg);   // a replay for a run that has ended notifies nobody
 }
 
 // The `?` glyph used in the panel head. Built fresh each call (a node can only
@@ -7284,7 +7358,7 @@ function clearQpanel(r) {
 // fields (logLines/el) while keeping the model in the map so a duplicate
 // hello/event won't recreate it fresh.
 // ---------------------------------------------------------------------------
-function finishRun(r, status, frame) {
+function finishRun(r, status, frame, { reload = true } = {}) {
   if (r._finished) return;
   r._finished = true;
   r._finishedAs = status;   // onDone re-arms a run that finished as paused (it is stopped later)
@@ -7328,7 +7402,9 @@ function finishRun(r, status, frame) {
   // is looking at it, force-refetch so the just-finished pipeline surfaces with no
   // stale-cache flash (and re-triggers Phase-2 PR enrichment). A paused run's History
   // row is deduped behind its live row, so refreshing is still correct.
-  if (inRunsView()) loadHistoryView({ force: true });
+  if (reload && inRunsView()) loadHistoryView({ force: true });
+  // Elsewhere, a paused row of a run that has now ended would count again once its copy goes (#1659).
+  else if (reload && status !== 'paused' && state.historyAll.some((p) => isParkedRow(p) && p.id === r.pipelineId)) reloadParkedHistory();
 
   // Evict heavy fields ONLY for non-lingerers AND non-paused; lingerers + paused
   // keep their logLines so the open page and Resume have the log context.
@@ -23322,8 +23398,7 @@ async function stopRun(runId, btn, { pipelineId = '' } = {}) {
     if (pid) {
       for (const x of [...runs.values()]) {
         if (x.pipelineId !== pid || !isPaused(x) || (data && data.runId === x.runId)) continue;
-        x._finished = false;
-        finishRun(x, 'stopped');
+        endParkedCopy(x, 'stopped');
       }
     }
   } catch (e) {
@@ -23358,7 +23433,8 @@ async function pauseRun(runId, btn) {
       // Pause (C16 would otherwise keep it disabled if that status is 'running' again).
       if (err && err.code === 'CANNOT_PAUSE' && (err.status === 'pausing' || err.status === 'paused')) {
         const r0 = runs.get(runId);
-        if (r0) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
+        // The refusal can trail the frames that ended the run: an ended status is final (#1659).
+        if (r0 && !r0._finished && !RD_TERMINAL.includes(r0.status)) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
         if (btn) btn.dataset.awaitStatus = '1';
         return null;
       }
@@ -25508,6 +25584,21 @@ let historyBooted = false;                // first-connect guard: background-loa
 // historySeen (an error sets it too), only this may decide that a remembered run is gone.
 let historyFresh = false;
 
+// Off the Runs page History is re-read at most once a second: the first change at once, and one more read for whatever
+// arrived meanwhile (#1659).
+const PARKED_RELOAD_MS = testHookInt('parkedReloadMs', 1000);
+let parkedReloadTimer = null;
+let parkedReloadDue = false;
+function reloadParkedHistory() {
+  if (parkedReloadTimer) { parkedReloadDue = true; return; }
+  void loadHistoryView({ force: true });
+  parkedReloadTimer = setTimeout(() => {
+    parkedReloadTimer = null;
+    if (parkedReloadDue) { parkedReloadDue = false; reloadParkedHistory(); }
+  }, PARKED_RELOAD_MS);
+  if (typeof parkedReloadTimer?.unref === 'function') parkedReloadTimer.unref();
+}
+
 async function loadHistoryView({ force = false } = {}) {
   const token = ++historyLoadToken;       // any earlier resolved fetch/push is now stale
   historyFresh = false;                   // a load is on its way: the rows in hand decide nothing until it answers
@@ -25534,12 +25625,14 @@ async function loadHistoryView({ force = false } = {}) {
   } catch (e) {
     if (e.name === 'AbortError') return;                 // superseded; newer load owns the spinner
     if (token !== historyLoadToken) return;
+    historyInFlight = null;
     if (!state.historyAll.length) renderHistoryError(e.message);  // else keep the stale paint
     setHistoryLoading(false);
     historySeen = true;                                  // History answered (with an error): the list says so
     return;
   }
   if (token !== historyLoadToken) return;                // a newer load won the race -> drop
+  historyInFlight = null;                                // answered: no load is on its way
   if (!res.ok) {
     if (!state.historyAll.length) renderHistoryError((data && data.error) || `HTTP ${res.status}`);
     setHistoryLoading(false);
@@ -25564,6 +25657,8 @@ async function loadHistoryView({ force = false } = {}) {
   else if (listed) clearHistoryCache();
   requestHistoryPr(token);                               // Phase 2: ask server to push gh enrichment
   // NOTE: the spinner intentionally stays ON here; onHistoryPr (or the watchdog) clears it.
+  // Last: a fresh run list ends the parked copies whose saved row has ended (#1659). The cache paint never does.
+  if (listed) settleParkedFromHistory(pipelines);
 }
 
 // Loading affordance: the Runs list is aria-busy while History (re)loads.
@@ -28602,8 +28697,7 @@ function paintHdActions(screen, record, data) {
 function hdShownStatus(tabRun, savedStatus) {
   if (!tabRun) return { status: savedStatus };
   if (tabRun.resumePending) return { status: tabRun.status, resumePending: true };
-  const ended = RD_TERMINAL.includes(savedStatus) && HD_RESUMABLE.has(tabRun.status);
-  return { status: ended ? savedStatus : tabRun.status };
+  return { status: endedByRow(tabRun.status, savedStatus) || tabRun.status };
 }
 function paintHdLive(screen, record, data) {
   // Three exits (the busy return, the not-resumable return, the end): the model, then the row, has the last word after each.
@@ -32767,8 +32861,8 @@ const RD_TABS = [
   {
     // Run page restyle 11 (C9, Q14): while questions wait, their count, in amber (attn); none once they are answered.
     key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
-    badge: (ctx) => (ctx.run.pendingQuestion ? String(questionCount(ctx.run.pendingQuestion)) : null),
-    attn: (ctx) => !!ctx.run.pendingQuestion,
+    badge: (ctx) => (openQuestion(ctx.run) ? String(questionCount(ctx.run.pendingQuestion)) : null),
+    attn: (ctx) => !!openQuestion(ctx.run),
     visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
@@ -33277,7 +33371,7 @@ function buildRdQa(sec, ctx) {
       sec.innerHTML = '';
       const empty = document.createElement('div');
       empty.className = 'rd-empty';
-      empty.textContent = r.pendingQuestion ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
+      empty.textContent = openQuestion(r) ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
       sec.appendChild(empty);
       return;
     }
@@ -34684,7 +34778,7 @@ function overviewRuns() {
 // newest-created first within a group. STABLE while running: log activity
 // never reorders (orderKey is assigned once in makeRun, never bumped).
 function tabGroupRank(r) {
-  if (r.pendingQuestion != null) return 0;
+  if (openQuestion(r)) return 0;
   if (isLive(r)) return 1;
   return 2; // lingering finished
 }
@@ -34770,7 +34864,7 @@ function askRunSnapshot(r) {
     source: 'live', runId: r.runId, pipelineId: r.pipelineId || null, kind: r.kind || 'run',
     title: r.title || '', projectKey: null, workspaceId: r.workspaceId || null, projectDir: r.projectDir || '',
     projectNames: Array.isArray(r.projectNames) ? r.projectNames : null,
-    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: r.pendingQuestion || null,
+    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: openQuestion(r),
     ...(r.resumePending ? { resumePending: true } : {}),
     labels: Array.isArray(r.labels) ? r.labels : [],
     ...(isGitRun(r) ? {} : { workMode: workModeOf(r), changes: null }),
@@ -34861,7 +34955,7 @@ function chatReleaseQuestion(host) {
 function chatPaintQuestion(ref, host) {
   const panel = host && host.querySelector('.qpanel');
   const r = chatLiveRun(ref);
-  const pq = r && !r._finished ? r.pendingQuestion : null;
+  const pq = r && !r._finished ? openQuestion(r) : null;
   if (!panel || !pq) { chatReleaseQuestion(host); return null; }
   const key = chatQuestionKey(pq);
   if (panel.dataset.qid !== key || panel.dataset.qrun !== r.runId) {
@@ -35196,8 +35290,7 @@ function statusPill(r) {
   // Same family as `paused`: an interrupted run is parked and resumable, and
   // PAUSED_STATUSES (app.js:10286) already treats it that way.
   if (r.status === 'interrupted') return { family: 'amber', text: 'Interrupted' };
-  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
-  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
+  // An ended status is final (#1659): it is read before a leftover question.
   if (r.status === 'done') {
     // E2/2.3: forced past open issues, or quiesced before End — not a plain success.
     const note = outcomeNote(r);
@@ -35205,6 +35298,8 @@ function statusPill(r) {
   }
   if (r.status === 'stopped') return { family: 'red', text: 'Stopped' };
   if (r.status === 'error') return { family: 'red', text: 'Error' };
+  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
+  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
   // Running: the newest active agent names the pill. A run whose manifest has
   // not arrived yet has no active agent, so it reads plainly "Running".
   if (isGraphRun(r)) return activeCopy(r);
@@ -35222,19 +35317,16 @@ function statusPill(r) {
 // so the glyph and the word can never disagree about why a run is parked.
 function runStatusMeta(r) {
   const { text: word } = statusPill(r);
-  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and
-  // pendingQuestion is tested BEFORE done/stopped/error. onHello seeds
-  // pendingQuestion regardless of status, so terminal-plus-question is reachable
-  // on reload — and testing `done` first would put a green check beside the amber
-  // words "Paused · awaiting answers", suppressing the `sic-ask` "?" that is the
-  // only cue the user has to act.
+  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and an ended status is tested BEFORE
+  // pendingQuestion — it is final (#1659): the server refuses an answer to a settled run, so a question left on
+  // one cannot be acted on.
   if (r.status === 'paused' || r.status === 'pausing' || r.status === 'interrupted') {
     return { family: 'amber', word, glyph: 'pause' };
   }
-  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   if (r.status === 'done') return { family: 'green', word, glyph: 'check' };
   if (r.status === 'stopped') return { family: 'red', word, glyph: 'square' };
   if (r.status === 'error') return { family: 'red', word, glyph: 'bang' };
+  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   return { family: 'blue', word, glyph: 'spin' };   // running / starting / created
 }
 
@@ -37135,14 +37227,14 @@ function scheduleGroupPagePaint() {
 /** D12, Known bug 7: the group page's question, answered through the one question delegate. */
 function paintGroupQuestion(slot, mb) {
   const r = mb && mb.runId ? runs.get(mb.runId) : null;
-  if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
+  if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
   if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
   if (!slot.__offQ) {
     // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
     // the run that asks, not to the runId the slot was first painted for.
     const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
     slot.__offQ = delegateQuestion(slot, {
-      question: () => { const c = cur(); return (c && c.pendingQuestion) || null; },
+      question: () => openQuestion(cur()),
       send: (payload) => { const c = cur(); if (c) void postAnswer(c, payload); },
     });
   }
@@ -40774,7 +40866,7 @@ function paintRdQuestions(screen, r) {
   const host = screen.querySelector('.rd-questions');
   if (!host) return;
   const panel = host.querySelector('.qpanel');
-  const pq = r.pendingQuestion;
+  const pq = openQuestion(r);
   // REBUILD ONLY WHEN THE QUESTION IDENTITY CHANGES. renderQpanel is destructive
   // (`panel.innerHTML = ''`) and paintRunDetail runs on EVERY ws frame —
   // including `log` lines from OTHER runs, which arrive constantly while this run
@@ -41171,7 +41263,7 @@ function paintRdHeader(screen, r) {
 // first) is always one click away, and the Runs badge carries the count. What is
 // left is the phone roll-up: the hamburger's amber dot while the drawer is shut.
 function renderPipelineTabs() {
-  const needs = pipelineTabRuns().some((r) => r.pendingQuestion != null);
+  const needs = pipelineTabRuns().some((r) => openQuestion(r));
   const dot = $('#mbar-rollup'); if (dot) dot.hidden = !needs;
   $('#mbar-menu')?.setAttribute('aria-label', needs ? 'Menu: a pipeline needs your input' : 'Menu');
 }

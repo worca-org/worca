@@ -207,6 +207,30 @@ test('a paused run on page load counts on the badge without notifying; a manual 
   assert.equal(N.shown.length, 0);
 });
 
+test('#1659: a pause whose run has ended elsewhere closes its notification, on a reconnect hello and from the History row', async () => {
+  const paused = { runId: 'r1', pipelineId: 'p1', title: 'Limited run', status: 'paused', pauseReason: 'usage_limit' };
+  const box = { rows: [] };
+  const { window, N, tick, recv } = await boot({ route: (u) => (u.endsWith('/api/history') ? { pipelines: box.rows } : undefined) });
+  const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+  recv({ ...HELLO([{ ...paused, status: 'running' }]), bootId: 'b1' });
+  recv({ ...HELLO([paused]), bootId: 'b1' });
+  await settle();
+  assert.equal(N.shown.length, 1);
+  recv({ ...HELLO([{ ...paused, status: 'stopped', pauseReason: null }]), bootId: 'b1' });   // `worca stop`, socket down
+  await settle();
+  assert.equal(N.shown[0].closed, true, 'the reconnect hello');
+
+  recv({ ...HELLO([{ ...paused, runId: 'r2', pipelineId: 'p2', status: 'running' }]), bootId: 'b1' });
+  recv({ ...HELLO([{ ...paused, runId: 'r2', pipelineId: 'p2' }]), bootId: 'b1' });
+  await settle();
+  assert.equal(N.shown.length, 2);
+  box.rows = [{ id: 'p2', projectKey: 'acme', title: 'Limited run', status: 'stopped', mtime: Date.now() - 60000 }];
+  recv({ ...HELLO([]), bootId: 'b2' });                                                       // a server restart, then History
+  await settle();
+  assert.equal(N.shown[1].closed, true, 'the History row');
+  assert.equal(window.document.title, 'Worca');
+});
+
 test('a reconnect hello notifies a pause that happened while the socket was down', async () => {
   const { N, tick, recv } = await boot();
   recv(HELLO([{ runId: 'r1', title: 'Running', status: 'running' }]));

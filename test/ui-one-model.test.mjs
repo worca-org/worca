@@ -19,7 +19,8 @@ import * as hd from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
 const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
-const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: hd.historyFetch() });
+// parkedReloadMs: the app re-reads History off the Runs page at most once a second; a millisecond here.
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: hd.historyFetch(), hooks: { parkedReloadMs: 1 } });
 const bootApp = runPageOn(app);
 const bootDetail = hd.detailOn(app).detail;
 const FINISHED = new Set(['failed', 'stopped', 'ready', 'in-review', 'merged']);
@@ -573,4 +574,319 @@ test('paintStateLine is idempotent: the same nodes after two paints, the text an
   assert.ok(nodes[0].classList.contains('is-grey'));
   assert.ok(host.classList.contains('is-link'), 'the host keeps the classes its page toggles');
   assert.doesNotThrow(() => { paintStateLine(null, m); paintStateLine(host, null); });
+});
+
+// ---- #1659: an ended status is final --------------------------------------------------------------------------------
+// The tab holds a paused copy from before a server restart; the run is then stopped somewhere that sends no frame, so
+// only the History row knows. `box.history` is what GET /api/history answers ('fail' / 'junk' for the two bad answers).
+// `held: false` is a page loaded after the restart: it has the History row and no copy of the run at all.
+async function restarted({ paused = {}, hash = 'runs', saved = 'paused', held = true } = {}) {
+  const box = { history: [], hold: null };
+  const ctx = await bootApp({ fetchHandler: (u) => {
+    if (!u.endsWith('/api/history')) return null;
+    if (box.hold) {   // the next answer waits, and reads History as it was when it was asked
+      const body = { pipelines: box.history, ghAvailable: true };
+      const held = box.hold;
+      box.hold = null;
+      return held.then(() => hd.ok(body));
+    }
+    if (box.history === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+    if (box.history === 'junk') return hd.ok({ notARunList: true });
+    return hd.ok({ pipelines: box.history, ghAvailable: true });
+  } });
+  const ids = { r: ctx.uid('end'), p: ctx.uid('endp') };
+  const row = (status, over = {}) => ({ id: ids.p, projectKey: 'acme', projectDir: '/tmp/p', title: 'Parked one', status,
+    startedAt: '2026-01-01T00:00:00Z', mtime: Date.parse('2026-01-02T03:04:00Z'), ...over });
+  const run = { runId: ids.r, pipelineId: ids.p, title: 'Parked one', projectDir: '/tmp/p', kind: 'run', status: 'paused',
+    pauseReason: 'error', startedAt: '2026-01-01T00:00:00Z', ...paused };
+  box.history = [row(saved, saved === 'paused' ? { pauseReason: 'error' } : {})];
+  ctx.go(held ? hash : 'runs');
+  ctx.recv({ type: 'hello', bootId: `b1-${ids.r}`, runs: held ? [run] : [] });
+  await ctx.settle(6);
+  if (!held) { ctx.go(hash); await ctx.settle(6); }
+  const restart = async () => { ctx.recv({ type: 'hello', bootId: `b2-${ids.r}`, runs: [] }); await ctx.settle(6); };
+  const changed = async (more = {}) => { ctx.recv({ type: 'pipelines-changed', ...more }); await ctx.settle(6); };
+  const doc = ctx.window.document;
+  return { ctx, doc, box, ids, row, restart, changed, run,
+    copy: () => ctx.window.__np.getRun(ids.r),
+    badge: () => doc.querySelector('#nav-needs-count'),
+    sectionOf: () => doc.querySelector(`#runs-list .runs-row[data-run-id="${ids.r}"], #runs-list .runs-item[data-row-key*="${ids.p}"] .runs-row`)?.closest('.runs-sec')?.dataset.section,
+    wordOf: () => doc.querySelector(`#runs-list .runs-row[data-run-id="${ids.r}"], #runs-list .runs-item[data-row-key*="${ids.p}"] .runs-row`)?.closest('.runs-item')?.dataset.stateWord,
+    historyLoads: () => ctx.calls.filter((c) => c.url.endsWith('/api/history')).length };
+}
+/** The chat's run line over the app's own store: what a chat that started this run shows. */
+function appLine(t) {
+  const row = createRunLineRow({ doc: t.doc, ctx: { fetch: null }, store: t.ctx.window.__np.askRunStore,
+    ident: { runId: t.ids.r, pipelineId: t.ids.p, title: 'Parked one' }, now: () => NOW });
+  const facts = { state: row.el.dataset.state, text: row.el.dataset.text };
+  row.destroy();
+  return facts;
+}
+
+test('#1659: a paused run stopped after a server restart reads Stopped in the Runs list and leaves Needs you', async () => {
+  const t = await restarted();
+  await t.restart();
+  assert.equal(t.sectionOf(), 'needs', 'still paused: the new server can resume it');
+  assert.equal(t.badge().hidden, false);
+
+  t.box.history = [t.row('stopped')];
+  await t.changed();
+  assert.equal(t.copy().status, 'stopped');
+  assert.equal(t.copy().pauseReason, null);
+  assert.equal(t.copy().finishedAtMs, Date.parse('2026-01-02T03:04:00Z'), 'the row\'s own end time, never now');
+  assert.equal(t.wordOf(), 'Stopped');
+  assert.notEqual(t.sectionOf(), 'needs');
+  assert.equal(t.badge().hidden, true);
+  assert.equal(appLine(t).state, 'stopped');
+});
+
+test('#1659: on Chat, a pipelines-changed settles the stale copy: no badge and the chat line reads Stopped', async () => {
+  const t = await restarted({ hash: 'chat' });
+  await t.restart();
+  assert.equal(t.badge().hidden, false);
+  t.box.history = [t.row('stopped')];
+  await t.changed();
+  assert.equal(t.badge().hidden, true);
+  assert.equal(appLine(t).state, 'stopped');
+  assert.doesNotMatch(appLine(t).text, /Paused/);
+});
+
+test('#1659: a restart\'s hello itself loads History on any view while a parked copy is stale', async () => {
+  const t = await restarted({ hash: 'chat' });
+  t.box.history = [t.row('stopped')];
+  await t.restart();             // no pipelines-changed, no visit to Runs
+  assert.equal(t.copy().status, 'stopped');
+  assert.equal(t.badge().hidden, true);
+});
+
+test('#1659: only a parked copy and a fresh ended History row settle anything', async () => {
+  await checkRows([
+    { name: 'a row still paused: the copy stays and counts', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      await t.changed();
+      assert.equal(t.copy().status, 'paused');
+      assert.equal(t.badge().hidden, false);
+    } },
+    ...['fail', 'junk', 'absent'].map((how) => ({ name: `History ${how}: nothing is settled`, run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = how === 'absent' ? [] : how;
+      await t.changed();
+      assert.equal(t.copy().status, 'paused');
+      assert.equal(t.badge().hidden, false);
+    } })),
+    { name: 'the cached paint settles nothing', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      // A fresh answer (now cached) that reads stopped; then, with the copy parked again, a fresh one that fails: the
+      // cache paint of that load (opening Runs) still reads stopped.
+      await t.changed();
+      t.copy().status = 'paused';
+      t.box.history = 'fail';
+      t.ctx.go('runs');
+      await t.ctx.settle(6);
+      assert.equal(t.copy().status, 'paused');
+    } },
+    { name: 'a running or pausing copy, and one with a Resume in flight, are untouched', run: async () => {
+      for (const over of [{ status: 'running' }, { status: 'pausing' }, { resumePending: true }]) {
+        const t = await restarted();
+        Object.assign(t.copy(), over);
+        t.box.history = [t.row('stopped')];
+        await t.changed();
+        assert.equal(t.copy().status, over.status || 'paused', JSON.stringify(over));
+      }
+    } },
+    { name: 'a late done(stopped) after the settle changes nothing', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      const at = t.copy().finishedAtMs;
+      t.ctx.recv({ type: 'done', runId: t.ids.r, status: 'stopped' });
+      await t.ctx.settle(3);
+      assert.equal(t.copy().status, 'stopped');
+      assert.equal(t.copy().finishedAtMs, at);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'no parked row and no stale copy: a pipelines-changed on Chat loads no History', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', paused: { status: 'done', pauseReason: null } });
+      const before = t.historyLoads();
+      await t.changed();
+      assert.equal(t.historyLoads(), before);
+    } },
+    { name: 'one extra History load per settled batch at most', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      const before = t.historyLoads();
+      await t.changed();
+      assert.ok(t.historyLoads() - before <= 2, `the change's load and one more, got ${t.historyLoads() - before}`);
+      const after = t.historyLoads();
+      await t.changed({});
+      assert.ok(t.historyLoads() - after <= 1, 'nothing is stale any more');
+    } },
+  ]);
+});
+
+// The badge, Activity and the Chats column count the cached `paused` rows too, on every page, with or without a copy of
+// the run in this tab: a change seen off the Runs page reads History again whenever it can hold an outdated row.
+test('#1659: off the Runs page, a paused History row is read again when the run may have ended or gone', async () => {
+  await checkRows([
+    { name: 'a page loaded after the restart holds no copy: the stop still leaves Needs you', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, false, 'the saved paused row counts');
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'and so does its reconnect hello', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      t.box.history = [t.row('stopped')];
+      await t.restart();
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'an archive drops the copy and the row behind it is read again', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'an archive of a listed run that was not parked is read again too', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', held: false });
+      const before = t.historyLoads();
+      await t.changed({ removedPipelineIds: [t.ids.p] });
+      assert.equal(t.historyLoads(), before + 1);
+    } },
+    { name: 'a held paused run that a terminal stops (state and done frames only) is read again', run: async () => {
+      const t = await restarted();   // History read on Runs, with the paused row
+      t.ctx.go('chat');
+      await t.ctx.settle(6);
+      t.box.history = [t.row('stopped')];
+      const before = t.historyLoads();
+      t.ctx.recv({ type: 'done', runId: t.ids.r, status: 'stopped' });
+      await t.ctx.settle(6);
+      assert.equal(t.historyLoads(), before + 1);
+    } },
+    { name: 'a change that arrives while a History load is on its way is not lost in its older answer', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', held: false });
+      let release;
+      t.box.hold = new Promise((r) => { release = r; });
+      t.box.history = [t.row('paused', { pauseReason: 'error' })];
+      t.ctx.go('runs');          // a load starts and will answer "paused"
+      await t.ctx.settle(3);
+      t.ctx.go('chat');
+      await t.ctx.settle(3);
+      t.box.history = [t.row('stopped')];
+      await t.changed();         // the stop, while that load has not answered
+      release();
+      await t.ctx.settle(6);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'a burst of changes costs one load at once and one more', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      const before = t.historyLoads();
+      for (let i = 0; i < 6; i++) t.ctx.recv({ type: 'pipelines-changed' });
+      await t.ctx.settle(8);
+      assert.equal(t.historyLoads(), before + 2);
+    } },
+  ]);
+});
+
+test('#1659: an archive or delete names the pipelines, so a tab drops a parked copy the server no longer holds', async () => {
+  await checkRows([
+    { name: 'removedPipelineIds drops it', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'a copy already settled as stopped goes too: no ghost row after the archive', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      assert.equal(t.copy().status, 'stopped');
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.doc.querySelector(`#runs-list .runs-row[data-run-id="${t.ids.r}"]`), null);
+    } },
+    { name: 'neither key names it: nothing is dropped', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [] });
+      await t.changed({});
+      assert.ok(t.copy());
+    } },
+  ]);
+});
+
+test('#1659: a stopped run with a leftover question reads Stopped, is asked nothing and never counts under Needs you', async () => {
+  const question = { id: 'q1', kind: 'questions', questions: [{ id: 'a', prompt: 'Which?', options: ['x', 'y'] }] };
+  const t = await restarted({ saved: 'stopped', paused: { status: 'stopped', pauseReason: null, pendingQuestion: question } });
+  assert.equal(t.badge().hidden, true);
+  assert.equal(t.wordOf(), 'Stopped');
+  t.box.history = [];          // no saved row yet: the live run page stays
+  await t.changed();
+  t.ctx.go(`running/${t.ids.r}`);
+  await t.ctx.settle(6);
+  const asks = () => {
+    const d = t.doc;
+    return { word: d.querySelector('#run-detail .rd-header .rd-status-word').textContent,
+      line: d.querySelector('#run-detail .rd-header > .run-state-line').dataset.state,
+      panel: !!d.querySelector('#run-detail .rd-questions .qpanel:not(.hidden)'),
+      tab: !!d.querySelector('#run-detail .rd-tab[data-rd-tab="qa"] .rd-tab-badge.is-attn'),
+      menuDot: d.querySelector('#mbar-rollup').hidden === false,
+      badge: t.badge().hidden === false,
+      card: t.ctx.window.__np.askRunStore.get(t.ids.r).pendingQuestion };
+  };
+  const quiet = { word: 'Stopped', line: 'stopped', panel: false, tab: false, menuDot: false, badge: false, card: null };
+  assert.deepEqual(asks(), quiet, 'hello-seeded');
+  // The stop's question frame replayed after it: still asked nothing.
+  t.ctx.recv({ type: 'question', runId: t.ids.r, ...question });
+  await t.ctx.settle(6);
+  assert.deepEqual(asks(), quiet, 'replayed');
+});
+
+test('#1659: a late CANNOT_PAUSE answer to Pause never reopens a run that has finished meanwhile', async () => {
+  await checkRows([['stopped', 'paused'], ['paused', 'pausing']].map(([ended, said]) => ({
+    name: `done(${ended}), then "already ${said}"`,
+    run: async () => {
+      let answer;
+      const ctx = await bootApp({ fetchHandler: (u) => (u.endsWith('/api/pause') ? new Promise((r) => { answer = r; }) : null) });
+      const runId = ctx.uid('late');
+      helloRun(ctx, { runId, pipelineId: ctx.uid('latep') });
+      ctx.go(`running/${runId}`);
+      await ctx.settle(6);
+      ctx.window.document.querySelector('#run-detail .rd-pause').click();
+      await ctx.settle(3);
+      ctx.recv({ type: 'done', runId, status: ended });
+      await ctx.settle(3);
+      answer({ ok: false, status: 409, json: async () => ({ code: 'CANNOT_PAUSE', status: said, error: 'cannot pause' }) });
+      await ctx.settle(6);
+      assert.equal(ctx.window.__np.getRun(runId).status, ended);
+    },
+  })));
+});
+
+test('#1659: a pause that ended while the socket was down does not read the pause time as its finish', async () => {
+  const ctx = await bootApp();
+  const runId = ctx.uid('missed');
+  const pipelineId = ctx.uid('missedp');
+  helloRun(ctx, { runId, pipelineId });
+  ctx.recv({ type: 'done', runId, status: 'paused' });
+  await ctx.settle(3);
+  assert.ok(ctx.window.__np.getRun(runId).finishedAtMs > 0, 'the pause stamped a time');
+  ctx.recv({ type: 'hello', runs: [{ runId, pipelineId, status: 'stopped', kind: 'run' }] });
+  await ctx.settle(6);
+  assert.equal(ctx.window.__np.getRun(runId).status, 'stopped');
+  assert.ok(!ctx.window.__np.getRun(runId).finishedAtMs, 'the end time is unknown, not the pause time');
 });

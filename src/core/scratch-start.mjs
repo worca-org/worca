@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { isolatedHomeEnv, SETTINGS_FILE_VAR } from './isolated-home.mjs';
 
 /** True when the server was asked for a scratch start, by argv or by npm's config env. */
 export function wantsScratch({ argv = process.argv, env = process.env } = {}) {
@@ -23,7 +24,11 @@ export function wantsScratch({ argv = process.argv, env = process.env } = {}) {
  */
 export function scratchEnv({ env = process.env, mkdtemp = (p) => fs.mkdtempSync(p) } = {}) {
   const out = {};
-  if (!(env.WORCA_HOME && env.WORCA_HOME.trim())) out.WORCA_HOME = mkdtemp(path.join(os.tmpdir(), 'worca-scratch-'));
+  if (!(env.WORCA_HOME && env.WORCA_HOME.trim())) {
+    // Only the settings file moves with the new home. HOME stays the person's: Claude Code's sign-in, git, ssh and npm live there.
+    Object.assign(out, isolatedHomeEnv(mkdtemp(path.join(os.tmpdir(), 'worca-scratch-')), { keepHome: true }));
+    if (env[SETTINGS_FILE_VAR] && env[SETTINGS_FILE_VAR].trim()) delete out[SETTINGS_FILE_VAR];
+  }
   if (!env.PORT) out.PORT = '0';
   return out;
 }
@@ -32,5 +37,5 @@ const isServerMain = process.argv[1] && path.basename(process.argv[1]) === 'serv
 if (isServerMain && wantsScratch()) {
   const set = scratchEnv();
   Object.assign(process.env, set);
-  console.log(`[worca-ui] scratch start: WORCA_HOME=${process.env.WORCA_HOME}${set.PORT ? ', free port' : `, PORT=${process.env.PORT}`}`);
+  console.log(`[worca-ui] scratch start: WORCA_HOME=${process.env.WORCA_HOME}${set.PORT ? ', free port' : `, PORT=${process.env.PORT}`}${process.env.WORCA_SETTINGS_FILE ? `, settings in ${process.env.WORCA_SETTINGS_FILE}` : ''}`);
 }

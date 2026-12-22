@@ -191,3 +191,30 @@ test('finishing: true from the saved ending until the run settles; false for a r
     assert.equal(await finishingOf(stopped.id), true, 'the saved status is read lower-cased');
   } finally { mod.runs.delete(s.id); }
 });
+
+// #1659 / #1493: a stop's frames are state:stopped … exec:error … state:stopped. An `exec` of a settled or pausing run
+// never reads it back as running (a hello sent then would say so).
+test('an exec frame never revives a settled or pausing entry; a starting one becomes running', async () => {
+  const row = await seeded();
+  for (const [was, want] of [['stopped', 'stopped'], ['done', 'done'], ['error', 'error'], ['paused', 'paused'], ['interrupted', 'interrupted'], ['pausing', 'pausing'], ['starting', 'running']]) {
+    const entry = wired(row);
+    try {
+      entry.orch.emit('state', { status: was, id: row.id });
+      entry.orch.emit('exec', { executionId: 'x1', status: 'error' });
+      assert.equal(entry.status, want, `exec after state(${was})`);
+    } finally { mod.runs.delete(entry.id); }
+  }
+});
+
+// #1659: a `worca stop` rewrites no chat link, so a link still says paused. The chat's header reads the ended run.
+test('a chat\'s linked run reads the ended run row, not the link\'s stored paused', async () => {
+  const { createThread, linkRun } = await import('../src/core/ask/store.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const row = await seeded({ status: 'paused' });
+  const threadId = createThread({ title: 'follows a run' }).id;
+  linkRun(threadId, { runId: 'uuid-GONE', pipelineId: row.id, status: 'paused' });
+  const statusNow = async () => (await mod._testing.resolveAskContext(threadId, {})).linkedRuns[0].status;
+  assert.equal(await statusNow(), 'paused');
+  getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(row.id);
+  assert.equal(await statusNow(), 'stopped');
+});

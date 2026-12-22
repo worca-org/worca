@@ -28,7 +28,7 @@ import { projectKey } from '../core/store.mjs';
 import { RUN_PLAN_ERRORS, planTitle } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
-import { listNotifications, markAllRead, unreadCount, addNotification } from '../core/notifications.mjs';
+import { listNotifications, markAllRead, unreadCount, addNotification, resolveEndedPauses } from '../core/notifications.mjs';
 import { scheduleDefaults } from '../core/settings.mjs';
 import { readUiInstance, probeUi } from '../core/ui-instance.mjs';
 import {
@@ -471,6 +471,10 @@ export async function cmdSchedule(argv, { out, c, fail }) {
   const tz = systemTz();
   const when = (isoStr) => (isoStr ? formatInstant(Date.parse(isoStr), tz, { withYear: true }) : '—');
   if (!verb || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(SCHEDULE_HELP); return 0; }
+  // `worca stop` can end a paused run with no server up: close its "is paused" problem before it is listed (#1659).
+  if (verb === 'list' || verb === 'log') {
+    try { resolveEndedPauses(); } catch { /* best effort: a locked database never fails a read command */ }
+  }
 
   if (verb === 'list') {
     const all = rest.includes('--all');

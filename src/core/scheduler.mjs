@@ -147,6 +147,17 @@ function rowToTicket(r, { withRequest = false } = {}) {
   return t;
 }
 
+const ENDED_LAST_RESULT = { done: 'completed', stopped: 'stopped', error: 'error', failed: 'error' };
+// A stored 'paused' can be stale: a stop the server held no run for (after a restart, `worca stop`) records no outcome.
+// Corrected on read from the run of the series' newest started occurrence, so rows already stored wrong read right too;
+// nothing is written (#1659).
+function lastResultOf(r) {
+  if (r.last_result !== 'paused') return r.last_result || null;
+  const run = getDb().prepare(`SELECT p.status FROM scheduled_runs t JOIN pipelines p ON p.id = t.pipeline_id
+    WHERE t.schedule_id = ? AND t.status = 'fired' ORDER BY p.started_at DESC LIMIT 1`).get(r.id);
+  return (run && ENDED_LAST_RESULT[run.status]) || 'paused';
+}
+
 function rowToSchedule(r, { withRequest = false } = {}) {
   if (!r) return null;
   const request = parseJson(r.request, {});
@@ -170,7 +181,7 @@ function rowToSchedule(r, { withRequest = false } = {}) {
     pauseReason: r.pause_reason || null,
     runsCount: r.runs_count,
     nextRunAt: r.next_run_at || null,
-    lastResult: r.last_result || null,
+    lastResult: lastResultOf(r),
     askThreadId: r.ask_thread_id || null,
     askCardId: r.ask_card_id || null,
     createdAt: r.created_at,

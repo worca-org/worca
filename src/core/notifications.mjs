@@ -166,6 +166,18 @@ export function resolveNotificationsByIds(ids, { now = new Date() } = {}) {
     WHERE id IN (${list.map(() => '?').join(', ')}) AND severity = 'problem' AND resolved_at IS NULL`).run(ts, ts, ...list).changes;
 }
 
+/**
+ * Resolve (and mark read) every open "is paused" problem of a run that has since ended: an ended status outranks a
+ * paused notice (#1659). A notice with no run, or whose run is paused, pausing, interrupted or running again, stays.
+ * @returns {number} rows changed
+ */
+export function resolveEndedPauses({ now = new Date() } = {}) {
+  const ts = now.toISOString();
+  return getDb().prepare(`UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?)
+    WHERE severity = 'problem' AND resolved_at IS NULL AND kind = 'run_paused'
+      AND pipeline_id IN (SELECT id FROM pipelines WHERE status IN ('done', 'stopped', 'error'))`).run(ts, ts).changes;
+}
+
 /** Drop rows older than the retention window. @returns {number} rows removed */
 export function purgeNotifications({ days = NOTIFICATION_RETENTION_DAYS, now = new Date() } = {}) {
   const cutoff = new Date(now.getTime() - days * 86400000).toISOString();

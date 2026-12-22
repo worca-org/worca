@@ -577,6 +577,7 @@ import {
 } from '../src/core/scheduler.mjs';
 import {
   addNotification, onNotification, listNotifications, unreadCount, latestNotificationId, markRead, markAllRead, purgeNotifications,
+  resolveEndedPauses,
 } from '../src/core/notifications.mjs';
 import {
   normalizeRule, nextOccurrence, previewOccurrences, describeRule, parseScheduledFor, localDate,
@@ -1424,6 +1425,8 @@ function resolvePending(entry, { id = null, reason = 'resolved', by = null, payl
 
 /** Statuses under which an entry no longer drives its pipeline (the resumeRun double-resume guard's list, :1713). */
 const SETTLED_RUN = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
+/** Statuses a run never leaves: ended. It outranks a leftover question, a stored 'paused' and a paused notice (#1659). */
+const ENDED_RUN_STATUS = new Set(['done', 'stopped', 'error']);
 /** A runs-Map PIPELINE entry by its UUID or by its 8-hex History id (scans / agentgens never match). */
 function liveRunEntry(id) {
   if (typeof id !== 'string' || !id) return null;
@@ -1647,7 +1650,9 @@ function wireRun(entry) {
           resolvePending(entry, { reason: 'error' });
         }
       }
-      if (name === 'exec') {
+      // An exec means the run is at work, but never revives a settled or pausing one: a stop's frames are state:stopped …
+      // exec:error … state:stopped, and a hello sent between them must not read it as running (#1493, #1659).
+      if (name === 'exec' && entry.status !== 'pausing' && !SETTLED_RUN.has(String(entry.status || ''))) {
         entry.status = 'running';
       }
       // C7: what each agent does now, its newest tool line (noteActivity keeps a helper's line beside its agent's own).
@@ -3664,6 +3669,7 @@ const startRunHandler = async (req, res) => {
         entry.status = 'error';
         entry.events.push(event);
         broadcastFor(entry, event);   // review I7: a tab would upsert a phantom run from this runId (app.js:1973)
+        resolvePending(entry, { reason: 'error' });   // an ended run is asked nothing (#1659)
         syncKeepAwake();
       })
       // #620: the harness's post-run base check landed after the run's last frame; History re-reads it.
@@ -4294,6 +4300,7 @@ export async function schedulerTick({ now = Date.now() } = {}) {
     _lastScheduleSig = sig;
     // ...and `worca stop` settles paused runs from ITS process: settle the entries this server holds for them.
     settleStaleParkedEntries();
+    settleEndedPauseNotices();   // and close the "is paused" notice of every run that has ended
     _schedulerLastTickAt = Date.now();
     return out;
   } catch (err) {
@@ -4317,7 +4324,8 @@ async function sweepRunRetention(days) {
     for (const id of out.archived) await terminals.closeWhere((s) => s.runId === id, 'system', 'run archived').catch(() => {});
     if (out.archived.length) {
       console.log(`[worca-ui] retention: archived ${out.archived.length} run(s) older than ${days} day(s)${out.skipped.length ? `, kept ${out.skipped.length}` : ''}`);
-      emitChanged('pipelines-changed', 'updated');
+      // Named by pipeline, as every archive: a tab drops a parked copy it holds of one (#1659).
+      broadcast({ type: 'pipelines-changed', action: 'updated', removedPipelineIds: out.archived });
     }
     return out;
   } catch (err) { console.warn(`[worca-ui] retention: ${err?.message || err}`); return { archived: [], skipped: [] }; }
@@ -4913,12 +4921,16 @@ function answerRun(runId, id, payload, by = 'local') {
   return true;
 }
 /** `by` = who asked (identity.mjs actorOf / chatActor); recorded on the entry and the run state.
+ *  An ENDED entry is left as it is: stopped answers ok (idempotent), done or error is refused (ENDED).
  *  A PAUSED entry has no run loop to abort — orch.stop() would flip its status in memory only
  *  (no done, no persist, no teardown) — so it settles from its saved row (stopPausedPipeline).
  *  An interrupted one is never stopped: it stays resumable. */
 async function stopRun(runId, by = 'local') {
   const entry = runs.get(runId);
   if (!entry) throw new Error('unknown runId');
+  // An ended run is final (#1659): a Stop confirmed after the run ended, from a second tab or from chat, writes nothing.
+  if (entry.status === 'stopped') return { ok: true };
+  if (entry.status === 'done' || entry.status === 'error') throw new StopPausedError('ENDED', 'the run has already finished');
   if (entry.status === 'paused' && entry.pipelineId) return stopPausedPipeline(entry.pipelineId, by);
   if (entry.status === 'interrupted') {
     throw new StopPausedError('INTERRUPTED', 'pipeline is interrupted. It stays resumable, and only a paused run can be stopped');
@@ -4965,6 +4977,16 @@ async function stopPausedPipeline(pipelineId, by = 'local') {
   const p = stopPausedPipelineOnce(pipelineId, by);
   STOPS_IN_FLIGHT.set(pipelineId, p);
   try { return await p; } finally { STOPS_IN_FLIGHT.delete(pipelineId); }
+}
+
+/** An ended status outranks a paused notice (#1659): close the "is paused" problems of runs that have since ended
+ *  (a stop here, `worca stop`, chat, a resumed run that finished). Never throws. */
+function settleEndedPauseNotices() {
+  try {
+    if (!resolveEndedPauses()) return;
+    emitChanged('notifications-changed');
+    emitChanged('schedules-changed', 'outcome');
+  } catch (err) { console.error(`[worca-ui] ended pause notices: ${err && err.message ? err.message : err}`); }
 }
 
 /** One stop of a paused run. Called only through stopPausedPipeline, which joins concurrent stops. */
@@ -5025,6 +5047,7 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
     throw err;
   }
   cancelScheduledResumes(pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
+  settleEndedPauseNotices();
   emitChanged('pipelines-changed', 'stopped');
   // Run chains: a run waiting on this one decides now, not at the next 30 s tick. Not on the stop's done frame: the
   // teardown commits the work after it, and liveProbe holds the chain while the stop is in flight.
@@ -5574,6 +5597,7 @@ async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false,
       entry.status = 'error';
       entry.events.push(event);
       broadcast(event);
+      resolvePending(entry, { reason: 'error' });   // an ended run is asked nothing (#1659)
       syncKeepAwake();
     })
     .finally(() => {
@@ -9218,9 +9242,12 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
   try {
     const links = askListRunLinks(threadId).slice(0, ASK_LIMITS.headerRuns).map((l) => {
       const live = runs.get(l.runId);
+      // An ended run outranks the link's stored word (#1659): a `worca stop` rewrites no link.
+      const saved = l.pipelineId ? findPipelineRowById(l.pipelineId) : null;
+      const ended = saved && ENDED_RUN_STATUS.has(saved.status) ? saved.status : '';
       return {
         id: l.pipelineId || l.runId.slice(0, 8),
-        title: (live && live.title) || '', status: l.status || (live && live.status) || '',
+        title: (live && live.title) || '', status: ended || l.status || (live && live.status) || '',
         phase: l.phase || '',
       };
     });

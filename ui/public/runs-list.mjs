@@ -103,6 +103,8 @@ const DONE = new Set(['done', 'complete', 'completed']);
 const FAILED = new Set(['error', 'failed']);
 const STOPPED = new Set(['stopped', 'aborted']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
+// An ended status is final (#1659): it outranks a leftover question, a parked copy and a paused notice.
+const ENDED = new Set([...DONE, ...FAILED, ...STOPPED]);
 // A pause names its cause, like statusPill ("Paused · cost limit") but short enough for a row.
 // error / recoverable / a manual pause read plain "Paused".
 const PAUSE_WORDS = Object.freeze({
@@ -145,11 +147,11 @@ function doneWord({ pr = null, checks = null, files = null, changes = null } = {
 }
 
 /** A live run's row: { icon, word, detail }. Branch order mirrors app.js statusPill:
- *  parked-ness outranks a question, a question outranks the raw terminal status. */
+ *  parked-ness and an ended status both outrank a question. */
 export function liveRowState(it) {
   const s = String((it && it.status) || '').toLowerCase();
   if (PARKED.has(s)) return parkedState(s, it.pauseReason, it.limitEngine, it.limitNote);
-  if (it.ask) return { icon: 'ask', word: askWord(it.ask), detail: '' };
+  if (it.ask && !ENDED.has(s)) return { icon: 'ask', word: askWord(it.ask), detail: '' };
   if (FAILED.has(s)) return { icon: 'fail', word: it.failedStep ? `${it.failedStep} failed` : 'Failed', detail: '' };
   if (STOPPED.has(s)) return { icon: 'stop', word: 'Stopped', detail: '' };
   if (DONE.has(s)) return { icon: 'done', word: doneWord(it), detail: '' };
@@ -265,6 +267,15 @@ export function dedupeByPr(rows, { prOnly = () => true, urls = prUrlsOf, at = ()
   return { kept: rows.filter((r) => !dropped.has(r)), dropped };
 }
 
+/** The end a saved History row puts on a tab's parked copy of its run: 'done' | 'stopped' | 'error', or '' for none.
+ *  A parked copy only ends, and a stop from another tab, the CLI or after a server restart reaches only the row. A
+ *  `pausing` or running copy is live on the server: its own frames come. */
+export function endedByRow(tabStatus, savedStatus) {
+  const tab = String(tabStatus || '').toLowerCase();
+  const saved = String(savedStatus || '').toLowerCase();
+  return (tab === 'paused' || tab === 'interrupted') && (saved === 'done' || saved === 'stopped' || saved === 'error') ? saved : '';
+}
+
 /** Needs you: a question or gate, a pause (cost caps included), a failed run nobody opened yet, and a finished run
  *  whose PR has failing checks or conflicts with no fix run on it (`prNeeds`, D31). */
 export function needsYou({ kind = 'live', status = '', ask = false, unread = false, prNeeds = false } = {}) {
@@ -273,7 +284,7 @@ export function needsYou({ kind = 'live', status = '', ask = false, unread = fal
   if (s === 'paused') return true;
   if (prNeeds && s === 'done') return true;
   if (kind !== 'live') return false;
-  if (ask && s !== 'pausing' && s !== 'interrupted') return true;
+  if (ask && s !== 'pausing' && s !== 'interrupted' && !ENDED.has(s)) return true;
   return !!unread && FAILED.has(s);
 }
 

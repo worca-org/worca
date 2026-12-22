@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 await (await import('../src/core/git-available.mjs')).gitState();   // P0: a process that never probes reads git as missing
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,7 @@ async function freshRepo() {
 async function main() {
   process.env.WORCA_MOCK = process.env.WORCA_MOCK || '1'; // offline everywhere
   const home = await mkdtemp(join(tmpdir(), 'worca-cc-smoke-plugin-home-'));
-  process.env.WORCA_HOME = home; // BEFORE any core import runs a query — worcaHome()/getDb() resolve lazily
+  applyIsolatedHome(home); // BEFORE any core import runs a query — worcaHome()/getDb() resolve lazily
 
   const scratch = [home];
   try {

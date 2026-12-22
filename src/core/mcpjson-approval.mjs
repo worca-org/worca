@@ -29,6 +29,15 @@ function cerr(message, code) {
   return Object.assign(new Error(message), { code });
 }
 
+/**
+ * Parse an Antigravity `mcp_config.json`. An empty or whitespace-only file (Antigravity leaves its home one at 0 bytes
+ * after migrating, and agy runs normally with it) parses as `{}`: no servers. Throws on malformed JSON.
+ */
+function parseAgyMcpConfig(text) {
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  return body.trim() === '' ? {} : JSON.parse(body);
+}
+
 function git(projectDir, args) {
   if (!gitAvailable()) throw gitMissingError();
   return execFileSync('git', args, { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: guardedGitEnvSync(projectDir) });
@@ -99,7 +108,7 @@ async function readAgyRepoMcp(dir) {
     return { present: true, servers: null, error: err?.code || err?.message || 'read failed' };
   }
   let doc;
-  try { doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); }
+  try { doc = parseAgyMcpConfig(text); }
   catch (err) { return { present: true, servers: null, error: err?.message || 'invalid JSON' }; }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     return { present: true, servers: null, error: 'not a JSON object' };
@@ -227,7 +236,7 @@ export function agyUserMcpStatus({ homeDir = homedir() } = {}) {
     return { servers: [], error: err?.code || 'read error' };
   }
   let doc;
-  try { doc = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); }
+  try { doc = parseAgyMcpConfig(text); }
   catch { return { servers: [], error: 'invalid JSON' }; }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { servers: [], error: 'not a JSON object' };
   if (doc.mcpServers === undefined || doc.mcpServers === null) return { servers: [], error: null };

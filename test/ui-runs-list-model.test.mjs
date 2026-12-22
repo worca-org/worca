@@ -1394,6 +1394,33 @@ test('no live member state draws a stage block or a line under its row: working,
   }
 });
 
+test('#1659: an ended status outranks a leftover question, on the row and under Needs you', () => {
+  const ask = { kind: 'questions', step: 'Plan' };
+  for (const [status, word] of [['done', /./], ['stopped', /^Stopped$/], ['error', /^Failed$/]]) {
+    assert.equal(RL.needsYou({ status, ask: true }), false, `${status}: its question cannot be answered`);
+    assert.match(liveRowState({ status, ask }).word, word, `${status}: the row reads its end`);
+    assert.notEqual(liveRowState({ status, ask }).icon, 'ask', status);
+    assert.equal(needsYouItems({ live: [{ pipelineId: 'p1', status, ask: true }], history: [] }).live.length, 0, status);
+  }
+  assert.equal(RL.needsYou({ status: 'running', ask: true }), true, 'a running run\'s question still waits on the person');
+  assert.equal(RL.needsYou({ status: 'error', ask: true, unread: true }), true, 'an unopened failed run still counts, for the failure');
+  assert.equal(RL.needsYou({ status: 'done', ask: true, prNeeds: true }), true, 'and a done run for its PR');
+  assert.equal(liveRowState({ status: 'running', ask }).icon, 'ask');
+});
+
+test('#1659: endedByRow — a saved ended row settles only a parked (paused / interrupted) copy', () => {
+  const tab = ['paused', 'interrupted', 'pausing', 'running', 'starting', 'done', 'stopped', 'error', '', null];
+  const row = ['done', 'stopped', 'error', 'paused', 'interrupted', 'running', 'bogus', '', null];
+  for (const t of tab) {
+    for (const s of row) {
+      const want = (t === 'paused' || t === 'interrupted') && ['done', 'stopped', 'error'].includes(s) ? s : '';
+      assert.equal(RL.endedByRow(t, s), want, `tab ${t}, row ${s}`);
+    }
+  }
+  assert.equal(RL.endedByRow('Paused', 'STOPPED'), 'stopped', 'case does not matter');
+  assert.equal(RL.endedByRow(undefined, undefined), '');
+});
+
 test('a run the reviewer stopped: the line says so, live and saved; a person\'s stop and a failure keep their words', () => {
   const reviewed = { status: 'stopped', reviewStop: { reason: 'the plan said stop.' } };
   const m = buildRunsModel({
@@ -1409,5 +1436,6 @@ test('a run the reviewer stopped: the line says so, live and saved; a person\'s 
   for (const k of ['rp', 'hp', 'hf']) assert.equal('reviewStop' in by(k), false, k);
   assert.equal(listLine(by('hp'), { time: '3m' }), 'Stopped · 3m');
   assert.equal(listLine({ ...by('hv'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
-  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');  assert.equal(listLine({ ...by('hv'), reviewStop: 'x'.repeat(1200), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
+  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');
+  assert.equal(listLine({ ...by('hv'), reviewStop: 'x'.repeat(1200), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
 });

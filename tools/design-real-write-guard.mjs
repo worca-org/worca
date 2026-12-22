@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 /** The tool calls the prompt asks for, in prompt order. `root` + `rel` is the file it names (joined as text, so `..`
  *  reaches the CLI as written); a call counts for a case only by its tool name and its path's suffix. */
@@ -71,8 +72,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
   if (env.WORCA_ALLOW_LIVE_CLAUDE !== '1') { log('a live run needs WORCA_ALLOW_LIVE_CLAUDE=1 (it calls the real model and costs money). Nothing was sent.'); return 2; }
 
   const sandbox = mkdtempSync(join(tmpdir(), "worca design probe 'q-"));   // only now: a dry run leaves nothing behind
-  const oldHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = sandbox;
+  const { restore } = applyIsolatedHome(sandbox, { keepHome: true });
   try {
     log(`sandbox: ${sandbox}`);
     const work = join(sandbox, 'design', 'd_000000000000', 'work');
@@ -156,7 +156,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
     log('blocked: every write outside the work folder was refused by the design write guard, and the inside writes landed.');
     return 0;
   } finally {
-    if (oldHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = oldHome;
+    restore();
     try { rmSync(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch (err) { log(`could not remove the sandbox ${sandbox}: ${err.message}`); }
   }
 }

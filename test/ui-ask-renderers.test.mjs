@@ -141,6 +141,7 @@ test('card-chrome: plainAsk is any run with a pending question; plainFormDrawn n
   assert.equal(plainAsk({ pendingQuestion: null }), false);
   assert.equal(plainAsk({}), false);
   assert.equal(plainAsk(null), false);
+  for (const status of ['done', 'stopped', 'error']) assert.equal(plainAsk({ status, pendingQuestion: pq }), false, `an ended run is asked nothing: ${status}`);
   const doc = new JSDOM('<!doctype html><div id="a"><div class="qpanel"></div></div><div id="b"><div class="qpanel hidden"></div></div>').window.document;
   const shown = doc.getElementById('a');
   const run = { pendingQuestion: pq };
