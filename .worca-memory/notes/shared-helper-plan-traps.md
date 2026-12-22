@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T09:31:21.664Z
+updated: 2026-12-22T10:11:09.756Z
 author: Denislav Prinov
 ---
 
@@ -23,9 +23,12 @@ not run. Check the other way round: for each changed file that is not a hub, `gi
   makes a plain git reader refuse some repositories).
 - clean-up made half-way: a `close` returned by `prepare()` does not exist when `prepare()` throws. Register each clean-up as it is made.
 - a `?.` that looks needless: `child.stdout?.on`. On EMFILE / ENFILE `spawn` returns a child with no stdio and emits `error` later;
-  without the `?.` the throw comes before the `error` listener and the server ends (`runGit`, review major).
-- a sentence that is true at one site only: `UNREACHABLE_DETAIL` says "Nothing was changed", which is false after an earlier request of
-  the same press saved, or when only the answer was lost. Use `bareReason` there, and grep every save that sends more than one request.
+  without the `?.` the throw comes before the `error` listener and the server ends (`runGit`, review major; ten more sites had it).
+  A new `spawn` gets a row in `test/spawn-no-descriptors.test.mjs` (`withNoDescriptors` in `test/helpers/no-descriptors.mjs`).
+- a sentence that is true at one site only. A lost connection never proves "Nothing was changed": an earlier request of the same press
+  may have saved, or only the answer was lost. http.mjs words it by method (`UNREACHABLE_DETAIL` for a write, `UNREACHABLE_READ` for
+  a GET), so pass the `method` to `refusalText`, and use `bareReason` inside another sentence.
+- the check that an ok answer can be painted: the shared reader turns an unreadable body into `{}`, and a `paint(data)` empties the card.
 
 **A short import name (`h`, `el`, `svg`) can be hidden inside the function that calls it.** Replacing a closure `make` by the
 imported `h` in `chat/branch-tree.mjs` met a `const h = el.offsetHeight` further down the same function: a ReferenceError at the
@@ -33,9 +36,8 @@ first call, while `node --check` stays quiet. After a scripted change, run ESLin
 `no-use-before-define`, `no-shadow`) over old and new copies and read only the new findings; import under another name where one
 hits.
 
-**A `function` turned into a `const` closure breaks the callers above it.** `menuIcon` in `design/export-dialog.mjs` became
-`const menuIcon = …` below its first use: 50 design tests died with "Cannot access before initialization", while `node --check`
-and ESLint with `functions: false` stayed quiet. List the names that were `function` before and are `const` now, and look for a use
+**A `function` turned into a `const` closure breaks the callers above it** ("Cannot access before initialization" in 50 design
+tests), while `node --check` and ESLint with `functions: false` stay quiet. List the names that were `function` before and are `const` now, and look for a use
 above each.
 
 **A builder can be held back by a test that matches its source line.** The Workflows toolbar's `btn` was skipped because
@@ -47,22 +49,17 @@ above each.
 **Markup before and after, over the existing view tests** (88 files, 500,000 elements, about 20 s): preload a module that wraps
 JSDOM and, at exit, writes a count per shallow signature of every element (tag, sorted classes, sorted attributes, own text). Run
 the same test list on the checkpoint copy and on the tree and print only the signatures whose count differs. Seed `Math.random`;
-what still differs from run to run is clock text, temp paths and frame timing, so repeat a noisy file twice before reading it.
+clock text, temp paths and frame timing still differ from run to run.
 
 **A scanner of source text that starts to skip strings also needs to know a regex and a template.** Making the workspace-map
 bracket loops skip strings lost a route: the quote in `url.replace(/'/g, '')` opened a "string" that hid the closing bracket. A
-rule "a string ends at its line's end" ran a template body over several lines into the next call. Both were right before, in the
-copies that skipped nothing. `spanToClose` (detectors/lib/code.mjs) handles both; extend it, do not write a new loop.
+rule "a string ends at its line's end" ran a template body over several lines into the next call. `spanToClose` (detectors/lib/code.mjs) handles both; extend it, do not write a new loop.
 - Proof that a detector or parser still answers the same: run the old module (a `git archive` or tar copy) and the new one over
   every source file of src, ui, test, tools and node_modules (16,700 files, about 30 s) and print only the differing facts. Drive
   `det.detect({ rel, text }, ctx)` and `det.finish(ctx)` directly, with `ctx = { member, members, files, state: {} }`.
 
-**In a decomposed run a sibling's half-edited hub file reds test files whole** (`SyntaxError` at load, gone two minutes later). Read
-the lines above the SyntaxError for the file, `node --check` it, then rerun only the red files.
-
-**The helper's test does not hold the places that call it.** Breaking 35 replaced call sites one at a time left 8 green with the
-helper fully tested: the copies never had a test (the env strip of `marketplace-publish`, the queue of `makeGitProject`, a masked
-key in "Edit a copy", the failure class of `automation-azure`). After the merge, break each call site, not the helper.
+**The helper's test does not hold the places that call it.** Breaking 35 replaced call sites one at a time left 8 green: the copies
+never had a test. After the merge, break each call site, not the helper.
 
 **Path checks that look alike answer differently.** Twenty copies of "is p inside root" moved to `pathInside` (fs-scope.mjs):
 - One built on `path.relative` ignores case on Windows without saying so; a prefix compare does not. The first kind needs
@@ -85,8 +82,8 @@ the stand-in once first, pass `guard: false` where the guard is not the subject,
 entry of the one still running. Start the third call after the first has ended, while the second is held.
 
 **HTTP clients merged into one: a fake answer that is complete at once hides WHEN the body is read.** Bitbucket Server recorded a 429
-from the headers; the shared client read the JSON first. 382 tests and 57 mutants stayed green, but a slow body held the limit window
-back for up to 20 s, and a watch said `failed` for `rate-limit`. List for each copy what it decides before the body, and pin it with
+from the headers; the shared client read the JSON first. All tests and mutants stayed green, but a slow body held the limit window
+back for up to 20 s. List for each copy what it decides before the body, and pin it with
 a fake whose `json()` sets a flag. Compare old and new over a real socket that sends the headers first.
 
 **Old against new `applySettingsPatch` over odd values:** `setWorcaRoot` and `setProjectsRoot` MAKE the folder they get, a relative one

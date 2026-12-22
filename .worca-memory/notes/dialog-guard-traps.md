@@ -2,7 +2,7 @@
 name: dialog-guard-traps
 description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
 paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
-updated: 2026-12-22T09:31:21.664Z
+updated: 2026-12-22T10:11:09.756Z
 author: Denislav Prinov
 ---
 
@@ -25,9 +25,12 @@ page. The Models panel and the Runs selection have such a listener too, not only
 
 **The "Discard changes?" question does not stop work the dialog has out.** Moving a dialog onto the guard as a form turns "Escape
 closes and aborts" into "Escape asks", and the request goes on behind the question. Run setup's note check answered meanwhile and the
-run started (review, 2026-12-22, major). For every `canClose` / `busy` that is true while something is out ("may close, and closing
-aborts"), Escape must skip the question and act like Cancel. Pin it: hold the request, press Escape, expect the abort, no question
-and no follow-up request. The Cancel button's row does not cover it.
+run started (review, 2026-12-22, major). Give the guard `stops: () => <work is out>` wherever closing stops the work (a check before
+a start, a list of writes sent one after another): Escape then closes a changed form unasked, like Cancel.
+- Pin it: hold the request, press Escape, expect no question, the abort and no follow-up request. The Cancel button's row does not
+  cover it. Give `stops` its row in each wrapper too (`openModal`, `createSheet`, `createDialog`): one that drops it stays quiet.
+- After each `await` of such work ask whether THIS dialog is still on screen (`pluginModalShows(node)`, `layer().shows(node)`).
+  `isConnected` is not enough: a closed `#plugin-modal` keeps its last body.
 
 **Anything that makes the rest of `<body>` inert must skip `dialog[open]`,** or the question cannot be pressed.
 
