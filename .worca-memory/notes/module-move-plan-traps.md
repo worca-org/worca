@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T16:22:53.886Z
+updated: 2026-12-22T16:33:12.854Z
 author: Denislav Prinov
 ---
 
@@ -37,6 +37,10 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   request is recorded and billed as `local`, and no test goes red.
 - **Splitting artifacts.mjs:** `rowToState` -> `listSubAgents`, `readRunProgress` -> `readPipelineExtras`, `writeState` ->
   `toPipelineRow`. State, parts and record cycle unless `readRunProgress` lives with the lookups.
+- **A doc comment is not always the next function's.** In a file that grew by insertion, a new function often lands between a function's JSDoc
+  and the function (five times in artifacts.mjs), so a cut by "comment plus the next declaration" sends the doc to the wrong module.
+  Read the comments that stand in a row before cutting. Split with a script (acorn for the declarations, eslint-scope for the free names of each
+  new file, which gives its imports), then compare every declaration's text old against new: only `export` and `import('./` may differ.
 - **The how-it-works guides name page text by file.** `ui/public/how-it-works/guides/*.mjs` `controls` hold `{ label, file, find }`, mostly
   `ui/public/app.js`: moving a literal or a label out of that file reds `test/ui-how-it-works-copy.test.mjs`, which no close list
   of the plan named. Before a move, grep the guides for the file and move `file` / `find` with the text.
