@@ -184,7 +184,8 @@ A `load` row is one `path_glob_match` event from Claude Code's
 
 A `drain` row follows each hook file. It counts the lines read, the rows kept,
 `duplicates`, `overCap` (rows the size cap dropped), `refused` (oversize,
-malformed, another load reason, an unsafe path), `truncatedBytes` and
+malformed, another load reason, an unsafe path), `truncatedBytes` (bytes past
+the 2 MiB read cap: not kept as rows, still counted in the usage tally) and
 `bytesUnknown`. An execution whose hook was on but loaded nothing gets a `drain`
 row with `hookFile: absent`. The file holds at most 8 MiB of load rows plus
 256 KiB for drain rows. Rows past the cap are counted only, and the run log

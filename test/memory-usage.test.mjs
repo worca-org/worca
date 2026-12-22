@@ -567,6 +567,28 @@ test('U9: links: never written or read through, the hook file still counts or is
 });
 const readdirSyncSorted = (d) => fs.readdirSync(d).sort();
 
+test('U16: a hook file over the read cap still tallies every line past it; only the kept rows are capped', async () => {
+  const notes = ['project/billing.md', 'project/billing.md', 'project/n2.md', 'project/n3.md', 'project/n4.md', 'project/n5.md'];
+  const lines = notes.map((n, i) => hookLine(n, { t: `src/f${i}.js` }));
+  const tallyOf = async (opts) => {
+    const pipe = await pipeWith('e1.jsonl', lines);
+    const tally = createUsageTally();
+    const res = await drainMemoryLoads(pipe, 'e1', DIRS, tally, opts(pipe));
+    const rows = opts.retained ? await keptRows(pipe) : null;
+    await rm(pipe, { recursive: true, force: true });
+    return { hits: tally.events().map((e) => e.note).sort(), res, rows };
+  };
+  const capped = await tallyOf(() => ({ hookFileMax: lines[0].length * 2 + 10, retain: retainOpts({ execution: { executionId: 'e1', nodeId: 'n1', role: 'x' } }) }));
+  const whole = await tallyOf(() => ({}));
+  assert.ok(capped.res.truncatedBytes > 0);
+  assert.equal(capped.res.lines, 2, 'rows come from the capped prefix only');
+  assert.deepEqual(capped.hits, whole.hits, 'the cap never changes the tally');
+  assert.equal(whole.hits.length, 5);
+  // the same with retention off (a busy lock or a defragment drain)
+  const plain = await tallyOf(() => ({ hookFileMax: lines[0].length * 2 + 10 }));
+  assert.deepEqual(plain.hits, whole.hits);
+});
+
 test('U10 + U11: a hook file over the read cap keeps its prefix up to the last newline; no bytes Map marks every row unknown', async () => {
   const lines = Array.from({ length: 6 }, (_, i) => hookLine('project/billing.md', { t: `src/billing/f${i}.js` }));
   const pipe = await pipeWith('e1.jsonl', lines);

@@ -224,7 +224,7 @@ const newClaim = () => `${Date.now().toString(36)}${randomBytes(4).toString('hex
 /**
  * Drain hook files: one execution's, or every one left in the dir (`executionId` null: the run-end and resume drains,
  * which also take `.claimed` leftovers of a drain that crashed). Each file is claimed (renamed), read without following a
- * link or blocking (at most `hookFileMax` bytes, cut at the last newline), retained (with `opts.retain`), removed, and
+ * link or blocking (rows from at most `hookFileMax` bytes, cut at the last newline; the rest is still tallied), retained (with `opts.retain`), removed, and
  * right after its own removal tallied: each `path_glob_match` line → a `hit` in `tally`, malformed lines skipped, exactly
  * as before retention. A retention failure never changes the tally: it is reported as `retainError`.
  * Never throws (best-effort, as before retention): an error on one hook file leaves it for a later drain (counted in
@@ -285,6 +285,14 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
       await unlink(claimed).catch(() => {}); res.refused.unsafePath += 1; return true;
     }
     let body; let truncated = 0;
+    const pending = [];
+    // The tally of one line, exactly as before retention: a `path_glob_match` → a hit, anything else nothing.
+    const tallyLine = (line) => {
+      let e;
+      try { e = JSON.parse(line); } catch { return; }
+      if (e?.r !== 'path_glob_match') return;
+      pending.push({ ref: noteOfMemoryRel(e.f, dirs), trigger: typeof e.t === 'string' ? e.t : null });
+    };
     try {
       const fst = await fh.stat();
       if (!fst.isFile()) { await unlink(claimed).catch(() => {}); res.refused.unsafePath += 1; return true; }
@@ -293,7 +301,20 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
       if (buf.length > hookFileMax) {
         const cut = buf.subarray(0, hookFileMax).lastIndexOf(0x0a) + 1;
         body = buf.subarray(0, cut);
-        truncated = Math.max(fst.size, buf.length) - cut;
+        // Only the retained rows are capped: the rest is read in chunks and still counted, so the cap never changes
+        // the tally.
+        let pos = cut; let rest = 0; let partial = '';
+        const chunk = Buffer.allocUnsafe(64 * 1024);
+        for (;;) {
+          const { bytesRead } = await fh.read(chunk, 0, chunk.length, pos);
+          if (!bytesRead) break;
+          pos += bytesRead; rest += bytesRead;
+          const parts = (partial + chunk.toString('utf8', 0, bytesRead)).split('\n');
+          partial = parts.pop();
+          for (const l of parts) if (l.trim()) tallyLine(l);
+        }
+        if (partial.trim()) tallyLine(partial);
+        truncated = rest;
       }
     } finally { await fh.close(); }
     res.claims += 1;
@@ -305,15 +326,12 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     const execution = { executionId: ex.executionId ?? null, execFile: base, nodeId: ex.nodeId ?? null, role: ex.role ?? null };
     const late = executionId != null ? false
       : retain?.drainedExecutions instanceof Set ? [...retain.drainedExecutions].some((id) => execFileOf(id) === base) : null;
-    const rows = []; const refused = zeroRefused(); const pending = [];
+    const rows = []; const refused = zeroRefused();
     let bytesUnknown = 0;
     lines.forEach((line, n) => {
       const p = parseMemoryLoadLine(line, { dirs, bytes: retain?.bytes, bytesFrom: retain?.bytesFrom, at, drain: retain?.drain ?? null, claim, n, execution, late });
       if (p.ok) { rows.push(p.row); if (p.row.bytes === null) bytesUnknown += 1; } else refused[REFUSED_KEY[p.reason]] += 1;
-      let e;
-      try { e = JSON.parse(line); } catch { return; }
-      if (e?.r !== 'path_glob_match') return;
-      pending.push({ ref: noteOfMemoryRel(e.f, dirs), trigger: typeof e.t === 'string' ? e.t : null });
+      tallyLine(line);
     });
     res.lines += lines.length; res.truncatedBytes += truncated; res.bytesUnknown += bytesUnknown;
     for (const k of Object.keys(refused)) res.refused[k] += refused[k];
