@@ -29203,11 +29203,14 @@ function paintHdHeaderMeta(screen, record, data) {
   const same = (br.sameAsSource === true || record.sameAsSource === true) && (br.mergeBack || record.mergeBack)?.merged !== false;
   // Merged back: the hidden branch was fast-forwarded into the source and deleted, so never offer its name.
   const mergedBack = same && (br.mergeBack || record.mergeBack)?.merged === true;
-  base.textContent = dropped ? 'No branch: no changes in this project'
+  // A run on its source branch that committed nothing: say so once, instead of "Merged into main".
+  const nothing = st.nothingChanged === true || record.nothingChanged === true;
+  // The state line above already reads "Nothing changed": say it once, so the branch row stays empty for it.
+  base.textContent = nothing ? '' : dropped ? 'No branch: no changes in this project'
     : (source ? (mergedBack ? `Merged into ${source}` : `${source} ${same ? '←' : '→'}`) : '');
-  base.hidden = !dropped && !source;
-  copyBtn.hidden = dropped || mergedBack || !feature;
-  if (feature && !dropped && !mergedBack) {
+  base.hidden = nothing || (!dropped && !source);
+  copyBtn.hidden = dropped || nothing || mergedBack || !feature;
+  if (feature && !dropped && !nothing && !mergedBack) {
     screen.querySelector('.hd-branch-name').textContent = feature;
     if (copyBtn.dataset.bound !== '1') {              // paintHdHeaderMeta re-runs (refreshHdFromRow)
       copyBtn.dataset.bound = '1';
@@ -37226,6 +37229,7 @@ const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
   ...(p && p.reviewStop && typeof p.reviewStop.reason === 'string' ? { reviewStop: { reason: p.reviewStop.reason } } : {}),
+  ...((p && p.nothingChanged === true) || (st && st.nothingChanged === true) ? { nothingChanged: true } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -38879,9 +38883,10 @@ function rdModelRun(r) {
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
   const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
-  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
+  const nothingChanged = !!(h && h.nothingChanged);      // the live run carries no such fact: take History's
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource || nothingChanged
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...(nothingChanged ? { nothingChanged } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you

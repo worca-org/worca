@@ -21,6 +21,30 @@ export function writesProjectOf(manifest) {
   return !agents.every((n) => n.writesProject === false);
 }
 
+/** One branch record's positive evidence that the run delivered nothing (anything doubtful counts as delivered). */
+function recordUnchanged(rec, workMode) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (workMode === 'folder') {
+    const c = rec.changes && rec.changes.counts;
+    return !!c && (c.added | 0) + (c.modified | 0) + (c.deleted | 0) === 0;
+  }
+  if (rec.sameAsSource === true) return !!rec.mergeBack && rec.mergeBack.merged === true && rec.mergeBack.commits === 0;
+  return !!rec.branchDeleted && rec.branchDeleted.reason === 'unchanged';
+}
+
+/**
+ * True when a run whose workflow writes the project worked on a repository or folder and every one of its records says
+ * it delivered nothing. A workspace scan, a no-project run, no records, or any doubtful record: false.
+ * @param {{ manifest: object|null, workMode: string, scan?: boolean, records: object[] }} a
+ * @returns {boolean}
+ */
+export function nothingChangedOf({ manifest, workMode, scan = false, records } = {}) {
+  if (scan || (workMode !== 'git' && workMode !== 'folder')) return false;
+  if (!writesProjectOf(manifest)) return false;
+  const recs = Array.isArray(records) ? records : [];
+  return recs.length > 0 && recs.every((r) => recordUnchanged(r, workMode));
+}
+
 /**
  * The audit sentence for files changed anyway by a run whose steps do not change the project.
  * @param {string[]} paths the changed paths (a rename's new path only)

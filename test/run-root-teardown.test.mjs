@@ -360,6 +360,7 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
     assert.equal(orch2.runRootMode, 'detached', 'resume honored the RECORDED mode');
     assert.ok(!existsSync(runRoot),
       `a detached run finishing after a resume must tear its run root down too: ${runRoot}`);
+    assert.equal(orch2.getState().nothingChanged, true, 'a resumed run that commits nothing records the same fact as a fresh one');
   });
 });
 
@@ -1401,5 +1402,35 @@ test('a run of agents that do not write the project and changed nothing: no rete
     assert.ok(!existsSync(join(worcaHome(), 'runs', st.id)), 'no run root is kept');
     const manifest = JSON.parse(await readFile(join(st.pipelineDir, 'run.json'), 'utf8'));
     assert.equal(manifest.retain ?? null, null);
+  });
+});
+
+// planOnly's agent (planner) does not declare writesProject:false, so its run counts as a code run that commits nothing.
+// (The artifact-only side is covered by nothingChangedOf in test/writes-project.test.mjs.)
+const codeNoop = planOnly;
+const savedOutcome = (id) => JSON.parse(getDb().prepare('SELECT outcome FROM pipelines WHERE id = ?').get(id).outcome || '{}');
+
+for (const mode of ['detached', 'legacy']) {
+  test(`${mode}: a code run that commits nothing stays done and records nothingChanged`, async () => {
+    const repo = await freshRepo();
+    await withMode(mode, async () => {
+      const orch = await codeNoop(repo);
+      const res = await orch.run();
+      assert.equal(res.status, 'done', JSON.stringify(res));
+      const st = orch.getState();
+      assert.equal(st.branch.branchDeleted?.reason, 'unchanged');
+      assert.equal(st.nothingChanged, true);
+      assert.equal(savedOutcome(st.id).nothingChanged, true, 'saved on the row');
+    });
+  });
+}
+
+test('a stopped code run never records nothingChanged', async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    const orch = await codeNoop(repo);
+    const res = await stopAt(orch, afterStarts(1));
+    assert.equal(res.status, 'stopped', JSON.stringify(res));
+    assert.equal(orch.getState().nothingChanged, undefined);
   });
 });

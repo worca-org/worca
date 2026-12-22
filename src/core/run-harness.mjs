@@ -72,7 +72,7 @@ import {
   RETAIN_REASONS, removeRunMcpConfig,
 } from './run-manifest.mjs';
 import { removeRunScratch } from './run-manifest.mjs';
-import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
+import { writesProjectOf, nothingChangedOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
 import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow } from './run-context.mjs';
 import { unapprovedAgyMcpStatus, agyMcpRefusalText, agyUserMcpStatus } from './mcpjson-approval.mjs';
@@ -6343,6 +6343,7 @@ export class RunHarness extends EventEmitter {
     if (this.runRootMode !== 'detached') {
       if (this.isWorkspace) await this._teardownWorktreeAll();
       else await this._teardownWorktree();
+      await this._noteNothingChanged();
       return;
     }
     const pipelineDir = this.pipeline?.dir || null;
@@ -6512,7 +6513,25 @@ export class RunHarness extends EventEmitter {
         }
       }
     }
+    await this._noteNothingChanged();
     await this._persist().catch(() => {});
+  }
+
+  /**
+   * Record `state.nothingChanged` on a done run whose workflow writes code, that worked on a repository or folder and
+   * delivered nothing (every record says so: see nothingChangedOf). Never changes the status; never throws.
+   */
+  async _noteNothingChanged() {
+    try {
+      if (this.state.status !== 'done') return;
+      const records = this.isWorkspace ? Object.values(this.state.branches || {}) : [this.state.branch];
+      const unchanged = nothingChangedOf({
+        manifest: this.state.stepper, workMode: this.workMode, scan: this._isWorkspaceScan(), records,
+      });
+      if (!unchanged) return;
+      this.state.nothingChanged = true;
+      await this._persist();
+    } catch { /* a fact for the sequence gate; never fails the run */ }
   }
 
   /**

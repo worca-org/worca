@@ -337,6 +337,7 @@ function finishedWords(r, mode) {
   // A workspace run's branch record mirrors its first member only: the others may have work to ship.
   const one = r.target !== 'workspace' && !(r.branches && typeof r.branches === 'object');
   const br = one && r.branch && typeof r.branch === 'object' ? r.branch : null;
+  if (r.nothingChanged === true) return { word: 'Done', line: 'Done · Nothing changed' };   // a code run that committed nothing
   return br && br.branchDeleted ? { word: 'Done', line: 'Done' } : null;
 }
 

@@ -334,3 +334,11 @@ test('groupPrWords: 2 in review, 3 merged', async () => {
   assert.equal(groupPrWords(2, false), '2 pull requests in review');
   assert.equal(groupPrWords(3, true), '3 pull requests merged');
 });
+
+test('a member that finished without changing anything: headline and help', () => {
+  const run = (state) => RUN_STATE_ROWS.find((x) => x.state === state).run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null, stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [{ position: 1, title: 'R1', pipelineId: 'p1', run: run('ready') }, { position: 2, title: 'R2', pipelineId: 'p2', run: run('failed') }] }, { now: NOW });
+  const c = groupCard(row, { now: NOW, at });
+  assert.deepEqual([c.headline, c.help, c.tone], ['Run 2 finished without changing anything', 'Nothing was committed. No run is queued after it.', 'stopped']);
+});

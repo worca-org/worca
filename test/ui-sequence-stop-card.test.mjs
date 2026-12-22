@@ -200,3 +200,10 @@ test('a card the reviewer stopped names it with the reason on one line, the full
   assert.match(rule[1], /white-space:nowrap/);
   assert.match(rule[1], /text-overflow:ellipsis/);
 });
+
+test('a run that changed nothing: the stopped mark and its head', () => {
+  const { ctx } = ctxOf();
+  const el = buildSequenceStopCard(block({}, { reason: 'no-changes', waiting: 1, alsoSkips: [] }), ctx).el;
+  assert.equal(el.querySelector('.status-dot').dataset.state, 'waiting');
+  assert.equal(el.querySelector('.ask-seqstop-head').textContent, '“Invites” finished without changing anything');
+});

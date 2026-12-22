@@ -696,3 +696,11 @@ test('base-not-fetched reads as words: a ref, a base holding a slash, no ref; ot
   const line = runModel({ status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'base-not-fetched:upstream/dev', fixRuns: 0 } }).line;
   assert.match(line, /base commit is not in upstream\/dev/);
 });
+
+test('a git run with nothingChanged reads Done · Nothing changed; a folder run keeps its words', () => {
+  const git = runModel({ status: 'done', nothingChanged: true, branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS);
+  assert.equal(git.line, 'Done · Nothing changed');
+  assert.equal(runModel({ status: 'done', branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS).line, 'Done');
+  const folder = runModel({ status: 'done', nothingChanged: true, workMode: 'folder', changes: { counts: { added: 0, modified: 0, deleted: 0 } } }, OPTS);
+  assert.equal(folder.line, 'Finished · no files changed');
+});
