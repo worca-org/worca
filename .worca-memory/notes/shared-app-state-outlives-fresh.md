@@ -2,7 +2,7 @@
 name: shared-app-state-outlives-fresh
 description: Moving a ui-*.test.mjs onto useSharedApp, or a shared-app row that is red alone or only after another row: what app.js keeps across fresh() and how to put it ba
 paths: test/ui-*.test.mjs, test/helpers/shared-app-boot.mjs
-updated: 2026-12-22T00:40:37.846Z
+updated: 2026-12-22T17:55:27.028Z
 author: Denislav Prinov
 ---
 
@@ -21,6 +21,8 @@ app.js holds in memory. Found on the Settings, Models, onboarding, Runs and run 
 - **Onboarding status**: read again 250 ms after an `onboarding-changed` frame. Wait for the GET, not a number of ticks.
 - **Interface mode**: a refused switch falls back to the last CONFIRMED level, the `uiLevel` of GET `/api/settings` read after a
   `settings-changed` frame. Setting `data-level` or storage alone is not enough.
+- **Team metrics and team policy answers** (`/scopes`) are kept 15 s, so a row reads the empty answer of the row before. Send a
+  `team-metrics-changed` / `team-policy-changed` frame first, and assert after both have answered.
 - **Jobs › Show all** has no `aria-expanded`: fold it when its text reads "Show less".
 - **Runs and run pages** remember per run id (a finished row that lingers, a row marked read, a finish notice, the start time)
   and per project (its Away mode, why a click was refused): give every page its OWN run id, pipeline id and project path. An id
