@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T10:11:09.756Z
+updated: 2026-12-22T14:35:45.964Z
 author: Denislav Prinov
 ---
 
@@ -77,6 +77,10 @@ every caller of a newly gated runner ask what it does with a failure: where it d
 `runGit`'s limit also pays for the guard's config listing: a 400 ms row was green alone and red with four test runs beside it. Start
 the stand-in once first, pass `guard: false` where the guard is not the subject, use 1,500 ms and start such rows together
 (`fakeGit` / `warm` / `checkRowsTogether` in `test/git-run.test.mjs`).
+
+**A clock row in one time zone does not pin the zone.** A mutant that drops `timeZone` from the weekday stayed green: the machine's own zone
+gave the same day. Assert one moment in the two zones furthest apart (`Pacific/Kiritimati` and `Etc/GMT+12`, 26 h): their weekdays
+always differ, so no machine's own zone can answer both (`test/run-steps.test.mjs`).
 
 **A queue helper needs a row for a third call.** "In order" rows queue all calls at once and stay green when a finished job drops the
 entry of the one still running. Start the third call after the first has ended, while the second is held.

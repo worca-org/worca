@@ -1,14 +1,14 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, changing package.json dependencies, installing a run worktree, running a mutation sweep, or testing an engine adapter
-updated: 2026-12-22T04:36:03.539Z
+updated: 2026-12-22T14:35:45.964Z
 author: Denislav Prinov
 ---
 
 ## Known reds
 In a worca run `tools/test.mjs` (`suiteTmpOutsideWorca`) moves the suite's temp files to `/tmp/worca-cc-test-tmp-<pid>-*`, and macOS
 `/tmp` is a symlink to `/private/tmp`. Red before any change:
-- path vs realpath, scoped and full (on `dev` too): `api-workflow-test-project-try.test.mjs:268` run-root mode legacy;
+- path vs realpath, not always (all green, scoped, on 2026-12-22, on `dev` too: run a `dev` copy before blaming either side): `api-workflow-test-project-try.test.mjs:268` run-root mode legacy;
   `api-workflow-test-round2.test.mjs:55` rowToState and `:122` turning a row into a folder; `workflow-test-project-copy.test.mjs:187`
   an enclosing repository is never written; `workflow-test-project-key.test.mjs:71` a git run in the copy.
 - Full suite only, green alone: `egress-policy.test.mjs:204` "child env: proxy variables only while enforcing" and `:254` "notice: an
