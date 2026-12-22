@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T13:27:36.354Z
+updated: 2026-12-22T14:20:31.930Z
 author: Denislav Prinov
 ---
 
@@ -37,5 +37,8 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   request is recorded and billed as `local`, and no test goes red.
 - **Splitting artifacts.mjs:** `rowToState` -> `listSubAgents`, `readRunProgress` -> `readPipelineExtras`, `writeState` ->
   `toPipelineRow`. State, parts and record cycle unless `readRunProgress` lives with the lookups.
+- **The how-it-works guides name page text by file.** `ui/public/how-it-works/guides/*.mjs` `controls` hold `{ label, file, find }`, mostly
+  `ui/public/app.js`: moving a literal or a label out of that file reds `test/ui-how-it-works-copy.test.mjs`, which no close list
+  of the plan named. Before a move, grep the guides for the file and move `file` / `find` with the text.
 - **Route layers of `tools/split-by-feature/equivalence.mjs` hold a hash of the handler's source**: compare kind, path, methods and
   handler count when a move rewrites handlers.
