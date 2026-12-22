@@ -442,3 +442,19 @@ test('the footer Pull request: a chain with a PR keeps Pull request out', () => 
   const root = mount('later-works', { facts: prFacts, row: prFactRow('later-works', [GH(9)]) }).root;
   assert.equal(prFact(root).hidden, true);
 });
+
+test('a sequence stopped at a last run that delivered nothing: End here and Retry run 2, no Create PR, no Cancel', () => {
+  const base = S('ready').row.members[0].run;
+  const stopRow = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...base, ...(i === 2 ? { nothingChanged: true } : {}) } })) }, { now: S('ready').now });
+  const heads = [];
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const root = buildGroupPage(doc);
+  doc.body.append(root);
+  paintGroupPage(root, { row: stopRow, project: 'worca', tab: 'runs', now: S('ready').now, facts: S('ready').facts }, { ...NOOP, paintHead: (a, s, h) => heads.push(h) });
+  const head = heads.at(-1);
+  assert.equal(head.cta, null);
+  assert.deepEqual(head.after.map((b) => [b.id, b.label]), [['seq-skip', 'End here'], ['seq-retry', 'Retry run 2']]);
+  assert.equal(root.querySelectorAll('[data-model-action="ship"]').length, 0);
+  assert.equal(root.querySelector('.gcard-help').textContent, 'Nothing was committed. No run is queued after it.');
+});

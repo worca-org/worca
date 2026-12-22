@@ -50,7 +50,7 @@ const SETTLED = new Set(['done', 'skipped', 'canceled']);
 /** Will the sequence still open its own pull request? (D4) `rows` are the members' pipelines rows. */
 function opensItself(view, members, rows, { prOpening, prSettling, finishing }) {
   const { open, mode, url } = view.pr;
-  if (open === 'none' || url) return false;
+  if (open === 'none' || url || view.stop) return false;   // a stopped sequence opens nothing until it is answered
   if (mode === 'one') return !view.canceledAt && (!view.endedAt || !!prOpening(view.id));
   const real = members.filter((m) => !m.plans);
   if (real.some((m) => !SETTLED.has(m.state))) return true;

@@ -354,6 +354,14 @@ test('a sequence group row folds its runs and its waiting tickets, and a waiting
   const sk = groupRow(skipped, { now: NOW });
   assert.deepEqual([sk.model.state, sk.model.line, sk.source], ['ready', 'Ready to ship · 2 of 3 done', 'main']);
   assert.deepEqual(groupRow({ ...finished, groupKind: 'chain' }, { now: NOW }).model.actions, ['ship']);
+  // The server's stop at a settled last run (it delivered nothing): the row reads stopped, needs you, and offers no ship.
+  const halted = groupRow({ ...finished, stop: { position: 2, title: 'Run 2', reason: 'no-changes', waiting: 0, alsoSkips: [] } }, { now: NOW });
+  assert.deepEqual([halted.needs, halted.model.state, halted.model.actions.includes('ship')], [true, 'stopped', false]);
+  assert.equal(halted.pipelineId, 'p2');
+  // Only a no-changes stop flags a member: a failed stop keeps the failed words.
+  const failedStop = groupRow({ ...finished, members: [finished.members[0], { ...finished.members[1], run: { status: 'error' } }],
+    stop: { position: 2, title: 'Run 2', reason: 'failed', waiting: 0, alsoSkips: [] } }, { now: NOW });
+  assert.equal(failedStop.model.state, 'failed');
 });
 
 test('a growing sequence\'s row reads Planning while its planning run works, then counts its build runs (chat flow C15)', () => {

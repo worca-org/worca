@@ -40,7 +40,7 @@ import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
 import { kindChip } from './run-kind.mjs';
 import { groupReviewReason } from '../../src/shared/run-group-words.mjs';
 import { groupRowLine } from '../../src/shared/run-group-row-words.mjs';
-import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
+import { memberRunNumber, isGrowStop } from '../../src/shared/run-sequence-words.mjs';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -593,7 +593,9 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
   const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}),
-    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}) }));
+    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}),
+    // The server's stop (not a growth stop) names this settled run: groupModel reads the sequence as stopped at it.
+    ...(g.stop && g.stop.reason === 'no-changes' && !mb.plans && mb.position === g.stop.position ? { stopHere: true } : {}) }));
   // `source` (a stack's start branch, set by app.js runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
   const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || g.opens || null, memo: g.memo || null, grow: g.grow || null,
     source: g.source || null }, { now });

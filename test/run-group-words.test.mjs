@@ -342,3 +342,26 @@ test('a member that finished without changing anything: headline and help', () =
   const c = groupCard(row, { now: NOW, at });
   assert.deepEqual([c.headline, c.help, c.tone], ['Run 2 finished without changing anything', 'Nothing was committed. No run is queued after it.', 'stopped']);
 });
+
+test('a sequence whose LAST run delivered nothing reads stopped at it; Skip makes it Ready to ship; empty sets stay Nothing to ship', () => {
+  const run = (state) => RUN_STATE_ROWS.find((x) => x.state === state).run;
+  const mk = (n, over = {}) => groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null,
+    stop: { position: n, title: `R${n}`, reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: Array.from({ length: n }, (_, i) => ({ position: i + 1, title: `R${i + 1}`, pipelineId: `p${i + 1}`, canPr: true,
+      run: i === n - 1 ? { ...run('ready'), nothingChanged: true } : run('ready') })), ...over }, { now: NOW });
+  const row = mk(2);
+  assert.deepEqual(groupHeadline(row, { now: NOW }), { headline: 'Run 2 finished without changing anything', sub: 'the last run' });
+  const c = groupCard(row, { now: NOW, at });
+  assert.equal(c.tone, 'stopped');
+  assert.equal(c.help, 'Nothing was committed. No run is queued after it.');
+  assert.equal(c.action.title, 'Run it again?');
+  assert.deepEqual(c.action.verbs, ['seq-skip', 'seq-retry']);
+  assert.deepEqual([c.action.labels['seq-skip'], c.action.labels['seq-retry']], ['End here', 'Retry run 2']);
+  assert.equal(c.action.verbs.includes('ship'), false);
+  assert.deepEqual(groupHeadline(mk(1), { now: NOW }), { headline: 'Run 1 finished without changing anything', sub: '' });
+  // After Skip: the server clears the stop and flags the member skipped.
+  const skipped = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null, stop: null,
+    members: [{ position: 1, title: 'R1', pipelineId: 'p1', canPr: true, run: run('ready') },
+      { position: 2, title: 'R2', pipelineId: 'p2', canPr: true, skipped: true, run: { ...run('ready'), nothingChanged: true } }] }, { now: NOW });
+  assert.equal(groupCard(skipped, { now: NOW, at }).headline, 'Ready to ship');
+});

@@ -953,7 +953,11 @@ test('guards no happy path pins', () => {
     { model: { state: 'ready', line: 'Ready to ship' } })), 'Finished · 1 of 3 steps ran');
 });
 
-test('done head: the headline is the line\'s first word with the step count, never the line\'s rest', () => {
+test('done head: a flagged run reads Done / Nothing changed; a dropped branch keeps the step count', () => {
   const l = line(moment(7), { end: { key: 'done', line: 'Done · Nothing changed' } });
-  assert.equal(l.say, 'Done. All 4 steps passed');
+  assert.deepEqual(l.headline, { title: 'Done', sub: 'Nothing changed', href: '' });
+  assert.equal(l.say, 'Done. Nothing changed');
+  const d = line(moment(7), { end: { key: 'done', line: 'Done' } });
+  assert.equal(d.headline.sub, 'all 4 steps passed');
+  assert.equal(d.say, 'Done. All 4 steps passed');
 });

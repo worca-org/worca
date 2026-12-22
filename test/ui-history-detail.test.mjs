@@ -1318,7 +1318,12 @@ test('a run that changed nothing says Nothing changed once and offers no way to 
   const ctx = await bootDetail({ rows: [{ ...NOTHING_ROW, nothingChanged: true }], detail: nothingDetail({ nothingChanged: true }) });
   await openDetail(ctx);
   assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
-  assert.equal(pageText(ctx).split('Nothing changed').length - 1, 1);
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#hist-detail .rov-lead .rov-headline').textContent.trim(), 'Done');
+  const sub = doc.querySelector('#hist-detail .rov-lead .rov-sub');
+  assert.equal(sub.hidden, false);
+  assert.equal(sub.textContent.trim(), 'Nothing changed');
+  assert.match(doc.querySelector('#hist-detail .run-state-step').textContent, / · Nothing changed/);
   noShipControls(ctx);
 });
 
@@ -1327,6 +1332,7 @@ test('a run whose branch was dropped as unchanged reads Done and offers no merge
   await openDetail(ctx);
   assert.match(stateLine(ctx), /^Done( · (?!Nothing)|$)/);
   assert.equal(pageText(ctx).split('Nothing changed').length - 1, 0);
+  assert.match(ctx.window.document.querySelector('#hist-detail .rov-lead .rov-sub').textContent, /steps? passed/);
   noShipControls(ctx);
 });
 

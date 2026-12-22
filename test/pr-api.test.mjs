@@ -2010,6 +2010,11 @@ test('sequence ship refusals write nothing: unsettled, still opening, nothing ke
   const d = await shipChain(had.id, { mode: 'stacked' });
   assert.equal(d.status, 409);
   assert.match((await d.json()).error, /already has a PR/);
+  const halted = await seqShip('sx', { mode: 'stacked' });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), halted.ids.at(-1));
+  const h = await shipChain(halted.id, { mode: 'stacked' });
+  assert.equal(h.status, 409);
+  assert.match((await h.json()).error, /is stopped/);
   none('refusals');
   const e = await shipChain('seq_000000000000', { mode: 'one' });
   assert.equal(e.status, 404);

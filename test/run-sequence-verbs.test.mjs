@@ -741,6 +741,16 @@ function unchanged(pid) {
   getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), pid);
 }
 
+test('a no-changes stop at the last run does not end the sequence (no auto PR); Skip ends it', async () => {
+  const made = make(FOUR.slice(0, 2));
+  ran(made, 1, 'done');
+  unchanged(ran(made, 2, 'done'));
+  assert.deepEqual(await noteSequenceStates({ now: T0 }), { stopped: 1, ended: 0 });
+  assert.equal(seqRow(made.id).ended_at, null);
+  assert.equal(skipMember(made.id, { now: T0 + MIN }).ok, true);
+  assert.deepEqual(await noteSequenceStates({ now: T0 + 2 * MIN }), { stopped: 0, ended: 1 });
+});
+
 test('a no-changes stop is told once; Retry re-tickets it after the run before; Skip re-points the next member; Cancel ends the rest', async () => {
   const made = make();
   const run1 = ran(made, 1, 'done');

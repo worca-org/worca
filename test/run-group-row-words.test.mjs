@@ -133,3 +133,12 @@ test('a sequence that will still open its own PR reads Opening on its row, with 
   const item = groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', opens: { mode: 'one', opensItself: true }, members: [done(1), done(2)] }, { now: NOW });
   assert.deepEqual(groupRowLine(item, opts).lead, 'Opening its pull request');
 });
+
+test('a sequence stopped at a last run that delivered nothing: the list line leads with the stop, never Ready to ship', () => {
+  const run = (st) => GROUP_CARD_STATES.find((s) => s.key === 'ready').row.members[0].run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...run(), ...(i === 2 ? { nothingChanged: true } : {}) } })) }, { now: NOW });
+  const got = groupRowLine(row, opts);
+  assert.equal(got.lead, 'Run 2 finished without changing anything');
+  assert.doesNotMatch(JSON.stringify(got), /Ready to ship/);
+});
