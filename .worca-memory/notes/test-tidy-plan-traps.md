@@ -2,7 +2,7 @@
 name: test-tidy-plan-traps
 description: Planning or reviewing test-suite tidy work: a new suite-guard list key, shared boot conversions, sleep counts, migration shape tests, CLI flag parsers, turning
 paths: tools/suite-guard.mjs, test/suite-guard*, test/db-migrate-*.test.mjs, test/helpers/db-shape.mjs, test/helpers/*-boot.mjs, test/helpers/wait.mjs, src/cli/*.mjs, tools/verify-*-cdp.mjs, tools/extension-css.mjs, test/planted-links.test.mjs
-updated: 2026-12-21T21:28:26.837Z
+updated: 2026-12-22T00:08:57.541Z
 author: Denislav Prinov
 ---
 
@@ -65,7 +65,8 @@ swallows `--`, and its error texts differ from the ones `cli-exec-env`, `cli-con
   keep names those trees have (`flagsDemo`), whatever this tree removes.
 - `ui/server.mjs` loads once per process: a proof "switches home" with `db.closeDb()` + `WORCA_HOME`, never a re-import.
   A new non-theme group in ci.yml's `cdp` matrix also runs the Parity step and its fixed-name upload.
-- `cmdResume` reads 11 flags by `includes`/`indexOf` and ignores unknown ones: a shared parser must list all of them.
+- Moving a command onto `flagArgs` (`src/cli/args.mjs`): compare old and new on `--bool=false` too, not only on `--k v`. A
+  parser that drops a bool's inline value turned `resume --ignore-cost-cap=false` and `exec-env --clear=false` ON (critical).
 
 **"Delete the section" in `agents/*.md`:** a `MOCK_ASK_FORM:` line can sit under the heading being deleted
 (`worca-cc-promo-writer.md`); `test/promo-agents.test.mjs` and the mock engine need it.

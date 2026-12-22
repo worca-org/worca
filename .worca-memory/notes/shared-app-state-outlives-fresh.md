@@ -2,7 +2,7 @@
 name: shared-app-state-outlives-fresh
 description: Moving a ui-*.test.mjs onto useSharedApp, or a shared-app row that is red alone or only after another row: what app.js keeps across fresh() and how to put it ba
 paths: test/ui-*.test.mjs, test/helpers/shared-app-boot.mjs
-updated: 2026-12-21T18:30:30.710Z
+updated: 2026-12-22T00:08:57.541Z
 author: Denislav Prinov
 ---
 
@@ -47,6 +47,14 @@ counts had stayed level):
   Writing `select.value` in the test reads as an unsaved edit, and the card then refuses to repaint;
 - a wrong first paint that a second one covers: `app.go()` routes twice (its own event, then jsdom's). Set
   `app.window.location.hash` alone.
+
+- **the state the app opens with**: a `boot()` that puts tabs, grouping, folds or tick boxes back through the page's own
+  controls makes every row check what the reset set. Six opening states of four files lost their pin this way (Runs grouping,
+  tick boxes and group link, Policy tab, Jobs fold, Models Escape). Assert the opening state once, before the first reset, or in a sibling;
+- a `.viewer-modal` the row before left open: `fresh()` closes `dialog[open]` only, and `modal-guard.mjs` then swallows the
+  next Escape, so an "Escape keeps X open" row passes for the wrong reason.
+
+A tick hook called by hand (`window.__np.timerTick()`) in place of a real wait pins the tick, not the interval that calls it.
 
 **Checks:** `node tools/test-each-alone.mjs FILE` finds a row that leans on an earlier one; the whole-file run finds a leak the
 other way. Run both. Then break the product in a scratch copy and run the old and the new file on it: a vacuous boot (an
