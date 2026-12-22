@@ -1987,6 +1987,27 @@ test('a legacy-marked note\'s role edit made before its queue call survives a fo
   assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: ['n'], blocked: [] });
 });
 
+test('an older Worca\'s follow of a roles-aware copy, then a teammate\'s role-only change, then the upgrade: the follow takes the team\'s roles, never pushes the old ones back', async () => {
+  const K = 'oldfollow-0000003e';
+  on(K);
+  // What an older Worca's follow of a roles-aware copy left: the team's extras (roles, teamFormat, author) and a marker
+  // that ignores roles. A teammate then changed only the roles, which that older Worca never saw (same legacy hash).
+  await legacyTracked(K, 'n', `---\nname: n\ndescription: d\nroles: planner\nteamFormat: 2\nauthor: mate\n---\nBody.\n`);
+  // a note an older Worca pushed itself (no teamFormat) keeps its roles, as before
+  await legacyTracked(K, 'mine', roled('d', 'Body.', 'planner'));
+  const snap = teamSnap({ n: awareEntry('n', 'd', 'Body.', 'reviewer'), mine: awareEntry('mine', 'd', 'Body.', 'reviewer') });
+  _testing.writeSnapshot(K, snap);
+  assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: NOW })).followed, ['mine', 'n']);
+  const f = await readMemory(memoryRoot(), projectScope(K), 'n');
+  assert.equal(f.meta.extra.roles, 'reviewer', 'the team\'s roles');
+  assert.equal(f.meta.extra.teamFormat, undefined, 'the transport key goes');
+  assert.equal(f.meta.extra[TEAM_MARKER_KEY], snap.notes.n.hash, 'an exact follow');
+  assert.deepEqual([(await rowOf(K, 'n')).state, (await rowOf(K, 'n')).behind], ['shared', false]);
+  await put(K, 'n', (await textOf(K, 'n')).replace(/^source: .*\n/m, ''));   // a no-edit re-save
+  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: [], blocked: [] }, 'nothing to push back over the team');
+  assert.equal((await readMemory(memoryRoot(), projectScope(K), 'mine')).meta.extra.roles, 'planner');
+});
+
 test('a mount over a roles-aware copy: the note is in Ask\'s team folder only when `ask` is listed, and counts always-on for the caps', async () => {
   const K = 'mountroles-0000003e';
   on(K);

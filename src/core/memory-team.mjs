@@ -94,10 +94,11 @@ export function teamNoteText(meta, body, { author = null } = {}) {
   return renderMemoryFile({ name: meta.name, description: meta.description, paths: meta.paths, source: '', updated: meta.updated, extra }, body);
 }
 // Why: A legacy team copy never removes local roles; a roles-aware one wins only when the local roles went through the team.
+// Why: A local `teamFormat` means an older Worca followed a roles-aware copy; its marker ignored roles, so take the team's.
 function followedExtra(teamMeta, localMeta, { exact, marker }) {
   const extra = { ...teamMeta.extra, [TEAM_MARKER_KEY]: marker };
   delete extra[TEAM_FORMAT_KEY];
-  const roles = isRolesAware(teamMeta) && exact ? teamMeta.extra.roles : localMeta?.extra?.roles;
+  const roles = isRolesAware(teamMeta) && (exact || isRolesAware(localMeta)) ? teamMeta.extra.roles : localMeta?.extra?.roles;
   if (roles) extra.roles = roles; else delete extra.roles;
   return extra;
 }

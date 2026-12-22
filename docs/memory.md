@@ -40,8 +40,9 @@ with **Share existing notes…** (or **Review notes…** in the one-time offer).
 A shared note keeps its `roles`: they travel with the team copy, so a
 teammate's run loads it for the same agents, and an edit that changes only the
 roles is shared like any other edit. A note shared by an older Worca shares its
-roles at its next save. A teammate still on an older Worca keeps everyone's
-roles in their own copy when they follow the team, but any edit they push, a
+roles at its next save. A teammate still on an older Worca takes the team's
+roles when they follow a body, hook or paths change, but never a change to the
+roles alone (it gets those once they upgrade); any edit they push, a
 body edit too, leaves the team copy without roles: a machine that has the note
 keeps its own roles, while a machine without a copy (and a chat or run that
 loads the team copy) then loads it for every agent until a newer Worca saves
