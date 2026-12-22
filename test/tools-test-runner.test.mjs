@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -252,6 +252,7 @@ test('--failures-out lists the failing file only', () => failuresFixture(({ dir,
   assert.deepEqual({ ...record, files: undefined }, { version: 1, tier: 'all', shard: '1/1', node: process.versions.node, files: undefined });
   assert.equal(record.files.length, 1, JSON.stringify(record.files));
   assert.ok(record.files[0].endsWith('/bad.test.mjs'), record.files[0]);
+  assert.equal(r.stdout.trimEnd().split('\n').at(-1), 'test run: FAILED · phase run · shard 1/1, 3 files · exit 1', 'an ordinary red run ends in its summary line');
 
   const out2 = join(dir, 'boom.json');
   const r2 = runFailures(['--failures-out', out2, f.boom, f.good]);
@@ -260,6 +261,7 @@ test('--failures-out lists the failing file only', () => failuresFixture(({ dir,
   assert.equal(record2.shard, '1/1', 'unsharded reads 1/1');
   assert.equal(record2.files.length, 1, JSON.stringify(record2.files));
   assert.ok(record2.files[0].endsWith('/boom.test.mjs'), record2.files[0]);
+  assert.equal(r2.stdout.trimEnd().split('\n').at(-1), 'test run: FAILED · phase run · 2 test files (not the full suite) · exit 1');
 }));
 
 test('--failures-out: a green run writes nothing', () => failuresFixture(({ dir, f }) => {
@@ -403,14 +405,25 @@ test('the whole-suite timeout stops the run and every test process it started (W
     const hung = join(dir, 'hung.test.mjs');
     const pidFile = join(dir, 'pid');
     writeFileSync(hung, `import { test } from 'node:test';\nimport { writeFileSync } from 'node:fs';\ntest('never ends', async () => { writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); await new Promise(() => setInterval(() => {}, 1000)); });\n`);
+    const ok = join(dir, 'ok.test.mjs');
+    writeFileSync(ok, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+    const lock = join(dir, 'l.lock');
     const t0 = Date.now();
-    const child = spawn(process.execPath, [join(TOOLS, 'test.mjs'), hung],
-      { env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05' } });
-    let err = '';
+    const child = spawn(process.execPath, [join(TOOLS, 'test.mjs'), hung, ok],
+      { env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05', WORCA_TEST_LOCK_FILE: lock } });
+    let err = '', out = '';
     child.stderr.on('data', (d) => { err += d; });
+    child.stdout.on('data', (d) => { out += d; });
     const code = await new Promise((r) => child.on('close', r));
-    assert.equal(code, 1, err);
+    const { EXIT } = await import('../tools/test.mjs');
+    assert.equal(code, EXIT.runTimeout, err + out);
     assert.match(err, /ran past its \d+ min limit/);
+    const summary = out.trimEnd().split('\n').at(-1);
+    assert.match(summary, /^test run: RUN TIMEOUT · phase run · 2 test files \(not the full suite\) · exit 4 — /);
+    assert.match(summary, /1 of 2 files did not finish: [^ ]*hung\.test\.mjs/);
+    assert.ok(!summary.includes('ok.test.mjs'), `the finished sibling is not named: ${summary}`);
+    assert.ok(!/refused/.test(summary), 'a file list has no relaunch guard');
+    assert.equal(existsSync(join(dir, 'l.timeouts.json')), false, 'an unlocked run never writes a relaunch record');
     assert.ok(Date.now() - t0 < 20_000, `took ${Date.now() - t0} ms`);
     const pid = Number(readFileSync(pidFile, 'utf8'));
     await new Promise((r) => setTimeout(r, 200));
@@ -418,21 +431,21 @@ test('the whole-suite timeout stops the run and every test process it started (W
   } finally { rmSync(dir, rmOpts); }
 });
 
-test('Ctrl-C and a stop signal reach the test processes, and the runner ends red', { skip: process.platform === 'win32' && 'no signals on Windows', timeout: 30_000 }, async () => {
+test('Ctrl-C and a stop signal reach the test processes, and the runner ends with 128 + the signal', { skip: process.platform === 'win32' && 'no signals on Windows', timeout: 30_000 }, async () => {
   const dir = tmpDir('worca-cc-runner-signal-');
   const server = createServer((line) => line.resume());
   await once(server.listen(0, '127.0.0.1'), 'listening');
   try {
     const file = join(dir, 'runs.test.mjs');
     writeFileSync(file, `import { test } from 'node:test';\nimport { once } from 'node:events';\nimport { connect } from 'node:net';\ntest('runs until it is stopped', () => once(connect(${server.address().port}, '127.0.0.1'), 'close'));\n`);
-    for (const signal of ['SIGINT', 'SIGTERM']) {
+    for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
       const runner = spawn(process.execPath, [join(TOOLS, 'test.mjs'), file], { stdio: 'ignore', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
       const ended = once(runner, 'close');
       const [line] = await once(server, 'connection');
       try {
         const testProcessGone = once(line, 'close');
         runner.kill(signal);
-        assert.deepEqual(await ended, [1, null], signal);
+        assert.deepEqual(await ended, [code, null], signal);
         await testProcessGone;
       } finally { line.destroy(); }
     }
@@ -489,6 +502,404 @@ test('full-suite lock: one holder at a time, a dead holder is taken over, releas
     assert.equal(fullSuiteLockFile({ WORCA_TEST_LOCK_FILE: '/x/l.lock' }, 'darwin'), '/x/l.lock');
     assert.equal(fullSuiteLockFile({}, 'win32'), join(tmpdir(), 'worca-cc-full-suite.lock'));
   } finally { rmSync(dir, rmOpts); }
+});
+
+// ── the queue: a bounded, observable wait for the full-suite lock ────────────────────────────
+
+/** A fake clock: `sleep` moves it, so a wait of minutes runs in microseconds and every try's time is known. */
+const fakeClock = () => {
+  const c = { t: 0, sleeps: [], tries: [] };
+  c.now = () => c.t;
+  c.sleep = async (ms) => { c.sleeps.push(ms); c.t += ms; };
+  return c;
+};
+// Imported per test, so a missing export fails its own case (runnerExport below is defined after these rows).
+const testExport = async (name) => {
+  const mod = await import('../tools/test.mjs');
+  assert.equal(typeof mod[name], 'function', `tools/test.mjs exports ${name}`);
+  return mod[name];
+};
+const HOLDER = { pid: 4242, cwd: '/other/checkout', at: 0 };
+
+test('lockWaitMs: 30 min by default, fractional minutes, 0 = no wait, junk refused', async () => {
+  const lockWaitMs = await testExport('lockWaitMs');
+  assert.equal(lockWaitMs({}), 30 * 60_000);
+  assert.equal(lockWaitMs({ WORCA_TEST_LOCK_WAIT_MIN: '' }), 30 * 60_000);
+  assert.equal(lockWaitMs({ WORCA_TEST_LOCK_WAIT_MIN: '0' }), 0);
+  assert.equal(lockWaitMs({ WORCA_TEST_LOCK_WAIT_MIN: '0.5' }), 30_000);
+  assert.equal(lockWaitMs({ WORCA_TEST_LOCK_WAIT_MIN: '45' }), 45 * 60_000);
+  for (const bad of ['-1', 'abc', 'Infinity', '1e999', ' ']) {
+    assert.throws(() => lockWaitMs({ WORCA_TEST_LOCK_WAIT_MIN: bad }),
+      new RegExp(`^Error: WORCA_TEST_LOCK_WAIT_MIN must be a number of minutes, 0 or more \\(got "${bad.replace(/[.]/g, '\\.')}"\\)$`), bad);
+  }
+});
+
+test('waitForFullSuiteLock: gives up at the deadline, never later, with the holder', async () => {
+  const waitForFullSuiteLock = await testExport('waitForFullSuiteLock');
+  const c = fakeClock();
+  const tryLock = () => { c.tries.push(c.t); return { ok: false, holder: HOLDER }; };
+  const r = await waitForFullSuiteLock('/unused', { waitMs: 5000, pollMs: 2000, now: c.now, sleep: c.sleep, tryLock, log: () => {} });
+  assert.deepEqual(r, { ok: false, reason: 'timeout', waitedMs: 5000, holder: HOLDER });
+  assert.deepEqual(c.tries, [0, 2000, 4000, 5000], 'ceil(waitMs / pollMs) + 1 tries, the last one AT the deadline');
+  assert.deepEqual(c.sleeps, [2000, 2000, 1000], 'the last sleep is cut to the deadline');
+});
+
+test('waitForFullSuiteLock: a lock freed just before the deadline is taken at the deadline', async () => {
+  const waitForFullSuiteLock = await testExport('waitForFullSuiteLock');
+  const c = fakeClock();
+  const tryLock = () => { c.tries.push(c.t); return c.t >= 5000 - 1 ? { ok: true } : { ok: false, holder: HOLDER }; };
+  const r = await waitForFullSuiteLock('/unused', { waitMs: 5000, pollMs: 2000, now: c.now, sleep: c.sleep, tryLock, log: () => {} });
+  assert.deepEqual(r, { ok: true, waitedMs: 5000 });
+  assert.deepEqual(c.tries, [0, 2000, 4000, 5000]);
+});
+
+test('waitForFullSuiteLock: 0 means one try and no sleep', async () => {
+  const waitForFullSuiteLock = await testExport('waitForFullSuiteLock');
+  const c = fakeClock();
+  const lines = [];
+  const tryLock = () => { c.tries.push(c.t); return { ok: false, holder: HOLDER }; };
+  const r = await waitForFullSuiteLock('/unused', { waitMs: 0, now: c.now, sleep: c.sleep, tryLock, log: (l) => lines.push(l) });
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'timeout');
+  assert.equal(r.waitedMs, 0);
+  assert.deepEqual(c.tries, [0]);
+  assert.deepEqual(c.sleeps, [], 'never sleeps');
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], /will not wait/);
+  assert.match(lines[0], /WORCA_TEST_LOCK_WAIT_MIN/);
+  // A free lock is taken on that one try.
+  const free = await waitForFullSuiteLock('/unused', { waitMs: 0, now: c.now, sleep: c.sleep, tryLock: () => ({ ok: true }), log: () => {} });
+  assert.deepEqual(free, { ok: true, waitedMs: 0 });
+});
+
+test('waitForFullSuiteLock: an abort during the wait stops it and never takes the lock', async () => {
+  const waitForFullSuiteLock = await testExport('waitForFullSuiteLock');
+  const dir = tmpDir('worca-cc-runner-abort-');
+  try {
+    const file = join(dir, 'full.lock');
+    writeFileSync(file, JSON.stringify({ pid: process.ppid, cwd: '/b', at: Date.now() }));
+    const ac = new AbortController();
+    let tries = 0;
+    const tryLock = (f) => { tries++; return tryFullSuiteLock(f); };
+    // The holder leaves while we sleep, and the abort comes in the same moment: the abort wins, nothing is taken.
+    const sleep = async () => { ac.abort(); };
+    const r = await waitForFullSuiteLock(file, { waitMs: 60_000, sleep, tryLock, signal: ac.signal, log: () => {} });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'aborted');
+    assert.equal(tries, 1, 'no try after the abort');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, process.ppid, 'the holder keeps its lock');
+    // Aborted before the first try: no try at all.
+    let none = 0;
+    const r2 = await waitForFullSuiteLock(file, { waitMs: 60_000, tryLock: () => { none++; return { ok: true }; }, signal: AbortSignal.abort(), log: () => {} });
+    assert.equal(r2.reason, 'aborted');
+    assert.equal(none, 0);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('waitForFullSuiteLock: the wait is observable', async () => {
+  const waitForFullSuiteLock = await testExport('waitForFullSuiteLock');
+  const c = fakeClock();
+  const lines = [];
+  // pid 1 holds it until 4 s, then pid 2 until 16 s; the lock is free from 16 s.
+  const tryLock = () => {
+    if (c.t >= 16_000) return { ok: true };
+    return { ok: false, holder: { pid: c.t < 4000 ? 1 : 2, cwd: c.t < 4000 ? '/one' : '/two', at: 0 } };
+  };
+  const r = await waitForFullSuiteLock('/unused', { waitMs: 25 * 60_000, pollMs: 2000, noteMs: 10_000, now: c.now, sleep: c.sleep, tryLock, log: (l) => lines.push(l) });
+  assert.equal(r.ok, true);
+  assert.equal(r.waitedMs, 16_000);
+  assert.equal(lines.length, 3, lines.join('\n'));
+  assert.match(lines[0], /^waiting up to 25 min \(until \d\d:\d\d:\d\d, WORCA_TEST_LOCK_WAIT_MIN\) for another full test suite to finish \(pid 1 in \/one, started \d\d:\d\d:\d\d\): one full suite runs at a time on this machine/);
+  assert.match(lines[0], /never the other suite/, 'keeps the advice');
+  assert.match(lines[0], /--related/);
+  assert.match(lines[1], /pid 2 in \/two/, 'a new holder is named');
+  assert.match(lines[2], /^still waiting for the full-suite lock: 0\.\d+ of 25 min \(pid 2 in \/two/);
+  assert.ok(!lines.some((l) => /pid 1\b/.test(l) && lines.indexOf(l) > 0), 'the old holder is not repeated');
+});
+
+// ── the outcome: exit codes and the one summary line ────────────────────────────────────────
+
+test('EXIT codes are distinct and keep 1 for red and 2 for usage', async () => {
+  const { EXIT } = await import('../tools/test.mjs');
+  assert.deepEqual(EXIT, { passed: 0, failed: 1, usage: 2, queueTimeout: 3, runTimeout: 4, refused: 5 });
+  assert.equal(new Set(Object.values(EXIT)).size, Object.keys(EXIT).length);
+  assert.ok(Object.isFrozen(EXIT));
+  const interruptedCode = await testExport('interruptedCode');
+  assert.equal(interruptedCode('SIGINT'), 130);
+  assert.equal(interruptedCode('SIGTERM'), 143);
+});
+
+test('runOutcome: run timeout beats interrupted beats red beats green; a guard failure is red', async () => {
+  const runOutcome = await testExport('runOutcome');
+  const s = (x) => ({ code: 0, timedOut: false, interrupted: false, signal: null, ...x });
+  const rows = [
+    [s({}), false, { outcome: 'passed', code: 0 }],
+    [s({}), true, { outcome: 'failed', code: 1 }],
+    [s({ code: 1 }), false, { outcome: 'failed', code: 1 }],
+    [s({ code: 1, interrupted: true, signal: 'SIGINT' }), false, { outcome: 'interrupted', code: 130 }],
+    [s({ code: 1, interrupted: true, signal: 'SIGTERM' }), true, { outcome: 'interrupted', code: 143 }],
+    [s({ code: 1, timedOut: true }), false, { outcome: 'run-timeout', code: 4 }],
+    [s({ code: 1, timedOut: true, interrupted: true, signal: 'SIGTERM' }), true, { outcome: 'run-timeout', code: 4 }],
+    [s({ code: 0, timedOut: true }), false, { outcome: 'run-timeout', code: 4 }],
+  ];
+  for (const [suite, guardFailed, want] of rows) assert.deepEqual(runOutcome({ suite, guardFailed }), want, JSON.stringify({ suite, guardFailed }));
+});
+
+test('suiteScope: full suite, tier, shard, related and file-list scopes; a --related fallback names its triggers', async () => {
+  const suiteScope = await testExport('suiteScope');
+  const o = (x) => ({ tier: 'all', shard: null, files: [], ...x });
+  assert.equal(suiteScope(o({}), { count: 1412, related: null }), 'full suite, 1412 files');
+  assert.equal(suiteScope(o({}), { count: 1412, related: { full: true, triggers: ['package.json', 'tools/test.mjs'] } }),
+    'full suite, 1412 files (--related fell back: package.json, tools/test.mjs changed)');
+  assert.equal(suiteScope(o({ tier: 'fast' }), { count: 900, related: null }), 'fast tier, 900 files');
+  assert.equal(suiteScope(o({ shard: '2/4' }), { count: 300, related: null }), 'shard 2/4, 300 files');
+  assert.equal(suiteScope(o({ files: ['test/a.test.mjs', 'test/b.test.mjs'] }), { count: 2, related: { full: false } }), 'related tests, 2 files (not the full suite)');
+  assert.equal(suiteScope(o({ files: ['test/a.test.mjs', 'test/b.test.mjs'] }), { count: 2, related: null }), '2 test files (not the full suite)');
+  assert.equal(suiteScope(o({ files: ['test/a.test.mjs'] }), { count: 1, related: null }), '1 test file (not the full suite)');
+});
+
+test('summaryLine: one line per outcome, naming the phase, the scope, the exit code and the coverage', async () => {
+  const summaryLine = await testExport('summaryLine');
+  const scope = 'full suite, 9 files';
+  const unfinished = Array.from({ length: 7 }, (_, i) => `test/u${i}.test.mjs`);
+  const holder = { pid: 4242, cwd: '/other/checkout', at: Date.now() };
+  const rows = {
+    passed: summaryLine({ outcome: 'passed', phase: 'run', code: 0, scope }),
+    failed: summaryLine({ outcome: 'failed', phase: 'run', code: 1, scope }),
+    queue: summaryLine({ outcome: 'queue-timeout', phase: 'queue', code: 3, scope, waitMs: 30 * 60_000, holder }),
+    run: summaryLine({ outcome: 'run-timeout', phase: 'run', code: 4, scope, limitMin: 60, unfinished, total: 9, guardOn: true }),
+    refused: summaryLine({ outcome: 'refused', phase: 'preflight', code: 5, scope, record: { at: Date.now() - 3600_000, limitMin: 60, total: 9, unfinished: unfinished.slice(0, 2), tier: 'all' } }),
+    interrupted: summaryLine({ outcome: 'interrupted', phase: 'run', code: 130, scope, signal: 'SIGINT', unfinished: unfinished.slice(0, 3), total: 9 }),
+  };
+  for (const [k, line] of Object.entries(rows)) {
+    assert.ok(line.startsWith('test run: '), `${k}: ${line}`);
+    assert.ok(!line.includes('\n'), `${k}: one line`);
+    assert.ok(line.includes(` · ${scope} · `), `${k}: ${line}`);
+  }
+  assert.equal(rows.passed, `test run: passed · phase run · ${scope} · exit 0`);
+  assert.equal(rows.failed, `test run: FAILED · phase run · ${scope} · exit 1`);
+  assert.match(rows.queue, /^test run: QUEUE TIMEOUT · phase queue · full suite, 9 files · exit 3 — /);
+  assert.match(rows.queue, /30 min/);
+  assert.match(rows.queue, /WORCA_TEST_LOCK_WAIT_MIN/);
+  assert.match(rows.queue, /pid 4242 in \/other\/checkout, started \d\d:\d\d:\d\d/);
+  assert.match(rows.queue, /no test ran/);
+  assert.match(rows.queue, /full suite's coverage is missing/);
+  assert.match(rows.run, /^test run: RUN TIMEOUT · phase run · full suite, 9 files · exit 4 — /);
+  assert.match(rows.run, /60 min limit \(WORCA_TEST_SUITE_TIMEOUT_MIN\)/);
+  assert.match(rows.run, /7 of 9 files did not finish/);
+  assert.ok(rows.run.includes('test/u4.test.mjs') && !rows.run.includes('test/u5.test.mjs'), `at most 5 files named: ${rows.run}`);
+  assert.match(rows.run, /node tools\/test\.mjs <file>/);
+  assert.match(rows.run, /refused/, 'says an unchanged relaunch will be refused while the guard is on');
+  assert.ok(!/refused/.test(summaryLine({ outcome: 'run-timeout', phase: 'run', code: 4, scope, limitMin: 60, unfinished, total: 9, guardOn: false })),
+    'no refusal promised when the guard is off');
+  assert.match(rows.refused, /^test run: REFUSED · phase preflight · full suite, 9 files · exit 5 — /);
+  assert.match(rows.refused, /\d\d:\d\d/);
+  assert.match(rows.refused, /60 min limit/);
+  assert.match(rows.refused, /test\/u0\.test\.mjs/);
+  assert.match(rows.refused, /no test ran/);
+  assert.match(rows.refused, /--rerun-after-timeout/);
+  assert.match(rows.interrupted, /^test run: INTERRUPTED \(SIGINT\) · phase run · full suite, 9 files · exit 130 — 3 of 9 files did not finish/);
+  assert.match(summaryLine({ outcome: 'interrupted', phase: 'queue', code: 143, scope, signal: 'SIGTERM' }),
+    /^test run: INTERRUPTED \(SIGTERM\) · phase queue · full suite, 9 files · exit 143 — no test ran/);
+  assert.match(summaryLine({ outcome: 'queue-timeout', phase: 'queue', code: 3, scope, waitMs: 0, holder: null }), /did not wait/);
+});
+
+// ── which files never finished ──────────────────────────────────────────────────────────────
+
+test('unfinishedFiles: run order kept, completed lines removed, a cut last line ignored', async () => {
+  const unfinishedFiles = await testExport('unfinishedFiles');
+  const files = ['test/c.test.mjs', 'test/a.test.mjs', 'test/b.test.mjs', 'test/d.test.mjs'];
+  assert.deepEqual(unfinishedFiles(files, 'test/a.test.mjs\ntest/d.test.mjs\n'), ['test/c.test.mjs', 'test/b.test.mjs']);
+  assert.deepEqual(unfinishedFiles(files, 'test/a.test.mjs\ntest/b.test'), ['test/c.test.mjs', 'test/b.test.mjs', 'test/d.test.mjs'], 'a line cut mid-write is not a finished file');
+  assert.deepEqual(unfinishedFiles(files, 'test/a.test.mjs\ntest/b.test.mjs'), ['test/c.test.mjs', 'test/b.test.mjs', 'test/d.test.mjs']);
+  assert.deepEqual(unfinishedFiles(files, ''), files);
+  assert.deepEqual(unfinishedFiles(files, files.join('\n') + '\n'), []);
+});
+
+test('test-run records each finished file as it goes (completedOut)', () => {
+  const dir = tmpDir('worca-cc-runner-completed-');
+  try {
+    const a = join(dir, 'a.test.mjs');
+    const b = join(dir, 'b.test.mjs');
+    for (const f of [a, b]) writeFileSync(f, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+    const out = join(dir, 'completed.txt');
+    const list = join(dir, 'files.json');
+    writeFileSync(list, JSON.stringify({ files: [a, b], concurrency: 2, timingsOut: null, completedOut: out }));
+    const r = spawnSync(process.execPath, [join(TOOLS, 'test-run.mjs'), list], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(readFileSync(out, 'utf8').split('\n').filter(Boolean).sort(), ['a.test.mjs', 'b.test.mjs']);
+    assert.ok(readFileSync(out, 'utf8').endsWith('\n'), 'each line is ended');
+    // No completedOut: nothing written (a direct `node tools/test-run.mjs LIST` is unchanged).
+    rmSync(out);
+    writeFileSync(list, JSON.stringify({ files: [a], concurrency: 1, timingsOut: null }));
+    const r2 = spawnSync(process.execPath, [join(TOOLS, 'test-run.mjs'), list], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    assert.equal(existsSync(out), false);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+// ── the relaunch guard ──────────────────────────────────────────────────────────────────────
+
+test('parseArgs --rerun-after-timeout: a full-suite flag; refused with a file list', () => {
+  assert.equal(parseArgs([]).rerunAfterTimeout, false);
+  assert.equal(parseArgs(['--rerun-after-timeout']).rerunAfterTimeout, true);
+  assert.equal(parseArgs(['--tier', 'fast', '--rerun-after-timeout']).rerunAfterTimeout, true);
+  assert.throws(() => parseArgs(['--rerun-after-timeout', 'test/a.test.mjs']), /^Error: --rerun-after-timeout applies to a full suite only: drop the file list$/);
+});
+
+test('fullSuiteTimeoutFile sits beside the lock', async () => {
+  const fullSuiteTimeoutFile = await testExport('fullSuiteTimeoutFile');
+  assert.equal(fullSuiteTimeoutFile(fullSuiteLockFile({}, 'darwin', 501)), '/tmp/worca-cc-full-suite-501.timeouts.json');
+  assert.equal(fullSuiteTimeoutFile('/x/l.lock'), '/x/l.timeouts.json');
+  assert.equal(fullSuiteTimeoutFile('/x/lockfile'), '/x/lockfile.timeouts.json');
+  assert.equal(fullSuiteTimeoutFile('/x.lock/a.lock'), '/x.lock/a.timeouts.json');
+});
+
+const DAY = 24 * 3600_000;
+const entry = (x = {}) => ({ fingerprint: 'f1', at: 1_000_000, limitMin: 60, total: 9, unfinished: ['test/h.test.mjs'], tier: 'all', ...x });
+
+test('relaunchCheck: refuses only the same root and fingerprint within 24 h, unless overridden; a null fingerprint never refuses', async () => {
+  const relaunchCheck = await testExport('relaunchCheck');
+  const e = entry();
+  const records = { version: 1, entries: { '/r': e } };
+  const at = (x) => relaunchCheck(records, { root: '/r', fingerprint: 'f1', now: e.at + 60_000, override: false, ...x });
+  assert.deepEqual(at({}), { refuse: true, entry: e });
+  assert.deepEqual(at({ override: true }), { refuse: false, overridden: e });
+  assert.deepEqual(at({ fingerprint: 'f2' }), { refuse: false });
+  assert.deepEqual(at({ root: '/other' }), { refuse: false });
+  assert.deepEqual(at({ fingerprint: null }), { refuse: false });
+  const nullRecord = { version: 1, entries: { '/r': entry({ fingerprint: null }) } };
+  assert.deepEqual(relaunchCheck(nullRecord, { root: '/r', fingerprint: null, now: e.at, override: false }), { refuse: false },
+    'a null fingerprint never refuses, even against a record that holds none');
+  assert.deepEqual(at({ now: e.at + DAY - 1 }), { refuse: true, entry: e });
+  assert.deepEqual(at({ now: e.at + DAY }), { refuse: false }, 'a record expires after 24 h');
+  assert.deepEqual(relaunchCheck({ version: 1, entries: {} }, { root: '/r', fingerprint: 'f1', now: e.at, override: false }), { refuse: false });
+});
+
+test('nextTimeoutRecords: a run timeout records, a finished run clears, other outcomes and other roots are kept, old entries drop', async () => {
+  const nextTimeoutRecords = await testExport('nextTimeoutRecords');
+  const now = 10 * DAY;
+  const keep = entry({ at: now - 3600_000 });
+  const old = entry({ at: now - DAY - 1 });
+  const mine = entry({ fingerprint: 'mine', at: now - 60_000 });
+  const base = { version: 1, entries: { '/keep': keep, '/old': old, '/r': mine } };
+  const fresh = entry({ fingerprint: 'new', at: now });
+  assert.deepEqual(nextTimeoutRecords(base, { root: '/r', outcome: 'run-timeout', fingerprint: 'new', now, entry: fresh }),
+    { version: 1, entries: { '/keep': keep, '/r': fresh } });
+  for (const outcome of ['passed', 'failed']) {
+    assert.deepEqual(nextTimeoutRecords(base, { root: '/r', outcome, fingerprint: 'new', now }), { version: 1, entries: { '/keep': keep } }, outcome);
+  }
+  for (const outcome of ['interrupted', 'queue-timeout', 'refused']) {
+    assert.deepEqual(nextTimeoutRecords(base, { root: '/r', outcome, fingerprint: 'new', now }), { version: 1, entries: { '/keep': keep, '/r': mine } }, outcome);
+  }
+  assert.deepEqual(nextTimeoutRecords(base, { root: '/r', outcome: 'run-timeout', fingerprint: null, now, entry: fresh }),
+    { version: 1, entries: { '/keep': keep, '/r': mine } }, 'no fingerprint, no record');
+  assert.deepEqual(base.entries, { '/keep': keep, '/old': old, '/r': mine }, 'the input is not changed');
+});
+
+test('readTimeoutRecords never throws on a missing, empty or junk file', async () => {
+  const readTimeoutRecords = await testExport('readTimeoutRecords');
+  const writeTimeoutRecords = await testExport('writeTimeoutRecords');
+  const dir = tmpDir('worca-cc-runner-records-');
+  try {
+    const f = join(dir, 'l.timeouts.json');
+    const empty = { version: 1, entries: {} };
+    assert.deepEqual(readTimeoutRecords(f), empty);
+    for (const junk of ['', '{', 'null', '[]', '{"version":2,"entries":{}}', '{"version":1,"entries":[]}', '{"version":1}']) {
+      writeFileSync(f, junk);
+      assert.deepEqual(readTimeoutRecords(f), empty, junk);
+    }
+    const recs = { version: 1, entries: { '/r': entry() } };
+    writeTimeoutRecords(f, recs);
+    assert.deepEqual(readTimeoutRecords(f), recs);
+    assert.deepEqual(readdirSync(dir), ['l.timeouts.json'], 'no temp file left');
+    // Best effort: a folder it cannot write into is one stderr line, never a throw.
+    writeTimeoutRecords(join(dir, 'missing', 'x.json'), recs);
+    // An entry of the wrong shape (hand-edited, or a future format) is dropped, never handed to the refusal's summary.
+    const good = entry();
+    writeFileSync(f, JSON.stringify({ version: 1, entries: { '/ok': good, '/a': { fingerprint: 'f1', at: 1 }, '/b': entry({ at: 'now' }),
+      '/c': entry({ fingerprint: 7 }), '/d': entry({ unfinished: 'test/h.test.mjs' }), '/e': entry({ limitMin: null }) } }));
+    assert.deepEqual(readTimeoutRecords(f), { version: 1, entries: { '/ok': good } });
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('writeTimeoutRecords never writes through a link planted at its temp name', async () => {
+  const writeTimeoutRecords = await testExport('writeTimeoutRecords');
+  const readTimeoutRecords = await testExport('readTimeoutRecords');
+  const dir = tmpDir('worca-cc-runner-records-link-');
+  try {
+    const f = join(dir, 'l.timeouts.json');
+    const victim = join(dir, 'victim.txt');
+    writeFileSync(victim, 'keep me\n');
+    const recs = { version: 1, entries: { '/r': entry() } };
+    // The name it will use (an injected suffix), taken by a link: the write is refused, the target untouched.
+    symlinkSync(victim, `${f}.${process.pid}.s1.tmp`);
+    writeTimeoutRecords(f, recs, { suffix: 's1' });
+    assert.equal(readFileSync(victim, 'utf8'), 'keep me\n', 'the link target is unchanged');
+    assert.equal(existsSync(f), false, 'nothing was renamed into place');
+    assert.equal(lstatSync(`${f}.${process.pid}.s1.tmp`).isSymbolicLink(), true, 'the planted link is left alone');
+    // The default name is not the predictable pid-only one: a link there is never touched, and the write succeeds.
+    symlinkSync(victim, `${f}.${process.pid}.tmp`);
+    writeTimeoutRecords(f, recs);
+    assert.equal(readFileSync(victim, 'utf8'), 'keep me\n');
+    assert.deepEqual(readTimeoutRecords(f), recs);
+    assert.equal(lstatSync(f).mode & 0o777, 0o600, 'only the user can read or write the records');
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('suiteFingerprint: changes with a tracked edit, an untracked file, the tier or the file set; not with the clock; null outside a git root and inside a parent repo\'s subfolder; a symlink is hashed by its target name', async () => {
+  const suiteFingerprint = await testExport('suiteFingerprint');
+  const outside = tmpDir('worca-cc-runner-fp-none-');
+  const root = tmpDir('worca-cc-runner-fp-');
+  try {
+    const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    assert.equal(suiteFingerprint(outside, { tier: 'all', files: ['test/a.test.mjs'] }), null, 'not a git checkout');
+    git('init', '-q');
+    mkdirSync(join(root, 'test'));
+    writeFileSync(join(root, 'test', 'a.test.mjs'), 'one\n');
+    assert.equal(suiteFingerprint(root, { tier: 'all', files: ['test/a.test.mjs'] }), null, 'no commit yet');
+    git('add', '-A'); git('commit', '-q', '-m', 'c1');
+    const fp = (x = {}) => suiteFingerprint(root, { tier: 'all', files: ['test/a.test.mjs'], ...x });
+    const base = fp();
+    assert.match(base, /^[0-9a-f]{64}$/);
+    assert.equal(fp(), base, 'the same tree gives the same fingerprint');
+    assert.equal(fp({ nodeVersion: process.version }), base);
+    assert.notEqual(fp({ nodeVersion: 'v1.0.0' }), base, 'another Node version');
+    assert.notEqual(fp({ tier: 'fast' }), base, 'another tier');
+    assert.notEqual(fp({ files: ['test/a.test.mjs', 'test/b.test.mjs'] }), base, 'another file set');
+    assert.equal(fp({ files: ['test/a.test.mjs'] }), base);
+    assert.equal(suiteFingerprint(null, {}) ?? null, null, 'never throws');
+    utimesSync(join(root, 'test', 'a.test.mjs'), new Date(), new Date(Date.now() + 5000));
+    assert.equal(fp(), base, 'touching a file (the clock) changes nothing');
+    writeFileSync(join(root, 'test', 'a.test.mjs'), 'two\n');
+    const edited = fp();
+    assert.notEqual(edited, base, 'a tracked edit');
+    writeFileSync(join(root, 'test', 'a.test.mjs'), 'one\n');
+    assert.equal(fp(), base, 'undoing the edit gives the old fingerprint back');
+    writeFileSync(join(root, 'new.txt'), 'x');
+    const untracked = fp();
+    assert.notEqual(untracked, base, 'an untracked file');
+    writeFileSync(join(root, 'new.txt'), 'y');
+    assert.notEqual(fp(), untracked, 'an untracked file\'s content');
+    rmSync(join(root, 'new.txt'));
+    assert.equal(fp(), base);
+    symlinkSync(outside, join(root, 'link'));
+    const linked = fp();
+    assert.notEqual(linked, base, 'a symlink counts');
+    writeFileSync(join(outside, 'inside-the-target.txt'), 'changed');
+    assert.equal(fp(), linked, 'a symlink is never followed');
+    rmSync(join(root, 'link'));
+    symlinkSync(join(outside, 'elsewhere'), join(root, 'link'));
+    assert.notEqual(fp(), linked, 'a symlink is hashed by its target name');
+    rmSync(join(root, 'link'));
+    // Same link size and times, another target name: differs. Same target, other times: equal (the name is hashed).
+    const linkTo = (target, secs) => { rmSync(join(root, 'link'), { force: true }); symlinkSync(join(outside, target), join(root, 'link')); lutimesSync(join(root, 'link'), secs, secs); return fp(); };
+    const toA = linkTo('target-a', 1_000_000);
+    assert.notEqual(linkTo('target-b', 1_000_000), toA, 'another target name of the same length');
+    assert.equal(linkTo('target-a', 2_000_000), toA, 'the link\'s own times are not hashed');
+    rmSync(join(root, 'link'));
+    assert.equal(suiteFingerprint(join(root, 'test'), { tier: 'all', files: ['test/a.test.mjs'] }), null, 'a parent repository\'s subfolder is never fingerprinted');
+  } finally { rmSync(root, rmOpts); rmSync(outside, rmOpts); }
 });
 
 test('mergeTimings: later measurements win, files that are gone drop out, keys sorted; timingFiles walks dirs for .json only', () => {
@@ -948,6 +1359,7 @@ test('completenessLine returns "0 test files have no recorded timing" when all a
 
 const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
   const root = tmpDir('worca-cc-runner-untimed-');
+  let pending = null; // an async row removes its root once it settles, not when it returns its promise
   try {
     mkdirSync(join(root, 'tools'));
     mkdirSync(join(root, 'test', 'helpers'), { recursive: true });
@@ -964,8 +1376,22 @@ const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
       cwd: root, encoding: 'utf8', timeout: 60_000,
       env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORCA_TEST_SHARD: undefined, GITHUB_ACTIONS: undefined, WORCA_TEST_NO_LOCK: '1', ...extra },
     });
-    return fn({ root, node });
-  } finally { rmSync(root, rmOpts); }
+    // The same run, not awaited: `seen()` is its stdout so far, `done` settles with its status once it exits.
+    const start = (tool, args, extra = {}) => {
+      const child = spawn(process.execPath, [join(root, 'tools', tool), ...args], {
+        cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORCA_TEST_SHARD: undefined, GITHUB_ACTIONS: undefined, WORCA_TEST_NO_LOCK: '1', ...extra },
+      });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.stderr.on('data', (d) => { stderr += d; });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+      const done = new Promise((res) => child.on('close', (status, signal) => { clearTimeout(timer); res({ status, signal, stdout, stderr }); }));
+      return { child, seen: () => stdout, done };
+    };
+    const out = fn({ root, node, start });
+    if (out && typeof out.then === 'function') pending = out.finally(() => rmSync(root, rmOpts));
+    return pending ?? out;
+  } finally { if (!pending) rmSync(root, rmOpts); }
 };
 const warningLines = (stdout) => stdout.split('\n').filter((l) => /no recorded tim/.test(l));
 const twelveNew = {
@@ -978,6 +1404,7 @@ test('a run with 12 new files logs "12 test files have no recorded timing", once
   const r = node('test.mjs', ['--tier', 'fast']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(warningLines(r.stdout), [manyUntimed], r.stdout);
+  assert.equal(r.stdout.trimEnd().split('\n').at(-1), 'test run: passed · phase run · fast tier, 14 files · exit 0', 'a green run ends in its summary line');
 }, twelveNew));
 
 test('every shard prints the whole tier\'s untimed count; in GitHub Actions only shard 1/n annotates it; the shard line carries no count of its own', () => runnerRepo(({ node }) => {
@@ -1126,4 +1553,138 @@ test('test-timings-merge --sum: prints the table and exits 0, 1 or 2, and never 
     if (!readFileSync(timingsFile).equals(before)) writeFileSync(timingsFile, before);
     rmSync(dir, rmOpts);
   }
+});
+
+// ── the queue and the relaunch guard, end to end: a locked run (CI and WORCA_TEST_NO_LOCK cleared, or the row proves
+// nothing: see needsFullSuiteLock) on a throwaway root, with its own lock file ────────────────────────────────────
+const lastLine = (stdout) => stdout.trimEnd().split('\n').at(-1);
+const lockedEnv = (lockFile, x = {}) => ({ WORCA_TEST_NO_LOCK: undefined, CI: undefined, WORCA_TEST_LOCK_FILE: lockFile, ...x });
+
+test('a full suite that cannot get the lock in time exits 3 and starts no test process', () => {
+  const side = tmpDir('worca-cc-runner-queue-');
+  try {
+    const lock = join(side, 'l.lock');
+    const marker = join(side, 'marker');
+    writeFileSync(lock, JSON.stringify({ pid: process.ppid, cwd: '/other', at: Date.now() }));
+    runnerRepo(({ root, node }) => {
+      writeFileSync(join(root, 'test', 'mark.test.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'ran');\nimport { test } from 'node:test';\ntest('ok', () => {});\n`);
+      const r = node('test.mjs', [], lockedEnv(lock, { WORCA_TEST_LOCK_WAIT_MIN: '0' }));
+      assert.equal(r.status, 3, r.stdout + r.stderr);
+      assert.match(lastLine(r.stdout), /^test run: QUEUE TIMEOUT · phase queue · full suite, 2 files · exit 3 — /);
+      assert.match(lastLine(r.stdout), /pid \d+ in \/other/);
+      assert.match(lastLine(r.stdout), /no test ran/);
+      assert.equal(existsSync(marker), false, 'no test file was loaded');
+      assert.equal(JSON.parse(readFileSync(lock, 'utf8')).pid, process.ppid, 'the holder keeps its lock');
+      assert.equal(existsSync(join(root, '.worca-cc-test')), false, 'the shared test home is never wiped before the lock is ours');
+      assert.equal(existsSync(join(side, 'l.timeouts.json')), false, 'a queue timeout writes no relaunch record');
+      // A junk wait is a usage error, before any wait.
+      const bad = node('test.mjs', [], lockedEnv(lock, { WORCA_TEST_LOCK_WAIT_MIN: 'soon' }));
+      assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+      assert.match(bad.stderr, /WORCA_TEST_LOCK_WAIT_MIN must be a number of minutes, 0 or more \(got "soon"\)/);
+      assert.ok(!/^test run: /m.test(bad.stdout), 'a usage error prints no summary');
+    }, { tests: ['test/ok.test.mjs'], timings: {} });
+  } finally { rmSync(side, rmOpts); }
+});
+
+// A committed git checkout whose suite holds a file that never ends; each load of it appends one byte to `marker`.
+const hangingCheckout = (root, marker) => {
+  writeFileSync(join(root, 'test', 'hang.test.mjs'), `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(marker)}, 'x');\nimport { test } from 'node:test';\ntest('never ends', async () => { await new Promise(() => setInterval(() => {}, 1000)); });\n`);
+  writeFileSync(join(root, '.gitignore'), '.worca-cc-test/\n');
+  const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' });
+  assert.equal(git('init', '-q').status, 0);
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-q', '-m', 'fixture').status, 0);
+};
+const until = async (ok, what, ms = 20_000) => {
+  for (const end = Date.now() + ms; !ok();) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+test('a full suite that timed out is refused when relaunched unchanged, and runs with --rerun-after-timeout', () => {
+  const side = tmpDir('worca-cc-runner-relaunch-');
+  try {
+    const lock = join(side, 'l.lock');
+    const records = join(side, 'l.timeouts.json');
+    const marker = join(side, 'marker');
+    const loads = () => (existsSync(marker) ? readFileSync(marker, 'utf8').length : 0);
+    runnerRepo(({ root, node }) => {
+      hangingCheckout(root, marker);
+
+      const r1 = node('test.mjs', [], lockedEnv(lock, { WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05' }));
+      assert.equal(r1.status, 4, r1.stdout + r1.stderr);
+      assert.match(lastLine(r1.stdout), /^test run: RUN TIMEOUT · phase run · full suite, 2 files · exit 4 — /);
+      assert.match(lastLine(r1.stdout), /1 of 2 files did not finish: test\/hang\.test\.mjs/);
+      const rec = JSON.parse(readFileSync(records, 'utf8'));
+      const mine = rec.entries[realpathSync(root)];
+      assert.ok(mine, JSON.stringify(rec));
+      assert.deepEqual(mine.unfinished, ['test/hang.test.mjs']);
+      assert.equal(mine.total, 2);
+      assert.equal(mine.limitMin, 0.05);
+      assert.equal(existsSync(lock), false, 'the lock is released after the run');
+      const after1 = loads();
+      assert.equal(after1, 1);
+
+      // A raised limit is not new evidence: still refused, before any wait or test process.
+      const r2 = node('test.mjs', [], lockedEnv(lock, { WORCA_TEST_SUITE_TIMEOUT_MIN: '0.06', WORCA_TEST_LOCK_WAIT_MIN: '7' }));
+      assert.equal(r2.status, 5, r2.stdout + r2.stderr);
+      assert.match(lastLine(r2.stdout), /^test run: REFUSED · phase preflight · full suite, 2 files · exit 5 — /);
+      assert.match(lastLine(r2.stdout), /test\/hang\.test\.mjs/);
+      assert.match(lastLine(r2.stdout), /--rerun-after-timeout/);
+      assert.equal(loads(), after1, 'no test process started');
+      assert.equal(existsSync(lock), false, 'a refusal never takes the lock');
+      // A junk wait is still a usage error when a record matches: the env is read before the records.
+      const junk = node('test.mjs', [], lockedEnv(lock, { WORCA_TEST_LOCK_WAIT_MIN: 'soon' }));
+      assert.equal(junk.status, 2, junk.stdout + junk.stderr);
+      assert.match(junk.stderr, /WORCA_TEST_LOCK_WAIT_MIN must be a number of minutes/);
+
+      const r3 = node('test.mjs', ['--rerun-after-timeout'], lockedEnv(lock, { WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05' }));
+      assert.equal(r3.status, 4, r3.stdout + r3.stderr);
+      assert.match(r3.stdout, /on purpose/, 'says the earlier timeout is re-run on purpose');
+      assert.equal(loads(), after1 + 1, 'it ran');
+    }, { tests: ['test/ok.test.mjs'], timings: {} });
+  } finally { rmSync(side, rmOpts); }
+});
+
+test('a suite that queued behind the run that timed out is refused once the lock is its own (the records are read again after the wait)', async () => {
+  const side = tmpDir('worca-cc-runner-queued-');
+  try {
+    const lock = join(side, 'l.lock');
+    const marker = join(side, 'marker');
+    const loads = () => (existsSync(marker) ? readFileSync(marker, 'utf8').length : 0);
+    await runnerRepo(async ({ root, start }) => {
+      hangingCheckout(root, marker);
+      const x = start('test.mjs', [], lockedEnv(lock, { WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05' }));
+      await until(() => existsSync(lock), 'run X to take the lock');
+      // Y finds no record at preflight (X is still running) and queues behind X.
+      const y = start('test.mjs', [], lockedEnv(lock, { WORCA_TEST_SUITE_TIMEOUT_MIN: '0.05', WORCA_TEST_LOCK_WAIT_MIN: '1' }));
+      const [rx, ry] = await Promise.all([x.done, y.done]);
+      assert.equal(rx.status, 4, rx.stdout + rx.stderr);
+      assert.match(ry.stdout, /^waiting up to 1 min /m, 'Y waited in the queue: the interleaving happened');
+      assert.equal(ry.status, 5, ry.stdout + ry.stderr);
+      assert.match(lastLine(ry.stdout), /^test run: REFUSED · phase queue · full suite, 2 files · exit 5 — /);
+      assert.match(lastLine(ry.stdout), /test\/hang\.test\.mjs/);
+      assert.equal(loads(), 1, 'the hanging file was loaded once, by X only');
+      assert.equal(existsSync(lock), false, 'Y releases the lock it took');
+    }, { tests: ['test/ok.test.mjs'], timings: {} });
+  } finally { rmSync(side, rmOpts); }
+});
+
+test('SIGTERM in the queue ends the run with 143 and its summary line, and leaves the holder\'s lock alone', async () => {
+  const side = tmpDir('worca-cc-runner-queue-signal-');
+  try {
+    const lock = join(side, 'l.lock');
+    const held = JSON.stringify({ pid: process.ppid, cwd: '/other', at: Date.now() });
+    writeFileSync(lock, held);
+    await runnerRepo(async ({ start }) => {
+      const r = start('test.mjs', [], lockedEnv(lock, { WORCA_TEST_LOCK_WAIT_MIN: '1' }));
+      await until(() => /^waiting up to 1 min /m.test(r.seen()), 'the queue line');
+      r.child.kill('SIGTERM');
+      const done = await r.done;
+      assert.equal(done.status, 143, done.stdout + done.stderr);
+      assert.equal(lastLine(done.stdout), 'test run: INTERRUPTED (SIGTERM) · phase queue · full suite, 1 file · exit 143 — no test ran');
+      assert.equal(readFileSync(lock, 'utf8'), held, 'the holder keeps its lock');
+    }, { tests: ['test/ok.test.mjs'], timings: {} });
+  } finally { rmSync(side, rmOpts); }
 });

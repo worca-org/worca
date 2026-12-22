@@ -8,7 +8,11 @@ const ESC = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 export function parseFailures(log) {
   const lines = String(log).replace(ESC, '').split('\n');
   const sum = lines.map((l) => /^ℹ fail (\d+)\s*$/.exec(l)).filter(Boolean).at(-1);
-  if (!sum) throw new Error('flaky register: the log has no "ℹ fail N" summary (not a node tools/test.mjs log?)');
+  if (!sum) {
+    const unfinished = lines.find((l) => l.startsWith('test run: '));
+    if (unfinished) throw new Error(`flaky register: the suite did not finish: ${unfinished.trimEnd()}`);
+    throw new Error('flaky register: the log has no "ℹ fail N" summary (not a node tools/test.mjs log?)');
+  }
   const start = lines.findIndex((l) => /^✖ failing tests:\s*$/.test(l));
   const out = []; let file = null;
   for (const line of start < 0 ? [] : lines.slice(start + 1)) {

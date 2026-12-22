@@ -103,11 +103,44 @@ This runs the full `node:test` suite (`test/*.mjs`) against an isolated
 `WORCA_HOME`. No network, no Claude, no API keys needed.
 
 One full suite runs at a time on a machine: a second `npm test` (another
-worktree, a Worca run) waits for the first and says so. The lock is
+worktree, a Worca run) waits for the first and says so, again when the holder
+changes and every 5 minutes. The lock is
 `/tmp/worca-cc-full-suite-<uid>.lock` (on Windows, the temp folder), so runs with their own
 `TMPDIR` share it; `WORCA_TEST_LOCK_FILE` moves it and `WORCA_TEST_NO_LOCK=1`
-skips the wait. A suite is stopped after 60 minutes
-(`WORCA_TEST_SUITE_TIMEOUT_MIN`). Workers default to all cores but one;
+skips the wait. The wait has its own limit: 30 minutes by default
+(`WORCA_TEST_LOCK_WAIT_MIN`, in minutes, fractions allowed; `0` tries once and
+does not wait; a value that is not a number of minutes, 0 or more, is refused
+with exit 2). A run that does not get the lock in time starts no test. Once the
+lock is taken, the suite itself is stopped after 60 minutes
+(`WORCA_TEST_SUITE_TIMEOUT_MIN`); the two limits never add up into one.
+
+The runner's last line on stdout says how the run ended, in which phase, what it
+covered and its exit code, for example
+`test run: RUN TIMEOUT · phase run · full suite, 1412 files · exit 4 — …`:
+
+| Exit | Outcome | Phase |
+|---|---|---|
+| 0 | passed | run |
+| 1 | red tests, or the real-claude guard failed | run |
+| 2 | bad flags or settings (no summary line) | — |
+| 3 | queue timeout: the lock was not free in time, no test ran | queue |
+| 4 | run timeout: the suite hit its limit; the line names the files that did not finish | run |
+| 5 | refused: an unchanged relaunch of a full suite that timed out | preflight, or queue when the run it waited behind timed out |
+| 130 / 143 | interrupted by SIGINT / SIGTERM | queue or run |
+
+A full suite that runs past its limit is not started again blind. The runner
+records it beside the lock (`/tmp/worca-cc-full-suite-<uid>.timeouts.json`) and
+refuses an identical relaunch for 24 hours, or until a full suite in that
+checkout finishes (green or red). Identical means the same checkout folder,
+`HEAD`, working tree (tracked changes and untracked files), tier, selected
+files and Node version; a higher limit, a longer wait or another
+`--concurrency` is not a change. Run the unfinished files alone
+(`node tools/test.mjs <file>`) and fix what hangs;
+`npm test -- --rerun-after-timeout` runs it again on purpose. The guard is off (and says so)
+when git cannot fingerprint the checkout, and never applies in CI, to a shard
+or to a file list.
+
+Workers default to all cores but one;
 `--concurrency N` or `WORCA_TEST_CONCURRENCY` (Worca sets it in its agents'
 environment, Settings › Runs › Machine load) lowers that. Timing-budget tests
 stretch their budgets by the machine's load locally (`test/helpers/load-budget.mjs`);
@@ -250,7 +283,9 @@ A new workflow goes in this table; `test/ci-gating-table.test.mjs` fails until i
 While you work, `npm run test:related` runs only the test files your
 uncommitted changes can affect (`-- --base origin/dev` for everything on your
 branch). It follows imports and the paths tests load by name, and falls back to
-the full suite when you change the runner, its config or `package.json`. It
+the full suite when you change the runner, its config or `package.json`: it
+then names every such file and says the run is the full suite, not related
+tests, with the full suite's lock, queue limit and run limit. It
 can't see every link, so run the full `npm test` once before you hand the
 change over.
 

@@ -80,5 +80,8 @@ test('agent prompts: the race floor needs a file:line proof, plans carry no code
   const impl = read('worca-cc-implementer.md');
   assert.match(impl, /Do \*\*not\*\* run the full suite in fix mode/);
   assert.match(impl, /Never wait for it with `sleep`, `until` or polling loops/);
+  // A full suite that did not finish: diagnose once, never a blind relaunch (tools/test.mjs exits 3, 4, 5).
+  assert.match(impl, /never raise `WORCA_TEST_SUITE_TIMEOUT_MIN` or relaunch the same suite unchanged \(the runner refuses that with exit 5\)\. Use `--rerun-after-timeout` only after a change aimed at the cause/);
+  assert.match(reviewer, /never raise `WORCA_TEST_SUITE_TIMEOUT_MIN`, relaunch it unchanged or pass `--rerun-after-timeout` without a change aimed at the cause/);
   assert.match(read('worca-cc-plan-refiner.md'), /at most 1\.3× the size of the input plan/);
 });

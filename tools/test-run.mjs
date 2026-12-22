@@ -1,11 +1,11 @@
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { handleWarning, preloadUrl, readHandles } from './test-handles.mjs';
 
-const { files, concurrency, timingsOut, failuresOut, measureTails, testNamePatterns, progress } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const { files, concurrency, timingsOut, failuresOut, completedOut, measureTails, testNamePatterns, progress } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const forceExit = !measureTails;
 let trackProgress = null;
 if (progress) { try { ({ trackProgress } = await import('./test-progress.mjs')); } catch {} }
@@ -57,6 +57,7 @@ stream.on('test:complete', (ev) => {
   const f = rel(ev.file);
   wall[f] = (ev.details?.duration_ms || 0) / 1000;
   completed.add(f);
+  if (completedOut) { try { appendFileSync(completedOut, `${f}\n`); } catch {} }
   warnTail(f);
   if (handlesDir) {
     try {

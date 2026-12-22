@@ -50,6 +50,13 @@ test('a log the parser cannot read is an error, never a silent pass', () => {
   assert.deepEqual(parseFailures('ℹ tests 3\nℹ fail 0\n'), []);
 });
 
+test('a log that ends in a queue or run timeout summary throws naming it', () => {
+  const queue = 'waiting up to 30 min …\ntest run: QUEUE TIMEOUT · phase queue · full suite, 3 files · exit 3 — no test ran\n';
+  assert.throws(() => parseFailures(queue), /the suite did not finish: test run: QUEUE TIMEOUT · phase queue/);
+  const run = '✔ a (1ms)\n\x1b[31mtest run: RUN TIMEOUT · phase run · full suite, 3 files · exit 4 — 1 of 3 files did not finish\x1b[0m\n';
+  assert.throws(() => parseFailures(run), /the suite did not finish: test run: RUN TIMEOUT · phase run · full suite, 3 files · exit 4 — 1 of 3 files did not finish$/);
+});
+
 test('a row with an empty title prefix is refused: it would cover every failure in its file', () => {
   for (const t of ['', '… rest', '  …']) {
     assert.throws(() => unlistedFailures(SPEC_TAIL([['test/x.test.mjs', 'boom']]), [{ file: 'test/x.test.mjs', test: t }]), /empty title prefix/, JSON.stringify(t));

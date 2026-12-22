@@ -91,8 +91,8 @@ function assembledFiles(root, changed) {
 }
 
 export function relatedTests(root, changed, graph = buildGraph(root)) {
-  const trigger = changed.find((c) => FULL_SUITE.some((re) => re.test(c)));
-  if (trigger) return { full: true, reason: `${trigger} changed`, tests: [] };
+  const triggers = changed.filter((c) => FULL_SUITE.some((re) => re.test(c)));
+  if (triggers.length) return { full: true, reason: `${triggers.join(', ')} changed`, triggers, tests: [] };
   const seen = new Set([...changed, ...assembledFiles(root, changed)]);
   const queue = [...seen];
   while (queue.length) {

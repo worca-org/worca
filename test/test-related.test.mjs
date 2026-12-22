@@ -79,7 +79,12 @@ test('the runner, its config and the dependency set ask for the full suite', () 
     const r = related(root, ['src/a.mjs', f]);
     assert.equal(r.full, true, f);
     assert.match(r.reason, new RegExp(f.replace(/[.]/g, '\\.')));
+    assert.deepEqual(r.triggers, [f], 'every global file that changed is named');
   }
+  // Two global files: both named, in the changed list's order; other changes are not triggers.
+  const two = related(root, ['package.json', 'src/a.mjs', 'tools/test.mjs']);
+  assert.deepEqual(two.triggers, ['package.json', 'tools/test.mjs']);
+  assert.equal(two.reason, 'package.json, tools/test.mjs changed');
 });
 
 test('a changed test selects itself; deleted or unknown files select nothing and do not throw', () => {
