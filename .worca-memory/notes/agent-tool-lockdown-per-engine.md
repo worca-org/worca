@@ -2,7 +2,7 @@
 name: agent-tool-lockdown-per-engine
 description: Read before restricting a pipeline agent's tools, shell, web, secret reads or writes so the lockdown holds on every engine, or adding a spawn option.
 paths: src/core/graph/executor.mjs, src/core/phases.mjs, src/core/run-harness.mjs, src/core/engines/*.mjs, agents/*.meta.json, src/core/graph/agent-lockdown.mjs, src/core/guardrails.mjs, src/core/engines/claude.mjs
-updated: 2026-12-22T07:20:21.257Z
+updated: 2026-12-22T10:43:42.668Z
 author: Bulibas
 ---
 
@@ -40,3 +40,8 @@ The argv snapshot scrubs the project dir to `<PROJECT_DIR>`, so a cwd-based rule
 - A start-time engine 409 has no `plan.nodes`: a node check inside `_engineRefusal` surfaces only as a run error event
   unless `_engineEarlyRefusal` also runs it on `this._checkNodes()`.
 - There is no exported `pathInside` on dev (a task brief said there was): use `isWithin` / `insideRoots` (fs-scope.mjs).
+- **"The run loads the person's own Claude setup" is not `opts.settingSources === null` on the executor path.** When the
+  run's `ctx.claudeSettingSources` is null, `phases.mjs` runOpts LEAVES `settingSources` OUT of the spawn opts (absent,
+  not null). A spawn-time override that tests only `opts.settingSources === null` never sees the case. Test both:
+  `opts.settingSources === null || (opts.settingSources === undefined && full.claudeSettingSources === null)`, as
+  `applyLockdown` does (the D6a sign-in carry), and pin both spellings in a row.
