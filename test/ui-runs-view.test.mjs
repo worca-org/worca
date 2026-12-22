@@ -894,6 +894,42 @@ test('Archive skips a live run and names it; Undo restores the archived ones', a
   assert.deepEqual(posts.at(-1), { action: 'restore', targets: [{ pipelineId: 'aaaa0001' }], groups: [] });
 });
 
+test('#2047: while a bulk Archive is in flight the bar says so, every action waits, and a second click sends nothing', async () => {
+  let answer;
+  const late = new Promise((r) => { answer = r; });   // the server's answer, held until the test releases it
+  const { window, doc, posts } = await boot({ bulk: () => late });
+  go(window, 'runs'); await settle(window);
+  for (const sel of ['[data-pipeline-id="aaaa0001"]', '[data-pipeline-id="aaaa0002"]']) {
+    tick(window, itemOf(doc, sel).querySelector('.runs-check'));
+    await settle(window);
+  }
+  const bar = doc.getElementById('runs-bulk');
+  const archive = bar.querySelector('[data-bulk="archive"]');
+  assert.equal(archive.querySelector('.runs-bulk-c').textContent, '2');
+  click(window, archive);
+  await settle(window, 8);
+  assert.equal(posts.length, 1);
+  assert.equal(doc.getElementById('runs-bulk-n').textContent, 'Archiving 2 runs…');
+  assert.equal(bar.getAttribute('aria-busy'), 'true');
+  assert.deepEqual([...bar.querySelectorAll('[data-bulk]')].filter((b) => !b.disabled).map((b) => b.dataset.bulk), [], 'every bar button waits');
+  // The guard holds for a click that still reaches the bar (and for E, which calls the same action).
+  click(window, archive);
+  await settle(window, 8);
+  assert.equal(posts.length, 1, 'the second click sent nothing');
+  // A row's ⋯ waits too, and says why.
+  click(window, itemOf(doc, '[data-pipeline-id="aaaa0001"]').querySelector(':scope > .runs-row-tail .runs-more'));
+  await settle(window);
+  const item = [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.querySelector('.wfv-menu-l').textContent === 'Archive');
+  assert.ok(item, 'the row ⋯ lists Archive');
+  assert.equal(item.disabled, true, 'the row ⋯ Archive waits');
+  assert.equal(item.title, 'Archiving 2 runs…');
+  answer({ ok: true, action: 'archive', done: [{ id: 'aaaa0001', title: 'Merged thing' }, { id: 'aaaa0002', title: 'Stopped thing' }], cancelled: [], skipped: [] });
+  await settle(window, 8);
+  assert.equal(doc.querySelector('#toasts .toast .tt').textContent, 'Archived 2 runs');
+  assert.equal(bar.hasAttribute('aria-busy'), false, 'the bar is free again');
+  assert.equal(posts.length, 1);
+});
+
 test('an interrupted run that could resume: its ⋯ menu archives (never stops) after a confirm that says it can\'t resume', async () => {
   const parked = { id: 'dddd0004', projectKey: KEY, projectName: 'proj', projectDir: PROJECT, title: 'Parked thing', status: 'interrupted',
     resumable: true, startedAt: '2026-09-29T10:00:00Z', mtime: 4 };

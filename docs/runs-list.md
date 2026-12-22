@@ -78,6 +78,9 @@ runs they apply to. **Group** and **Delete** need Advanced and up, and
 **Tag** needs the flag above. A run an action can't apply to is skipped, and a note names it. For
 example, you can't stop a run that already finished. **Cancel** ends the selection.
 
+Archiving or deleting several runs can take a few seconds, because each run's worktree and local branch are removed. While
+that runs, the bar says so (`Archiving 3 runs…`) and its buttons wait until it's done.
+
 ## Archive
 
 **Archive** moves a finished run out of the list without deleting it. Pick it in the row's **⋯** menu, the bar or with

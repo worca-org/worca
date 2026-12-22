@@ -36731,6 +36731,7 @@ const runsUi = { view: loadRunsView(localStorage), collapsed: loadIdSet(RUNS_COL
   groupsToggled: new Map(), roundsAll: new Set(), recentShown: RECENT_PAGE, selecting: false, anchorKey: null,
   sel: createRunsSelection(), rowsByKey: new Map(), memos: new Map(), lastModel: null, listCounts: null,
   pendingSelect: null, focusKey: null,   // pendingSelect: the pipeline ids "Tag N runs" (Statistics › Cost) asked to tick
+  bulkBusy: null,   // the bulk request in flight, { action, n } (#2047): the bar reads "Archiving 3 runs…" until it answers
   archivedTotal: null };   // /api/counts' archived rows: the Show › Archived count before its feed loads
 // focusKey: the list's roving Tab stop across repaints, `row:KEY` or `sec:KEY` (list-keys.mjs, issue #948).
 const memoFor = (id) => { if (!runsUi.memos.has(id)) runsUi.memos.set(id, {}); return runsUi.memos.get(id); };
@@ -37745,6 +37746,7 @@ function paintRunsBar() {
   if (!bar) return;
   const on = runsUi.selecting || runsUi.sel.size > 0;
   bar.hidden = !on;
+  if (runsUi.bulkBusy) bar.setAttribute('aria-busy', 'true'); else bar.removeAttribute('aria-busy');
   el.runsList.classList.toggle('is-selecting', on);
   const all = document.getElementById('runs-all');
   const allWrap = document.querySelector('.runs-all-wrap');
@@ -37763,6 +37765,12 @@ function paintRunsBar() {
     labelBtn.disabled = !labelTargets(selectedTargets()).length;
     if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be tagged yet'; else labelBtn.removeAttribute('title');
   }
+  // #2047: a request in flight owns the bar until it answers: its words in place of the count, every button waiting.
+  if (runsUi.bulkBusy) {
+    const n = bar.querySelector('.runs-bulk-n');
+    if (n) n.textContent = bulkBusyText(runsUi.bulkBusy);
+    for (const b of bar.querySelectorAll('[data-bulk]')) b.disabled = true;
+  }
 }
 async function postBulk(body) {
   const r = await fetch('/api/runs/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -37776,10 +37784,19 @@ function reloadRunsHistory() {
   if (state.historyArchived !== null) void loadHistoryArchived();
 }
 const runsWord = (n) => `${n} run${n === 1 ? '' : 's'}`;
+// #2047: the server archives (or deletes) a request's runs one after another, each removing a worktree and a branch, so
+// several runs take seconds. Meanwhile the bar names the action and every bulk action waits: a second click would send
+// the same runs again.
+const BULK_BUSY_VERB = Object.freeze({ stop: 'Stopping', archive: 'Archiving', delete: 'Deleting', restore: 'Restoring' });
+const bulkBusyText = (b) => `${BULK_BUSY_VERB[b.action]} ${runsWord(b.n)}…`;
 async function runBulkAction(action, targets = selectedTargets()) {
+  if (runsUi.bulkBusy) return;   // one bulk request at a time (#2047); the bar and the row ⋯ show which one runs
   // Archive asks only when it takes an interrupted run that could still resume (bulkConfirm answers null otherwise).
-  const ask = bulkConfirm(action, planBulk(action, targets));
+  const plan = planBulk(action, targets);
+  const ask = bulkConfirm(action, plan);
   if (ask && !(await confirmModal(ask))) return;
+  runsUi.bulkBusy = { action, n: plan.apply.length + plan.cancel.length };   // the count the bar's button showed
+  paintRunsBar();
   try {
     const out = await postBulk(bulkBody(action, targets));
     runsUi.sel.clear();
@@ -37805,6 +37822,8 @@ async function runBulkAction(action, targets = selectedTargets()) {
     reloadRunsHistory();
   } catch (e) {
     notify(actionError(`${action} the selected runs`, e));
+  } finally {
+    runsUi.bulkBusy = null;
   }
   paintRunsList();
 }
@@ -37850,13 +37869,15 @@ function runsRowMenuItems(r, more) {
   // An archived row's E brings it back (D7): the run page's word, the bulk restore action.
   const back = r.archived ? planBulk('restore', [t]) : null;
   const prs = rowMenuPrs(r);
+  // #2047: while a bulk request is in flight these wait for it (runBulkAction takes one at a time); the title says why.
+  const busy = runsUi.bulkBusy ? bulkBusyText(runsUi.bulkBusy) : '';
   return [
     { label: 'Select', key: 'toggle', hint: k('Space'), onSelect: () => { runsUi.selecting = true; runsUi.anchorKey = r.key; toggleRunsKey(r.key); } },
-    { label: 'Stop', key: 'stop', hint: k('S'), disabled: !m.stop.count, title: m.stop.title, onSelect: () => runBulkAction('stop', [t]) },
+    { label: 'Stop', key: 'stop', hint: k('S'), disabled: !!busy || !m.stop.count, title: busy || m.stop.title, onSelect: () => runBulkAction('stop', [t]) },
     back
-      ? { label: 'Restore', key: 'archive', hint: k('E'), disabled: !back.apply.length, title: skipText(back), onSelect: () => runBulkAction('restore', [t]) }
-      : { label: 'Archive', key: 'archive', hint: k('E'), disabled: !m.archive.count, title: m.archive.title, onSelect: () => runBulkAction('archive', [t]) },
-    ...(adv ? [{ label: 'Delete', key: 'delete', hint: k('Backspace'), disabled: !m.delete.count, title: m.delete.title, onSelect: () => runBulkAction('delete', [t]) }] : []),
+      ? { label: 'Restore', key: 'archive', hint: k('E'), disabled: !!busy || !back.apply.length, title: busy || skipText(back), onSelect: () => runBulkAction('restore', [t]) }
+      : { label: 'Archive', key: 'archive', hint: k('E'), disabled: !!busy || !m.archive.count, title: busy || m.archive.title, onSelect: () => runBulkAction('archive', [t]) },
+    ...(adv ? [{ label: 'Delete', key: 'delete', hint: k('Backspace'), disabled: !!busy || !m.delete.count, title: busy || m.delete.title, onSelect: () => runBulkAction('delete', [t]) }] : []),
     // A run in a user group can move (it leaves its group); a native feature slice never joins another. On a selected
     // row it adds the whole selection, as the bar's Group N and G do.
     ...(adv && r.kind !== 'chain' && r.pipelineId && !(g && !adhoc) ? [{ sep: true }, { label: 'Add to group…', key: 'add-to-group', hint: k('G'),
