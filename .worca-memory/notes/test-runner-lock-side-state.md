@@ -2,7 +2,7 @@
 name: test-runner-lock-side-state
 description: Traps for any state tools/test.mjs keeps beside the machine-wide full-suite lock (records, markers) — /tmp symlinks and checks made before the queue wait.
 paths: tools/test.mjs, tools/test-run.mjs
-updated: 2026-12-22T00:18:34.370Z
+updated: 2026-12-22T01:47:29.344Z
 author: Bulibas
 ---
 Found in review cycle 1 of "bound test-suite waits and retries" (2026-12-22). Both defects were CONFIRMED by a probe.
@@ -22,9 +22,11 @@ Found in review cycle 1 of "bound test-suite waits and retries" (2026-12-22). Bo
   then ran blind (exit 4, not 5).
 - Re-read and re-check any record-based decision after the lock is ours, before `suiteTmp` and the `.worca-cc-test`
   wipe.
-- Probe recipe: build a git fixture root like `runnerRepo` plus a hanging file. Run X with
-  `WORCA_TEST_SUITE_TIMEOUT_MIN=0.05` and its own `WORCA_TEST_LOCK_FILE`, with `CI` and `WORCA_TEST_NO_LOCK` unset.
-  Start Y 1 s later with the same env. Y must exit 5.
+- A refusal there is `REFUSED · phase queue`, exit 5.
+- Pinned by `test/tools-test-runner.test.mjs` "a suite that queued behind the run that timed out…". It uses `start()`
+  from `runnerRepo` and `hangingCheckout`: X runs with `WORCA_TEST_SUITE_TIMEOUT_MIN=0.05` and its own
+  `WORCA_TEST_LOCK_FILE`. Once the lock file exists, Y starts with `WORCA_TEST_LOCK_WAIT_MIN=1`. Y must exit 5, and the
+  hanging file must have loaded once.
 
 **A reviewer's full suite usually cannot finish in a headless session.** Other runs' suites queue on the same lock
 (three were queued on 2026-12-22), and the background task is stopped about 600 s after the turn ends. Stop your OWN
