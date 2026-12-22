@@ -92,6 +92,10 @@ Both the [native installer](https://docs.anthropic.com/en/docs/claude-code/setup
 `npm install -g @anthropic-ai/claude-code` work. npm puts a `claude.cmd` shim on `PATH` that Node can't spawn, so
 Worca runs the package's native `claude.exe` next to it instead.
 
+With more than one install, `PATH` order decides, for every harness: the first folder holding a CLI Worca can run
+wins, whether that is an `.exe` or an npm shim it can resolve (within one folder the `.exe` wins). A folder with only
+a shim it cannot resolve is passed over.
+
 If that binary is still npm's placeholder (the package's `postinstall` didn't run), or there is none, Worca tells
 you what to do instead of failing with a bare `ENOENT`. `WORCA_CLAUDE_BIN` can always point at a `claude.exe`
 directly.

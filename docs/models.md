@@ -1097,7 +1097,8 @@ claude auth status                         # check: it should say you are signed
 **Make sure worca finds it.** worca runs the `claude` that is first on its `PATH`. Point it at another binary with
 `WORCA_CLAUDE_BIN=/path/to/claude`. On native Windows, Anthropic's
 [native installer](https://docs.anthropic.com/en/docs/claude-code/setup) (`claude.exe`) and the npm install both
-work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim.
+work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim. With both
+installed, the one in the earlier `PATH` folder runs.
 
 **How worca checks it.** Getting started's **Connect Claude Code** step and the setup assistant run
 `claude auth status` (see [getting-started.md](getting-started.md)). An API key, an OAuth token, a custom endpoint
@@ -1198,6 +1199,9 @@ copilot login                    # follow the prompts to sign in to GitHub
 `WORCA_COPILOT_BIN=/path/to/copilot`. On Windows an npm install needs no `WORCA_*_BIN`: worca runs the package's
 native `.exe` when it finds one next to npm's `.cmd` shim, else `node <entry script>` from the shim (never a shell),
 and the variable may point at a `.exe` or a `.cmd`.
+With several installs, the first `PATH` folder holding a `copilot` worca can run wins. VS Code's Copilot launcher
+(a folder named `copilot-shim`) is used only when `PATH` has no other usable `copilot`, wherever it sits; a
+`WORCA_COPILOT_BIN` path that names it is used as given.
 
 **Use it.** Pick Copilot per run under **Default harness** on New run (Advanced), or run
 `worca --engine copilot …`. To make it the default, use **Default for new runs** (Models › Catalogue or Models › Jobs)
@@ -1758,7 +1762,7 @@ talks to answers at all.
 - **`engine cursor: cannot run cursor-agent (ENOENT)`**: install the Cursor CLI or set `WORCA_CURSOR_BIN`.
 - **`engine gemini: cannot run agy (ENOENT)`** / **`engine qwen: cannot run qwen (ENOENT)`**; install the CLI or set `WORCA_AGY_BIN` / `WORCA_QWEN_BIN`.
 - **`engine goose: cannot run goose (ENOENT)`**: install the Goose CLI or set `WORCA_GOOSE_BIN`.
-- **`… resolves to a script shim (…)`** (Windows, any engine), the only thing on `PATH` is npm's `.cmd` launcher and worca found neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
+- **`… resolves to a script shim (…)`** (Windows, any engine), no folder on `PATH` holds a CLI worca can run: it found npm's `.cmd` launcher, but neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
 - **A Goose step fails with "Ran into this error: … API key not valid"**: Goose reached the provider without a working key: run `goose configure`, or set the provider's key in worca's environment (and allowlist it under a scrubbing guardrail set).
 - **`engine opencode: cannot run opencode (ENOENT)`**: install OpenCode or set `WORCA_OPENCODE_BIN`.
 - **`engine opencode: a step of this run names no model`** or **`refusing to start OpenCode without a model`**; set a model for the run (or each step), or set `WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1` to let OpenCode pick its own default.
