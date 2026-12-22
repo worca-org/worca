@@ -1,15 +1,20 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T18:17:59.069Z
+updated: 2026-12-22T19:07:57.304Z
 author: Denislav Prinov
 ---
 
 Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`). Beside [[shared-helper-plan-traps]].
 
-- **A new folder under `ui/` does not ship.** package.json `files` names `ui/server.mjs`, `ui/routes/`, `ui/public/`; Docker
-  installs the packed tarball. No test sees a missing one. Scanners that list folders (`src/core/read-server-source.mjs`,
-  planted-links, route-errors, run-log-tail, models-menu-leftovers) skip it too and stay green.
+- **A new folder under `ui/` does not ship** until package.json `files` names it (Docker installs the packed tarball;
+  `test/server-package-files.test.mjs` checks what the server loads). Scanners that list folders skip it and stay green:
+  `src/core/read-server-source.mjs`, planted-links, route-errors, run-log-tail, models-menu-leftovers, flags-usage.
+- **The web server since that plan:** its parts are `create<Area>(ctx)` files in `ui/server/`; route files and parts read `ctx.x` at call
+  time and never import `ui/server.mjs`. A new export there fails `split-by-feature --check` (`server-exports.json` only shrinks): put the
+  name on the context with `provide`. A test that builds a part itself passes `{ ...(await import('../ui/server.mjs')), <the rest> }`.
+- **`tools/test-related.mjs` takes `/*` inside a line comment for a block comment** and loses every import up to the next `*/` (660 lines of
+  ui/server.mjs). Moving imports or deleting such a comment changes how many tests a file picks: look at the graph before calling it a defect.
 - **An import guard test is refused by the suite guard.** `importClosure('src/core/x.mjs')` from
   `test/helpers/import-closure.mjs` counts as reading product source (`sourceText` takes no new file); the same scanner
   imported from `tools/` does not (run `classify` of `tools/suite-guard.mjs` on a sample). `styleRules()` and folder walks pass.
