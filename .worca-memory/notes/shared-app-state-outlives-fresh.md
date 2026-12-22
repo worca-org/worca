@@ -2,7 +2,7 @@
 name: shared-app-state-outlives-fresh
 description: Moving a ui-*.test.mjs onto useSharedApp, or a shared-app row that is red alone or only after another row: what app.js keeps across fresh() and how to put it ba
 paths: test/ui-*.test.mjs, test/helpers/shared-app-boot.mjs
-updated: 2026-12-22T00:08:57.541Z
+updated: 2026-12-22T00:40:37.846Z
 author: Denislav Prinov
 ---
 
@@ -25,6 +25,8 @@ app.js holds in memory. Found on the Settings, Models, onboarding, Runs and run 
 - **Runs and run pages** remember per run id (a finished row that lingers, a row marked read, a finish notice, the start time)
   and per project (its Away mode, why a click was refused): give every page its OWN run id, pipeline id and project path. An id
   read before `boot()` belongs to the page before, so build fixtures after it (a function, not a const).
+- **The Runs list's Show and Group by** (`worca-cc.runs.view`) are read once, at import: `fresh({ local })` cannot set them. Pick
+  them in the View menu, and put them back.
 - **The Runs shell** keeps `#runs-shell` `dataset.layout`: a test that sets a narrow layout puts it back.
 
 **Once per page load, no way back** (these rows need their own boot): the welcome, the setup assistant, the role-defaults
@@ -51,8 +53,8 @@ counts had stayed level):
 - **the state the app opens with**: a `boot()` that puts tabs, grouping, folds or tick boxes back through the page's own
   controls makes every row check what the reset set. Six opening states of four files lost their pin this way (Runs grouping,
   tick boxes and group link, Policy tab, Jobs fold, Models Escape). Assert the opening state once, before the first reset, or in a sibling;
-- a `.viewer-modal` the row before left open: `fresh()` closes `dialog[open]` only, and `modal-guard.mjs` then swallows the
-  next Escape, so an "Escape keeps X open" row passes for the wrong reason.
+- a pop-up the row before left open: `modal-guard.mjs` swallows the next Escape, so an "Escape keeps X open" row passed for
+  the wrong reason. `fresh()` now closes them with Escape (a changed form is discarded) and throws on one that stays.
 
 A tick hook called by hand (`window.__np.timerTick()`) in place of a real wait pins the tick, not the interval that calls it.
 
