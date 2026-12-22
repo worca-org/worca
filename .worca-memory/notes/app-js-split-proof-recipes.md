@@ -1,0 +1,39 @@
+---
+name: app-js-split-proof-recipes
+description: Before moving code out of ui/public/app.js into a feature module, writing a fake-host test for one, or claiming in a row's name or a report that a guard is pinn
+paths: ui/public/**, test/ui-*-modules.test.mjs, test/helpers/fake-host.mjs
+updated: 2026-12-22T22:40:15.604Z
+author: Denislav Prinov
+---
+
+Found 2026-12-22/23 on the split of app.js (43,071 to 18,976 lines, 69 modules). Beside [[module-move-plan-traps]] and
+[[deleted-test-covered-elsewhere]].
+
+**A row's name can claim a guard the row never tests, with every sweep green.** "Each row has a break that turns it red" says nothing
+about the claim in its name. Twelve of 175 rows had to be made stronger after breaking the exact line behind the claim. How they passed:
+- the overtaken answer was a GOOD one, and painting it twice looks the same. The guard shows only when the overtaken answer FAILS
+  (a message about a preset or a harness nobody looks at). Hold a lost answer, not only a good one.
+- the thing that must not happen could not happen anyway: "hears no resize" with the calendar still `hidden`. First check that the same
+  event does something while the page is open.
+- a listener or timer left behind has no visible effect. Count them: `page.listeners(node)` in `test/helpers/fake-host.mjs`, or
+  `t.mock.method(globalThis, 'clearInterval')`.
+- a removed "one at a time" guard made the row wait for ever: `await` of the second press reads as a hang (300 s in the runner, or fewer
+  rows and no `not ok` with `--test-force-exit`). Do not await that press; compare the number of rows with the file's.
+
+**Which guards does a test hold?** A removed guard shows only where it fires. Run each app test once with `NODE_V8_COVERAGE`, keep the files
+where the guard's `return` ran, and break it against those only (385 files: 9 minutes, then about 180 runs in place of 58,000). About half
+of the late-answer guards of app.js (73 of 152) are held by no test. Break in memory: `registerHooks({ load })` from `node:module` in an
+`--import` file swaps the text of one module, so nothing in the worktree changes. A broken guard can loop for ever at full CPU:
+give the runner a time limit of its own.
+
+**Is a moved guard still alive?** Its text can be the same and compare with a frozen copy. Two scans settle it: every changing `let` of
+app.js handed to a module is a getter in `deps`, and no `const { x } = module` takes a name the module assigns again.
+
+**Fakes go quiet when `fetch(url)` becomes `jsonFetch` / `jsonResult`:** they send an explicit `method: 'GET'`. A fake that
+spots a read by `!opts.method` or `!opts` answers nothing (red) or counts nothing (green for the wrong reason). Write `(opts?.method || 'GET') === 'GET'`.
+In jsdom `addEventListener(..., { signal })` refuses Node's own signal: make it with `new window.AbortController()`.
+
+**Old and new app.js side by side:** one mock server with a scratch home, two Playwright pages, one of them with `route.fulfill` giving
+the old `app.js`. Compare the text per address, then the text and the refused writes per button press; load the page again only when it
+did not come back to its first state (an hour otherwise). A difference that shows in BOTH directions is a race the app already had:
+model and project names that arrive after the page was painted, and `historyKeyForRun` giving a new project run a workspace's key.
