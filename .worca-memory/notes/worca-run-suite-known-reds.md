@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, changing package.json dependencies, installing a run worktree, running a mutation sweep, or testing an engine adapter
-updated: 2026-12-22T03:07:38.888Z
+updated: 2026-12-22T04:36:03.539Z
 author: Denislav Prinov
 ---
 
@@ -78,7 +78,9 @@ and put every log, script and copy in it. End a background log with `exit=$?`: a
   --exclude=./.worca-cc-test . | tar -x -C <scratch>/mut`, symlink `node_modules`, run `node tools/test.mjs <files>` with `cwd:
   <copy>`. CDP proofs take `--root`: `node <worktree>/tools/verify-chat-layout-cdp.mjs --root <copy> --report-only` (set
   `CHAT_LAYOUT_SHOTS` to scratch).
-- Run each mutant against ONLY the test file that covers its source. Start the sweep with `run_in_background: true` and `timeout:
+- Run each test file clean in the copy first: one red there counts every mutant as killed (`ui-addons-pages` reads
+  `.claude/skills/`: keep `.claude` in the tar).
+- Run each mutant against ONLY the test file that covers its source; `--test-name-pattern '<regex>'` runs one row. Start the sweep with `run_in_background: true` and `timeout:
   3600000`, log one line per mutant to a file (never pipe through `tail`: it buffers until exit), end with `exit=`, and wait with a
   foreground node poller ([[headless-waiting-on-background]]).
 - Keep mutants as `[file, from, to]`. After any kill and before handing off, check every `from` occurs exactly once again, then
