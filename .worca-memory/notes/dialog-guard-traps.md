@@ -2,7 +2,7 @@
 name: dialog-guard-traps
 description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
 paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
-updated: 2026-12-22T11:06:25.135Z
+updated: 2026-12-22T12:56:28.990Z
 author: Denislav Prinov
 ---
 
@@ -40,6 +40,8 @@ a start, a list of writes sent one after another): Escape then closes a changed 
   `const { busy, run } = oneWrite()`: `run(fn)` on the button, `{ busy }` on the guard. Press Cancel AND Escape in the test.
 - After a write, a bare `modal.close()` closes whatever dialog is open by then: use `closeOwn(layer, node)` (mcp-view.mjs). Pin it by
   opening another dialog and another view before the answer, once with a good answer and once with a refusal.
+- **`if (out) return;` on a Save button drops what was typed since the first press,** and the dialog then closes with "saved" (review,
+  2026-12-22). After a good save compare the form with what was SENT and stay open when it differs (`typed` in manage-sheet.mjs `save`).
 - A flag raised for the work (`out`, `shipping`, `saving`) needs a row that fails when it never falls: refuse the write, edit, press
   Escape, expect the question.
 
