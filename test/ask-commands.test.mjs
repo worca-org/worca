@@ -11,8 +11,9 @@ function fakeTerminals() {
   const t = new EventEmitter();
   let n = 0; const sessions = new Map(); const blocks = new Map();
   Object.assign(t, {
-    opened: [], typed: [], stopped: [], closed: [],
-    async open(o) { const id = `t-${String(++n).padStart(10, '0')}`; sessions.set(id, { id, status: 'running', shellKind: 'bash', ...o, seq: 0, live: null }); t.opened.push(o); return { id, ...o }; },
+    opened: [], typed: [], stopped: [], closed: [], kind: 'bash',
+    shell: () => ({ file: `/bin/${t.kind}`, kind: t.kind }),   // what the next open() starts
+    async open(o) { const id = `t-${String(++n).padStart(10, '0')}`; sessions.set(id, { id, status: 'running', shellKind: t.kind, ...o, seq: 0, live: null }); t.opened.push(o); return { id, ...o }; },
     get: (id) => sessions.get(id) || null,
     free: (id) => !!sessions.get(id) && sessions.get(id).status === 'running' && !sessions.get(id).retired && !sessions.get(id).live,
     isRetired: (id) => sessions.get(id)?.status === 'running' && !!sessions.get(id).retired,   // test driver: set s.retired to "set aside"
@@ -511,12 +512,29 @@ test('closing the chat also closes a set-aside shell that answered late', async 
   assert.deepEqual(terminals.closed.map((c) => c.id), ['t-0000000001']);
 });
 
-test('a line that starts with a subshell is refused before it reaches the shell (the shell sends no start mark for it)', async () => {
+test('bash: a line that starts with a subshell is refused before it reaches the shell (bash sends no start mark for it)', async () => {
   const { svc, terminals } = make();
-  for (const command of ['(cd app && npm test)', '! (cd app)', 'time ( make )', '{ (echo sub); }']) {
-    await assert.rejects(svc.run('ask_0000aaaa', { command }), { code: 'BLOCKED' });
+  for (const command of ['(cd app && npm test)', '! (cd app)', 'time ( make )', '{ (echo sub); }',
+    'if (npm test); then echo ok; fi', 'if ! (npm test); then echo no; fi', 'while (sleep 1); do :; done', 'until(make); do :; done']) {
+    await assert.rejects(svc.run('ask_0000aaaa', { command }), { code: 'BLOCKED' }, command);
   }
   assert.equal(terminals.typed.length, 0);
+  assert.equal(terminals.opened.length, 0, 'no shell is opened for a refused line');
+  assert.ok((await svc.run('ask_0000aaaa', { command: 'if ((1)); then echo y; fi' })).ok);
   assert.ok((await svc.run('ask_0000aaaa', { command: '((n=1+1)) && echo $n' })).ok, 'arithmetic fires the trap and is fine');
   assert.ok((await svc.run('ask_0000aaaa', { command: 'cd app && (echo x)' })).ok);
+});
+
+test('zsh: a line that starts with a subshell runs as typed, in a new shell and in one already open', async () => {
+  const { svc, terminals } = make();
+  terminals.kind = 'zsh';
+  for (const command of ['(cd app && npm test)', 'if (npm test); then echo ok; fi']) {
+    const r = await svc.run('ask_0000aaaa', { command });
+    assert.equal(r.command, command);
+    assert.equal(terminals.typed.at(-1).command, command);
+    terminals.finish(r.sessionId, 0);
+  }
+  assert.equal(terminals.opened.length, 1);
+  terminals.kind = 'bash';                                        // the open shell decides, not the next one's kind
+  assert.ok((await svc.run('ask_0000aaaa', { command: '(ls)' })).ok);
 });

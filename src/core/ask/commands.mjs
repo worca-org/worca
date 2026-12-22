@@ -15,10 +15,10 @@ import { sameDir, insideDir } from '../terminal/same-dir.mjs';
 import { redactAskText } from './redact.mjs';
 import { askOutDir } from './store.mjs';
 
-// bash runs no DEBUG trap for a line that starts with a subshell, so the shell sends no start mark for it (the line would
-// be reported as "ran nothing", or interrupted at the start wait).
-const LEADING_SUBSHELL_RE = /^(?:!\s+|time\s+(?:-p\s+)?|\{\s*)*\((?!\()/;
-const LEADING_SUBSHELL_WHY = 'A command that starts with a subshell ( … ) is not recorded by the terminal. Write it without the leading parentheses (cd dir && command), or run it with bash -c \'…\'.';
+// bash runs no DEBUG trap for a line that starts with a subshell (also as the condition of if / while / until), so the shell
+// sends no start mark for it (the line would be reported as "ran nothing", or interrupted at the start wait). zsh does.
+const LEADING_SUBSHELL_RE = /^(?:!\s+|time\s+(?:-p\s+)?|\{\s*|(?:if|while|until)\s*)*\((?!\()/;
+const LEADING_SUBSHELL_WHY = 'A command that starts with a subshell ( … ) is not recorded by the terminal in bash. Write it without the leading parentheses (cd dir && command), or run it with bash -c \'…\'.';
 const BLOCK_ID_RE = /^(t-[0-9a-f]{10}):(\d{1,9})$/;
 const codeError = (code, message) => Object.assign(new Error(message), { code });
 export const askActor = (threadId) => `ask:${threadId}`;
@@ -314,7 +314,8 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
       for (let attempt = 0; ; attempt += 1) {
         const picked = pick(threadId, target);
         const cwd = picked ? picked.cwd : target.cwd;            // a fresh shell starts in the target folder
-        const why = LEADING_SUBSHELL_RE.test(line) ? LEADING_SUBSHELL_WHY
+        const kind = picked ? terminals.get(picked.sid)?.shellKind : terminals.shell().kind;
+        const why = kind === 'bash' && LEADING_SUBSHELL_RE.test(line) ? LEADING_SUBSHELL_WHY
           : checkAskCommand(input.command, { cwd, home: homeNow(), userHome, hostPid, serverPort: portNow() });
         if (why) throw codeError('BLOCKED', why);
         const sid = picked ? picked.sid : await openFor(threadId, target);
