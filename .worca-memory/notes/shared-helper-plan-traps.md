@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T03:58:20.414Z
+updated: 2026-12-22T04:36:41.238Z
 author: Denislav Prinov
 ---
 
@@ -64,6 +64,15 @@ SyntaxError in the log for the file, `node --check` it, then rerun only the red 
 - `pathInside` resolves both sides, so text that is no path (`pipe:[7]`, what `/proc/self/fd` says of a pipe) becomes a file of the
   current folder. Ask `isAbsolute(p)` first where the text comes from the system.
 - Half the copies take `(p, root)`: swapped arguments still answer true for equal paths.
+
+**A gate added to a shared runner turns "cannot ask" into "no".** With `runGit` answering "git is missing" by itself, the check "is this folder still a
+repository" of a workflow test's copy said no on a machine without git, and the caller removed a good copy with its pinned starts. For
+every caller of a newly gated runner ask what it does with a failure: where it deletes or rebuilds, refuse before the check.
+
+**A time-limit row over a stand-in program needs the stand-in warmed up.** macOS checks a new script the first time it runs, and
+`runGit`'s limit also pays for the guard's config listing: a 400 ms row was green alone and red with four test runs beside it. Start
+the stand-in once first, pass `guard: false` where the guard is not the subject, use 1,500 ms and start such rows together
+(`fakeGit` / `warm` / `checkRowsTogether` in `test/git-run.test.mjs`).
 
 **A queue helper needs a row for a third call.** "In order" rows queue all calls at once and stay green when a finished job drops the
 entry of the one still running. Start the third call after the first has ended, while the second is held.
