@@ -40,7 +40,7 @@ import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
 import { kindChip } from './run-kind.mjs';
 import { groupReviewReason } from '../../src/shared/run-group-words.mjs';
 import { groupRowLine } from '../../src/shared/run-group-row-words.mjs';
-import { memberRunNumber, isGrowStop } from '../../src/shared/run-sequence-words.mjs';
+import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
