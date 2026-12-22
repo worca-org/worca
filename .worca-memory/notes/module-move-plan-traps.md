@@ -1,0 +1,27 @@
+---
+name: module-move-plan-traps
+description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
+updated: 2026-12-22T13:16:33.383Z
+author: Denislav Prinov
+---
+
+Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`). Beside [[shared-helper-plan-traps]].
+
+- **A new folder under `ui/` does not ship.** package.json `files` names `ui/server.mjs`, `ui/routes/`, `ui/public/`; Docker
+  installs the packed tarball. No test sees a missing one. Scanners that list folders (`src/core/read-server-source.mjs`,
+  planted-links, route-errors, run-log-tail, models-menu-leftovers) skip it too and stay green.
+- **An import guard test is refused by the suite guard.** `importClosure('src/core/x.mjs')` from
+  `test/helpers/import-closure.mjs` counts as reading product source (`sourceText` takes no new file); the same scanner
+  imported from `tools/` does not (run `classify` of `tools/suite-guard.mjs` on a sample). `styleRules()` and folder walks pass.
+- **An imported browser module lives once per process; app.js is evaluated per boot (`?b=`).** Top-level `let`, Map, WeakMap,
+  listeners or `testHookInt()` reads in an extracted module leak between boots. Keep state inside the `create…()` closure.
+- **The five seed files in `src/core/graph/` import `deepFreeze` from builtin-workflows.mjs**: an import back crashes when a
+  seed file loads first. An INSERT of shipped seeds on every bump brings back workflows a user deleted; only refresh loops.
+- **A test try is not always in the options.** Stopping a paused try rebuilds the harness from the row without
+  `opts.workflowTest`; `_isTestTry()` also reads `is_test`. A decision frozen in the constructor drops the git guard.
+- **`ask/tools.mjs` families:** many are listed without their bundle and answer "unavailable"; some defs have their own gate;
+  the order of `list()` is pinned (`ask-mcp-stdio`); unit tests call `createAskTools` with plain fakes and no families.
+- **`tools/split-by-feature.mjs --write-caps` acts on every file**, not on the one that shrank: it also adds and drops entries,
+  so afterwards no capped file has room to grow.
+- **"Exports only X" or "grep finds imports only"**: run the grep first. `runs` of ui/server.mjs is read by about 130 test files,
+  `wf_default` fallbacks and `isTestPipeline(id)` (a run id) match a workflow-id grep and must stay.
