@@ -244,10 +244,13 @@ Mascot.register({
 (root coords, not squashed; `f.hips` and `f.feet` are root points with facing applied). `rnd` is the engine's seeded
 PRNG: draw nothing from `Math.random`, `Date` or timers; `draw` is a pure function of `P` and `f`. `head` is the top of
 the head, where headwear sits; `eye` is where glasses sit; `prop` is where a held prop attaches and which way it points.
-Register once, before any scene builds (it is refused after the first mascot is created, and a refusal is a
-`mascot: character …` violation). A character with a bad definition is as good as none: an unknown `source`, or a
-`build` that draws an `<image>`, `<feImage>` or `<foreignObject>` (`build draws an <image>: trace the art as paths`), is
-refused. Draw paths in `draw()` too.
+Register once, before any scene builds (it is refused after the first mascot is created). `register` also runs `build`,
+then `draw` and `points` on the rest pose, every expression and the extremes of the channels and of `f`; a definition
+that throws there, or whose `points()` are not finite, is refused. So is an unknown `source`, or a `build` that draws an
+`<image>`, `<feImage>` or `<foreignObject>` (`build draws an <image>: trace the art as paths`). A refusal is a
+`mascot-character:` violation with the reason, and a character with a bad definition is as good as none. A `draw()` or
+`points()` that throws later, mid-film, raises the same violation and fails the frame. `wear` and `props` `update` hooks
+get the same `P` and `f` as `draw`. Draw paths in `draw()` too.
 
 **Pose channels** `P`: the engine animates abstract channels and a character may ignore any of them. Face: `eS pS lx ly
 lidT lidB lidA hap spiral squeeze brO brA brY blush sweat`. Crest: `antD antP antL antW`. Pointer: `nA nL pRot`. Body:
@@ -257,9 +260,10 @@ mark. `points()` is where the pointer channels take effect on the prop point.
 **The check.** When the setup has mascots on, `film/data.js` carries `mascots: true`, and `build-data` writes it. Then,
 only when a scene created a mascot, kit.js raises a `mascot-character:` violation if no character registered or if it
 is still the kit placeholder. Create mascots in `build`: one created later (from `onFrame` or a timeline call) is not
-checked. `snap` prints it and exits 2, and the render refuses the film with a blocking finding. A film with mascots on
-and no mascot found has no mascot in any scene, so it passes. The demo pages carry no `mascots` key, so they run no
-check.
+checked. The engine raises one too, whatever `mascots` says, when it refuses the character or its code throws. `snap`
+prints it and exits 2, and the render refuses the film with a blocking finding. A film with mascots on and no mascot
+found has no mascot in any scene, so it passes the kit's check. The demo pages carry no `mascots` key, so they run no
+kit check.
 
 **Designing the character (the mascot step only, `source: 'designed'`).** Write `<P>/promo/film/character.js` from
 this contract, never from the engine and never from another film: body shape, colours, face, prop point, tints for the
@@ -295,7 +299,7 @@ node <P>/promo-kit/tools/snap.mjs --html <P>/promo/film/mascot-demo.html --from 
 # the same page copied to film/mascot-check.html with `mascots: true` in its FILM_DATA: when a scene created a mascot, no `mascot-character:` line allowed
 node <P>/promo-kit/tools/sheet.mjs --out <P>/promo/review/plates.jpg --cols 4 <P>/promo/plates/export-dialog   # plate states
 ```
-`snap` prints kit violations (unknown words, plates, states, anchors, sfx; scene overrun; failed scene files; a `mascot-character:` line when mascots are on, a scene created a mascot and the character is missing or the placeholder) and
+`snap` prints kit violations (unknown words, plates, states, anchors, sfx; scene overrun; failed scene files; a `mascot-character:` line when mascots are on, a scene created a mascot and the character is missing or the placeholder, or whenever the character is refused or throws) and
 page errors and exits 2 when there are any — fix all of them. Look at your frames (Read the JPGs). Contact sheets are
 downscaled: verify every "unreadable text" finding on a full-res frame (`--scale 1`) before acting on it. Check
 legibility at 1080p, nothing blank, nothing popping in without motion, the camera landing on what is named, mascots

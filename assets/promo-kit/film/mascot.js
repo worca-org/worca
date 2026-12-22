@@ -457,21 +457,37 @@
     if ((b.legs != null && (!finite(b.legs) || b.legs < 0)) || (b.headW != null && (!finite(b.headW) || b.headW <= 0))) return 'box legs or headW is invalid';
     // Where the art came from: the product's own, the person's attached image, or designed for the film.
     if (def.source !== undefined && !SOURCES.includes(def.source)) return 'source is invalid';
-    let pts;
+    let parts;
     try {
       const probe = document.createElementNS(SVGNS, 'svg'), g = S('g', {}, probe);
-      def.build({ svg: probe, layer: () => g, S, id: 'probe', variant: 'plain', color: def.variants.plain.color || '#9A9AA0', def: def.variants.plain, rnd: prng(1), grad: (n) => `url(#probe-${n})` });
+      parts = def.build({ svg: probe, layer: () => g, S, id: 'probe', variant: 'plain', color: def.variants.plain.color || '#9A9AA0', def: def.variants.plain, rnd: prng(1), grad: (n) => `url(#probe-${n})` }) || {};
       // An <image> is not waited for (F.pending), so a seeked export frame could come out blank: paths only.
       if (probe.querySelector('image, feImage, foreignObject')) return 'build draws an <image>: trace the art as paths';
     } catch (e) { return 'build throws: ' + (e && e.message); }
-    try { pts = def.points({ ...BASE }, restFrame()); } catch (e) { return 'points throws: ' + (e && e.message); }
-    if (!pts || !isPt(pts.prop, 3)) return 'points() has no finite prop [x, y, angle]';
-    for (const k of ['head', 'eye', 'feet']) if (!isPt(pts[k], 2)) return `points() has no finite ${k}`;
+    // draw() and points() run every frame: try them on the rest pose, every expression and the extremes of the
+    // pose channels and of the frame, so a character that breaks mid-film is refused here, with a reason
+    for (const P of PROBE_POSES) for (const f of PROBE_FRAMES) {
+      let pts;
+      try { def.draw(parts, { ...P }, { ...f }); } catch (e) { return 'draw throws: ' + (e && e.message); }
+      try { pts = def.points({ ...P }, { ...f }); } catch (e) { return 'points throws: ' + (e && e.message); }
+      if (!pts || !isPt(pts.prop, 3)) return 'points() has no finite prop [x, y, angle]';
+      for (const k of ['head', 'eye', 'feet']) if (!isPt(pts[k], 2)) return `points() has no finite ${k}`;
+    }
     return null;
+  }
+  const PROBE_POSES = [BASE, ...Object.values(EXPR).map((e) => ({ ...BASE, ...e })),
+    { ...BASE, nA: -40, nL: 1.3, pRot: -104, tilt: 16, sq: 0.75, by: 4, eS: 1.45, pS: 1.12, lx: 1, ly: 1, lidT: 1, lidB: 1, whistle: 1, lens: 1, tick: 1 },
+    { ...BASE, nA: 32, nL: 0.7, pRot: 30, tilt: -16, sq: -0.38, lx: -1, ly: -1, antD: 1.2, antP: 1, antW: 1, antL: 50, hap: 1, spiral: 1, squeeze: 1, sweat: 1, blush: 1, brO: 1, shk: 1 }];
+  const PROBE_FRAMES = [restFrame(), { ...restFrame(), t: 7.3, facing: -1, lift: 20, squash: 0.75, sway: 1, feet: [[-6, -8], [7, 0]], hips: [[-5, -20], [6, -20]],
+    hat: 'cap', face: 'glasses', neck: 'tie', prop: 'magnifier' }];
+  /** a violation the render blocks on (kit.js F.MASCOT_CHARACTER) */
+  function charViolation(msg) {
+    const pre = (window.F && F.MASCOT_CHARACTER) || 'mascot-character: ';
+    if (window.F && F.violation) F.violation(pre + msg); else console.warn('[mascot] ' + pre + msg);
   }
   function register(def) {
     const reason = CREATED > 0 ? 'registered after a mascot was created' : checkDef(def);
-    if (reason) { warn('character ' + reason); return false; }
+    if (reason) { charViolation('film/character.js was refused: ' + reason); return false; }
     CHARACTER = def;
     return true;
   }
@@ -546,7 +562,10 @@
     const DP = { top: [0, topY], center: [0, cenY], back: [-BOX.w / 2, cenY], front: [BOX.w / 2, cenY], bubble: [BOX.w * 0.65, topY * 0.9],
       belly: [BOX.w * 0.07, -(BOX.legs + BOX.h * 0.25)], neck: [BOX.w * 0.36, -(BOX.legs + BOX.h * 0.2)] };
     const HIPX = [-BOX.w * 0.12, BOX.w * 0.14];
-    const ptsOf = (P, f) => ({ ...DP, ...DEF.points(P, f) });
+    /** a throw from the character's per-frame code: name it as a blocking violation, then let the frame fail as before */
+    const charThrew = (what, e) => { charViolation(`film/character.js ${what}() throws at t=${f2(lastT)}: ${e && e.message}`); return e; };
+    let lastT = 0;
+    const ptsOf = (P, f) => { try { return { ...DP, ...DEF.points(P, f) }; } catch (e) { throw charThrew('points', e); } };
     const REST = ptsOf({ ...BASE }, restFrame());
     const REST_ANG = REST.prop[2] / RAD;
     // wardrobe art is drawn around a head centre at the origin: head top (4,-44), eye (28,-8), neck (30,24)
@@ -563,7 +582,7 @@
       if (w) {
         if (w.slot !== 'head') return;
         const g = S('g', { display: 'none' }, headG); w.build(g, ctx);
-        hats[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P) => w.update(g, P, f) : null } }; return;
+        hats[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P, fi) => w.update(g, P, fi) : null } }; return;
       }
       if (!HATS[name]) return;
       const h = HATS[name]; ensureGrads(h);
@@ -573,14 +592,14 @@
     function buildFace(name) {
       if (faces[name]) return;
       const w = wearDef(name);
-      if (w) { if (w.slot !== 'face') return; const g = S('g', { display: 'none' }, faceG); w.build(g, ctx); faces[name] = { g, upd: w.update ? (P, f) => w.update(g, P, f) : null }; return; }
+      if (w) { if (w.slot !== 'face') return; const g = S('g', { display: 'none' }, faceG); w.build(g, ctx); faces[name] = { g, upd: w.update ? (P, fi) => w.update(g, P, fi) : null }; return; }
       if (!FACEWEAR[name]) return;
       const g = S('g', { display: 'none' }, faceG); FACEWEAR[name].build(g); faces[name] = { g };
     }
     function buildNeck(name) {
       if (necks[name]) return;
       const w = wearDef(name);
-      if (w) { if (w.slot !== 'neck') return; const g = S('g', { display: 'none' }, neckG); w.build(g, ctx); necks[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P) => w.update(g, P, f) : null } }; return; }
+      if (w) { if (w.slot !== 'neck') return; const g = S('g', { display: 'none' }, neckG); w.build(g, ctx); necks[name] = { g, e: {}, h: { update: w.update ? (e, sp, f, t, P, fi) => w.update(g, P, fi) : null } }; return; }
       if (!NECKWEAR[name]) return;
       const g = S('g', { display: 'none' }, neckG), e = {}; NECKWEAR[name].build(g, e); necks[name] = { g, e, h: NECKWEAR[name] };
     }
@@ -590,7 +609,7 @@
       if (!cd && !PROPS[name]) { warn('unknown prop ' + name); return; }
       if (!cd && name === 'cart') { if (!cart) cart = buildCart(cartG, cartH, body); props.cart = { g: cartG, e: cart, def: PROPS.cart }; return; }
       let inner2 = null;
-      const d = cd ? { ...cd, at: cd.at || [0, 0], build: (g2) => cd.build(g2, ctx), update: cd.update ? (e, sp, f, t, P) => cd.update(inner2, P, f, t) : null } : PROPS[name];
+      const d = cd ? { ...cd, at: cd.at || [0, 0], build: (g2) => cd.build(g2, ctx), update: cd.update ? (e, sp, f, t, P, fi) => cd.update(inner2, P, fi, t) : null } : PROPS[name];
       const g = S('g', { display: 'none' }, d.attach === 'head' ? propBackG : propG), e = {};
       inner2 = S('g', {}, g); d.build(inner2, e); props[name] = { g, e, def: d };
     }
@@ -1329,6 +1348,7 @@
       setSt(inner, 'opacity', f2(alpha)); setSt(inner, 'visibility', alpha <= 0.002 || scl <= 0.002 ? 'hidden' : '');
       if (alpha <= 0.002 || scl <= 0.002) return;
       const Fm = frame(Q, scl), sp = spring(t), spF = { x: sp.x * fs, y: sp.y };
+      lastT = t;
       const fi = fOf(Q, Fm), pts = ptsOf(P, fi);
       // shadow + root
       const sh = 1 / (1 + Math.max(0, Fm.liftU) / 40);
@@ -1338,19 +1358,19 @@
       // the character
       setA(upper, 'transform', mat.str(Fm.Mu));
       setA(flipG, 'transform', mat.str(Fm.Fl));
-      DEF.draw(parts, P, fi);
+      try { DEF.draw(parts, P, fi); } catch (e) { throw charThrew('draw', e); }
       // headwear, glasses, neckwear: placed on the character's own points
       setA(headG, 'transform', mat.str(headArt(pts))); setA(faceG, 'transform', mat.str(eyeArt(pts))); setA(neckG, 'transform', mat.str(neckArt(pts)));
       const hs = st.head.at(t);
       for (const n in hats) {
         const it = hats[n], on = n === hs.v; vis(it.g, on); if (!on) continue;
         const an = hatAnim(hs); setA(it.g, 'transform', an.tr); setA(it.g, 'opacity', f2(an.op));
-        if (it.h.update) it.h.update(it.e, spF, f, t, P);
+        if (it.h.update) it.h.update(it.e, spF, f, t, P, fi);
       }
       const fw = st.faceW.at(t);
-      for (const n in faces) { const it = faces[n], on = n === fw.v; vis(it.g, on); if (on) { const s = fw.since < 0.25 ? backOut(fw.since / 0.25, 2.2) : 1; setA(it.g, 'transform', `translate(28 -8) scale(${f2(s)}) translate(-28 8)`); if (it.upd) it.upd(P, f); } }
+      for (const n in faces) { const it = faces[n], on = n === fw.v; vis(it.g, on); if (on) { const s = fw.since < 0.25 ? backOut(fw.since / 0.25, 2.2) : 1; setA(it.g, 'transform', `translate(28 -8) scale(${f2(s)}) translate(-28 8)`); if (it.upd) it.upd(P, fi); } }
       const nk = st.neck.at(t);
-      for (const n in necks) { const it = necks[n], on = n === nk.v; vis(it.g, on); if (on && it.h.update) it.h.update(it.e, spF, f, t, P); }
+      for (const n in necks) { const it = necks[n], on = n === nk.v; vis(it.g, on); if (on && it.h.update) it.h.update(it.e, spF, f, t, P, fi); }
       const [px, py, pa] = pts.prop, ca = Math.cos(pa), sa = Math.sin(pa);
       vis(whistleG, P.whistle >= 0.5 && pr.v !== 'whistle');
       if (P.whistle >= 0.5) setA(whistleG, 'transform', `translate(${f2(px + ca * 4)} ${f2(py + sa * 4)}) rotate(${f2(pa / RAD)}) scale(${f2(0.95 * SC)})`);
@@ -1363,7 +1383,7 @@
         let s = 1; if (pr.since < 0.24) s = lerp(0.2, 1, backOut(pr.since / 0.24, 2.4)); if (pr.until < 0.1) s *= Math.max(0, pr.until / 0.1);
         propM = propMatrix(d, P, s, spF.x, pts);
         setA(it.g, 'transform', mat.str(propM));
-        if (d.update) d.update(it.e, spF, f, t, P);
+        if (d.update) d.update(it.e, spF, f, t, P, fi);
         if (n === 'clipboard') setA(it.e.tick, 'stroke-dashoffset', f2(30 * (1 - clamp(P.tick || 0, 0, 1))));
       }
       // the cart rolls on the ground in front of the character, pulled from its prop point
@@ -1414,7 +1434,8 @@
         const w = Q.hv && DEF.wear && DEF.wear[Q.hv], up = w ? (w.top ?? 0) : Q.hv && HAT_TOP[Q.hv] != null ? (HAT_TOP[Q.hv] + 44) * SC : 0;
         return T([pts.head[0], pts.head[1] + up]);
       }
-      if (name === 'cart') return mat.ap(mat.rot(P.rot), f * (pts.front[0] + BOX.w), -BOX.h * 0.4);
+      // the top centre of the cart body (cart art (80,-40)), placed as render() places the cart
+      if (name === 'cart') return mat.ap(mat.rot(P.rot), f * (pts.front[0] + 38 * SC), -40 * SC);
       const q = { head: pts.head, eye: pts.eye, top: pts.top, center: pts.center, body: pts.center, back: pts.back, front: pts.front, bubble: pts.bubble, belly: pts.belly }[name];
       if (!q) { warn('unknown anchor ' + name); return T(pts.top); }
       return T(q);

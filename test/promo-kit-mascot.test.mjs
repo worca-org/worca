@@ -166,6 +166,11 @@ const REFUSALS = [
   ['points has no feet', (d) => { d.points = () => ({ prop: [1, 2, 0], head: [0, 0], eye: [0, 0], feet: [NaN, 0] }); }],
   ['build throws', (d) => { d.build = () => { throw new Error('boom'); }; }],
   ['points throws', (d) => { d.points = () => { throw new Error('boom'); }; }],
+  ['draw throws', (d) => { d.draw = () => { throw new Error('boom'); }; }],
+  ['draw throws only in one expression (dizzy)', (d) => { d.draw = (parts, P) => { if (P.spiral > 0.5) throw new Error('boom'); }; }],
+  ['points is not finite when the character faces left', (d) => { d.points = (P, f) => ({ prop: [25, -30, f.facing < 0 ? NaN : 0], head: [0, -60], eye: [10, -40], feet: [0, 0] }); }],
+  // No expression bends the pointer this far: only the extreme probe poses reach it.
+  ['draw throws only at a channel extreme (pointer nA below -30)', (d) => { d.draw = (parts, P) => { if (P.nA < -30) throw new Error('boom'); }; }],
 ];
 for (const [reason, mutate] of REFUSALS) {
   test(`register refuses a character when ${reason}, and changes nothing`, () => {
@@ -175,7 +180,7 @@ for (const [reason, mutate] of REFUSALS) {
     const before = plain(Mascot.character());
     const bad = goodDef(); mutate(bad);
     assert.equal(Mascot.register(bad), false);
-    assert.equal(warns(F, 'mascot: character ').length, 1, F.violations.join('|'));
+    assert.equal(warns(F, 'mascot-character: film/character.js was refused: ').length, 1, F.violations.join('|'));
     assert.deepEqual(plain(Mascot.character()), before);
     assert.deepEqual(plain(Mascot.variants), ['plain']);
   });
@@ -184,7 +189,7 @@ for (const [reason, mutate] of REFUSALS) {
 test('a registration after any create() is refused, so a page has one character', () => {
   const { win, F, Mascot } = boot({ character: 'none', scene: 'F.scene({ id: "s", build(S) { S.mascot("plain", { x: 100, y: 800 }); } });' });
   assert.equal(Mascot.register(goodDef()), false);
-  assert.equal(warns(F, 'mascot: character registered after a mascot was created').length, 1);
+  assert.equal(warns(F, 'mascot-character: film/character.js was refused: registered after a mascot was created').length, 1);
   assert.equal(Mascot.character(), null);
   assert.ok(win.document.querySelector('.mascot'));
 });
@@ -222,7 +227,7 @@ const CHECK = [
   ['true', { mascots: true, character: 'sample' }, []],
   ['false', { mascots: false, character: 'kit' }, []],
   ['key absent (the demo)', { mascots: undefined, character: 'kit' }, []],
-  ['true, registration refused', { mascots: true, character: (w) => w.Mascot.register({ name: 'Bad' }) }, [/registered no character/]],
+  ['true, registration refused', { mascots: true, character: (w) => w.Mascot.register({ name: 'Bad' }) }, [/was refused: name is invalid/, /registered no character/]],
 ];
 for (const [label, opts, expected] of CHECK) {
   test(`the character check, mascots ${label}, ${typeof opts.character === 'string' ? opts.character : 'a refused character'}: ${expected.length ? 'one violation' : 'none'}`, () => {
@@ -253,7 +258,7 @@ test('source: product, attached and designed are accepted and returned; any othe
   for (const source of ['owner', '', 7, null]) {
     const { F, Mascot } = boot({ character: 'none', scene: null });
     assert.equal(Mascot.register(goodDef({ source })), false, JSON.stringify(source));
-    assert.deepEqual(plain(warns(F, 'mascot: character ')), ['mascot: character source is invalid']);
+    assert.deepEqual(plain(warns(F, 'mascot-character: ')), ['mascot-character: film/character.js was refused: source is invalid']);
   }
 });
 
@@ -262,11 +267,87 @@ for (const tag of ['image', 'feImage', 'foreignObject']) {
     const { F, Mascot } = boot({ character: 'none', scene: null });
     const def = goodDef({ build(ctx) { ctx.S('rect', { width: 5, height: 5 }, ctx.layer('body')); ctx.S(tag, { href: 'x.png' }, ctx.layer('body')); return {}; } });
     assert.equal(Mascot.register(def), false);
-    assert.deepEqual(plain(warns(F, 'mascot: character ')), ['mascot: character build draws an <image>: trace the art as paths']);
+    assert.deepEqual(plain(warns(F, 'mascot-character: ')), ['mascot-character: film/character.js was refused: build draws an <image>: trace the art as paths']);
   });
 }
 
 test('the prefix is one literal in the kit', () => {
   const { F } = boot({ scene: null });
   assert.equal(F.MASCOT_CHARACTER, 'mascot-character: ');
+});
+
+test('the cart anchor is the top centre of the cart as drawn', async () => {
+  const { win, F } = boot();
+  await F.seek(7.4);
+  const o = win.__ms[2];
+  const cartG = [...o.el.querySelectorAll('svg > g')].find((g) => g.querySelector('rect[width="36"]'));
+  assert.ok(cartG && cartG.getAttribute('display') !== 'none', 'the cart is shown');
+  const [a, b, c, d, e, f] = /matrix\(([^)]*)\)/.exec(cartG.getAttribute('transform'))[1].split(/[\s,]+/).map(Number);
+  const feet = o.anchor('feet', 7.4), cart = o.anchor('cart', 7.4), k = 180 / 100;
+  assert.ok(Math.abs((cart.x - feet.x) / k - (a * 80 + c * -40 + e)) < 0.5, `x: ${(cart.x - feet.x) / k} vs ${a * 80 + c * -40 + e}`);
+  assert.ok(Math.abs((cart.y - feet.y) / k - (b * 80 + d * -40 + f)) < 0.5, `y: ${(cart.y - feet.y) / k} vs ${b * 80 + d * -40 + f}`);
+});
+
+test("the character's own wear and prop update hooks get the same frame f as draw", async () => {
+  const seen = { draw: [], wear: [], prop: [] };
+  const def = goodDef({
+    draw(parts, P, f) { seen.draw.push(f); },
+    wear: { bow: { slot: 'head', build() {}, update(g, P, f) { seen.wear.push(f); } } },
+    props: { leaf: { attach: 'prop', build() {}, update(g, P, f, t) { seen.prop.push([f, t]); } } },
+  });
+  const { F } = boot({ character: (w) => w.Mascot.register(def),
+    scene: `F.scene({ id: 's', build(S) { S.mascot('plain', { x: 300, y: 800 }).hat(0, 'bow').prop(0, 'leaf'); } });` });
+  seen.draw.length = 0;
+  await F.seek(2);
+  assert.equal(seen.wear.length, 1); assert.equal(seen.prop.length, 1);
+  for (const f of [seen.wear[0], seen.prop[0][0]]) {
+    assert.equal(typeof f, 'object');
+    assert.deepEqual(plain(f), plain(seen.draw.at(-1)));
+    assert.equal(f.hat, 'bow'); assert.equal(f.prop, 'leaf'); assert.ok(Number.isFinite(f.sway));
+  }
+  assert.equal(seen.prop[0][1], 2);
+});
+
+test('face and neck wear update hooks get the same frame f as draw, like head wear', async () => {
+  const seen = { draw: [], face: [], neck: [] };
+  const def = goodDef({
+    draw(parts, P, f) { seen.draw.push(f); },
+    wear: {
+      specs: { slot: 'face', build() {}, update(g, P, f) { seen.face.push(f); } },
+      scarf: { slot: 'neck', build() {}, update(g, P, f) { seen.neck.push(f); } },
+    },
+  });
+  const { F } = boot({ character: (w) => w.Mascot.register(def),
+    scene: `F.scene({ id: 's', build(S) { S.mascot('plain', { x: 300, y: 800 }).hat(0, 'specs').hat(0, 'scarf'); } });` });
+  seen.draw.length = 0;
+  await F.seek(2);
+  assert.equal(seen.face.length, 1); assert.equal(seen.neck.length, 1);
+  for (const f of [seen.face[0], seen.neck[0]]) {
+    assert.equal(typeof f, 'object');
+    assert.deepEqual(plain(f), plain(seen.draw.at(-1)));
+    assert.equal(f.face, 'specs'); assert.equal(f.neck, 'scarf');
+  }
+});
+
+test('a draw() that throws mid-film raises one blocking violation and fails the frame', async () => {
+  const def = goodDef({ draw(parts, P, f) { if (f.t > 5.5 && f.t < 6.5) throw new Error('late boom'); } });
+  const { F } = boot({ character: (w) => w.Mascot.register(def), scene: `F.scene({ id: 's', build(S) { S.mascot('plain', { x: 300, y: 800 }); } });` });
+  await F.seek(1);
+  assert.equal(warns(F, 'mascot-character: ').length, 0);
+  await assert.rejects(async () => F.seek(6), /late boom/);
+  const got = warns(F, 'mascot-character: ');
+  assert.equal(got.length, 1);
+  assert.match(got[0], /draw\(\) throws at t=6.*late boom/);
+});
+
+test('a points() that throws mid-film raises one blocking violation and fails the frame', async () => {
+  const pts = goodDef().points;
+  const def = goodDef({ points(P, f) { if (f.t > 5.5 && f.t < 6.5) throw new Error('late points'); return pts(); } });
+  const { F } = boot({ character: (w) => w.Mascot.register(def), scene: `F.scene({ id: 's', build(S) { S.mascot('plain', { x: 300, y: 800 }); } });` });
+  await F.seek(1);
+  assert.equal(warns(F, 'mascot-character: ').length, 0);
+  await assert.rejects(async () => F.seek(6), /late points/);
+  const got = warns(F, 'mascot-character: ');
+  assert.equal(got.length, 1, got.join('|'));
+  assert.match(got[0], /points\(\) throws at t=6.*late points/);
 });
