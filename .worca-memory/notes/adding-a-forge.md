@@ -2,24 +2,29 @@
 name: adding-a-forge
 description: Read before adding or changing a code host (forge) — GitHub/Azure DevOps/Bitbucket; lists the two-way forge splits a new forge silently falls through.
 paths: src/core/forge.mjs, src/core/host-credentials.mjs, src/core/git-info.mjs, src/core/marketplace-publish.mjs
-updated: 2026-10-25T16:17:41.711Z
-author: Bulibas
+updated: 2026-12-22T04:51:59.872Z
+author: Denislav Prinov
 ---
 
 Making `forgeOf` (src/core/forge.mjs) return a new id flips almost nothing by itself. Most sites split forges two ways,
 `=== 'azure'` versus "everything else is GitHub", so a new forge silently takes the GitHub/gh path. Found while planning
 Bitbucket (#907, 2026-10-25):
 
-- `src/core/marketplace-publish.mjs` `publishTargetOf` builds the clone URL as `forge === 'github' ? github : azure`.
-  Any other truthy forge gets an Azure URL built from undefined `org`/`project`. Return null for it first.
-- `git-info.mjs` `prProviderFor`, `createPr`, `prMergeable`, `findPrForBranch`, `prLifecycleState`, and the watch
-  dispatch (`azureWatch`) all test `=== 'azure'`. `ghUsable`/`azureBaseRemote` key on the Azure credential only.
-- `ui/server.mjs` skips gh-only body edits and the GitHub "Closes" line with `=== 'azure'` / `!== 'azure'`
-  (`refreshSliceBody`, `adoptOnePr`, `runSourceIssue`). `forgeOfPrUrl` is null for GHE, so `!== 'github'` would also
-  skip GHE.
-- Credential strips: `stripHostCredentials` is the one strip for every child spawn. `gitEnvFor`'s GitHub arm and
-  `azureEnv` strip only the OTHER known forge, so a new forge's env keys leak into git calls for the others unless
-  those arms strip them too. `hostLookupNeeded` must open for the new credential, or pushes never read the push URL.
+- `src/core/marketplace-publish.mjs` `publishTargetOf` takes GitHub and Azure DevOps only and answers null for the rest. Its
+  clone URL is `forge === 'github' ? github : azure`: a forge let through there needs its own arm.
+- Pull requests are one row now (2026-12-22): `FORGES` in git-info.mjs, with its adapter in `src/core/pr/` and its name in
+  forge.mjs (`forgeOf`, `forgeOfPrUrl`, `FORGE_LABEL`, `REST_PR_FORGES`). `test/pr-forges.test.mjs` goes red for a
+  name in `FORGE_LABEL` with no row, no sample, or a `rest` that disagrees with `REST_PR_FORGES`.
+  - `restCredential` must ask `rest: true` rows only. GitHub's `configured()` spawns `gh --version`, and as a promise it
+    is always truthy: every read then checks gh first. Only the row that counts the spawned calls shows it.
+  - A row for "which host is asked" needs credentials for TWO hosts and a project whose own remote differs from the base
+    remote and the URL. With one host, dropping the URL-first or base-remote-first rule stays green in 31 test files.
+  - Still by hand: the fork texts and forge lists in `ui/public/app.js` and `ui/routes/history/pull-requests.mjs`.
+- `ui/server.mjs` skips the GitHub "Closes" and "Refs" lines for `REST_PR_FORGES`. `forgeOfPrUrl` is null for GHE, so
+  `!== 'github'` would skip GHE too.
+- Credential strips: `stripAllForgesExcept` (host-credentials.mjs) is the one strip; a new forge needs its row in
+  `FORGE_STRIPS`, or its env keys leak into git and gh calls for the others. `hostLookupNeeded` must open for the
+  new credential, or pushes never read the push URL.
 - Hand-written key lists pin "no credential reaches a child": `test/spawn-args`, `actions-spawn`,
   `graph-script-runner`, `claude-runner-broker`, plus `tools/test.mjs`, which deletes the developer's own variables.
 
