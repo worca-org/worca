@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T17:39:07.952Z
+updated: 2026-12-22T18:17:59.069Z
 author: Denislav Prinov
 ---
 
@@ -55,7 +55,10 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   - `import * as teardown` is hidden inside a method with a parameter or destructured option `teardown`. Check namespace names against
     every parameter of the class.
   - Source scans look for `this._artifact(`, `this._persist(` (`artifact-kinds`, `gate-audit-actor`) or list files by name
-    (`v1-remnants-removed`): they go blind on `host._x(` and stay green. A moved function also calls siblings through
+    (`v1-remnants-removed`): they go blind on `host._x(` and stay green. Eight scans had gone blind after one wave, two of them named by no
+    task (`fs-atomic` WRITERS, `regular-file` `this.mcpConfigPath`; also `ui-design-language` KICKER_FILES, and flat `readdirSync` walks of
+    `ui/public/` that skip a new subfolder). Find them by planting: per rule, one line it must refuse in a NEW file of a scratch copy; a
+    green run is a blind scan. A moved function also calls siblings through
     `host._x()`, never directly: subclasses and tests replace the method. That needs its own row; a mutant stayed green without one.
   - Proof: tokenise each old method and its function with acorn, map `this` to `host`, compare; then record the events of about 30 runs before and after.
 - **A row that waits on a fake timer hangs to the 300 s file cap when the timer was never armed.** Race the awaited promise against
