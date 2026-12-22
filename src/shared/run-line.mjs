@@ -389,6 +389,7 @@ export function runLine(input) {
     if (key === 'in-review') return withPr(partsOf(end.line)[0] || 'Finished');
     if (key === 'conflicts') return withPr(end.prBase ? `Conflicts with ${end.prBase}` : 'Conflicts with the base branch');
     if (key === 'watch-stopped') return ['Watch stopped', after(model.line, 'Watch stopped · '), ''];
+    if (key === 'done') return [partsOf(end.line)[0] || 'Done', tone === 'done' ? countWords : '', ''];
     if (key === 'push' && end.pushed) return [String(end.pushed), '', ''];
     const p = end ? partsOf(end.line) : [];
     const at = p[0] === 'Needs you' && p.length > 1 ? 1 : 0;

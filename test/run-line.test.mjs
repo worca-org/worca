@@ -952,3 +952,8 @@ test('guards no happy path pins', () => {
   assert.equal(words(line({ stepper: chain(3), status: 'stopped', active: [], steps: ledger([{ node: 'n_s1' }]) },
     { model: { state: 'ready', line: 'Ready to ship' } })), 'Finished · 1 of 3 steps ran');
 });
+
+test('done head: the headline is the line\'s first word with the step count, never the line\'s rest', () => {
+  const l = line(moment(7), { end: { key: 'done', line: 'Done · Nothing changed' } });
+  assert.equal(l.say, 'Done. All 4 steps passed');
+});

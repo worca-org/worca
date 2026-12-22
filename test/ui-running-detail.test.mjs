@@ -2732,8 +2732,24 @@ test('live: a finished run whose branch was dropped as unchanged names no branch
   go(ctx.window, `running/${R2}`);
   await settle(ctx.window, 8);
   const route = ctx.window.document.querySelector('#run-detail .rd-route');
-  assert.ok(route && route.querySelector('.rd-route-row'), 'the route is painted');
-  assert.doesNotMatch(route.textContent, /feat\/gone-c14/);
+  assert.doesNotMatch(route ? route.textContent : '', /feat\/gone-c14/);
+  assert.doesNotMatch(ctx.window.document.querySelector('#run-detail').textContent, /Ready to ship|How to merge/);
+});
+
+test('a finished run page of a run this tab holds: History\'s nothingChanged reaches the model (rdModelRun passthrough)', async () => {
+  const ctx = await bootRunning({ rows: [] });
+  frame(ctx, { type: 'run-created', runId: R2, title: 'Two', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
+  frame(ctx, { type: 'state', runId: R2, id: P2, status: 'done', stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [],
+    totalCostUsd: 0.5, branch: { source: 'main', feature: 'feat/gone-c14', branchKept: false, worktreeRemoved: true } });
+  const row = { ...HISTORY_ROW, id: P2, title: 'Two', status: 'done', branch: null, survived: false, sourceBranch: 'main', nothingChanged: true };
+  ctx.box.detail = { id: P2, body: { state: { id: P2, status: 'done', steps: [], branch: { source: 'main', feature: 'feat/gone-c14', branchKept: false } }, results: null, artifacts: [] } };
+  ctx.box.rows = [row];
+  frame(ctx, { type: 'pipelines-changed' });
+  await settle(ctx.window, 8);
+  go(ctx.window, `history/${KEY}/${P2}`);
+  await settle(ctx.window, 10);
+  const line = ctx.window.document.querySelector('#hist-detail .run-state-line');
+  assert.match(line.textContent.replace(/\s+/g, ' ').trim(), /^Done · Nothing changed/);
 });
 
 test('s2: a deep-linked live chain run builds on Run 1 and lands when the chain ships; one /api/schedules ask', async () => {
