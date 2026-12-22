@@ -7,6 +7,7 @@ import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
 import { watchWhy } from '../../src/shared/run-model.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
+import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
 /** The case ids, most urgent first. */
@@ -184,7 +185,11 @@ export function runNeeds(input) {
   if (status === 'error') {
     out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));
   }
-  if (status === 'stopped') out.push(need('stopped', 'stop', `${end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`));
+  if (status === 'stopped') {
+    const byReviewer = !!str(end.reviewStop);
+    out.push(need('stopped', 'stop', `${byReviewer ? reviewerStop(end.reviewStop) : end.by ? `Stopped by ${str(end.by)}.` : 'Stopped.'}${finishedAt(end)}`,
+      byReviewer ? { title: `${reviewerStop(end.reviewStop, { max: Infinity })}${finishedAt(end)}` } : {}));
+  }
   if (open && watch && watch.status === 'needs-person' && status === 'done' && !x.round) out.push(watchStopped(x, watch));
   if (open && watch && WATCH_FIXING.has(watch.status)) out.push(fixing(pr, watch));
   if ((open && pr.problem === 'conflicts') || (!open && !(base && base.prOpen) && base && base.canResolve && adv)) {

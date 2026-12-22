@@ -251,6 +251,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 export const ERR_STREAM = Object.freeze({ stream: 'err' });
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
+import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 export { WORKTREE_STAGE };
 
 /** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
@@ -877,7 +878,7 @@ function mcpStatusWarning(name, status, setName) {
  *  replaces, the identity the constructor owns, and read-side extras that are not run state. */
 const PAUSED_STATE_SKIP = new Set([
   'id', 'status', 'updatedAt', 'resumePoint', 'pauseReason', 'pauseDetail', 'lastAction', 'modelConfirm', 'limitModel', 'limitScope',
-  'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes',
+  'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
 ]);
 
 /** P1a's A/M/D mapping of a folder scan's files into git name-status rows (assembleResults input). */
@@ -1365,7 +1366,8 @@ export class RunHarness extends EventEmitter {
   /** Abort the run; marks state stopped and kills any child via the signal. `by` = who
    *  asked (identity.mjs actor), recorded as state.lastAction before the status event. */
   stop(by = null) {
-    if (this.state.status === 'done' || this.state.status === 'stopped') return;
+    // An ended run is final (#1659): a late stop (a mailbox command, Ctrl+C) during its teardown changes nothing.
+    if (this.state.status === 'done' || this.state.status === 'stopped' || this.state.status === 'error') return;
     this._recordAction('stop', by);
     this._setStatus('stopped');
     // No inbox summary here: stop() only REQUESTS the abort. The run loop then
@@ -1817,6 +1819,7 @@ export class RunHarness extends EventEmitter {
       this.logWriter.bind(this.pipeline.dir);                  // start persisting (flushes buffered preflight lines)
       this._bindTelemetry(this.pipeline.dir);
       recordArtifact(this.pipeline.id, RUN_LOG_KIND, RUN_LOG_FILE); // index like prompt.md (sync; INSERT OR IGNORE)
+      this._logExtrasFailed(this.pipeline.extrasFailed);
       // A11(b): carry the resolved prompt on the in-memory state too (createPipeline
       // already INSERTs prompt and the curated UPSERT excludes it, so persistence is
       // safe — this keeps the live state object self-consistent for any reader).
@@ -2028,7 +2031,9 @@ export class RunHarness extends EventEmitter {
       const dispatched = await this._engineRun({ resume: null });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
+      if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
+      this._checkAbort();   // a stop during it is final: 'done' is never written over it (#1659)
 
       // 9) Done.
       this._setStatus('done');
@@ -2083,6 +2088,8 @@ export class RunHarness extends EventEmitter {
       // No row yet (topology, preflight, tool detection): the LAUNCH site. Its only
       // enactable verdict is a terminal error — there is nothing to resume into.
       else this._launchVerdict(err);
+      // A stop that landed while the failure was being paused is final: 'error' is never written over it (#1659).
+      if (this.state.status === 'stopped') return await this._settleStopped();
       this._setStatus('error');
       await this._finalizeDirections();   // report an unread inbox on every terminal outcome
       const message = err?.message || String(err);
@@ -2320,6 +2327,7 @@ export class RunHarness extends EventEmitter {
         if (rp.manifest) rp.manifest = manifestWithoutEngines(rp.manifest);
         if (this.state.stepper) this.state.stepper = manifestWithoutEngines(this.state.stepper);
       }
+      this._checkAbort();   // a stop during the setup above is final: no 'running' follows it (#1493)
       this.state.resumePoint = runningPoint(rp);
       this._setStatus('running');
       await this._persist();
@@ -2408,7 +2416,9 @@ export class RunHarness extends EventEmitter {
       const dispatched = await this._engineRun({ resume: rp, rehydrated });
       this._checkAbort();
       if (dispatched === 'paused') return await this._completePaused();
+      if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
+      this._checkAbort();   // a stop during it is final: 'done' is never written over it (#1659)
 
       this._setStatus('done');
       this.state.resumePoint = null; // finished rows are not resumable (clears the boundary trail)
@@ -2451,6 +2461,7 @@ export class RunHarness extends EventEmitter {
           this.state.resumePoint = null;
         }
       }
+      if (this.state.status === 'stopped') return await this._settleStopped();   // final, as in run() (#1659)
       this._setStatus('error');
       await this._finalizeDirections();   // report an unread inbox on every terminal outcome
       const message = err?.message || String(err);
@@ -8453,7 +8464,9 @@ export class RunHarness extends EventEmitter {
     this.state.resumePoint = null;
     if (this.pipeline) {
       await this._persist().catch(() => {});
-      await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
+      const rs = this.state.reviewStop;
+      if (rs) await appendAudit(this.pipeline.dir, `Pipeline **stopped** by the reviewer (${rs.nodeId}): ${reviewReasonSentence(rs.reason)}`).catch(() => {});
+      else await this._auditAction('stop', 'Pipeline **stopped**').catch(() => {});
       // The diff artifact must survive a non-done terminal path too: the work done
       // up to this point IS committed onto the kept feature branch by the teardown
       // in the caller's finally, so History has to be able to show it. Safe HERE and
@@ -8950,6 +8963,11 @@ export class RunHarness extends EventEmitter {
     const parsed = await readDirections(this.pipeline.dir);
     const pending = pendingDirections(parsed);
     return { posted: parsed.directions.length, applied: parsed.directions.length - pending.length, pending: pending.map((d) => ({ id: d.id, text: d.text })) };
+  }
+
+  /** One warn line per attached file createPipeline could not copy: the run still starts, without it. */
+  _logExtrasFailed(failed) {
+    for (const f of failed || []) this._log('orchestrator', 'warn', `Could not copy the attached file "${f.path}" (${f.code}); the run starts without it.`);
   }
 
   _log(source, level, text, attr = null) {
@@ -10305,6 +10323,10 @@ export class RunHarness extends EventEmitter {
     // A resume still rehydrating leaves the command pending: stop() and pause() act on a RUNNING
     // run, which this one is only once rehydrated. A later tick executes it.
     if (this._rehydrated === false) return;
+    // Paused in memory: this harness is finishing its last write and owns nothing afterwards. A stop claimed
+    // here would flip a settled pause to stopped under its resume point; it stays pending for the CLI, which
+    // settles the paused row (`worca stop`).
+    if (this.state?.status === 'paused') return;
     const cmd = claimPipelineCommand(this.pipeline.id);
     if (!cmd) return;
     const by = cmd.by || 'local';
@@ -10614,6 +10636,8 @@ export class RunHarness extends EventEmitter {
     // builds a new orchestrator, so this one never dispatches again).
     this._mcpClosed = true;
     await this._mcpTail;
+    // A stop is final (#1659): one that landed while the pause was unwinding is never written over with 'paused'.
+    if (this.state.status === 'stopped') return await this._settleStopped();
     // D7: a pause that landed BEFORE run()'s setup finished (a converted setup failure,
     // or a user pause racing one — run()'s pause branch catches a plain error while
     // 'pausing') must replay that setup on resume; a completed setup never leaves a
@@ -10663,6 +10687,9 @@ export class RunHarness extends EventEmitter {
       this._pauseToken ||= randomUUID();
     }
     this._setStatus('paused');
+    // A stop can land in any await below (the control mailbox timer runs until the run's finally), so this is checked
+    // again before the pause is written and before it is announced. Not once another harness has taken the row over.
+    const stopped = () => this.state.status === 'stopped' && !this._rowHandedOff();
     await this._parkExecEnv();   // remote: sync, then the sandbox waits (held) for a resume
     const consequences = pauseConsequences(this.pauseReason);
     // An error pause: the failed step's notes exist only in the writable copy (it threw before its own sync), and an
@@ -10673,7 +10700,10 @@ export class RunHarness extends EventEmitter {
       await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
       this._memoryFrame(before);
     }
+    if (stopped()) return await this._settleStopped();
     const persisted = await this._persist();
+    // Before the handoff is latched: the row just written may already say stopped, and a latched harness writes no more.
+    if (stopped()) return await this._settleStopped();
     // From here a resume may build a new harness on this row: a late write from this one (the run
     // title outlives a pause) checks the row is still its own first (_rowHandedOff). Only once the
     // row carries this pause's token: a failed write left the row running, and a point-less pause
@@ -10691,7 +10721,8 @@ export class RunHarness extends EventEmitter {
     // artifact the retired error path produced. Never throws (spec §7.5).
     // No memory sync here: it ran before the row became resumable (above).
     if (consequences.stagesResults) await this._buildResults({ stage: true, syncMemory: false });
-    if (consequences.reportsToSource) await this._reportToSource();
+    if (consequences.reportsToSource && !stopped()) await this._reportToSource();
+    if (stopped()) return await this._settleStopped();
     const payload = {
       status: 'paused',
       pipelineDir: this.pipeline.dir,

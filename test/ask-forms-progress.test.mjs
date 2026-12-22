@@ -149,3 +149,42 @@ test('get_run_progress: nightDecisions lists what night mode decided, rationale 
   const none = await tools(progressWith({})).call('get_run_progress', { runId: 'r1' });
   assert.deepEqual(none.nightDecisions, []);
 });
+
+// T13: get_run_progress carries the direction states (sent / delivered / consumed with times).
+test('get_run_progress directions: states pass through, text is redacted before the cut, the newest 20 are kept, none gives []', async () => {
+  const mk = (i, over = {}) => ({ id: `d${i}`, source: 'ui', text: `direction ${i}`, state: 'sent', sentAt: '2026-01-01T00:00:00Z',
+    deliveredAt: null, deliveredTo: null, deliveries: 0, consumedAt: null, consumedBy: null, ...over });
+  const none = await tools(progressWith({})).call('get_run_progress', { runId: 'r1' });
+  assert.deepEqual(none.directions, [], 'a bundle without directions reads as none');
+  assert.equal('directionsOmitted' in none, false);
+
+  const delivered = mk(1, { state: 'delivered', deliveredAt: '2026-01-01T00:01:00Z', deliveredTo: 'x:n_b:1', deliveries: 1 });
+  const consumed = mk(2, { state: 'consumed', deliveredAt: '2026-01-01T00:01:00Z', deliveredTo: 'x:n_b:1', deliveries: 1, consumedAt: '2026-01-01T00:02:00Z', consumedBy: 'x:n_b:1' });
+  const two = await tools(progressWith({ directions: [mk(0), delivered, consumed] })).call('get_run_progress', { runId: 'r1' });
+  assert.deepEqual(two.directions.map((d) => d.state), ['sent', 'delivered', 'consumed']);
+  assert.equal(two.directions[1].deliveredTo, 'x:n_b:1');
+  assert.equal(two.directions[2].consumedAt, '2026-01-01T00:02:00Z');
+
+  // redact first, then cut: the secret straddles the cut at 500 characters
+  const text = `${'a'.repeat(490)} sk-secret and more`;
+  const cut = await tools(progressWith({ directions: [mk(3, { text })] })).call('get_run_progress', { runId: 'r1' });
+  assert.equal(cut.directions[0].text.length, 500);
+  assert.equal(cut.directions[0].text.includes('sk-sec'), false);
+  assert.ok(cut.directions[0].text.endsWith(' [redacted'), 'the placeholder, cut, not the secret');
+
+  // consumedBy is a line the agent writes itself: redacted and cut like the text
+  const token = 'sk-secret';
+  const own = await tools(progressWith({ directions: [mk(4, { state: 'consumed', consumedBy: `${token} ${'z'.repeat(70_000)}`, deliveredTo: `x:${token}`, source: `chat:${token}` })] })).call('get_run_progress', { runId: 'r1' });
+  const d4 = own.directions[0];
+  for (const k of ['consumedBy', 'deliveredTo', 'source']) {
+    assert.equal(d4[k].includes(token), false, `${k} carries no token`);
+    assert.ok(d4[k].length <= 200, `${k} is cut`);
+  }
+  assert.ok(JSON.stringify(own).length < 5000);
+
+  const many = Array.from({ length: 25 }, (_, i) => mk(i));
+  const out = await tools(progressWith({ directions: many })).call('get_run_progress', { runId: 'r1' });
+  assert.equal(out.directions.length, 20);
+  assert.equal(out.directions[0].id, 'd5', 'the newest are kept');
+  assert.equal(out.directionsOmitted, 5);
+});

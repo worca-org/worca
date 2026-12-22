@@ -25,6 +25,7 @@
 // stays) and `stepAt` (the real step its line names); a group row's `ring` is its runs' average.
 import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
+import { REVIEWER_STOP_WORDS, reviewReasonSentence, reviewReasonText } from '../../src/shared/reviewer-stop-words.mjs';
 import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
 import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
@@ -37,6 +38,7 @@ import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { runModel, groupModel, finishedNeedsYou, watchWhy } from '../../src/shared/run-model.mjs';
 import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
 import { kindChip } from './run-kind.mjs';
+import { groupReviewReason } from '../../src/shared/run-group-words.mjs';
 import { groupRowLine } from '../../src/shared/run-group-row-words.mjs';
 import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 
@@ -101,6 +103,8 @@ const DONE = new Set(['done', 'complete', 'completed']);
 const FAILED = new Set(['error', 'failed']);
 const STOPPED = new Set(['stopped', 'aborted']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
+// An ended status is final (#1659): it outranks a leftover question, a parked copy and a paused notice.
+const ENDED = new Set([...DONE, ...FAILED, ...STOPPED]);
 // A pause names its cause, like statusPill ("Paused · cost limit") but short enough for a row.
 // error / recoverable / a manual pause read plain "Paused".
 const PAUSE_WORDS = Object.freeze({
@@ -143,11 +147,11 @@ function doneWord({ pr = null, checks = null, files = null, changes = null } = {
 }
 
 /** A live run's row: { icon, word, detail }. Branch order mirrors app.js statusPill:
- *  parked-ness outranks a question, a question outranks the raw terminal status. */
+ *  parked-ness and an ended status both outrank a question. */
 export function liveRowState(it) {
   const s = String((it && it.status) || '').toLowerCase();
   if (PARKED.has(s)) return parkedState(s, it.pauseReason, it.limitEngine, it.limitNote);
-  if (it.ask) return { icon: 'ask', word: askWord(it.ask), detail: '' };
+  if (it.ask && !ENDED.has(s)) return { icon: 'ask', word: askWord(it.ask), detail: '' };
   if (FAILED.has(s)) return { icon: 'fail', word: it.failedStep ? `${it.failedStep} failed` : 'Failed', detail: '' };
   if (STOPPED.has(s)) return { icon: 'stop', word: 'Stopped', detail: '' };
   if (DONE.has(s)) return { icon: 'done', word: doneWord(it), detail: '' };
@@ -263,6 +267,15 @@ export function dedupeByPr(rows, { prOnly = () => true, urls = prUrlsOf, at = ()
   return { kept: rows.filter((r) => !dropped.has(r)), dropped };
 }
 
+/** The end a saved History row puts on a tab's parked copy of its run: 'done' | 'stopped' | 'error', or '' for none.
+ *  A parked copy only ends, and a stop from another tab, the CLI or after a server restart reaches only the row. A
+ *  `pausing` or running copy is live on the server: its own frames come. */
+export function endedByRow(tabStatus, savedStatus) {
+  const tab = String(tabStatus || '').toLowerCase();
+  const saved = String(savedStatus || '').toLowerCase();
+  return (tab === 'paused' || tab === 'interrupted') && (saved === 'done' || saved === 'stopped' || saved === 'error') ? saved : '';
+}
+
 /** Needs you: a question or gate, a pause (cost caps included), a failed run nobody opened yet, and a finished run
  *  whose PR has failing checks or conflicts with no fix run on it (`prNeeds`, D31). */
 export function needsYou({ kind = 'live', status = '', ask = false, unread = false, prNeeds = false } = {}) {
@@ -271,7 +284,7 @@ export function needsYou({ kind = 'live', status = '', ask = false, unread = fal
   if (s === 'paused') return true;
   if (prNeeds && s === 'done') return true;
   if (kind !== 'live') return false;
-  if (ask && s !== 'pausing' && s !== 'interrupted') return true;
+  if (ask && s !== 'pausing' && s !== 'interrupted' && !ENDED.has(s)) return true;
   return !!unread && FAILED.has(s);
 }
 
@@ -395,8 +408,13 @@ export function schedRow(t, now = Date.now()) {
 
 // The states whose line names a step: the run is under way, or it ended at one.
 const STEP_STATES = new Set(['working', 'needs-you', 'paused', 'stopped', 'failed']);
+/** A stopped run's reviewer reason (the row's line says who stopped it; the reason is its tooltip), else ''. */
+const reviewStopOf = (row, run) => (row.model.state === 'stopped' ? reviewReasonText(run && run.reviewStop && run.reviewStop.reason) : '');
 /** A run row with its ring and the real step it is at, from its model and the state the model was built from. */
-const ringed = (row, run) => ({ ...row, ring: runRing(row.model, run), stepAt: STEP_STATES.has(row.model.state) ? stepAt(row.model, run) : null });
+const ringed = (row, run) => {
+  const reviewStop = reviewStopOf(row, run);
+  return { ...row, ring: runRing(row.model, run), stepAt: STEP_STATES.has(row.model.state) ? stepAt(row.model, run) : null, ...(reviewStop ? { reviewStop } : {}) };
+};
 
 /** One run as a row with its model, as buildRunsModel builds it: a live item (app.js runsLiveItem) wins over its History
  *  item (runsHistItem). The Chats column draws the runs a chat started with it, so they wear the Runs list's rings. */
@@ -529,7 +547,10 @@ export function listLine(row, { section = '', time = '' } = {}) {
     }
     case 'failed': return and(w ? `Failed at ${w}` : 'Failed', time);
     case 'ready': return and(row.mock ? 'Mock run' : m.line, time);
-    case 'stopped': return and(at ? `Stopped at ${at.label}` : m.line, time);
+    case 'stopped': {
+      if (row.reviewStop) return and(at ? `${REVIEWER_STOP_WORDS} at ${at.label}` : REVIEWER_STOP_WORDS, time);
+      return and(at ? `Stopped at ${at.label}` : m.line, time);
+    }
     case 'in-review': case 'merged': return m.pr && !m.pr.pending ? time : and(m.word, time);
     // A usage-limit pause keeps its reset / auto-resume note ("resets 18:00", liveRowState / histRowState detail).
     case 'paused': return and(at && !m.round ? pausedAt(m, at) : m.line, row.detail);
@@ -573,8 +594,8 @@ export function costTitle(r) {
   return r.cost == null ? 'Cost unknown' : `Cost ${fmtUsd(r.cost)}`;
 }
 
-/** The group model's kind: a run sequence keeps its own (it offers no chain Create PR, plan 04 C11); a user group and a
- *  Run-after chain read as a chain. */
+/** The group model's kind: a run sequence keeps its own (no Start now or Cancel from the list, plan 04 D17, and its
+ *  Opening state while it will still open its own PR); a user group and a Run-after chain read as a chain. */
 const modelKind = (k) => (k === 'sequence' ? k : 'chain');
 
 /** A server group's groupModel, as its list row reads it (groupRow), and the runs it was built from (`runs`, in order). */
@@ -582,9 +603,10 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   // The badge reads GET /api/run-groups' groups as sent: their members carry a top-level status, no `run`.
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
-  const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}) }));
+  const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}),
+    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}) }));
   // `source` (a stack's start branch, set by app.js runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
-  const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || null, memo: g.memo || null, grow: g.grow || null,
+  const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || g.opens || null, memo: g.memo || null, grow: g.grow || null,
     source: g.source || null }, { now });
   return { model, runs };
 }
@@ -610,6 +632,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
     // Plan 04 C10: a stopped run sequence takes the failed icon when no member says more.
     needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || (g.stop ? NEEDS_ICON_OF.failed : ''),
     model, count: model.count.text, members,
+    ...(g.source ? { source: g.source } : {}),
     ring: groupRing(model, runs),   // its runs' average, in the form of the group's state
     costUsd: groupCostUsd(g, g.liveCost || {}, g.costMemo || null),
     memberKeys: new Set(members.flatMap((mb) => [mb.pipelineId && `p:${mb.pipelineId}`, mb.ticketId && `t:${mb.ticketId}`, mb.runId && `r:${mb.runId}`]).filter(Boolean)),
@@ -1107,6 +1130,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const runsShow = grouped && isRunsParent(r, parent) && r.open;
   const quietParent = runsShow && (parent ? r.model.state === 'following' : !r.needs && (r.model.state === 'working' || r.model.state === 'starting'));
   let sub = nested || quietParent || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
+  if (sub && r.reviewStop) sub.title = `${sub.textContent}\n${reviewReasonSentence(r.reviewStop, { max: Infinity })}`;
   if (groupRowTop && !quietParent) {
     // Lead words say where the group is, the rest follows.
     const words = groupRowLine(r, { time, at: clockWord });
@@ -1114,6 +1138,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     sub = doc.createElement('span');
     sub.className = subClass;
     sub.append(textEl(doc, 'span', 'runs-row-lead', words.lead), textEl(doc, 'span', 'runs-row-rest', rest.length ? ` · ${rest.join(' · ')}` : ''));
+    const why = groupReviewReason(r);
+    sub.title = why ? `${sub.textContent}\n${reviewReasonSentence(why, { max: Infinity })}` : sub.textContent;
   }
   a.append(...[title, lab, groupRowTop ? null : right, sub].filter(Boolean));
   const tail = doc.createElement('span');

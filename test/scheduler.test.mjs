@@ -20,6 +20,7 @@ import {
 } from '../src/core/scheduler.mjs';
 // Namespace read, so a missing new export fails only its own test, not the whole file.
 import * as SCHEDULER from '../src/core/scheduler.mjs';
+import * as NOTIFICATIONS from '../src/core/notifications.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { listNotifications, unreadCount, markRead, addNotification } from '../src/core/notifications.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -1764,4 +1765,45 @@ test('a series occurrence that finishes resolves the series\' run_error notices'
   assert.deepEqual(openKinds({ scheduleId: schedule.id }), ['run_paused']);
   assert.equal(listNotifications({ scheduleId: schedule.id }).find((n) => n.id === err.id).resolvedAt, new Date(at + HOUR).toISOString());
   assert.equal(listNotifications().find((n) => n.ticketId === once.id).resolvedAt, null);
+});
+
+// ── #1659: a schedule whose paused run has ended does not say paused ──────────────────────────────────────────────
+// A stop with no server entry (after a restart, `worca stop`) records no outcome: the stored 'paused' is corrected on
+// read from the series' newest started run, and its "is paused" notice closes.
+async function pausedSeries() {
+  const { schedule, ticket } = createSchedule({ title: 'Nightly', projectDir: DIR, request: REQ, rule: nightly, now: T0 });
+  const at = Date.parse(ticket.runAt) + 10_000;
+  await runDueTickets({ now: at, start: okStart() });
+  seedPipelineRow({ id: 'paus0001', status: 'paused', startedAt: new Date(at).toISOString() });
+  recordOutcome(ticket.id, { status: 'paused', pipelineId: 'paus0001', reason: 'error', now: at + MIN });
+  return { schedule, ticket, at };
+}
+const rowStatusIs = (id, status) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, id);
+
+test('#1659: lastResult after a paused outcome follows the run\'s row, and reading writes nothing', async () => {
+  const { schedule } = await pausedSeries();
+  const stored = () => ({ ...getDb().prepare('SELECT last_result, updated_at, failure_streak FROM schedules WHERE id = ?').get(schedule.id) });
+  const before = stored();
+  for (const [status, want] of [['paused', 'paused'], ['stopped', 'stopped'], ['done', 'completed'], ['error', 'error'], ['failed', 'error'], ['interrupted', 'paused'], ['running', 'paused']]) {
+    rowStatusIs('paus0001', status);
+    assert.equal(getSchedule(schedule.id).lastResult, want, status);
+    assert.equal(listSchedules()[0].lastResult, want, `list: ${status}`);
+  }
+  assert.deepEqual(stored(), before);
+  getDb().prepare('DELETE FROM pipelines').run();
+  assert.equal(getSchedule(schedule.id).lastResult, 'paused', 'no such run: the stored word stands');
+});
+
+test('#1659: resolveEndedPauses closes the run_paused notices of ended runs only', () => {
+  for (const [id, status] of [['r-done', 'done'], ['r-stop', 'stopped'], ['r-err', 'error'], ['r-paus', 'paused'], ['r-intr', 'interrupted'], ['r-run', 'running'], ['r-pausing', 'pausing']]) {
+    seedPipelineRow({ id, status, startedAt: new Date(T0).toISOString() });
+    addNotification({ kind: 'run_paused', pipelineId: id, projectDir: DIR, title: id, message: 'paused (drain).', now: new Date(T0) });
+  }
+  addNotification({ kind: 'run_paused', projectDir: DIR, title: 'unlinked', message: 'paused.', now: new Date(T0) });
+  addNotification({ kind: 'run_error', pipelineId: 'r-err', projectDir: DIR, title: 'r-err', message: 'ended with an error.', now: new Date(T0) });
+  assert.equal(NOTIFICATIONS.resolveEndedPauses({ now: new Date(T0 + MIN) }), 3);
+  const resolved = listNotifications().filter((n) => n.resolvedAt);
+  assert.deepEqual(resolved.map((n) => n.title).sort(), ['r-done', 'r-err', 'r-stop']);
+  assert.ok(resolved.every((n) => n.kind === 'run_paused' && n.readAt), 'resolved and read');
+  assert.equal(NOTIFICATIONS.resolveEndedPauses(), 0, 'a second call finds nothing');
 });

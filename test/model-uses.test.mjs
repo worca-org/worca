@@ -19,7 +19,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 process.env.WORCA_HOME = whome;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 
-const { modelUses, clearModelUses } = await import('../src/core/model-uses.mjs');
+const { modelUses, clearModelUses, rewriteModelUses } = await import('../src/core/model-uses.mjs');
 const { projectModelPicks, setStep, setNodeModel } = await import('../src/core/config.mjs');
 const { settingsFile, addGlobalModel } = await import('../src/core/settings.mjs');
 const { addProject } = await import('../src/core/projects.mjs');
@@ -182,4 +182,28 @@ test('a cliDecides role names no model: it is never listed as a use (#1450)', ()
   const uses = modelUses({ projects: false });
   assert.doesNotMatch(JSON.stringify(uses), /cliDecides|undefined/);
   assert.ok(JSON.stringify(uses).includes('claude-haiku-5-5'));
+});
+
+test('rewriteModelUses: pairs get model and effort, bare ids the model only; other keys stay; returns the count', async () => {
+  writeSettings({
+    stepModels: { gemini: { planner: { model: 'V-Low' } } },
+    utilityModels: { gemini: { overview: { model: 'v-low', effort: 'max' }, other: { model: 'keep' } } },
+    titleModel: 'v-low',
+    askModels: { gemini: { model: 'v-low' } },
+    nightMode: { deciderModel: 'v-low', maxDecisions: 3 },
+    workspaces: { scan: { scanModel: 'v-low', scanEffort: 'medium', agentModel: null, agentEffort: null } },
+    fanOut: { x: 1 },
+  });
+  const map = new Map([['v-low', { model: 'v', effort: 'low' }]]);
+  assert.equal(await rewriteModelUses(map), 6);
+  const s = readBack();
+  assert.deepEqual(s.stepModels.gemini.planner, { model: 'v', effort: 'low' });
+  assert.deepEqual(s.utilityModels.gemini, { overview: { model: 'v', effort: 'low' }, other: { model: 'keep' } });
+  assert.equal(s.titleModel, 'v');
+  assert.deepEqual(s.askModels.gemini, { model: 'v', effort: 'low' });
+  assert.deepEqual(s.nightMode, { deciderModel: 'v', deciderEffort: 'low', maxDecisions: 3 });
+  assert.equal(s.workspaces.scan.scanModel, 'v');
+  assert.equal(s.workspaces.scan.scanEffort, 'low');
+  assert.deepEqual(s.fanOut, { x: 1 });
+  assert.equal(await rewriteModelUses(map), 0);
 });

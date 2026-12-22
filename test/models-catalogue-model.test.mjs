@@ -404,3 +404,15 @@ test('the input is never changed', () => {
   assert.equal(JSON.stringify(d), before);
   assert.equal(d.predefined[0].engine, undefined);
 });
+
+test('an Antigravity group lists the effort-variant models it can merge; no other group does', () => {
+  const agyVariants = [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'medium', 'high'], variants: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], uses: 2 }];
+  const d = { ...plus('models', { id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' }), agyVariants };
+  const cat = build(d);
+  assert.deepEqual(group(cat, 'gemini').agyMerge, [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', count: 3, variants: 3, baseExists: false, uses: 2, efforts: ['low', 'medium', 'high'], loses: '' }]);
+  // A base entry that already exists counts as one of the model's entries, and the efforts shown are the merged model's.
+  const withBase = build({ ...d, agyVariants: [{ base: 'gemini-4-neon', name: 'Gemini Neon', efforts: ['low'], effortsAfter: ['low', 'medium'], variants: [{ id: 'gemini-4-neon-low' }], baseExists: true, uses: 1 }] });
+  assert.deepEqual(group(withBase, 'gemini').agyMerge, [{ base: 'gemini-4-neon', name: 'Gemini Neon', count: 2, variants: 1, baseExists: true, uses: 1, efforts: ['low', 'medium'], loses: '' }]);
+  assert.equal('agyMerge' in group(cat, 'claude'), false);
+  assert.equal('agyMerge' in group(build(plus('models', { id: 'gemini-x', engine: 'gemini' })), 'gemini'), false);
+});

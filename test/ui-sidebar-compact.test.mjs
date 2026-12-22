@@ -131,7 +131,8 @@ test('counts: a plain grey mono number, the amber needs-you count is the one pil
   // Review A10: icon and number side by side, no tinted box; the number keeps the strong amber ink.
   assert.match(ruleBody('.nav-count.n-amber'), /display:inline-flex;align-items:center;gap:4px;min-width:0;height:auto;padding:0;background:none;color:var\(--amber-ink-strong\);/);
   assert.equal(ruleBody('.nav-count[hidden]'), 'display:none;');
-  assert.match(ruleBody('.sidebar.collapsed .nav-count'), /position:absolute;top:3px;right:2px;margin:0;font-size:var\(--fs-caption\);/);
+  assert.match(ruleBody('.sidebar.collapsed .nav-count'), /position:absolute;top:3px;right:0;margin:0;font-size:var\(--fs-caption\);/);
+  assert.doesNotMatch(css, /\.sidebar\.collapsed \.nav-count\.n-amber\s*\{/, 'the amber count is a bare number on the rail: no leftover pill min-width, height or padding');
   // The needs-you count is the number alone now (no "?" icon), so it sits inside the square's top-right corner like
   // the other counts: no outer-gutter offset, no superscript nudge that only made sense beside the icon.
   assert.match(ruleBody('.sidebar.collapsed #nav-needs-count'), /min-width:0;height:auto;padding:0;background:none;/);

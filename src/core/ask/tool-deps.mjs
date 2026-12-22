@@ -6,11 +6,15 @@ import { readFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   listAllPipelines, lookupPipelineRow, findPipelineRowById, totalsFor, readStoreMeta, runDirForRow, readMemoryLedger,
-  listRunArtifacts, readRunProgress, resolveIndexedArtifactForRow, listRunPrIndex, readPrState, readMemberPrStates,
+  listRunArtifacts, readRunProgress, listRunSteps, resolveIndexedArtifactForRow, listRunPrIndex, readPrState, readMemberPrStates,
 } from '../artifacts.mjs';
 import { parsePrRef, prRefMatches } from '../forge.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
+import { readDirections, directionStates } from '../directions.mjs';
+import {
+  readRunLogPage, readRunTimeline, renderLogRecord, renderTranscriptRecord, stepMatcher, transcriptMatcher,
+} from './run-inspect-deps.mjs';
 import { GUARDRAIL_PRESETS } from '../guardrails.mjs';
 import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
@@ -97,6 +101,13 @@ export async function readRunMemory(row) {
   } catch { return null; }
 }
 
+/** The run's direction inbox as states (sent / delivered / consumed with times); [] when it has none or cannot be read. */
+export async function readRunDirections(row) {
+  try {
+    return directionStates(await readDirections(await runDirForRow(row)));
+  } catch { return []; }
+}
+
 /**
  * @param {{threadId:string}} opts  attachments are readable only for this thread (spec §6.4 read_attachment)
  */
@@ -134,7 +145,18 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     listRunArtifacts: (row, filter) => listRunArtifacts(row.id, filter),
     readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel), // {rel, text}|null
     // Night mode decisions ride the progress report (artifacts.mjs stays free of the night store).
-    readRunProgress: async (row) => ({ ...(await readRunProgress(row.id)), nightDecisions: readNightDecisions(row.id) }),
+    // The direction states ride along the same way: the ledger is a file of the run folder, not a table.
+    readRunProgress: async (row) => {
+      const p = await readRunProgress(row.id);
+      return p ? { ...p, nightDecisions: readNightDecisions(row.id), directions: await readRunDirections(row) } : p;
+    },
+    // get_run_logs / get_step_transcript / get_run_timeline: the run's own live-log.ndjson (run-inspect-deps.mjs).
+    // `kind: 'logs'` filters by `step`; `kind: 'transcript'` takes one execution and its agent's own rows.
+    listRunSteps: (row) => listRunSteps(row.id),
+    readRunLogPage: (row, { kind = 'logs', step, executionId, agentKey, tail, offset, maxBytes, redact }) => readRunLogPage(row, kind === 'transcript'
+      ? { match: transcriptMatcher(executionId, agentKey), render: renderTranscriptRecord, tail, offset, maxBytes, redact }
+      : { match: step ? stepMatcher(step) : () => true, render: renderLogRecord, tail, offset, maxBytes, redact }),
+    readRunTimeline,
     // Ask forms (spec D9, ruling X17): a persisted form round as text for the model.
     // Injected, never imported — tools.mjs stays import-free by house rule.
     askProgress,

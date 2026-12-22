@@ -101,7 +101,7 @@ export function stepStatesOf(run) {
     states.set(id, state);
   }
   const pq = r.pendingQuestion;
-  if (pq != null) {
+  if (pq != null && !over) {   // an ended status outranks a leftover question (#1659)
     for (const [id, state] of states) {
       if (state === 'working' && (!pq.nodeId || pq.nodeId === id)) states.set(id, 'needs-you');
     }

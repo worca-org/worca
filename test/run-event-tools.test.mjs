@@ -62,8 +62,8 @@ function recordingDeps(over = {}) {
 
 test('every tool name in the source is in exactly one list: a tool nobody classified fails', () => {
   const names = sourceToolNames();
-  assert.equal(names.length, 121, 'tools.mjs 112, security 6, sequence 1, widgets 2');
-  assert.equal(new Set(names).size, 121, 'no name twice');
+  assert.equal(names.length, 124, 'tools.mjs 115, security 6, sequence 1, widgets 2');
+  assert.equal(new Set(names).size, 124, 'no name twice');
   for (const n of names) {
     assert.equal(Number(ALLOWED.has(n)) + Number(REFUSED.has(n)), 1, `${n} is in exactly one list`);
   }
@@ -72,14 +72,14 @@ test('every tool name in the source is in exactly one list: a tool nobody classi
 test('every tool of list(), with every bundle on, is in exactly one list', () => {
   const { ask, composer, all } = listedNames();
   assert.ok(!ask.includes('get_canvas') && composer.includes('get_canvas'), 'no single list() shows all: the canvas tools are composer-only');
-  assert.equal(all.length, 121, 'the composer list and the full Ask list together hold every tool');
+  assert.equal(all.length, 124, 'the composer list and the full Ask list together hold every tool');
   for (const n of all) assert.equal(Number(ALLOWED.has(n)) + Number(REFUSED.has(n)), 1, `${n} is in exactly one list`);
 });
 
-test('the lists are disjoint; every propose_ name is allowed; allowed has 70 names and refused 51', () => {
-  assert.equal(RUN_EVENT_TOOLS_ALLOWED.length, 70);
+test('the lists are disjoint; every propose_ name is allowed; allowed has 73 names and refused 51', () => {
+  assert.equal(RUN_EVENT_TOOLS_ALLOWED.length, 73);
   assert.equal(RUN_EVENT_TOOLS_REFUSED.length, 51);
-  assert.equal(ALLOWED.size, 70, 'no name twice in allowed');
+  assert.equal(ALLOWED.size, 73, 'no name twice in allowed');
   assert.equal(REFUSED.size, 51, 'no name twice in refused');
   assert.deepEqual(RUN_EVENT_TOOLS_ALLOWED.filter((n) => REFUSED.has(n)), []);
   const proposes = [...sourceToolNames(), ...listedNames().all].filter((n) => n.startsWith('propose_'));

@@ -3,6 +3,20 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Thinking rows show their formatting
+
+**An opened Thinking row in Logs now shows the model's formatting: bold titles, code and lists.**
+
+Gemini (Antigravity) and other models write their thinking in markdown. The row used to show the raw `**` and
+backticks. The collapsed row's one-line preview, and the CLI's `Thinking:` line, show the text without the markers.
+Search and copy still use the original text.
+
+Chips: Logs
+
+Pull requests (add each number when it opens):
+
+- Thinking rows show their formatting
+
 ## A new setup guide
 
 **The setup guide is new. Each step asks one thing, and Finish takes you to Chat.**
@@ -46,6 +60,20 @@ Read it: [Git event automations](../git-automations.md)
 Pull requests (add each number when it opens):
 
 - Git event automations are out of Labs
+
+## Tool tabs in workspace chats
+
+**The assistant can now open Files, Browser and Terminal tabs in a chat pinned to a workspace.**
+
+`open_tab` takes a `projectKey`, a member project of the workspace. A Files or Terminal tab then opens in that member's
+folder, and `screenshot_tab` and `read_tab` work on its Browser tabs. A call with no member is refused with the list of
+members, and so is a project outside the workspace. The panel's own icons in a workspace chat stay as they were.
+
+Chips: Chat · Tools
+
+Pull requests (add each number when it opens):
+
+- Tool tabs in workspace chats
 
 ## Schedule a memory defragment
 
@@ -1284,3 +1312,23 @@ Chips: Watch PR · Git
 Pull requests (add each number when it opens):
 
 - Watch PR merges the base from the pull request's repository
+
+## Antigravity runs on managed machines
+
+**Antigravity (AGY) runs now work where an admin enforces "Proceed in sandbox", a run whose tools were all denied fails instead of finishing green, and Logs show Antigravity's thinking.**
+
+Some organisations set Antigravity's terminal commands to *Proceed in sandbox*. That overrides the flag worca uses to
+approve tools. Headless agy cannot ask, so it denied every command, and the run finished as a success with no changes.
+worca now gives agy allow rules: writes in the checkout and the run's folders, and a list of common commands that run
+in the sandbox. Set `agyAllowCommands` in settings.json to choose them. Commands run outside the sandbox only if you list
+them in `agyUnsandboxedCommands`, which you need where the sandbox cannot write. If agy denies the tools and no tool step
+finished, the step fails and names what was denied.
+
+The Logs tab now shows Antigravity's thinking too. agy leaves it out of the stream worca reads, so worca picks each
+step's thinking up from agy's own transcript as soon as the step finishes, and shows it as a Thinking row.
+
+Chips: Antigravity · Guardrails · Logs
+
+Pull requests (add each number when it opens):
+
+- Antigravity runs on managed machines

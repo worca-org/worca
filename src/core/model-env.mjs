@@ -64,10 +64,10 @@ const OWN_SIGNIN_NOTE = Object.freeze({ cursor: 'cursor-agent connects with its 
  *  where 1.x ignored it. Shared by engines/opencode.mjs (spawn argv), run-harness.mjs (never the run's default model) and settings.mjs (a Zen catalog entry
  *  advertises no efforts, so pickers and the spawn never attach a variant). */
 export const OPENCODE_ZEN_RE = /^opencode\//i;
-/** Antigravity (AGY) model slugs whose reasoning effort is baked into the model id (`*-high`, `*-xhigh`, …)
+/** Antigravity (AGY) model slugs whose reasoning effort is baked into the model id (`*-high`, `*-xhigh`, `*-minimal`, …)
  *  or fixed (`gemini-pro-orchestrator*`). Passing `--effort` with them is rejected by `agy` (`conflicts with --effort`
  *  or `--effort is not supported for model`), so settings.mjs advertises empty efforts and engines/gemini.mjs omits `--effort`. */
-export const AGY_FIXED_EFFORT_RE = /(?:-(?:none|low|medium|high|xhigh|max)$|^gemini-pro-orchestrator(?:$|-))/i;
+export const AGY_FIXED_EFFORT_RE = /(?:-(?:none|minimal|low|medium|high|xhigh|max)$|^gemini-pro-orchestrator(?:$|-))/i;
 /** 'a cursor model' / 'an opencode model', for the messages that name an engine's catalog entry. */
 export function aModelOf(engine) { return `${/^[aeiou]/i.test(String(engine)) ? 'an' : 'a'} ${engine} model`; }
 /** How an OWN_SIGNIN_ENGINES model connects, for the messages that refuse its env or upstream. */

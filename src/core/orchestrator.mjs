@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { worktreeTree, treeChanges, idsAt, workLost, earlierContents } from './slice-worktree.mjs';
 import { runScratchDir } from './run-manifest.mjs';
 import { rm, readFile, readdir, access, stat, writeFile, realpath } from 'node:fs/promises';
-import { readDirections, pendingDirections } from './directions.mjs';
+import { readDirections, pendingDirections, appendDelivery } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
 
 import {
@@ -1018,14 +1018,14 @@ export class GraphOrchestrator extends RunHarness {
    * The scheduler owns readiness, loop budgets, gates and End; this method owns
    * the process side: the resume-time restoration (Task 6), the pre-rendered
    * task document, the executor binding, the event fan-out and the resume-v2
-   * snapshot. Returns 'done' | 'paused'; only the user's STOP is re-thrown (its
+   * snapshot. Returns 'done' | 'paused' | 'stopped'; only the user's STOP is re-thrown (its
    * AbortError/plain-error identity intact) so the base run()/resume() catch
    * classifies it exactly as v1 does. Every other failure pauses inside _execute
    * (errors never end a run), and a pause that lands after the End card fired
    * returns 'paused', never 'done'.
    * @param {{resume?:object|null, rehydrated?:object|null}} [o] the base passes
    *   `{ resume: rp, rehydrated }` on a resume and `{ resume: null }` on a fresh run.
-   * @returns {Promise<'done'|'paused'>}
+   * @returns {Promise<'done'|'paused'|'stopped'>}
    */
   async _engineRun({ resume = null } = {}) {
     // An Auto run that paused BEFORE deciding was re-decided by resume() (before the
@@ -1133,6 +1133,13 @@ export class GraphOrchestrator extends RunHarness {
       // agent's error otherwise). A scheduler abort with nothing recorded yet is a stop.
       throw this._graphError || (this.abort.signal.aborted ? abortError('stopped') : new Error('a graph execution failed'));
     }
+    if (outcome === 'stopped') {
+      // The reviewer ended the run (state.reviewStop, synced above): final, so no resume point, and it wins over a
+      // pause asked in the same tick.
+      this._dismissPendingAsk();
+      this.state.resumePoint = null;
+      return 'stopped';
+    }
     if (outcome === 'done' && this.pauseRequested) {
       // D17: the scheduler resolves `ended` BEFORE it looks at pauseRequested
       // (scheduler.mjs:1033-1034), so a pause that landed on a straggler after the
@@ -1193,6 +1200,7 @@ export class GraphOrchestrator extends RunHarness {
    *  base catch ends that run paused (_pauseForFailure), and its held cut must wait for the resumed turn (C9). */
   _sessionOutcome(outcome, err = null) {
     if (this.abort.signal.aborted) return 'stopped';
+    if (outcome === 'stopped') return 'stopped';
     if (outcome === 'paused' || this.pauseRequested) return 'paused';
     if (outcome === 'done') return 'done';
     return isTerminal(err || this._graphError) ? 'error' : 'paused';
@@ -1384,6 +1392,7 @@ export class GraphOrchestrator extends RunHarness {
     if (Array.isArray(s.warnings)) this.state.warnings = [...new Set([...(this._pickWarnings || []), ...s.warnings])];
     if (Array.isArray(s.openIssues)) this.state.openIssues = s.openIssues.map((o) => ({ ...o }));
     if (Array.isArray(s.scopeNotices)) this.state.scopeNotices = s.scopeNotices.map((n) => ({ ...n, notable: Array.isArray(n.notable) ? n.notable.map((p) => ({ ...p })) : [] }));
+    if (s.stopped && !this.abort.signal.aborted) this.state.reviewStop = { reason: s.stopped.reason, nodeId: s.stopped.nodeId };
     if (s.endReached === true) { this.state.endReached = true; if (s.result) this.state.result = { ...s.result }; }
     if (s.tokens) {
       const t = {};
@@ -2373,6 +2382,27 @@ export class GraphOrchestrator extends RunHarness {
       // left in place reading like a guard that does something.
       ctx.directionsPending = pendingDirections(parsed);
     } catch { /* an unreadable inbox never blocks a step */ }
+    if (!ctx.directionsPending.length) return;
+    // The executor calls this when the main agent's model first answers (or the spawn resolves with an answer): the
+    // direction was in a prompt that reached a model. Once per execution, never throws; _reconcileDirections awaits it.
+    let stamped = null;
+    ctx.onDirectionsDelivered = () => {
+      if (stamped) return stamped;
+      const to = ctx.executionId;
+      stamped = (async () => {
+        try {
+          // A resumed execution keeps its executionId and primes again: it records each direction once.
+          const have = (await readDirections(this.pipeline.dir)).deliveries;
+          for (const d of ctx.directionsPending) {
+            if (have.get(d.id)?.some((x) => x.to === to)) continue;
+            await appendDelivery(this.pipeline.dir, { id: d.id, deliveredTo: to });
+            this._log('directions', 'info', `direction:delivered ${d.id} to ${to}`, { nodeId: ctx.nodeId, executionId: to, cycle: ctx.ordinal });
+          }
+        } catch { /* a failed ledger write never fails or delays a step */ }
+      })();
+      return stamped;
+    };
+    ctx.awaitDirectionsDelivered = () => stamped;
   }
 
   /** After the step: log every direction the agent consumed during it. The agent
@@ -2380,6 +2410,7 @@ export class GraphOrchestrator extends RunHarness {
    *  job); the engine makes the delivery deterministic and the ledger visible. */
   async _reconcileDirections(ctx) {
     if (!this.pipeline?.dir || !ctx.directionsPending?.length) return;
+    try { await ctx.awaitDirectionsDelivered?.(); } catch { /* best effort */ }   // log order: posted, delivered, applied
     try {
       const parsed = await readDirections(this.pipeline.dir);
       for (const d of ctx.directionsPending) {

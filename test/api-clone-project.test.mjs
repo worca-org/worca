@@ -1,6 +1,8 @@
 // test/api-clone-project.test.mjs — POST /api/projects/clone (a job: 202, then clone-changed) and
-// `worca add --clone`. Offline: refusals answer at once, and a clone of an unresolvable
-// .invalid host fails fast and leaves nothing behind. The successful path is unit-tested
+// `worca add --clone`. Offline: refusals answer at once, and a clone of the .invalid host fails fast and
+// leaves nothing behind. A git `insteadOf` rewrite points that host at a missing local folder, so git never
+// asks DNS or the network: a CI runner's resolver or proxy answered it once with an error that read as a
+// refused credential (`auth-failed`). The successful path is unit-tested
 // in clone-project.test.mjs and verified against GitHub on a deployment; here a git
 // `insteadOf` rewrite to a local repository stands in for the host where the end of a job matters.
 import { test, before, after } from 'node:test';
@@ -21,7 +23,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 
-let homeDir, rootDir, prevHome, prevRoot, srv, base;
+let homeDir, rootDir, prevHome, prevRoot, prevGitGlobal, srv, base;
 const post = (b) => fetch(`${base}/api/projects/clone`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
 before(async () => {
@@ -31,6 +33,10 @@ before(async () => {
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_PROJECTS_ROOT = rootDir;
+  const gitconfig = join(homeDir, 'gitconfig');
+  await writeFile(gitconfig, `[url "${pathToFileURL(join(homeDir, 'no-such-host')).href}/"]\n\tinsteadOf = https://git.worca-test.invalid/\n`);
+  prevGitGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitconfig;   // the CLI test's child inherits it too
   const mod = await import('../ui/server.mjs');
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -40,6 +46,7 @@ after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   if (prevRoot === undefined) delete process.env.WORCA_PROJECTS_ROOT; else process.env.WORCA_PROJECTS_ROOT = prevRoot;
+  if (prevGitGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prevGitGlobal;
   await rm(homeDir, { recursive: true, force: true });
   await rm(rootDir, { recursive: true, force: true });
 });

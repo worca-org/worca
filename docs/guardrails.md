@@ -309,7 +309,16 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   its source has no protected side to check, so a rename below git's 50%
   similarity threshold, a plain copy, or credential lines an agent pasted into
   a harmless file arrive as an ordinary add under a name no pattern matches.
-  Redaction (`src/core/ask/redact.mjs`) is the second line for those. Per-turn `--max-turns` and
+  Redaction (`src/core/ask/redact.mjs`) is the second line for those.
+  **What the log tools return.** `get_run_logs`, `get_step_transcript` and
+  `get_run_timeline` read one file of the run folder, `live-log.ndjson` (the
+  Logs tab), opened through the same link-refusing reader as the artifacts. It
+  holds what the agents said, their reasoning and a one-line description of each
+  tool call and whether it worked; it does not hold tool output, a call's full
+  input or the prompt. Each record is stripped of terminal escapes and redacted by
+  pattern before any page is cut, and continuation lines are indented so a message
+  cannot forge a log line. A secret no pattern knows, or one split across two
+  records, is not removed. Per-turn `--max-turns` and
   `--max-budget-usd` caps are configurable in Settings → Chat.
   **Chat worktrees.** The assistant can open read-only **detached** git checkouts of
   any registered project ref (or a run's feature branch) under

@@ -66,6 +66,15 @@ export const ASK_LIMITS = Object.freeze({
   branchListWorkspaceMs: 15_000,           // list_branches workspace fan-out: past this, members are read without a fetch
   artifactReadDefaultBytes: 60_000,
   artifactReadMaxBytes: 200_000,
+  // get_run_logs / get_step_transcript pages: Claude Code refused a 62 107-character MCP result and accepted 30 000.
+  runLogDefaultBytes: 20_000,
+  runLogMaxBytes: 30_000,
+  runLogTailMax: 500,                      // `tail`: Logs-tab lines (records), not bytes
+  timelineMaxSteps: 200,                   // get_run_timeline: the newest steps; the rest is counted
+  progressDirectionsMax: 20,               // get_run_progress: the newest directions
+  directionTextMaxChars: 500,              // get_run_progress: one direction's text
+  directionFieldMaxChars: 200,             // get_run_progress: a direction's id / source / deliveredTo / consumedBy
+  timelineMaxBytes: 30_000,                // get_run_timeline: the steps' serialized size (Claude Code accepted 30 000, refused 62 107)
   // Scripts in the chat (scripts-workbench-design.md §9.1). The store's own caps (source
   // 256 KiB, 32 cases) are NOT repeated here: script-store / script-cases own those.
   scriptListMaxRows: 200,                  // list_scripts rows (= artifactsListMaxLimit)

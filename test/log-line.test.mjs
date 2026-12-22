@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   logLineClass, logLineTime, logLineText, serializeLog, cycleSeparatorBefore, newCycleState,
-  projectLogRecord, thinkingExcerpt, isThinkingRec, compactLogText,
+  projectLogRecord, thinkingExcerpt, plainMarkdownLine, isThinkingRec, compactLogText,
 } from '../ui/public/log-line.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -209,4 +209,28 @@ test('thinking helpers: projection keeps kind and the full text; excerpt, isThin
   assert.equal(isThinkingRec({ kind: 'plan' }), false);
   assert.equal(compactLogText({ kind: 'thinking', level: 'debug', text: 'hm\nmore' }), 'Thinking: hm');
   assert.equal(compactLogText({ level: 'info', text: 'hello\nthere' }), 'hello\nthere');
+});
+
+test('plainMarkdownLine strips inline markdown markers and leaves look-alikes alone', () => {
+  assert.equal(plainMarkdownLine('**Analyzing Sheep Riddle**'), 'Analyzing Sheep Riddle');
+  assert.equal(plainMarkdownLine('## Plan: `gemini.mjs` first'), 'Plan: gemini.mjs first');
+  assert.equal(plainMarkdownLine('- *quick* __check__'), 'quick check');
+  assert.equal(plainMarkdownLine('1. Read the file'), 'Read the file');
+  assert.equal(plainMarkdownLine('> quoted'), 'quoted');
+  assert.equal(plainMarkdownLine('snake_case and a*b*c stay'), 'snake_case and a*b*c stay');
+  assert.equal(plainMarkdownLine('2 * 3 = 6'), '2 * 3 = 6');
+  assert.equal(plainMarkdownLine('**'), '');
+  assert.equal(plainMarkdownLine('#'), '');
+  assert.equal(plainMarkdownLine('2**10'), '2**10');
+  assert.equal(plainMarkdownLine('src/**/*.mjs'), 'src/**/*.mjs');
+  assert.equal(plainMarkdownLine('use *args and **kwargs'), 'use *args and **kwargs');
+  assert.equal(thinkingExcerpt('#\nReal start'), 'Real start');
+  assert.equal(plainMarkdownLine('---'), '');
+});
+
+test('thinkingExcerpt shows the first line with words, markers stripped, then truncates', () => {
+  assert.equal(thinkingExcerpt('**Analyzing Sheep Riddle**\n\nI am breaking it down.'), 'Analyzing Sheep Riddle');
+  assert.equal(thinkingExcerpt('**\n---\nReal start'), 'Real start');
+  assert.equal(thinkingExcerpt(`**${'a'.repeat(130)}**`), 'a'.repeat(120) + '…');
+  assert.equal(compactLogText({ kind: 'thinking', text: '**Plan**\nx' }), 'Thinking: Plan');
 });

@@ -71,7 +71,9 @@ test('runPill table and progressRoute (live → #running, rest → History, unkn
       assert.deepEqual(runPill({ ...base, status: 'paused', pauseReason: null }), { family: 'amber', text: 'Paused' });
       assert.deepEqual(runPill({ ...base, status: 'interrupted' }), { family: 'amber', text: 'Interrupted' });
       assert.deepEqual(runPill({ ...base, pendingQuestion: { kind: 'questions', questions: [{}] } }), { family: 'amber', text: 'Waiting for your answer' });
-      assert.deepEqual(runPill({ ...base, status: 'done', pendingQuestion: { kind: 'workflow' } }), { family: 'amber', text: 'Waiting · your decision' }, 'the question outranks a terminal status (hello can seed both)');
+      for (const [status, want] of [['done', { family: 'green', text: 'Done' }], ['stopped', { family: 'red', text: 'Stopped' }], ['error', { family: 'red', text: 'Error' }]]) {
+        assert.deepEqual(runPill({ ...base, status, pendingQuestion: { kind: 'workflow' } }), want, `an ended status is final: a leftover question on a ${status} run is not read`);
+      }
       assert.deepEqual(runPill({ ...base, status: 'starting' }), { family: 'peach', text: 'Starting' });
       assert.deepEqual(runPill({ ...base, status: 'done' }), { family: 'green', text: 'Done' });
       assert.deepEqual(runPill({ ...base, status: 'error' }), { family: 'red', text: 'Error' });
@@ -141,4 +143,10 @@ test('Chat P3: snapshotFromState carries the chat card extras (results, artifact
   assert.deepEqual(activeAgents(null, withModel), []);
   assert.equal(projectLabel(IDENT, snap), 'proj');
   assert.equal(projectLabel({ ...IDENT, label: '' }, snap), 'proj', 'the project folder name');
+});
+
+test('snapshotFromState: a REST state keeps the reviewer stop on snap.run', () => {
+  const reviewStop = { reason: 'the plan said stop', nodeId: 'n_check' };
+  assert.deepEqual(snapshotFromState(STATE({ status: 'stopped', reviewStop }), { now: 0 }).run.reviewStop, reviewStop);
+  assert.equal(snapshotFromState(STATE(), { now: 0 }).run.reviewStop, null);
 });

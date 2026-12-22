@@ -1148,15 +1148,15 @@ test('saved workflow card: a finished run counts only the steps that ran', async
 test('saved workflow card: it reads the run the head reads, a parked run in this tab over a row that says stopped', async () => {
   const ctx = await bootDetail({ detail: { ...GLANCE_DETAIL, state: { ...GLANCE_DETAIL.state, status: 'stopped' } }, rows: [{ ...ROW, status: 'stopped' }] });
   const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
-  // A stop that reached only the row: the pipeline's run in this tab is still parked.
+  // A stop that reached only the row: the pipeline's run in this tab is still parked until History ends it (#1659).
   frame({ type: 'hello', runs: [{ runId: 'r-park', title: ROW.title, projectDir: PROJECT, status: 'paused', startedAt: '00:00:00', pipelineId: ROW.id }] });
   await settle(ctx.window, 4);
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
   const { card } = rwfSaved(ctx.window.document);
-  assert.equal(card.querySelector('.rov-title').textContent, 'Live workflow', 'the head\'s run is parked, not ended');
-  assert.match(card.querySelector('.rwf-status').textContent, /^Paused/);
-  assert.equal(card.dataset.open, '0', 'a paused run starts closed');
+  assert.equal(card.querySelector('.rov-title').textContent, 'Workflow', 'the head\'s run is ended, not parked');
+  assert.match(card.querySelector('.rwf-status').textContent, /^Stopped/);
+  assert.equal(card.dataset.open, '0', 'an ended run starts closed');
 });
 
 // The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the

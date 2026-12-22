@@ -47,7 +47,7 @@
 .activity-pill[data-tone="need"]{background:var(--amber-bg);color:var(--amber-ink-strong);}
 .activity-row-sub{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:17px;color:var(--ink-2);white-space:nowrap;}
 .activity-row-project{min-width:0;overflow:hidden;text-overflow:ellipsis;}
-.activity-row-meta{flex:none;margin-left:auto;font-family:var(--mono);font-variant-numeric:tabular-nums;}
+.activity-row-meta{flex:none;min-width:0;max-width:60%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-variant-numeric:tabular-nums;}
 .activity-sec.is-recent{border-top:1px solid var(--line);color:var(--ink-2);}
 .activity-recent-row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-radius:var(--r-sm);color:var(--ink-2);font-size:12px;text-decoration:none;}
 .activity-recent-ic{flex:none;color:var(--ink-3);}
@@ -75,9 +75,5 @@
   font:400 var(--fs-body) var(--sans);-webkit-appearance:none;appearance:none;}
 .tsearch-input::placeholder{color:var(--ink-2);}
 .tsearch-input::-webkit-search-cancel-button,.tsearch-input::-webkit-search-decoration{-webkit-appearance:none;}
-/* The top search chip is the one key chip (issue #948): the Keyboard shortcuts sheet's kbd shares it */
-.tsearch-kbd,.kbd{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:20px;height:20px;padding:0 5px;
-  border-radius:var(--r-sm);background:var(--panel);box-shadow:inset 0 0 0 1px var(--line-2);color:var(--ink-3);
-  font:500 11px/1 var(--sans);white-space:nowrap;}
 /* The Keyboard shortcuts sheet (keys-sheet.mjs) */
 .keys-modal .card.keys-dlg{width:min(760px,100%);}   /* beats .viewer-modal .card's 860px (0,2,0) */

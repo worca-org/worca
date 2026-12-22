@@ -4220,6 +4220,21 @@ export function assertRunLimitsInput(patch) {
 /** What an unset runLimits.testWorkers means on this machine: half the cores. */
 export const autoTestWorkers = () => Math.max(1, Math.floor(availableParallelism() / 2));
 
+/** A settings.json list of command prefixes: trimmed strings, non-strings and blanks dropped; null when unset or not an array. */
+function commandListSetting(key) {
+  const v = readSettings()[key];
+  if (!Array.isArray(v)) return null;
+  return v.filter((c) => typeof c === 'string').map((c) => c.trim()).filter(Boolean);
+}
+
+/** settings.agyAllowCommands: the commands an Antigravity (AGY) agent may run in the sandbox without asking, replacing
+ *  the engine's default list (engines/gemini.mjs AGY_DEFAULT_ALLOW_COMMANDS), or null. Read per spawn. No UI. */
+export function agyAllowCommandsSetting() { return commandListSetting('agyAllowCommands'); }
+
+/** settings.agyUnsandboxedCommands: the commands an AGY agent may also run OUTSIDE the sandbox when the sandbox blocks
+ *  them (agy `unsandboxed(x)`), or null. Nothing leaves the sandbox unless listed here on purpose. Read per spawn. No UI. */
+export function agyUnsandboxedCommandsSetting() { return commandListSetting('agyUnsandboxedCommands'); }
+
 /** The test-worker cap every agent gets as WORCA_TEST_CONCURRENCY: the setting, else autoTestWorkers(). */
 export function testWorkerCap() {
   return runLimits().testWorkers ?? autoTestWorkers();

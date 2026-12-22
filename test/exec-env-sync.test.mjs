@@ -94,6 +94,95 @@ test('directions.ndjson merges both sides instead of overwriting', POSIX, async 
   await env.close('test');
 });
 
+test('directions.ndjson keeps a host delivery line and a sandbox consumption line through a pull', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n');
+  const env = makeEnv(sdk, f); await env.start();
+  await env.beforeSpawn();
+  appendFileSync(env.sb(host), '{"id":"d1","consumedBy":"x:n:1"}\n');           // the agent consumed d1
+  appendFileSync(host, '{"id":"d1","ts":"2026-09-15T10:00:00.000Z","deliveredTo":"x:n:1"}\n');   // the host stamped the delivery meanwhile
+  await env.afterSpawn();
+  const lines = readFileSync(host, 'utf8').trim().split('\n');
+  assert.deepEqual(lines.sort(), [
+    '{"id":"d1","consumedBy":"x:n:1"}', '{"id":"d1","text":"one"}', '{"id":"d1","ts":"2026-09-15T10:00:00.000Z","deliveredTo":"x:n:1"}',
+  ].sort());
+  await env.close('test');
+});
+
+test('directions.ndjson: a consumption the agent appends between a pull and the next upload is not overwritten', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n');
+  const env = makeEnv(sdk, f); await env.start();
+  await env.beforeSpawn();                                                       // node A starts
+  appendFileSync(host, '{"id":"d1","ts":"2026-09-15T10:00:00.000Z","deliveredTo":"x:a:1"}\n');   // A's first output: the host stamps a delivery
+  const pullCode = env._pullCode.bind(env);
+  env._pullCode = async () => {                                                  // node B's beforeSpawn: pulled, then A consumes, then B uploads
+    await pullCode();
+    appendFileSync(env.sb(host), '{"id":"d1","consumedBy":"x:a:1"}\n');
+  };
+  await env.beforeSpawn();
+  env._pullCode = pullCode;
+  const want = ['{"id":"d1","consumedBy":"x:a:1"}', '{"id":"d1","text":"one"}', '{"id":"d1","ts":"2026-09-15T10:00:00.000Z","deliveredTo":"x:a:1"}'].sort();
+  assert.deepEqual(readFileSync(env.sb(host), 'utf8').trim().split('\n').sort(), want, 'the sandbox keeps the consumption and gets the delivery');
+  await env.afterSpawn();
+  assert.deepEqual(readFileSync(host, 'utf8').trim().split('\n').sort(), want, 'the host gets the consumption back');
+  await env.close('test');
+});
+
+test('directions.ndjson: an agent line without its newline is ended in the sandbox too, so the next record is not glued to it', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n{"id":"d2","text":"two"}\n');
+  const env = makeEnv(sdk, f); await env.start();
+  await env.beforeSpawn();
+  appendFileSync(env.sb(host), '{"id":"d1","consumedBy":"x:a:1"}');             // no trailing newline
+  await env.afterSpawn();                                                        // the host copy is ended
+  await env.beforeSpawn();                                                       // both copies now hold the same lines
+  assert.ok(readFileSync(env.sb(host), 'utf8').endsWith('\n'), 'the sandbox copy ends in a newline');
+  appendFileSync(env.sb(host), '{"id":"d2","consumedBy":"x:b:1"}\n');
+  await env.afterSpawn();
+  const lines = readFileSync(host, 'utf8').split('\n').filter(Boolean);
+  assert.equal(lines.length, 4);
+  for (const l of lines) JSON.parse(l);
+  await env.close('test');
+});
+
+test('directions.ndjson: a host line added while the merge runs is sent by the next sync, not marked as uploaded', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n');
+  const env = makeEnv(sdk, f); await env.start();
+  await env.beforeSpawn();
+  appendFileSync(host, '{"id":"d2","text":"two"}\n');                            // changes the file, so a merge runs
+  const get = env._get.bind(env);
+  let hit = false;
+  env._get = async (...a) => {                                                   // the merge reads the sandbox copy: the host appends H now
+    const r = await get(...a);
+    if (!hit) { hit = true; appendFileSync(host, '{"id":"d3","text":"three"}\n'); }
+    return r;
+  };
+  await env.beforeSpawn();
+  env._get = get;
+  await env.beforeSpawn();                                                       // one more merge at most
+  assert.match(readFileSync(env.sb(host), 'utf8'), /"d3"/, 'H reached the sandbox');
+  await env.close('test');
+});
+
+test('directions.ndjson: a read-only sandbox copy still gets the host line', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n');
+  const env = makeEnv(sdk, f); await env.start();
+  await env.beforeSpawn();
+  chmodSync(env.sb(host), 0o444);
+  appendFileSync(host, '{"id":"d2","text":"two"}\n');
+  await env.beforeSpawn();
+  assert.match(readFileSync(env.sb(host), 'utf8'), /"d2"/);
+  await env.close('test');
+});
+
 test('uploadPath creates a mirrored dir outside the roots as root first (the staged prompt dir)', POSIX, async () => {
   const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
   const env = makeEnv(sdk, f); await env.start();

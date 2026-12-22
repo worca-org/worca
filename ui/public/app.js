@@ -92,10 +92,12 @@ const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', resolving: fals
 import { icon, runIcon, setRunButton, RUN_ICON } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
+import { reviewerStopSentence } from '../../src/shared/reviewer-stop-words.mjs';
 import { remoteOnlyNames } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
-import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
+import { telemetrySlotHtml, paintTelemetry, fmtBytes } from './run-telemetry-view.mjs';
+import { addedExtrasName, extrasUploadName, uniqueExtrasNames } from '../../src/shared/extras-names.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
 import { paintSessionsTab, sessionsTabVisible, sessionsBadge, sessionRowLine, sessionRowEl } from './run-sessions-view.mjs';
 import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord, isThinkingRec, thinkingExcerpt } from './log-line.mjs';
@@ -126,7 +128,7 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow, endedByRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -173,7 +175,7 @@ import { createMcpView, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, s
 import { createAskPanel } from './ask-panel.mjs';
 import { pageChips, pageScopeOf } from './ask-page-chips.mjs';
 import { createAskSide, sideTier } from './ask-side.mjs';
-import { ATTACH_MAX_MESSAGE_BYTES } from './attach-files.mjs';
+import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64, canReadFile, sameFile } from './attach-files.mjs';
 // worca Chat P2: the receipt, stop and pull-request cards (registered below, before the chat mounts).
 import { registerChatActionCards, refreshChatPrWatch } from './chat/action-cards.mjs';
 import { registerScopeSwitchCard } from './chat/scope-switch-card.mjs';
@@ -1788,8 +1790,9 @@ function handleServerMessage(msg) {
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
-    conn.back();
-    onHello(msg);
+    const asked = historyLoadToken;
+    conn.back();   // after a visible outage, off the Runs page, this reads History itself
+    onHello(msg, { historyAsked: historyLoadToken !== asked });
     refreshRunningActions();
     void refreshUsage();
     if (terminalTool) terminalTool.onHello(msg);
@@ -1914,11 +1917,13 @@ function handleServerMessage(msg) {
     refreshAllCounts();
     refreshBudget();
     void refreshUsage();
-    // An archive / delete names the parked live runs the server evicted; every tab drops its copies of them.
-    if (Array.isArray(msg.removedRunIds) && msg.removedRunIds.length) {
-      const gone = new Set(msg.removedRunIds);
-      dropParkedRuns((e) => gone.has(e.runId));
-    }
+    // An archive / delete names the parked live runs the server evicted, and the pipelines: every tab drops its copies
+    // of them, also one from before a server restart that the server holds no entry for.
+    const goneRuns = new Set(Array.isArray(msg.removedRunIds) ? msg.removedRunIds : []);
+    const gonePipelines = new Set(Array.isArray(msg.removedPipelineIds) ? msg.removedPipelineIds : []);
+    // Read before the drop: a dropped copy uncovers the History row it hid.
+    const outdated = historyMayBeOutdated(gonePipelines);
+    if (goneRuns.size || gonePipelines.size) dropParkedRuns((e) => goneRuns.has(e.runId) || gonePipelines.has(e.pipelineId));
     // A resume that lost the claim never ran: the server withdrew its entry, so the card (still `starting`) goes too.
     if (Array.isArray(msg.withdrawnRunIds) && msg.withdrawnRunIds.length) {
       const lost = new Set(msg.withdrawnRunIds);
@@ -1928,7 +1933,10 @@ function handleServerMessage(msg) {
     // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
     // there, so neither may decide a remembered run is gone until it is (#1566).
     if (inRunsView()) reloadRunsHistory();
-    else { historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null; }
+    else {
+      historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null;
+      if (outdated) reloadParkedHistory();   // the badge, Activity and the Chats column show here too (#1659)
+    }
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
@@ -2283,7 +2291,7 @@ function handleServerMessage(msg) {
 // hello greeting carries the server's authoritative run list. We upsert each
 // into our map, backfill-subscribe to non-terminal runs whose buffer we don't
 // yet have, and refresh whatever view is showing.
-function onHello(msg) {
+function onHello(msg, { historyAsked = false } = {}) {
   const ws = state.ws;
   const list = Array.isArray(msg.runs) ? msg.runs : [];
   const rebooted = !!(msg.bootId && state.serverBootId && state.serverBootId !== msg.bootId);
@@ -2302,7 +2310,7 @@ function onHello(msg) {
     helloSeeded = true;
     for (const r0 of list) {
       if (!r0 || !r0.runId) continue;
-      const terminal = isTerminalStatus(r0.status) && !r0.pendingQuestion;
+      const terminal = isTerminalStatus(r0.status) && !openQuestion(r0);
       if (terminal && !lingering.has(r0.runId)) acknowledged.add(r0.runId);
     }
     persistIdSet(ACK_RUNS_KEY, acknowledged);
@@ -2312,12 +2320,15 @@ function onHello(msg) {
     if (!r0 || !r0.runId) continue;
     const prev = runs.get(r0.runId);
     const prevQuestion = prev?.pendingQuestion || null;
+    const question = openQuestion(r0);
+    // A pause settled elsewhere while this tab's socket was down (a CLI stop): no done frame will close its alert.
+    const pauseEnded = prev?.status === 'paused' && RD_TERMINAL.includes(r0.status);
     // A finish this tab MISSED (socket down, laptop asleep, a throttled tab): a reconnect hello lists the run already
     // terminal, and no done frame will ever come (terminal runs are never subscribed below). Only a run the tab held
     // as live, or a new copy that supersedes a paused one it held (a scheduled resume, #792) — never a finished run
     // the tab never knew, and never on the first hello, which acknowledges every finished run above.
     // Read BEFORE the upsert: it overwrites prev's status and drops the superseded copy.
-    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !r0.pendingQuestion
+    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !question
       && (prev ? isLive(prev) : supersedesParkedCopy(r0.runId, r0.pipelineId));
     const rr = upsertRun({
       runId: r0.runId,
@@ -2325,7 +2336,7 @@ function onHello(msg) {
       projectDir: r0.projectDir,
       status: r0.status,
       startedAt: r0.startedAt,
-      pendingQuestion: r0.pendingQuestion || null,
+      pendingQuestion: question,
       kind: r0.kind || 'run',
       pipelineId: r0.pipelineId || null,
       pauseReason: r0.pauseReason || null,
@@ -2363,15 +2374,19 @@ function onHello(msg) {
     // Already pending when the page loaded: it counts on the badge but never notifies. A reconnect
     // hello can list a wait raised while the socket was down, so it notifies; one this tab has
     // already seen is deduplicated by tag, and so is the subscribe replay below.
-    if (r0.pendingQuestion) alerts.onQuestion(alertRun(rr), r0.pendingQuestion, { backfill: firstHello });
+    if (question) alerts.onQuestion(alertRun(rr), question, { backfill: firstHello });
     // Answered while the socket was down: the upsert cleared it without a question-resolved frame.
     else if (prevQuestion && prevQuestion.id != null) alerts.onResolved(alertRun(rr), { id: prevQuestion.id });
     // A pause is a wait too, under the same backfill rule.
-    if (r0.status === 'paused' && !r0.pendingQuestion) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    if (r0.status === 'paused' && !question) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    else if (pauseEnded) {
+      alerts.onResolved(alertRun(rr));
+      rr.finishedAtMs = null;   // the time of the pause, not of the end
+    }
 
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
-      r0.status === 'paused' || (r0.pendingQuestion != null);
+      r0.status === 'paused' || (question != null);
     // Backfill that run's buffered events exactly once per socket. (A paused run
     // is included so a reload replays its buffered log + last state snapshot —
     // otherwise its card shows no logs, no branch, and no frontier until resume.)
@@ -2421,6 +2436,9 @@ function onHello(msg) {
   // when boot lands on another view (e.g. New pipeline). Reconnects
   // skip this; an open Runs view still re-loads to refresh its data.
   if (inRunsView(cur) || !historyBooted) { loadHistoryView(); void loadRunGroups(); }
+  // Elsewhere only when its rows can be outdated: only a saved row can say a parked run has since ended (#1659). Read
+  // at once: a hello comes once a connection, never in a burst.
+  else if (!historyAsked && historyMayBeOutdated()) { loadHistoryView({ force: true }); void loadRunGroups(); }
   historyBooted = true;
 }
 
@@ -2624,13 +2642,15 @@ function dropSupersededPaused(r) {
 // keeps its glance/Details mode and tab and REPLACES the dead address, so Back never lands on it (replaceRoute
 // rewrites the hash at once, so the bounce check in renderRunningView already sees the new id). The Chat run
 // panel follows in place, on a microtask: never remount it in the middle of upsertRun / onHello.
-// An archived or deleted run's parked (paused / interrupted) live copies leave this tab's runs Map, as the server's
-// leave its (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in
-// Running as a ghost card. `drop(e)` picks the entries; the caller repaints.
+// An archived or deleted run's live copies leave this tab's runs Map, as the server's parked ones leave its
+// (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in the list as a
+// ghost card. Parked (paused / interrupted) copies and ended ones, which a finish or a settle from History leaves
+// lingering (#1659); never a copy that is still working, unless `anyStatus` (a withdrawn resume's `starting` card).
+// `drop(e)` picks the entries; the caller repaints.
 function dropParkedRuns(drop, { anyStatus = false } = {}) {
   let n = 0;
   for (const [id, e] of runs) {
-    if ((!anyStatus && e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
+    if (!(anyStatus || e.status === 'paused' || e.status === 'interrupted' || RD_TERMINAL.includes(e.status)) || !drop(e)) continue;
     alerts.onResolved(alertRun(e));
     runs.delete(id);
     if (state.selectedRunId === id) state.selectedRunId = '';
@@ -2638,6 +2658,62 @@ function dropParkedRuns(drop, { anyStatus = false } = {}) {
   }
   if (n) { renderPipelineTabs(); updateNavCounts(); }
   return n;
+}
+
+// The question a run still asks, or null. An ended status is final (#1659): a run that is done, stopped or in error is
+// asked nothing (the server refuses an answer), so a question left on it is not read.
+function openQuestion(r) {
+  const s = r && r.status;
+  return s === 'done' || s === 'stopped' || s === 'error' ? null : (r && r.pendingQuestion) || null;
+}
+
+// A parked copy whose run ended where no frame of this server reaches it (this tab's own stop, or a saved ended row):
+// end it here. `endedAtMs`: the row's own end time, so an older stop never reads as finished now.
+function endParkedCopy(r, status, endedAtMs = 0, { reload = true } = {}) {
+  alerts.onResolved(alertRun(r));   // the pause no longer waits on anyone
+  r.pauseReason = null;
+  r.pauseDetail = null;
+  r._finished = false;
+  finishRun(r, status, undefined, { reload });
+  if (endedAtMs > 0) r.finishedAtMs = endedAtMs;
+}
+
+// A run this tab holds from before a server restart, still paused or interrupted: the new server sends no frame for it.
+function hasStaleParked() {
+  return [...runs.values()].some((r) => r.staleBoot && r.pipelineId && (r.status === 'paused' || r.status === 'interrupted'));
+}
+
+// A History row read as parked. The badge, Activity and the Chats column count these on every page, with or without a
+// copy of the run in this tab.
+const isParkedRow = (p) => !!p && (p.status === 'paused' || p.status === 'interrupted');
+
+// Whether a change can have outdated the History rows in hand: a parked row (only a new read says whether its run has
+// since ended), a row of a removed pipeline (`gone`), a stale parked copy, or a load still on its way, whose answer may
+// predate the change.
+function historyMayBeOutdated(gone = new Set()) {
+  return !!historyInFlight || hasStaleParked() || state.historyAll.some((p) => isParkedRow(p) || gone.has(p.id));
+}
+
+// Settle this tab's parked copies of the runs a fresh History list reads as ended. A run the list does not name
+// settles nothing: absence proves nothing. Returns how many copies were settled.
+function settleParkedFromHistory(rows) {
+  const byId = new Map(rows.map((p) => [p && p.id, p]));
+  const ended = [];
+  for (const r of runs.values()) {
+    const row = r.pipelineId && !r.resumePending ? byId.get(r.pipelineId) : null;
+    const status = row ? endedByRow(r.status, row.status) : '';
+    if (status) ended.push({ r, status, at: Number(row.mtime) || 0 });
+  }
+  for (const { r, status, at } of ended) {
+    endParkedCopy(r, status, at, { reload: false });
+    pokeAskRuns(r.runId, 'state');   // the chat's run lines and cards read the copy
+  }
+  if (ended.length) {
+    scheduleGroupPagePaint();
+    rdHandOffOpen();                  // an open #running page moves to the saved run
+    if (inRunsView()) loadHistoryView({ force: true });   // as any finish does, once for the batch
+  }
+  return ended.length;
 }
 
 function followSupersedingRun(fromId, r) {
@@ -3102,6 +3178,8 @@ function onState(r, msg) {
   if (typeof msg.startedBy === 'string' && msg.startedBy) r.startedBy = msg.startedBy;
   // Who stopped / paused / resumed it (run-harness _recordAction), on every state snapshot.
   if (msg.lastAction === null || (msg.lastAction && typeof msg.lastAction.by === 'string')) r.lastAction = msg.lastAction;
+  // The reviewer ended the run: its reason (null once a state frame says there is none).
+  if (msg.reviewStop === null || (msg.reviewStop && typeof msg.reviewStop.reason === 'string')) r.reviewStop = msg.reviewStop;
   // Mirror the on-disk pipeline short id the orchestrator stamps onto state.id
   // after createPipeline. The server captures the same field (ui/server.mjs
   // wireRun); without this the run model only ever gets a pipelineId from the
@@ -5747,6 +5825,16 @@ const cloneLogViewSeg = () => {
 // the person opened stays open. Per row; a History refetch re-projects its records and collapses them again.
 const expandedThinking = new WeakSet();
 
+// Paint an OPENED row's text as markdown through the page's sanitised pipeline. Until the bundle is ready (or if it
+// fails) the plain text stays; once ready the row upgrades in place, if it is still attached and still open.
+function paintThinkingText(textEl, rec) {
+  if (textEl.dataset.md === '1') return;
+  if (bindMarkdown(textEl, rec.text)) { textEl.dataset.md = '1'; return; }
+  void bindMarkdownReady().then((ok) => {
+    if (ok && textEl.isConnected && expandedThinking.has(rec)) paintThinkingText(textEl, rec);
+  });
+}
+
 function buildThinkingBody(rec) {
   const body = document.createElement('div');
   body.className = 'log-thinking-body';
@@ -5759,6 +5847,7 @@ function buildThinkingBody(rec) {
   text.textContent = String(rec.text ?? '');
   body.append(note, text);
   body.hidden = !expandedThinking.has(rec);
+  if (!body.hidden) paintThinkingText(text, rec);
   return body;
 }
 
@@ -5786,6 +5875,7 @@ function buildThinkingMsg(rec) {
     body.hidden = !open;
     head.setAttribute('aria-expanded', String(open));
     if (open) expandedThinking.add(rec); else expandedThinking.delete(rec);
+    if (open) paintThinkingText(body.querySelector('.log-thinking-text'), rec);
   });
   msg.append(head, body);
   return msg;
@@ -6384,7 +6474,7 @@ function onQuestion(r, msg) {
   r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
   // A new question supersedes any half-finished answer attempt.
   r._answering = false;
-  alerts.onQuestion(alertRun(r), msg);
+  if (openQuestion(r)) alerts.onQuestion(alertRun(r), msg);   // a replay for a run that has ended notifies nobody
 }
 
 // The `?` glyph used in the panel head. Built fresh each call (a node can only
@@ -7268,7 +7358,7 @@ function clearQpanel(r) {
 // fields (logLines/el) while keeping the model in the map so a duplicate
 // hello/event won't recreate it fresh.
 // ---------------------------------------------------------------------------
-function finishRun(r, status, frame) {
+function finishRun(r, status, frame, { reload = true } = {}) {
   if (r._finished) return;
   r._finished = true;
   r._finishedAs = status;   // onDone re-arms a run that finished as paused (it is stopped later)
@@ -7312,7 +7402,9 @@ function finishRun(r, status, frame) {
   // is looking at it, force-refetch so the just-finished pipeline surfaces with no
   // stale-cache flash (and re-triggers Phase-2 PR enrichment). A paused run's History
   // row is deduped behind its live row, so refreshing is still correct.
-  if (inRunsView()) loadHistoryView({ force: true });
+  if (reload && inRunsView()) loadHistoryView({ force: true });
+  // Elsewhere, a paused row of a run that has now ended would count again once its copy goes (#1659).
+  else if (reload && status !== 'paused' && state.historyAll.some((p) => isParkedRow(p) && p.id === r.pipelineId)) reloadParkedHistory();
 
   // Evict heavy fields ONLY for non-lingerers AND non-paused; lingerers + paused
   // keep their logLines so the open page and Resume have the log context.
@@ -7361,7 +7453,7 @@ function onError(r, msg) {
 // Form: source toggle, file loading
 // ---------------------------------------------------------------------------
 // The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
-const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)) });
+const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)), onListChange: () => renderExtrasPills() });
 if (el.planPane) el.planPane.appendChild(planPane.el);
 const planRequestEl = planPane.el.querySelector('[data-plan-request]');
 
@@ -7393,10 +7485,11 @@ function syncSourceToggle() {
   el.markdownPane.classList.toggle('hidden', plugin || val !== 'markdown');
   if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
-  refreshMentionHighlights();
+  renderExtrasPills();
   void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
+for (const t of ['change', 'input', 'click']) planPane.el.addEventListener(t, () => renderExtrasPills());
 
 // Segmented Task-source toggle. The .seg buttons are the visible control; the
 // hidden radios (input[name="source"]) remain the source of truth read at submit.
@@ -7759,26 +7852,38 @@ el.mdFile.addEventListener('change', async () => {
 // Selected extra files live in this array, not in the <input>: a FileList is
 // read-only, and both per-file removal and re-picking the same file after a
 // removal need mutable state. The input is only the OS picker trigger.
+// Each entry is { file, name }: the name is fixed when the file is added, and is the one uploaded.
 let extrasFiles = [];
 // The files ride base64 in the POST /api/run body, whose JSON window (ui/server.mjs) is sized for one
 // chat message's attachments; a pick past it is refused here with a clear note, not the parser's bare 413.
 const EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
 let extrasRefusal = '';   // the last pick's refusal, shown in the note until the list changes again
 
+/** The names the run will give the picked files: the names fixed when they were added, then what the server's writeExtras
+ *  computes from the same list. The plan's picked files are reserved while the Source is "plan" (the plan copy's own
+ *  name is not: the form has no sha256). */
+function shownExtrasNames() {
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  const plan = src === 'plan' && !state.activePluginSource ? planPane.value() : null;
+  const reserved = Array.isArray(plan?.files) ? plan.files : [];
+  return uniqueExtrasNames(extrasFiles.map((e) => e.name), reserved);
+}
+
 function renderExtrasPills() {
   el.extrasPills.textContent = '';
   el.extrasPills.hidden = extrasFiles.length === 0;
-  for (const f of extrasFiles) {
+  const shown = shownExtrasNames();
+  for (const [i, f] of extrasFiles.entries()) {
     const pill = document.createElement('span');
     pill.className = 'extra-pill';
     const name = document.createElement('span');
     name.className = 'extra-pill-name';
-    name.textContent = f.name;
-    name.title = f.name;
+    name.textContent = shown[i];
+    name.title = `${shown[i]} · ${fmtBytes(f.file.size) || '0 B'}`;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'extra-pill-x';
-    x.setAttribute('aria-label', `Remove ${f.name}`);
+    x.setAttribute('aria-label', `Remove ${shown[i]}`);
     x.append(icon(document, 'x', 12));
     x.addEventListener('click', () => {
       extrasFiles = extrasFiles.filter((e) => e !== f);
@@ -7795,19 +7900,40 @@ function renderExtrasPills() {
   refreshMentionHighlights();
 }
 
+// Picks are applied one after another: a pick whose same-name file may be unreadable is checked first (canReadFile), and
+// a later pick or a Start waits for it. extrasQueued counts the picks not finished, so an idle pick is applied at once.
+let extrasAdding = Promise.resolve();
+let extrasQueued = 0;
+
+async function addPickedExtras(picked) {
+  try {
+    const refused = [];
+    for (const f of picked) {
+      let target = extrasFiles.find((e) => sameFile(e.file, f)) || null;
+      if (!target) {
+        // An edited file picked again: the earlier pick of that name can no longer be read, so the new one replaces it.
+        for (const e of extrasFiles) {
+          if (e.file.name === f.name && !(await canReadFile(e.file))) { target = e; break; }
+        }
+      }
+      const at = target ? extrasFiles.indexOf(target) : -1;   // found again: it may have been removed meanwhile
+      const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.file.size), 0);
+      if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
+      if (at >= 0) extrasFiles[at] = { file: f, name: extrasFiles[at].name };   // newest wins, the name stays
+      else extrasFiles.push({ file: f, name: addedExtrasName(extrasFiles.map((e) => e.name), extrasUploadName(f.name, extrasFiles.length)) });
+    }
+    if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
+    try { renderExtrasPills(); } catch { /* a failed paint must not stall the picks queued behind this one */ }
+  } finally {
+    extrasQueued -= 1;
+  }
+}
+
 el.extras.addEventListener('change', () => {
   const picked = el.extras.files ? [...el.extras.files] : [];
-  const refused = [];
-  for (const f of picked) {
-    const at = extrasFiles.findIndex((e) => e.name === f.name);
-    const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.size), 0);
-    if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
-    if (at >= 0) extrasFiles[at] = f; // same name re-picked: newest wins
-    else extrasFiles.push(f);
-  }
-  if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
   el.extras.value = ''; // so picking the same file again still fires `change`
-  renderExtrasPills();
+  extrasQueued += 1;
+  extrasAdding = extrasQueued > 1 ? extrasAdding.then(() => addPickedExtras(picked)) : addPickedExtras(picked);
 });
 
 // #687: a started (or scheduled) run takes its TASK with it — title, prompt, markdown, the loaded
@@ -7974,7 +8100,7 @@ function applyMention(name) {
 
 function refreshMentionPopup(ta) {
   const tok = mentionTokenAt(ta);
-  const names = extrasFiles.map((f) => f.name);
+  const names = shownExtrasNames();
   if (!tok || !names.length) return closeMentionPopup();
   const q = tok.token.toLowerCase();
   // Prefix matches first, then substring matches — both case-insensitive.
@@ -8086,8 +8212,7 @@ let mentionIndex = { byFirstChar: new Map() };
 
 function rebuildMentionIndex() {
   const byFirstChar = new Map();
-  for (const f of extrasFiles) {
-    const n = f && f.name;
+  for (const n of shownExtrasNames()) {
     if (!n) continue;
     const bucket = byFirstChar.get(n[0]);
     if (bucket) bucket.push(n); else byFirstChar.set(n[0], [n]);
@@ -8317,19 +8442,19 @@ function fileToBase64(file) {
   });
 }
 
-// Collect the selected extra files as [{ name, dataBase64 }] for upload.
+// Collect the selected extra files as { extras: [{ name, dataBase64 }] } for upload, each under the name its pill
+// shows, or { unreadable: shownName } for the first file that can no longer be read (edited on disk after the pick).
 async function collectExtras() {
-  const files = [...extrasFiles];
+  const shown = shownExtrasNames();
   const out = [];
-  for (const f of files) {
+  for (const [i, e] of [...extrasFiles].entries()) {
     try {
-      const dataBase64 = await fileToBase64(f);
-      out.push({ name: f.name, dataBase64 });
+      out.push({ name: shown[i], dataBase64: bytesToBase64(new Uint8Array(await e.file.arrayBuffer())) });
     } catch {
-      /* skip unreadable file */
+      return { unreadable: shown[i] };
     }
   }
-  return out;
+  return { extras: out };
 }
 
 // ---------------------------------------------------------------------------
@@ -16484,7 +16609,7 @@ el.form.addEventListener('submit', async (e) => {
     cardAlert(newFormCard(), { title: scheduling ? 'Not scheduled' : 'Run not started', detail });
     return { ok: false };
   };
-  const submittedTask = snapshotTask();   // #687: cleared once the server accepts it
+  let submittedTask = snapshotTask();   // #687: cleared once the server accepts it
 
   await withButton(el.startBtn, async () => {
     // Guard the whole in-flight window: applyBudgetToNewView also drives
@@ -16495,12 +16620,15 @@ el.form.addEventListener('submit', async (e) => {
     if (el.startMore) el.startMore.disabled = true;
     // Upload the selected extra files' bytes; the server writes them to a temp
     // dir and the orchestrator copies them into the pipeline's extras/ folder.
-    let extras = [];
-    try {
-      extras = await collectExtras();
-    } catch {
-      extras = [];
+    await extrasAdding;   // a pick still being checked lands first; the task sent is the list as it then is
+    submittedTask = { ...submittedTask, extras: [...extrasFiles] };   // typed fields stay as sent; only the list is refreshed
+    const collected = await collectExtras();
+    if (collected.unreadable) {
+      startSubmitInFlight = false;
+      if (el.startMore) el.startMore.disabled = false;
+      return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
     }
+    const extras = collected.extras;
     if (extras.length) body.extras = extras;
 
     try {
@@ -20662,6 +20790,7 @@ function catalogueData() {
     models: list(d.models), plugin: list(d.plugin), policy: list(d.policy),
     predefined: list(d.predefined), codex: list(d.codex), copilot: list(d.copilot),
     uses: obj(d.uses), hiddenBuiltins: obj(d.hiddenBuiltins),
+    agyVariants: list(mvState.agyVariants),
     providers: mvState.providers ?? null,
     legacy: pp ? list(state.config?.customModels) : [],
     projectName: pp ? pp.split('/').pop() : '',
@@ -21371,8 +21500,8 @@ async function readModelsView(seq) {
   try {
     // A selected project's team policy decides what its pickers hide (hiddenBuiltins): the catalogue asks for it.
     const pp = selectedProjectPath();
-    const [res, pres] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials()]);
-    const [data, pdata] = await Promise.all([safeJson(res), safeJson(pres)]);
+    const [res, pres, , ares] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials(), fetch('/api/models/agy-variants').catch(() => null)]);
+    const [data, pdata, adata] = await Promise.all([safeJson(res), safeJson(pres), ares && ares.ok ? safeJson(ares) : null]);
     if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
     // The Providers tab's payload first, so a failed catalogue read still lets that tab draw. A failed read
     // says so on the tab's own line and leaves the payload null (the tab then draws no card).
@@ -21381,6 +21510,7 @@ async function readModelsView(seq) {
     else setProvidersMsg('');
     if (!res.ok) { setModelsMsg(data.error || `HTTP ${res.status}`, 'err-inline'); return true; }
     mvState.data = data;
+    mvState.agyVariants = adata && Array.isArray(adata.groups) ? adata.groups : [];
     renderModelsViewBody();
     // The Jobs tab's pickers list /api/config and its Test buttons read the catalogue's testable ids: it re-reads (a
     // window focus re-reads the catalogue there), with no readiness preflight.
@@ -22682,6 +22812,10 @@ function redrawCatalogue(find) {
  *  its harness, its More opens the group menu, a sub-group's fix goes where the fix is, a row opens its side panel (the
  *  same row again closes it). */
 function onModelsToolbarClick(t) {
+  if (t.classList.contains('mdl-agy-merge-go') && t.dataset.base) {
+    void mergeAgyVariantsFlow(t.dataset);
+    return true;
+  }
   if (t.classList.contains('filter-chip') && t.closest('.mv-filters')) {
     const key = t.dataset.filter || 'all';
     mvState.cat.filter = key;
@@ -22793,6 +22927,34 @@ function onModelPanelClick(ev) {
     } else if (act === 'duplicate') void duplicateModelFlow(id);
     else if (act === 'copy') void editPluginCopyFlow(panel.plugin, id);
     else if (act === 'promote') void promoteModelFlow(id);
+  }
+}
+
+/** "1 job that uses it keeps its effort." / "2 jobs that use them keep their effort." */
+const jobsKeep = (n, obj) => (n === 1 ? `1 job that uses ${obj} keeps its effort.` : `${n} jobs that use ${obj} keep their effort.`);
+
+/** Merge an Antigravity model's effort-variant entries into one (POST /api/models/agy-merge) after a confirmation. */
+async function mergeAgyVariantsFlow({ base, name, count, variants, baseExists, uses, efforts, loses }) {
+  const n = Number(uses) || 0;
+  const k = Number(variants) || Number(count) || 0;
+  // With a base entry the variants merge into it ("Merge 1 effort variant of …"); without one the entries become one model.
+  const what = baseExists
+    ? `Merge ${k === 1 ? '1 effort variant' : `${k} effort variants`} of ${name} into the model "${base}", which then has efforts ${efforts}?`
+    : `Merge ${count} ${name} entries into one model "${base}" with efforts ${efforts}?`;
+  const ok = await confirmModal({
+    title: 'Merge Antigravity entries',
+    message: `${what}${n ? ` ${jobsKeep(n, k === 1 && baseExists ? 'it' : 'them')}` : ''}${loses ? ` ${loses}` : ''}`,
+    confirmLabel: 'Merge',
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch('/api/models/agy-merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base }) });
+    const body = await safeJson(res);
+    if (!res.ok) { setModelsMsg(body.error || `HTTP ${res.status}`, 'err-inline'); return; }
+    await loadModelsView();   // the reload clears the message line, so the result is set after it
+    setModelsMsg(`Merged into ${body.base}: ${body.removed.length} entries removed, ${body.rewrittenPicks} job${body.rewrittenPicks === 1 ? '' : 's'} moved.`, '');
+  } catch (e) {
+    setModelsMsg(e.message, 'err-inline');
   }
 }
 
@@ -23236,8 +23398,7 @@ async function stopRun(runId, btn, { pipelineId = '' } = {}) {
     if (pid) {
       for (const x of [...runs.values()]) {
         if (x.pipelineId !== pid || !isPaused(x) || (data && data.runId === x.runId)) continue;
-        x._finished = false;
-        finishRun(x, 'stopped');
+        endParkedCopy(x, 'stopped');
       }
     }
   } catch (e) {
@@ -23272,7 +23433,8 @@ async function pauseRun(runId, btn) {
       // Pause (C16 would otherwise keep it disabled if that status is 'running' again).
       if (err && err.code === 'CANNOT_PAUSE' && (err.status === 'pausing' || err.status === 'paused')) {
         const r0 = runs.get(runId);
-        if (r0) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
+        // The refusal can trail the frames that ended the run: an ended status is final (#1659).
+        if (r0 && !r0._finished && !RD_TERMINAL.includes(r0.status)) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
         if (btn) btn.dataset.awaitStatus = '1';
         return null;
       }
@@ -25422,6 +25584,21 @@ let historyBooted = false;                // first-connect guard: background-loa
 // historySeen (an error sets it too), only this may decide that a remembered run is gone.
 let historyFresh = false;
 
+// Off the Runs page History is re-read at most once a second: the first change at once, and one more read for whatever
+// arrived meanwhile (#1659).
+const PARKED_RELOAD_MS = testHookInt('parkedReloadMs', 1000);
+let parkedReloadTimer = null;
+let parkedReloadDue = false;
+function reloadParkedHistory() {
+  if (parkedReloadTimer) { parkedReloadDue = true; return; }
+  void loadHistoryView({ force: true });
+  parkedReloadTimer = setTimeout(() => {
+    parkedReloadTimer = null;
+    if (parkedReloadDue) { parkedReloadDue = false; reloadParkedHistory(); }
+  }, PARKED_RELOAD_MS);
+  if (typeof parkedReloadTimer?.unref === 'function') parkedReloadTimer.unref();
+}
+
 async function loadHistoryView({ force = false } = {}) {
   const token = ++historyLoadToken;       // any earlier resolved fetch/push is now stale
   historyFresh = false;                   // a load is on its way: the rows in hand decide nothing until it answers
@@ -25448,12 +25625,14 @@ async function loadHistoryView({ force = false } = {}) {
   } catch (e) {
     if (e.name === 'AbortError') return;                 // superseded; newer load owns the spinner
     if (token !== historyLoadToken) return;
+    historyInFlight = null;
     if (!state.historyAll.length) renderHistoryError(e.message);  // else keep the stale paint
     setHistoryLoading(false);
     historySeen = true;                                  // History answered (with an error): the list says so
     return;
   }
   if (token !== historyLoadToken) return;                // a newer load won the race -> drop
+  historyInFlight = null;                                // answered: no load is on its way
   if (!res.ok) {
     if (!state.historyAll.length) renderHistoryError((data && data.error) || `HTTP ${res.status}`);
     setHistoryLoading(false);
@@ -25478,6 +25657,8 @@ async function loadHistoryView({ force = false } = {}) {
   else if (listed) clearHistoryCache();
   requestHistoryPr(token);                               // Phase 2: ask server to push gh enrichment
   // NOTE: the spinner intentionally stays ON here; onHistoryPr (or the watchdog) clears it.
+  // Last: a fresh run list ends the parked copies whose saved row has ended (#1659). The cache paint never does.
+  if (listed) settleParkedFromHistory(pipelines);
 }
 
 // Loading affordance: the Runs list is aria-busy while History (re)loads.
@@ -27808,11 +27989,17 @@ function focusGroupHead() {
 const shipMemberOf = (mb) => { const pr = mb.model && mb.model.pr;
   return { position: mb.position, stacks: mb.stacks, pr: pr && pr.url ? { url: pr.url, state: pr.id === 'closed' ? 'CLOSED' : 'OPEN' } : null }; };
 async function openChainShip(row, { opener = null } = {}) {
-  const last = row.members[row.members.length - 1];
+  // A run sequence ships only the runs that kept a branch; its base is the sequence's source branch (what One ships into).
+  const shipped = row.groupKind === 'sequence' ? row.members.filter((mb) => mb.canPr) : row.members;
+  if (!shipped.length) throw new Error('No run kept a branch to ship.');
+  const last = shipped[shipped.length - 1];
   const projectKey = last.projectKey || row.members[0].projectKey || '';
-  const base = await groupShipBase(last.pipelineId, projectKey);
+  const base = (row.groupKind === 'sequence' && row.source) || await groupShipBase(last.pipelineId, projectKey);
+  // A run sequence opens on its own mode (the server group's pr.mode); a Run-after chain keeps stacked.
+  const seqMode = row.groupKind === 'sequence' ? ((state.runGroups || []).find((g) => g && g.id === row.groupId) || {}).pr?.mode : null;
   openShipItGroupModal({ kind: 'chain', id: row.groupId, title: row.title, projectKey, base,
-    members: row.members.map(shipMemberOf) },
+    ...(seqMode === 'one' || seqMode === 'stacked' ? { suggested: seqMode } : {}),
+    members: shipped.map(shipMemberOf) },
     { opener, refocus: focusGroupHead });
 }
 /** Slice 3: a user group's dialog: N separate by default. One waits on GET /api/run-groups/:id/combine, which also names
@@ -28508,8 +28695,7 @@ function paintHdActions(screen, record, data) {
 function hdShownStatus(tabRun, savedStatus) {
   if (!tabRun) return { status: savedStatus };
   if (tabRun.resumePending) return { status: tabRun.status, resumePending: true };
-  const ended = RD_TERMINAL.includes(savedStatus) && HD_RESUMABLE.has(tabRun.status);
-  return { status: ended ? savedStatus : tabRun.status };
+  return { status: endedByRow(tabRun.status, savedStatus) || tabRun.status };
 }
 function paintHdLive(screen, record, data) {
   // Three exits (the busy return, the not-resumable return, the end): the model, then the row, has the last word after each.
@@ -32669,8 +32855,8 @@ const RD_TABS = [
   {
     // Run page restyle 11 (C9, Q14): while questions wait, their count, in amber (attn); none once they are answered.
     key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
-    badge: (ctx) => (ctx.run.pendingQuestion ? String(questionCount(ctx.run.pendingQuestion)) : null),
-    attn: (ctx) => !!ctx.run.pendingQuestion,
+    badge: (ctx) => (openQuestion(ctx.run) ? String(questionCount(ctx.run.pendingQuestion)) : null),
+    attn: (ctx) => !!openQuestion(ctx.run),
     visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
@@ -33179,7 +33365,7 @@ function buildRdQa(sec, ctx) {
       sec.innerHTML = '';
       const empty = document.createElement('div');
       empty.className = 'rd-empty';
-      empty.textContent = r.pendingQuestion ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
+      empty.textContent = openQuestion(r) ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
       sec.appendChild(empty);
       return;
     }
@@ -33686,6 +33872,7 @@ function rdStateCopy(r, stepName) {
     const at = r.finishedAtMs
       ? ` Finished at ${startedLabel(new Date(r.finishedAtMs).toISOString())}.`
       : '';
+    if (r.status === 'stopped' && r.reviewStop && r.reviewStop.reason) return `${reviewerStopSentence(String(r.reviewStop.reason))}${at}`;
     const by = r.status === 'stopped' && r.lastAction && r.lastAction.kind === 'stop' ? personLabel(r.lastAction.by) : '';
     return `${runStatusMeta(r).word}${by ? ` by ${by}` : ''}.${at}`;
   }
@@ -34585,7 +34772,7 @@ function overviewRuns() {
 // newest-created first within a group. STABLE while running: log activity
 // never reorders (orderKey is assigned once in makeRun, never bumped).
 function tabGroupRank(r) {
-  if (r.pendingQuestion != null) return 0;
+  if (openQuestion(r)) return 0;
   if (isLive(r)) return 1;
   return 2; // lingering finished
 }
@@ -34671,7 +34858,7 @@ function askRunSnapshot(r) {
     source: 'live', runId: r.runId, pipelineId: r.pipelineId || null, kind: r.kind || 'run',
     title: r.title || '', projectKey: null, workspaceId: r.workspaceId || null, projectDir: r.projectDir || '',
     projectNames: Array.isArray(r.projectNames) ? r.projectNames : null,
-    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: r.pendingQuestion || null,
+    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: openQuestion(r),
     ...(r.resumePending ? { resumePending: true } : {}),
     labels: Array.isArray(r.labels) ? r.labels : [],
     ...(isGitRun(r) ? {} : { workMode: workModeOf(r), changes: null }),
@@ -34762,7 +34949,7 @@ function chatReleaseQuestion(host) {
 function chatPaintQuestion(ref, host) {
   const panel = host && host.querySelector('.qpanel');
   const r = chatLiveRun(ref);
-  const pq = r && !r._finished ? r.pendingQuestion : null;
+  const pq = r && !r._finished ? openQuestion(r) : null;
   if (!panel || !pq) { chatReleaseQuestion(host); return null; }
   const key = chatQuestionKey(pq);
   if (panel.dataset.qid !== key || panel.dataset.qrun !== r.runId) {
@@ -35097,8 +35284,7 @@ function statusPill(r) {
   // Same family as `paused`: an interrupted run is parked and resumable, and
   // PAUSED_STATUSES (app.js:10286) already treats it that way.
   if (r.status === 'interrupted') return { family: 'amber', text: 'Interrupted' };
-  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
-  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
+  // An ended status is final (#1659): it is read before a leftover question.
   if (r.status === 'done') {
     // E2/2.3: forced past open issues, or quiesced before End — not a plain success.
     const note = outcomeNote(r);
@@ -35106,6 +35292,8 @@ function statusPill(r) {
   }
   if (r.status === 'stopped') return { family: 'red', text: 'Stopped' };
   if (r.status === 'error') return { family: 'red', text: 'Error' };
+  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
+  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
   // Running: the newest active agent names the pill. A run whose manifest has
   // not arrived yet has no active agent, so it reads plainly "Running".
   if (isGraphRun(r)) return activeCopy(r);
@@ -35123,19 +35311,16 @@ function statusPill(r) {
 // so the glyph and the word can never disagree about why a run is parked.
 function runStatusMeta(r) {
   const { text: word } = statusPill(r);
-  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and
-  // pendingQuestion is tested BEFORE done/stopped/error. onHello seeds
-  // pendingQuestion regardless of status, so terminal-plus-question is reachable
-  // on reload — and testing `done` first would put a green check beside the amber
-  // words "Paused · awaiting answers", suppressing the `sic-ask` "?" that is the
-  // only cue the user has to act.
+  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and an ended status is tested BEFORE
+  // pendingQuestion — it is final (#1659): the server refuses an answer to a settled run, so a question left on
+  // one cannot be acted on.
   if (r.status === 'paused' || r.status === 'pausing' || r.status === 'interrupted') {
     return { family: 'amber', word, glyph: 'pause' };
   }
-  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   if (r.status === 'done') return { family: 'green', word, glyph: 'check' };
   if (r.status === 'stopped') return { family: 'red', word, glyph: 'square' };
   if (r.status === 'error') return { family: 'red', word, glyph: 'bang' };
+  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   return { family: 'blue', word, glyph: 'spin' };   // running / starting / created
 }
 
@@ -36813,7 +36998,7 @@ function groupProjectAnchor({ members = [] } = {}) {
 }
 /** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null, opens = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -36838,6 +37023,8 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
       : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? scheduleHref({ ticketId: m.ticketId }) : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
       ...(m.plans ? { plans: true } : {}),       // chat flow C15: a growing sequence's planning run, counted by no reader
+      ...(m.skipped ? { skipped: true } : {}),   // a skipped run of a sequence is settled (groupModel)
+      ...(m.canPr != null ? { canPr: m.canPr } : {}),   // a sequence's run that kept a branch the PR can come from
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
       stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
       ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
@@ -36865,12 +37052,15 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     ...(grow ? { grow } : {}),     // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
     // A stack's start branch (a run sequence's sourceBranch, an unforked chain's `source`): the last run's PR merged
     // into it means every run is merged (run-model.mjs groupModel `landed`).
-    ...(source ? { source } : {}) };
+    ...(source ? { source } : {}),
+    // A run sequence's own pull request ({ mode, opensItself }): groupModel reads it as Opening, not Ready to ship.
+    ...(opens ? { opens } : {}) };
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
-    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null }));
+    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null,
+    opens: g.kind === 'sequence' && g.pr ? { mode: g.pr.mode, opensItself: g.pr.opensItself === true } : null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37031,14 +37221,14 @@ function scheduleGroupPagePaint() {
 /** D12, Known bug 7: the group page's question, answered through the one question delegate. */
 function paintGroupQuestion(slot, mb) {
   const r = mb && mb.runId ? runs.get(mb.runId) : null;
-  if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
+  if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
   if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
   if (!slot.__offQ) {
     // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
     // the run that asks, not to the runId the slot was first painted for.
     const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
     slot.__offQ = delegateQuestion(slot, {
-      question: () => { const c = cur(); return (c && c.pendingQuestion) || null; },
+      question: () => openQuestion(cur()),
       send: (payload) => { const c = cur(); if (c) void postAnswer(c, payload); },
     });
   }
@@ -37070,8 +37260,9 @@ function groupAction(row, id, btn) {
   switch (id) {
     case 'stop': case 'archive': return runBulkAction(id, [rowTarget(row)]);
     case 'ship': {
-      // Plan 04 C11: a run sequence opens its own PR; its row offers no Create PR, and a stray press opens nothing.
-      if (row.groupKind === 'sequence') return undefined;
+      // A stray press opens nothing: the model alone says whether the group offers Create PR (a sequence that will
+      // still open its own pull request does not).
+      if (!row.model.actions.includes('ship')) return undefined;
       // One ship flow: a chain and a user group ship through the group Create PR dialog. The slot's own Create PR
       // passes no button; a head button (a partly shipped group) passes itself.
       const slot = document.querySelector('#group-detail .gpage-card .rd-pr-slot');
@@ -37126,6 +37317,7 @@ const mergeBackFactsOf = (h) => (h && h.sameAsSource === true && h.mergeBack
 const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st.status) || '').toLowerCase(),
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
+  ...(p && p.reviewStop && typeof p.reviewStop.reason === 'string' ? { reviewStop: { reason: p.reviewStop.reason } } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -37187,7 +37379,7 @@ const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.r
 // A group row paints its words: a new word rebuilds the row. Every row's signature also holds its ring's form and the
 // real step its line names; the ring's fill is not in it (paintRings moves it in place).
 const groupLineSig = (r) => listLine(r, { time: Number.isFinite(r.activityMs) ? rowTime(r.activityMs, Date.now()) : '' });
-const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.kind === 'chain' ? groupLineSig(r) : r.count || '',
+const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, r.reviewStop || '', roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.kind === 'chain' ? groupLineSig(r) : r.count || '',
   r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.ring ? r.ring.form : '', r.stepAt ? [r.stepAt.label, r.stepAt.detail] : 0,
   r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0,
   r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m), m.ring ? m.ring.form : '',
@@ -39802,7 +39994,7 @@ function stepperNodeLabel(stepper, id) {
 const needStopBy = (a) => (a && a.kind === 'stop' ? personLabel(a.by) : '');
 /** C3 `end`: the failed step (its stepper label), who stopped the run, and when it finished as 24-hour HH:MM: the
  *  finish this tab saw, else the latest ledger row's end. */
-function needEnd(run, { by = '', finishedAtMs = null } = {}) {
+function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
   const rows = Array.isArray(run && run.steps) ? run.steps : [];
   const failed = ledgerRows(run || {}).filter((x) => x && x.status === 'error').pop();
   const step = failed && failed.nodeId ? stepperNodeLabel(run.stepper, failed.nodeId) : '';
@@ -39813,7 +40005,7 @@ function needEnd(run, { by = '', finishedAtMs = null } = {}) {
       if (Number.isFinite(t) && t > ms) ms = t;
     }
   }
-  return { step, by, at: ms ? startedLabel(new Date(ms).toISOString()).slice(0, 5) : '' };
+  return { step, by, reviewStop, at: ms ? startedLabel(new Date(ms).toISOString()).slice(0, 5) : '' };
 }
 /** C3 `pause` of a parked run: its reason, the parked line (never the question's "until the questions above are
  *  answered") and, on a cost pause, the cost words (no clock in them, so the need stays the same between frames, I2).
@@ -39882,7 +40074,7 @@ function rovNeedFacts(screen, f, extra = {}) {
     return { ...common, status,
       ask: r.pendingQuestion ? needAsk(r, r.pendingQuestion) : null,
       pause: NEED_PARKED.has(status) ? needPause(r, status, r.stepper) : null,
-      end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs }) : null,
+      end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '' }) : null,
       base: null,
       review: files.length ? { sandbox: execEnvTitle(r.execEnv), files } : null,
       // As the old banner: the retry's end as local HH:MM (runNeeds prints it as given).
@@ -39908,7 +40100,7 @@ function rovNeedFacts(screen, f, extra = {}) {
   return { ...common, status,
     ask: t && t.pendingQuestion ? needAsk(t, t.pendingQuestion) : null,
     pause,
-    end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs }) : null,
+    end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs, reviewStop: (st.reviewStop || {}).reason || '' }) : null,
     base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, fixing: !!f.baseLine.fixing, name: f.base || '' } : null,
     review: files.length ? { sandbox: execEnvTitle(st.execEnv), files } : null,
     network: null,
@@ -40661,7 +40853,7 @@ function paintRdQuestions(screen, r) {
   const host = screen.querySelector('.rd-questions');
   if (!host) return;
   const panel = host.querySelector('.qpanel');
-  const pq = r.pendingQuestion;
+  const pq = openQuestion(r);
   // REBUILD ONLY WHEN THE QUESTION IDENTITY CHANGES. renderQpanel is destructive
   // (`panel.innerHTML = ''`) and paintRunDetail runs on EVERY ws frame —
   // including `log` lines from OTHER runs, which arrive constantly while this run
@@ -41058,7 +41250,7 @@ function paintRdHeader(screen, r) {
 // first) is always one click away, and the Runs badge carries the count. What is
 // left is the phone roll-up: the hamburger's amber dot while the drawer is shut.
 function renderPipelineTabs() {
-  const needs = pipelineTabRuns().some((r) => r.pendingQuestion != null);
+  const needs = pipelineTabRuns().some((r) => openQuestion(r));
   const dot = $('#mbar-rollup'); if (dot) dot.hidden = !needs;
   $('#mbar-menu')?.setAttribute('aria-label', needs ? 'Menu: a pipeline needs your input' : 'Menu');
 }
@@ -43583,7 +43775,12 @@ async function applyAskPrefill() {
   renderExtrasPills();
   if (Array.isArray(p.extras) && p.extras.length) {
     const toBytes = (b64) => Uint8Array.from(window.atob(String(b64 || '')), (c) => c.charCodeAt(0));
-    extrasFiles = p.extras.filter((e) => e && e.name).map((e) => new window.File([toBytes(e.dataBase64)], String(e.name)));
+    const held = [];
+    for (const e of p.extras.filter((x) => x && x.name)) {
+      const file = new window.File([toBytes(e.dataBase64)], String(e.name));
+      held.push({ file, name: addedExtrasName(held.map((h) => h.name), extrasUploadName(file.name, held.length)) });
+    }
+    extrasFiles = held;
     renderExtrasPills();
   }
   // BEFORE loadWorkflowsInto: that call renders the workflow config, which reveals the Memory

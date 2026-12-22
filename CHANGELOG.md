@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The chat can read a run's log, a step's transcript and a timeline, and see whether a direction arrived
+
+- Ask three new read-only tools: `get_run_logs` (the Logs tab, by step, paged, `tail` for a live run), `get_step_transcript` (one step's messages, reasoning and tool calls) and `get_run_timeline` (every step with its times and the time of its last activity, so a quiet step with an open `Bash` call reads as waiting). Tool output and prompts are not in these records, and secrets are redacted by pattern.
+- `get_run_progress` lists the run's directions as sent, delivered or consumed, with times. A delivery is now recorded by the run when an agent step answers with the direction in its prompt (a `deliveredTo` line in `directions.ndjson`).
+
 ### Repeating schedules made from a Chat card start (#1567)
 
 - A repeating schedule made from a Chat run card (a `propose_run` with `every`) now starts each occurrence, and **Run now** on its Schedules row works. Before, every start was refused with "could not start: card is scheduled" and the schedule paused itself after three failures. The card keeps following the series: it stays scheduled with the next occurrence's time, each run is linked to the chat, and a failed occurrence is the thread's notice and the schedule's failure streak, never a failed card. Series that already exist are repaired too, with nothing to redo. A run's failure marks only the card that run still owns, also after a resume: an occurrence still running after its series was deleted can no longer fail the card someone started again by hand. A Start by hand on a scheduled card now says where to go (Schedules) instead of just "card is scheduled".

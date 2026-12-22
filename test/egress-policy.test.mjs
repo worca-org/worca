@@ -1001,9 +1001,10 @@ test('AC-2.7 (core): a fixedPort change switches at once; the old port keeps ans
 
 test('AC-2.7 (core): a new fixedPort that another program holds is said at once; the proxy stays where it was', async () => {
   const fake = await startFakeUpstream({ scheme: 'none', originPort: 1 });
-  const p1 = await freePort();
+  // The holder binds first: freePort() releases its port, so a holder bound after it could be handed that same port.
   const holder = net.createServer().listen(0, '127.0.0.1'); await once(holder, 'listening');
   const taken = holder.address().port;
+  const p1 = await freePort();
   const env = {};
   const live = await startLiveEgress({ env, settings: () => ({ networkProxy: { enabled: true, upstream: fake.url(), fixedPort: p1 } }), login: () => null, watch: () => () => {} });
   try {
