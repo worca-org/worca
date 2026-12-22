@@ -1,8 +1,8 @@
 ---
 name: adding-a-forge
 description: Read before adding or changing a code host (forge) — GitHub/Azure DevOps/Bitbucket; lists the two-way forge splits a new forge silently falls through.
-paths: src/core/forge.mjs, src/core/host-credentials.mjs, src/core/git-info.mjs, src/core/marketplace-publish.mjs
-updated: 2026-12-22T04:51:59.872Z
+paths: src/core/forge.mjs, src/core/host-credentials.mjs, src/core/git-info.mjs, src/core/marketplace-publish.mjs, src/core/pr/*.mjs
+updated: 2026-12-22T05:04:12.716Z
 author: Denislav Prinov
 ---
 
@@ -15,6 +15,8 @@ Bitbucket (#907, 2026-10-25):
 - Pull requests are one row now (2026-12-22): `FORGES` in git-info.mjs, with its adapter in `src/core/pr/` and its name in
   forge.mjs (`forgeOf`, `forgeOfPrUrl`, `FORGE_LABEL`, `REST_PR_FORGES`). `test/pr-forges.test.mjs` goes red for a
   name in `FORGE_LABEL` with no row, no sample, or a `rest` that disagrees with `REST_PR_FORGES`.
+  - A REST adapter's calls go through `createRestClient` (`src/core/pr/rest.mjs`): hand in the host's words, headers, limit key and
+    URL check, and add a row set to `ADAPTERS` in `test/pr-rest.test.mjs`. `check` must refuse a foreign URL before `headers` sees the token.
   - `restCredential` must ask `rest: true` rows only. GitHub's `configured()` spawns `gh --version`, and as a promise it
     is always truthy: every read then checks gh first. Only the row that counts the spawned calls shows it.
   - A row for "which host is asked" needs credentials for TWO hosts and a project whose own remote differs from the base

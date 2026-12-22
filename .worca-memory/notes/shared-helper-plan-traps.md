@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T04:36:41.238Z
+updated: 2026-12-22T05:04:12.716Z
 author: Denislav Prinov
 ---
 
@@ -76,3 +76,8 @@ the stand-in once first, pass `guard: false` where the guard is not the subject,
 
 **A queue helper needs a row for a third call.** "In order" rows queue all calls at once and stay green when a finished job drops the
 entry of the one still running. Start the third call after the first has ended, while the second is held.
+
+**HTTP clients merged into one: a fake answer that is complete at once hides WHEN the body is read.** Bitbucket Server recorded a 429
+from the headers; the shared client read the JSON first. 382 tests and 57 mutants stayed green, but a slow body held the limit window
+back for up to 20 s, and a watch said `failed` for `rate-limit`. List for each copy what it decides before the body, and pin it with
+a fake whose `json()` sets a flag. Compare old and new over a real socket that sends the headers first.
