@@ -73,7 +73,7 @@ Tone: Playful · Length: 60 s · Pace: Lively · Audio: narrated | silent · Mas
 Product: <name> — <one-liner from product.md>
 
 ## Crew
-(only when mascots are on — the mascot step designs them)
+(only when mascots are on — the mascot step designs them. Role names come from THIS product's story. Never `clarifier`, `planner`, `refiner`, `builder`, `reviewer` or `boss`: those are Worca's own crew, named here so they can be avoided. Leave the look to the mascot step: an original character, never Worca's.)
 - <variant>: <look in a few words, its prop> — <its role in the story>
 
 ## Scenes
@@ -105,14 +105,14 @@ Product: <name> — <one-liner from product.md>
 
 **Mascot beats by `mascotAmount`** (mascots off, or 0: none — no Crew section, no mascot beats):
 
-| amount | the crew's part |
+| amount | the mascot's part |
 |---|---|
 | 1–25 · Cameo | one or two mascots, in the title and the close only, plus at most one gag elsewhere |
-| 26–55 · like worca's own film (40) | a small crew, one role per feature; they react, point with their nose, carry a prop, ride along — in most scenes, while the real UI carries the facts |
+| 26–55 · a supporting cast (40, the default) | a small cast, one role per feature; they react, point with their prop or their body, carry a prop, ride along — in most scenes, while the real UI carries the facts |
 | 56–85 | a mascot in every scene, acting out each feature on and around the plates |
 | 86–100 · Star of the show | the crew carries every beat: they present, demonstrate, hold the UI up; the plates are still the facts |
 
-Mascots are creatures, never people, with **no arms or hands**: whatever they hold sits on the tip of their nose (a magnifier, a stamp, a sign), and they push, poke and point with it. A mascot never stands in front of the text the narrator is talking about.
+Mascots are creatures, never people, with **no arms or hands**: whatever they hold sits at the mascot's prop point (a magnifier, a stamp, a sign), and they push, poke and point with their prop or their body. A mascot never stands in front of the text the narrator is talking about.
 
 ## Approval checkpoint
 

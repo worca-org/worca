@@ -278,8 +278,9 @@ Edge, and in a container the `-full` image. Worca's own model is
 
 The built-in **Promo video** workflow (`worca --workflow wf_promo_video --prompt "…"`) makes a short film of your
 product. It explores the project and writes a script for you to approve. It then captures the product's real
-screens in a sandboxed copy of the app and animates them, with an optional mascot crew. Finally it reviews the film
-frame by frame and renders a 1080p60 MP4 with captions and YouTube metadata.
+screens in a sandboxed copy of the app and animates them, with an optional mascot designed for the product (or from an image you attach). Worca's own mascot never
+appears in a film, and the render refuses a film whose mascot is still the kit placeholder while mascots are on. Finally
+it reviews the film frame by frame and renders a 1080p60 MP4 with captions and YouTube metadata.
 
 A setup form asks for tone, length, pace, mascots and audio. The film is either silent or narrated with ElevenLabs,
 where you pick a voice from playable previews. The key is never stored.

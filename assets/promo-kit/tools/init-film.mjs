@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Set up a promo film directory: copy the kit's film runtime, GSAP (from the `gsap` npm package) and the
-// fonts (from the app's ui/public/fonts) into <filmDir>, each only if missing — so a re-run keeps a
-// re-skinned mascot.js and every scene file. Run it from worca's own checkout/install (a script card),
+// fonts (from the app's ui/public/fonts) into <filmDir>, each only if missing — so a re-run keeps the film's
+// own character.js and every scene file. Run it from worca's own checkout/install (a script card),
 // never from a staged copy of the kit: GSAP and the fonts are resolved next to THIS file.
 //   node assets/promo-kit/tools/init-film.mjs <filmDir>
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
@@ -13,7 +13,7 @@ const KIT_FILM = fileURLToPath(new URL('../film/', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));   // assets/promo-kit/tools → repo root
 
 /** The kit's film runtime files (copied verbatim). */
-export const FILM_FILES = ['index.html', 'kit.js', 'film.css', 'main.js', 'mascot.js', 'mascot.css', 'mascot-demo.html'];
+export const FILM_FILES = ['index.html', 'kit.js', 'film.css', 'main.js', 'mascot.js', 'character.js', 'mascot.css', 'mascot-demo.html'];
 /** The fonts film.css declares (Poppins 300–700, JetBrains Mono 400). */
 export const FONT_FILES = ['poppins-latin-300-normal.woff2', 'poppins-latin-400-normal.woff2', 'poppins-latin-500-normal.woff2',
   'poppins-latin-600-normal.woff2', 'poppins-latin-700-normal.woff2', 'jetbrains-mono-latin-400-normal.woff2'];

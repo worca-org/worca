@@ -21,6 +21,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const CHROME = findChrome();
 const FFMPEG = findFfmpeg();
+const KIT_TOOLS = fileURLToPath(new URL('../assets/promo-kit/tools/', import.meta.url));
 const noChrome = CHROME ? false : 'no Chrome-family browser on this host (set WORCA_CHROME)';
 const noFfmpeg = FFMPEG ? false : 'no ffmpeg on this host (ffmpeg-static not installed; set WORCA_FFMPEG)';
 const noBoth = noChrome || noFfmpeg;
@@ -215,8 +216,13 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-function fixtureFilm(dur, sceneJs) {
-  const promo = tmp('promo-film-');
+/** A tiny real film: kit + one scene (a box that slides, a pop cue), `dur` seconds. */
+function fixtureFilm(dur, sceneJs, { mascots = false } = {}) {
+  // <P>/promo with <P>/promo-setup.json beside it: build-data reads the setup (no file would mean mascots on)
+  const P = tmp('promo-film-');
+  const promo = join(P, 'promo');
+  mkdirSync(promo, { recursive: true });
+  writeFileSync(join(P, 'promo-setup.json'), JSON.stringify({ values: { mascots } }));
   initFilm({ filmDir: join(promo, 'film') });
   writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: dur, fps: 60, narrated: false, music: false,
     vo: {}, scenes: [{ id: 'hook', start: 0, end: dur }] }));
@@ -239,6 +245,21 @@ test('dumpCues loads the scene files listed in data.js and returns its cues, no 
     assert.deepEqual(r.violations, []);
     assert.deepEqual(r.cues.map((c) => [c.t, c.name]), [[0.05, 'whoosh'], [0.5, 'pop']]);
     assert.equal(r.cues[1].gain, 0.6);
+  } finally { rmSync(promo, { recursive: true, force: true }); }
+});
+
+test('dumpCues with mascots on: the kit placeholder is a mascot-character violation; snap exits 2 on it', { skip: noChrome }, async () => {
+  const promo = fixtureFilm(1, SLIDE, { mascots: true });
+  try {
+    const r = await dumpCues({ html: join(promo, 'film', 'index.html'), chrome: CHROME });
+    {
+      assert.equal(r.violations.length, 1, r.violations.join('|'));
+      assert.match(r.violations[0], /^mascot-character: .*kit placeholder/);
+      const cli = spawnSync(process.execPath, [join(KIT_TOOLS, 'snap.mjs'), '--promo', promo, '--cues', join(promo, 'c.json')],
+        { encoding: 'utf8', env: { ...process.env, WORCA_CHROME: CHROME } });
+      assert.equal(cli.status, 2, cli.stderr);
+      assert.match(cli.stdout, /mascot-character:/);
+    }
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 

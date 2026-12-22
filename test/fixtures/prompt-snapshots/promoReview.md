@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a verifier. Inspect the inputs below exactly as your role instructions describe, then write a human-readable review markdown AND a machine-readable review JSON.
 
-Run fluency and snap, read full-res frames at every narrated beat, and judge sync (±0.5 s), legibility at 1080p, mascots (never over narrated text, no arms), no humans, no real identities or paths, and truthfulness against promo/product.md. Only critical and major findings block. Pipeline directory: <PIPELINE_DIR>. Cycle: 2.
+Run fluency and snap, read full-res frames at every narrated beat, and judge sync (±0.5 s), legibility at 1080p, mascots (never over narrated text, no arms, never Worca's own mascot unless attached), no humans, no real identities or paths, and truthfulness against promo/product.md. Only critical and major findings block. Pipeline directory: <PIPELINE_DIR>. Cycle: 2.
 
 ## Fan-out ENABLED — parallelize your research
 
