@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
 description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
-updated: 2026-12-22T08:05:29.977Z
+updated: 2026-12-22T09:31:21.664Z
 author: Denislav Prinov
 ---
 
@@ -22,6 +22,10 @@ not run. Check the other way round: for each changed file that is not a hub, `gi
 - defaults the callers rely on without passing them (`pushHint`'s hint), and a default the helper newly turns on (`guard: true`
   makes a plain git reader refuse some repositories).
 - clean-up made half-way: a `close` returned by `prepare()` does not exist when `prepare()` throws. Register each clean-up as it is made.
+- a `?.` that looks needless: `child.stdout?.on`. On EMFILE / ENFILE `spawn` returns a child with no stdio and emits `error` later;
+  without the `?.` the throw comes before the `error` listener and the server ends (`runGit`, review major).
+- a sentence that is true at one site only: `UNREACHABLE_DETAIL` says "Nothing was changed", which is false after an earlier request of
+  the same press saved, or when only the answer was lost. Use `bareReason` there, and grep every save that sends more than one request.
 
 **A short import name (`h`, `el`, `svg`) can be hidden inside the function that calls it.** Replacing a closure `make` by the
 imported `h` in `chat/branch-tree.mjs` met a `const h = el.offsetHeight` further down the same function: a ReferenceError at the

@@ -2,7 +2,7 @@
 name: dialog-guard-traps
 description: Building or changing a dialog under modal-guard (openModal, guardModal, markClean, isDirty), its Tab trap, or a page's own Escape listener; and how to test them
 paths: ui/public/modal-guard.mjs, ui/public/requirements-view.mjs, ui/public/run-setup-overlay.mjs, ui/public/group-dialog.mjs, ui/public/folder-changes.mjs, ui/public/keys-sheet.mjs, ui/public/marketplace/layers.mjs, test/ui-modal-guard.test.mjs, test/requirements-view*.test.mjs
-updated: 2026-12-22T05:19:11.569Z
+updated: 2026-12-22T09:31:21.664Z
 author: Denislav Prinov
 ---
 
@@ -22,6 +22,12 @@ page. The Models panel and the Runs selection have such a listener too, not only
 
 **Every key handler of a dialog needs `guard.isTop()`,** on `document` or `window` alike, Enter and shortcuts included: the
 "Discard changes?" question sits on top, and Cmd+Enter behind it would still save.
+
+**The "Discard changes?" question does not stop work the dialog has out.** Moving a dialog onto the guard as a form turns "Escape
+closes and aborts" into "Escape asks", and the request goes on behind the question. Run setup's note check answered meanwhile and the
+run started (review, 2026-12-22, major). For every `canClose` / `busy` that is true while something is out ("may close, and closing
+aborts"), Escape must skip the question and act like Cancel. Pin it: hold the request, press Escape, expect the abort, no question
+and no follow-up request. The Cancel button's row does not cover it.
 
 **Anything that makes the rest of `<body>` inert must skip `dialog[open]`,** or the question cannot be pressed.
 
