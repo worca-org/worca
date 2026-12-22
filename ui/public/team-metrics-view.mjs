@@ -5,8 +5,10 @@
 import { niceScale, roundedTopBar, savedMultChip } from './stats-view.mjs';
 import { safeHttpUrl, recordTags } from '../../src/shared/team-metrics/aggregate.mjs';
 import { dimensionLabel } from '../../src/shared/tag-dimensions.mjs';
+import { fmtUsd, relTime } from '../../src/shared/format.mjs';
+import { h, svg as s } from './dom.mjs';
+import { emptyState } from './team-branch-ui.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** Series palette (mockup legend order): blue-ink, amber-ink, violet-ink, green-ink, red-ink, ink-3. */
@@ -19,7 +21,7 @@ const RESULT_STACKS = [
 const PREV_WORD = { 'this-month': 'month', 'last-month': 'month', quarter: 'quarter', year: 'year', custom: 'period' };
 
 export const TM_FMT = {
-  usd: (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+  usd: (n) => fmtUsd(n, { empty: '$0.00' }),
   duration: (ms) => {
     if (ms == null) return '—';
     const s = Math.round(ms / 1000);
@@ -30,18 +32,6 @@ export const TM_FMT = {
   pct: (v) => (v == null ? '—' : `${Math.round(v * 100)}%`),
   day: (iso) => { const d = new Date(iso); return `${MO[d.getUTCMonth()]} ${d.getUTCDate()}`; },
 };
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function s(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
 
 export function renderScopeOptions(select, scopes, selectedId, { doc = globalThis.document } = {}) {
   select.replaceChildren();
@@ -67,16 +57,6 @@ export function renderScopeOptions(select, scopes, selectedId, { doc = globalThi
   select.value = any ? selectedId : '';
 }
 
-function ago(iso, now) {
-  const ms = now - Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  const m = Math.round(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} min ago`;
-  const hrs = Math.round(m / 60);
-  return hrs < 48 ? `${hrs} h ago` : `${Math.round(hrs / 24)} d ago`;
-}
-
 /** Topbar right slot: "Synced 2 min ago | 3 runs pending push | Refresh | Push now". */
 /**
  * `busy` (or refresh.pending from a deferred read): a fetch from origin is running after the
@@ -100,7 +80,7 @@ export function renderSyncChip({ sync = [], stats = {}, refresh = null, fetchErr
   if (checking) txt.append(h(doc, 'span', 'tm-checking', 'Checking origin…'), synced ? ' · ' : '');
   if (checking && !synced) { /* the first fetch: nothing older to date */ }
   else txt.append(synced ? (checking ? 'synced ' : 'Synced ') : 'Not synced yet');
-  if (synced) txt.append(h(doc, 'b', null, ago(synced, now)));
+  if (synced) txt.append(h(doc, 'b', null, relTime(synced, { now, style: 'min', empty: null })));
   if (pending) { txt.append(' | '); txt.append(h(doc, 'b', null, String(pending)), ` run${pending === 1 ? '' : 's'} pending push`); }
   if (stats.unknownV) txt.append(` | ${stats.unknownV} records need a newer Worca`);
   // Only when the throttle actually skipped the fetch: a throttled refresh that still did its
@@ -706,26 +686,12 @@ export function renderTmSkeleton({ doc = globalThis.document, scopeKind = 'proje
 }
 
 export function renderTmEmptyState({ doc = globalThis.document } = {}) {
-  const grid = h(doc, 'div', 'empty tm-empty');
-  const card = (step, title, body, href, label, primary) => {
-    const c = h(doc, 'section', 'card');
-    c.append(h(doc, 'div', 'tm-step', step), h(doc, 'h3', null, title));
-    const p = h(doc, 'p', 'hint');
-    for (const part of body) p.append(typeof part === 'string' ? part : h(doc, 'code', 'mono', part.code));
-    const a = h(doc, 'a', primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', label); a.href = href;
-    c.append(p, a);
-    return c;
-  };
-  grid.append(
-    card('01 · PROJECT', 'Enable team metrics on a project',
-      ['Creates a ', { code: 'worca-metrics' }, " branch on the project's origin. Every finished run is pushed there as one small file, from every teammate's machine. Nothing is added to your code branches. The project needs a git remote."], '#projects', 'Go to Projects', true),
-    card('02 · WORKSPACE', 'Pick a metrics home for a workspace',
-      ['Workspace runs touch several repositories, so their cost is attributed to the workspace and written to one member you choose. The choice lives on this machine and can be changed on the workspace card.'], '#workspaces', 'Go to Workspaces', false),
-  );
-  const foot = h(doc, 'small', 'hint tm-empty-foot', "Already enabled by a teammate? Worca checks each project's origin for the branch on start and every hour. ");
-  const check = h(doc, 'button', 'linkish tm-check-now', 'Check now'); check.type = 'button';
-  foot.append(check);
-  const out = h(doc, 'div');
-  out.append(grid, foot);
-  return out;
+  return emptyState(doc, {
+    project: { title: 'Enable team metrics on a project',
+      body: ['Creates a ', { code: 'worca-metrics' }, " branch on the project's origin. Every finished run is pushed there as one small file, from every teammate's machine. Nothing is added to your code branches. The project needs a git remote."] },
+    workspace: { title: 'Pick a metrics home for a workspace',
+      body: ['Workspace runs touch several repositories, so their cost is attributed to the workspace and written to one member you choose. The choice lives on this machine and can be changed on the workspace card.'] },
+    foot: "Already enabled by a teammate? Worca checks each project's origin for the branch on start and every hour. ",
+    checkCls: 'linkish tm-check-now',
+  });
 }

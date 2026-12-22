@@ -19,6 +19,11 @@ import {
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
+import { createAskTools } from '../src/core/ask/tools.mjs';
+import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { PROPOSAL_KINDS, PATCHABLE_CARD_TYPES } from '../src/core/ask/proposal-kinds.mjs';
+import { CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -634,6 +639,181 @@ test('card proposals (metrics, workspace, away, web): the parent re-validates th
       assert.equal(JSON.stringify(mid).includes(TOKEN), false);
     } },
   ]);
+});
+
+/** One turn whose model makes `calls` ([tool, input, answer?, isError?]); `mid` holds the reply's blocks once each was handled. */
+async function proposalTurn(over, deps, calls) {
+  const s = seed();
+  let mid = null;
+  const { turn } = makeTurn(s, over, { ...deps,
+    runClaudeImpl: async (opts) => {
+      calls.forEach(([tool, input, text = '{"ok":true}', isError = false], i) => awayCall(opts.onEvent, i + 1, `mcp__worca__${tool}`, input, text, isError));
+      for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+      mid = getMessage(s.asst.id).blocks || [];
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    } });
+  await turn.run();
+  return { cards: mid.filter((b) => b.kind === 'card'), notices: mid.filter((b) => b.kind === 'notice').map((b) => b.text) };
+}
+
+// Every settings card: its tool, an input its tool takes, the check the turn asks, and how a refusal starts.
+const CARD_TOOLS = [
+  ['propose_metrics_change', { kind: 'enable', projectKey: 'p' }, 'validateMetricsChange', 'Metrics change rejected: '],
+  ['propose_policy_change', { kind: 'enable', projectKey: 'p' }, 'validatePolicyChange', 'Policy change rejected: '],
+  ['propose_away_mode_change', { level: 'user' }, 'validateAwayChange', 'Away mode change rejected: '],
+  ['propose_schedule_change', { kind: 'delete', id: 's' }, 'validateScheduleChange', 'Schedule change rejected: '],
+  ['propose_model_change', { kind: 'remove', id: 'm' }, 'validateModelChange', 'Model change rejected: '],
+  ['propose_web_access', { url: 'https://a.dev' }, 'validateWebProposal', 'Web access request rejected: '],
+  ['propose_clone_project', { url: 'https://a.dev/r' }, 'validateCloneProposal', 'Clone rejected: '],
+  ['propose_project_change', { kind: 'create', name: 'n' }, 'validateProjectProposal', 'Project change rejected: '],
+  ['propose_workspace_change', { kind: 'create', name: 'n' }, 'validateWorkspaceChange', 'Workspace change rejected: '],
+  ['propose_actions_change', { kind: 'project', projectKey: 'p' }, 'validateActionsChange', 'Actions change rejected: '],
+  ['propose_mcp_change', { kind: 'remove', name: 'n' }, 'validateMcpChange', 'MCP server change rejected: '],
+  ['propose_network_proxy_change', { auth: null }, 'validateProxyChange', 'Proxy change rejected: '],
+  ['propose_corporate_proxy_on', { note: 'n' }, 'validateProxyFlagOn', 'Proxy change rejected: '],
+  ['propose_environment_spec_change', { projectKey: 'p' }, 'validateEnvProposal', 'Environment change rejected: '],
+  ['propose_environment_build', { projectKey: 'p' }, 'validateEnvProposal', 'Environment change rejected: '],
+];
+
+test('every settings card: the turn checks the input itself, mints the card from its own answer, and words a refusal by kind', async () => {
+  const WEB = { enabled: true, allowedDomains: [], search: null, teamCap: null };
+  for (const [tool, input, key, label] of CARD_TOOLS) {
+    const card = { type: 'x', summary: 'the turn\'s own card' };
+    const seen = [];
+    const answers = [{ ok: true, card }, { ok: false, errors: ['one', 'two'] }, { ok: false }, { ok: false, errors: [] }, null];
+    const { cards, notices } = await proposalTurn({ web: WEB, timeZone: 'Asia/Tokyo' }, { [key]: async (...args) => {
+      seen.push(args);
+      if (seen.length > answers.length) throw new Error('boom');
+      return answers[seen.length - 1];
+    } }, [
+      ...answers.map(() => [tool, input]), [tool, input],
+      // What the child refused, or could not run, the model has read already.
+      [tool, input, '{"ok":false,"errors":["x"]}'], [tool, input, 'error: unavailable', true], [tool, input, 'not json'], [tool, input, '{"ok":true}', true],
+    ]);
+    assert.equal(seen.length, 6, `${tool}: only what the child took is checked again`);
+    const named = key === 'validateEnvProposal' ? [tool, input] : [input];
+    assert.deepEqual(seen[0].slice(0, named.length), named, tool);
+    if (key === 'validateScheduleChange') assert.deepEqual(seen[0][1], { timeZone: 'Asia/Tokyo' }, 'the person\'s time zone');
+    if (key === 'validateMcpChange') assert.deepEqual(seen[0][1], { pin: null });
+    assert.deepEqual(cards.map((c) => [c.state, c.card]), [['proposed', card]], tool);
+    assert.match(cards[0].id, /^card_[0-9a-f]{8}$/);
+    assert.deepEqual(notices, ['one; two', 'invalid proposal', 'invalid proposal', 'invalid proposal', 'boom'].map((t) => label + t), tool);
+  }
+});
+
+test('a web card is asked for only while the turn has web access', async () => {
+  let asked = 0;
+  const { cards, notices } = await proposalTurn({}, { validateWebProposal: async () => { asked += 1; return { ok: true, card: { type: 'web' } }; } }, [['propose_web_access', { url: 'https://a.dev' }]]);
+  assert.deepEqual([asked, cards, notices], [0, [], []]);
+});
+
+test('a script card shows the saved script as the turn reads it; one it cannot show is a notice', async () => {
+  const pending = '{"ok":true,"pending":true}';
+  const read = [];
+  const saved = { ok: true, key: 'mark', meta: { runtime: 'node', description: 'Writes a marker.' }, source: 'export default async () => ({});', version: 3 };
+  const { cards, notices } = await proposalTurn({}, { readScript: async (key) => { read.push(key); return saved; } }, [
+    ['test_script', { key: ' mark ' }, pending],
+    ['test_script', { key: 'mark', draft: { meta: saved.meta, source: 'draft();' } }, pending],
+    ['save_script', { source: 'x' }, pending],
+    ['save_script', { key: 'mark', meta: saved.meta, source: 'new();' }, '{"ok":true}'],
+  ]);
+  assert.deepEqual(read, ['mark'], 'a draft is shown as sent, so nothing is read for it');
+  assert.deepEqual(cards.map((c) => [c.state, c.card.type, c.card.key]), [['proposed', 'script-approval', 'mark'], ['proposed', 'script-approval', 'mark']]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^Script card not shown: ./);
+});
+
+test('an environment card for a project outside the chat is refused in the turn, whatever the child answered', async () => {
+  const seen = [];
+  const deps = (more = {}) => ({ validateEnvProposal: async (tool, input) => { seen.push([tool, input]); return { ok: true, card: { type: 'environment' } }; }, ...more });
+  const tools = ['propose_environment_spec_change', 'propose_environment_build', 'propose_project_change'];
+  const inputOf = (tool, key) => ({ ...(tool === 'propose_project_change' ? { kind: 'sandbox' } : {}), ...(key ? { projectKey: key } : {}) });
+  const refused = (scope, key) => `Environment change rejected: ${scopeRefusalText(scope, { projectKey: key })}`;
+  for (const tool of tools) {
+    // A project's chat: another project is refused, its own is checked, and none named takes the chat's.
+    const scope = { projectKey: 'shop-1' };
+    let r = await proposalTurn({ pinnedScope: scope }, deps(), [[tool, inputOf(tool, 'other-2')]]);
+    assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(scope, 'other-2')], 0], tool);
+    r = await proposalTurn({ pinnedScope: scope }, deps(), [[tool, inputOf(tool, ' shop-1 ')], [tool, inputOf(tool, null)]]);
+    assert.equal(r.cards.length, 2);
+    assert.deepEqual(seen.splice(0), [[tool, inputOf(tool, 'shop-1')], [tool, inputOf(tool, 'shop-1')]], `${tool}: the check gets the tool's name and the project`);
+    // A chat with no project has no project to act on.
+    r = await proposalTurn({ pinnedScope: null }, deps(), [[tool, inputOf(tool, 'shop-1')]]);
+    assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(null, 'shop-1')], 0]);
+  }
+  // A workspace's chat acts on its members; members that cannot be read are nobody.
+  const ws = { workspaceId: 'wks-a' };
+  const build = (key) => ['propose_environment_build', { projectKey: key }];
+  let r = await proposalTurn({ pinnedScope: ws }, deps({ workspaceMemberKeys: async (id) => (id === 'wks-a' ? ['shop-1'] : [])}), [build('shop-1'), build('other-2')]);
+  assert.deepEqual([r.cards.length, r.notices], [1, [refused(ws, 'other-2')]]);
+  assert.equal(seen.splice(0).length, 1);
+  r = await proposalTurn({ pinnedScope: ws }, deps({ workspaceMemberKeys: async () => { throw new Error('locked'); } }), [build('shop-1')]);
+  assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(ws, 'shop-1')], 0]);
+});
+
+test('a proposal that names no target takes the chat\'s scope, and the tool and the turn fill it alike', async () => {
+  const PROJECT = { projectKey: 'shop-1' };
+  const WORKSPACE = { workspaceId: 'wks-a' };
+  // [tool, input, the input a project's chat checks, the input a workspace's chat checks]: null = as it came.
+  const metrics = (kind, p, w) => ['propose_metrics_change', { kind }, p && { kind, ...PROJECT }, w && { kind, ...WORKSPACE }];
+  const policy = (kind, p, w) => ['propose_policy_change', { kind }, p && { kind, ...PROJECT }, w && { kind, ...WORKSPACE }];
+  const rows = [
+    metrics('enable', true, false), metrics('record', true, false), metrics('workspace_home', false, true), metrics('route_members', false, true),
+    ['propose_metrics_change', { kind: 'enable', projectKey: 'x' }, null, null],
+    ['propose_metrics_change', { kind: 'enable', workspaceId: 'x' }, null, null],
+    ['propose_metrics_change', { kind: ' record ', projectKey: '  ' }, { kind: ' record ', ...PROJECT }, null],
+    policy('enable', true, false), policy('edit', true, true), policy('workspace_home', false, true), policy('route_members', false, true),
+    ['propose_policy_change', { kind: 'edit', projectKey: 'x' }, null, null],
+    ['propose_policy_change', { kind: 'edit', workspaceId: 'x' }, null, null],
+    ['propose_away_mode_change', { level: 'project' }, { level: 'project', ...PROJECT }, null],
+    ['propose_away_mode_change', { level: 'project', projectKey: 'x' }, null, null],
+    ['propose_away_mode_change', { level: 'user' }, null, null],
+    ['propose_workspace_change', { kind: 'rename' }, null, { kind: 'rename', ...WORKSPACE }],
+    ['propose_workspace_change', { kind: 'rename', workspaceId: 'x' }, null, null],
+    ['propose_workspace_change', { kind: 'create' }, null, null],
+    ['propose_workspace_change', { kind: ' create ' }, null, null],
+    ['propose_actions_change', { kind: 'project' }, { kind: 'project', ...PROJECT }, null],
+    ['propose_actions_change', { kind: 'stacks' }, null, { kind: 'stacks', ...WORKSPACE }],
+    ['propose_actions_change', { kind: 'project', projectKey: 'x' }, null, null],
+    ['propose_actions_change', { kind: 'stacks', workspaceId: 'x' }, null, null],
+  ];
+  for (const [scope, at] of [[PROJECT, 2], [WORKSPACE, 3], [null, 4]]) {
+    const inTool = [];
+    const inTurn = [];
+    const take = (list) => async (input) => { list.push(input); return { ok: true, card: { type: 'x' } }; };
+    const child = { validateChange: take(inTool) };
+    const tools = createAskTools({ limits: ASK_LIMITS, redact: (v) => v, pins: defaultToolDeps({ threadId: null }).pins, pinnedScope: () => scope,
+      buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
+      metrics: child, policy: child, away: child, workspaceChanges: child, actions: child });
+    // A named target outside the chat never reaches the tool's check (its scope gate), so those rows are the turn's alone.
+    const free = rows.filter(([, input]) => input.projectKey !== 'x' && input.workspaceId !== 'x');
+    for (const [tool, input] of free) assert.equal((await tools.call(tool, input)).ok, true, `${tool} ${JSON.stringify(input)}`);
+    const turnDeps = { validateMetricsChange: take(inTurn), validatePolicyChange: take(inTurn), validateAwayChange: take(inTurn), validateWorkspaceChange: take(inTurn), validateActionsChange: take(inTurn) };
+    // One call per turn: calls of one message are checked side by side, so their order is not the rows'.
+    for (const [tool, input] of rows) await proposalTurn({ pinnedScope: scope }, turnDeps, [[tool, input]]);
+    assert.deepEqual(inTurn, rows.map((r) => r[at] || r[1]), `the turn, ${JSON.stringify(scope)}`);
+    assert.deepEqual(inTool, free.map((r) => r[at] || r[1]), `the tool, ${JSON.stringify(scope)}`);
+  }
+  // A tool set built without the fills checks the input as it came.
+  const bare = [];
+  const child = { validateChange: async (input) => { bare.push(input); return { ok: true, card: { type: 'x' } }; } };
+  const tools = createAskTools({ limits: ASK_LIMITS, redact: (v) => v, pinnedScope: () => PROJECT, buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
+    metrics: child, policy: child, away: child, workspaceChanges: child, actions: child });
+  const inputs = [['propose_policy_change', { kind: 'edit' }], ['propose_workspace_change', { kind: 'create' }]];
+  for (const [tool, input] of inputs) await tools.call(tool, input);
+  assert.deepEqual(bare, inputs.map(([, input]) => input));
+});
+
+test('every kind of settings card is in the rows above, and its hook, tools and label are its own', () => {
+  const rows = PROPOSAL_KINDS.filter((kind) => kind.type !== 'script-approval').flatMap((kind) => kind.tools.map((tool) => [tool, kind.validateKey, kind.label]));
+  assert.deepEqual(rows.sort(), CARD_TOOLS.map(([tool, , key, label]) => [tool, key, label]).sort(), 'a new kind needs its row');
+  const tools = PROPOSAL_KINDS.flatMap((kind) => kind.tools);
+  assert.equal(new Set(tools).size, tools.length);
+  assert.equal(new Set(PROPOSAL_KINDS.map((kind) => kind.hook)).size, PROPOSAL_KINDS.length);
+  const { turn } = makeTurn(seed());
+  for (const { type, validateKey } of PROPOSAL_KINDS) if (validateKey) assert.equal(typeof turn.deps[validateKey], 'function', `${type}: the turn checks it itself`);
+  for (const { type } of PROPOSAL_KINDS) assert.ok(CARD_TYPES.has(type) && PATCHABLE_CARD_TYPES.has(type), `${type}: named in the header, and its outcome can be stored`);
 });
 
 test('R-A settle race: a hook still pending when the user stops does not hang the turn', async () => {

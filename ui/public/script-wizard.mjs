@@ -5,9 +5,10 @@
 // renderers returning DETACHED DOM (the script-forms.mjs posture); the page
 // controller in scripts-view.mjs binds the listeners and repaints the
 // Interface panel in place on every debounce. Every string is textContent;
-// the ONE innerHTML sink is svgIcon, fed by the fixed set, the ƒ glyph, or a
+// the ONE innerHTML sink is scriptIcon, fed by the fixed set, the ƒ glyph, or a
 // saved fragment that passed sanitizeIcon.
-import { icon } from './icons.mjs';
+import { button } from './dom.mjs';
+import { icon, strokeSvg } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { h, text, textarea, number } from './script-forms.mjs';
 import { createCodeEditor, escapeHtml } from './code-editor.mjs';
@@ -60,27 +61,17 @@ const csv = (list) => (Array.isArray(list) ? list.join(', ') : '');
 // A BLANK entry is no exit code (`Number('')` is 0, which would list 0 as both clean and blocking).
 const ints = (s) => String(s || '').split(',').map((x) => x.trim()).filter((x) => x !== '').map(Number).filter((n) => Number.isInteger(n));
 
-const btn = (doc, cls, label, kind = 'btn') => { const b = h(doc, 'button', `btn ${kind} btn-sm ${cls}`, label); b.type = 'button'; return b; };
 const chip = (doc, cls, label) => h(doc, 'span', `chip ${cls}`, label);
 const hidden = (doc, field, value) => { const i = doc.createElement('input'); i.type = 'hidden'; i.dataset.field = field; i.value = value == null ? '' : String(value); return i; };
 
 /** A 24×24 stroke svg around a TRUSTED fragment (the set's, the glyph, or one that passed sanitizeIcon).
  *  `name` rides as data-icon-name: the set's name, 'glyph' or 'custom' — what a test can read back
  *  (jsdom re-serializes a self-closed <path/> as <path></path>, so innerHTML is not comparable). */
-function svgIcon(doc, fragment, size, name = 'custom') {
-  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.dataset.iconName = name;
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.8');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = fragment;   // the ONE innerHTML in this module; every caller passes a trusted fragment
-  return svg;
+function scriptIcon(doc, fragment, size, name = 'custom') {
+  const s = strokeSvg(doc, [], { size, stroke: 1.8 });
+  s.dataset.iconName = name;
+  s.innerHTML = fragment;   // the ONE innerHTML in this module; every caller passes a trusted fragment
+  return s;
 }
 /** What a stored icon renders as: the set's fragment, else the saved one through the allowlist, else the ƒ. */
 function safeIcon(icon) {
@@ -123,7 +114,7 @@ export function renderRuntimeStep({ doc = globalThis.document, runtimes = {}, pi
   const root = h(doc, 'div', 'wz wz-step-1');
   root.dataset.step = '1';
   const bar = h(doc, 'div', 'wz-bar');
-  bar.append(stepTrack(doc, { step: 1 }), h(doc, 'span', 'sp'), btn(doc, 'wz-cancel', 'Cancel'));
+  bar.append(stepTrack(doc, { step: 1 }), h(doc, 'span', 'sp'), button(doc, 'Cancel', { size: 'sm', cls: 'wz-cancel' }));
   root.appendChild(bar);
   const pick = h(doc, 'div', 'wz-pick');
   const title = h(doc, 'div', 'wz-pick-title');
@@ -138,7 +129,7 @@ export function renderRuntimeStep({ doc = globalThis.document, runtimes = {}, pi
     if (probe.ok === false) { card.disabled = true; card.title = probe.reason || 'not available on this machine'; }
     const head = h(doc, 'span', 'rt-head');
     const tile = h(doc, 'span', `tile tile-${RUNTIME_DEFAULTS[rt].color}`);
-    tile.appendChild(svgIcon(doc, iconSvgOf(RUNTIME_DEFAULTS[rt].icon), 24, RUNTIME_DEFAULTS[rt].icon));
+    tile.appendChild(scriptIcon(doc, iconSvgOf(RUNTIME_DEFAULTS[rt].icon), 24, RUNTIME_DEFAULTS[rt].icon));
     head.appendChild(tile);
     if (on) { const mark = h(doc, 'span', 'rt-check'); mark.setAttribute('aria-label', 'selected'); mark.append(icon(doc, 'check', 12)); head.appendChild(mark); }
     card.append(head, h(doc, 'span', 'rt-name', RUNTIME_LABEL[rt]), h(doc, 'small', 'rt-line', RUNTIME_LINE[rt]),
@@ -147,7 +138,7 @@ export function renderRuntimeStep({ doc = globalThis.document, runtimes = {}, pi
   }
   pick.appendChild(cards);
   const foot = h(doc, 'div', 'wz-pick-foot');
-  const go = btn(doc, 'wz-continue', 'Continue', 'btn-primary');
+  const go = button(doc, 'Continue', { size: 'sm', variant: 'primary', cls: 'wz-continue' });
   go.disabled = Boolean(runtimes[picked] && runtimes[picked].ok === false);
   foot.appendChild(go);
   pick.appendChild(foot);
@@ -160,7 +151,7 @@ export function renderTile({ doc = globalThis.document, name = '', key = '', run
   const tile = h(doc, 'div', 'panel wz-tile');
   const box = h(doc, 'div', `tile tile-${safeColor(color)}`);
   const safe = safeIcon(icon);
-  box.appendChild(svgIcon(doc, safe.svg, 22, safe.name));
+  box.appendChild(scriptIcon(doc, safe.svg, 22, safe.name));
   tile.appendChild(box);
   const txt = h(doc, 'div', 'wz-tile-text');
   txt.appendChild(h(doc, 'div', `pv-name${name ? '' : ' muted'}`, name || 'Untitled script'));
@@ -203,7 +194,7 @@ function identityPanel(doc, meta, { readOnly, isNew }) {
   for (const { name: n, svg } of SCRIPT_ICONS) {
     const b = h(doc, 'button', `ico${n === picked ? ' sel' : ''}`);
     b.type = 'button'; b.dataset.icon = n; b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', n === picked ? 'true' : 'false');
-    b.appendChild(svgIcon(doc, svg, 18, n));
+    b.appendChild(scriptIcon(doc, svg, 18, n));
     grid.appendChild(b);
   }
   icons.appendChild(grid);
@@ -242,7 +233,11 @@ export function renderInterfacePanel({
   const hints = IFACE_HINTS[runtime] || IFACE_HINTS.node;
   const hasVerdict = runtime === 'shell' ? (routing || verdict) : verdict;
   const side3 = (side) => (side === 'inputs' ? 'in' : side === 'outputs' ? 'out' : 'param');
-  const tchip = (dataChip, label, cls, inert) => { const b = h(doc, 'button', `tchip${cls ? ` ${cls}` : ''}`, label); b.type = 'button'; b.dataset.chip = dataChip; b.disabled = inert; return b; };
+  const tchip = (dataChip, label, cls, inert) => {
+    const b = button(doc, label, { cls: `tchip${cls ? ` ${cls}` : ''}`, data: { chip: dataChip } });
+    b.disabled = inert;
+    return b;
+  };
   const prow = (side, row) => {
     const el = h(doc, 'div', `wz-prow${row.inCode === false ? ' stale' : ''}`);
     el.dataset.side = side; el.dataset.id = row.id;
@@ -386,7 +381,7 @@ export function renderEditorPanel(doc, data, { readOnly, highlight, srcMode, src
     }
   }
   head.appendChild(h(doc, 'span', 'sp'));
-  if (!readOnly) head.appendChild(btn(doc, 'wz-example', 'Load example'));
+  if (!readOnly) head.appendChild(button(doc, 'Load example', { size: 'sm', cls: 'wz-example' }));
   panel.appendChild(head);
   const editor = createCodeEditor({
     doc,
@@ -413,7 +408,7 @@ export function renderEditorPanel(doc, data, { readOnly, highlight, srcMode, src
 
 function wsHead(doc, meta, { readOnly, isNew, runtimes, sourcePath }) {
   const bar = h(doc, 'div', 'wz-bar wz-head');
-  bar.appendChild(btn(doc, 'script-back', 'Scripts'));
+  bar.appendChild(button(doc, 'Scripts', { size: 'sm', cls: 'script-back' }));
   const track = stepTrack(doc, { step: 2, runtime: meta.runtime || 'node' });
   if (readOnly) track.querySelector('.wz-step-pill[data-step="1"]').disabled = true;
   bar.appendChild(track);
@@ -429,10 +424,10 @@ function wsHead(doc, meta, { readOnly, isNew, runtimes, sourcePath }) {
     row.append(h(doc, 'code', 'script-path mono', sourcePath || meta.scriptPath || meta.commandResolved || ''), copyButton(doc, { name: 'Copy path', cls: 'script-copy' }));
     bar.appendChild(row);
   }
-  if (!isNew) bar.appendChild(btn(doc, 'script-duplicate', 'Duplicate'));
-  if (!isNew && meta.origin === 'user') bar.appendChild(btn(doc, 'script-delete', 'Delete', 'btn-danger'));
+  if (!isNew) bar.appendChild(button(doc, 'Duplicate', { size: 'sm', cls: 'script-duplicate' }));
+  if (!isNew && meta.origin === 'user') bar.appendChild(button(doc, 'Delete', { size: 'sm', variant: 'danger', cls: 'script-delete' }));
   if (!readOnly) {
-    const save = btn(doc, 'script-save', isNew ? 'Save script' : 'Save', 'btn-primary');
+    const save = button(doc, isNew ? 'Save script' : 'Save', { size: 'sm', variant: 'primary', cls: 'script-save' });
     save.disabled = !String(meta.displayName || '').trim() || !SCRIPT_KEY_RE.test(String(meta.key || ''));
     bar.appendChild(save);
   }

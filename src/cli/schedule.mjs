@@ -28,6 +28,7 @@ import { projectKey } from '../core/store.mjs';
 import { RUN_PLAN_ERRORS, planTitle } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
+import { pauseReasonWords } from './render.mjs';
 import { listNotifications, markAllRead, unreadCount, addNotification } from '../core/notifications.mjs';
 import { scheduleDefaults } from '../core/settings.mjs';
 import { readUiInstance, probeUi } from '../core/ui-instance.mjs';
@@ -502,7 +503,9 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     if (!rows.length) { out('Nothing to report.'); return 0; }
     for (const n of rows) {
       const mark = n.unread ? c('yellow', '●') : ' ';
-      out(`${mark} ${when(n.createdAt)}  ${(n.kind || '').padEnd(10)} ${n.title || 'Scheduled run'} ${n.message}`);
+      // The stored message names the pause by its code, with blanks for the underscores.
+      const said = String(n.message ?? '').replace(/^paused \(([^)]+)\)/, (_, code) => `paused (${pauseReasonWords(code.replace(/ /g, '_'))})`);
+      out(`${mark} ${when(n.createdAt)}  ${(n.kind || '').padEnd(10)} ${n.title || 'Scheduled run'} ${said}`);
     }
     if (rest.includes('--mark-read')) { markAllRead('schedule'); out(c('gray', 'Marked all as read.')); }
     return 0;

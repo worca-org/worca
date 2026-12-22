@@ -11,6 +11,7 @@ import { hostAllowed } from '../web-allowlist.mjs';
 import { httpsProxyFor } from '../env-proxy.mjs';
 import { classifyAddress } from '../net-address.mjs';
 import { readBodyCapped } from '../http-body.mjs';
+import { abortError } from '../async-util.mjs';
 import { htmlToText } from './html-text.mjs';
 import { redactAskText } from './redact.mjs';
 
@@ -113,7 +114,7 @@ function get(url, options) {
 /** The guarded lookup's refusal, or null; rejects when `signal` aborts first (a stalled DNS never outlives the deadline). */
 function refusedByLookup(host, lookup, signal) {
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    const onAbort = () => reject(signal.reason ?? abortError());
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
     lookup(host, { all: true }, (err) => {
@@ -141,7 +142,7 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
     };
     const onError = (err) => done(err);
     const onClose = () => done(Object.assign(new Error('the proxy closed the connection'), { code: 'ECONNRESET' }));
-    const onAbort = () => done(signal.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    const onAbort = () => done(signal.reason ?? abortError());
     const onData = (chunk) => {
       head = Buffer.concat([head, chunk]);
       const end = head.indexOf('\r\n\r\n');

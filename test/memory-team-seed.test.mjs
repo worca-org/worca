@@ -12,7 +12,7 @@ import { addProject } from '../src/core/projects.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
 import { memoryRoot, projectScope, writeMemory, readMemory, removeMemory, listMemory, listSnapshots, restoreSnapshot } from '../src/core/memory-store.mjs';
 import { withStoreLock } from '../src/core/memory-sync.mjs';
-import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import {
   previewTeamSeed, seedTeamMemory, resolveTeamClash, undoTeamSeed, queueTeamChanges, flushTeamMemory, refreshTeamLayer,
   teamMemoryStatus, switchTeamMemoryOn, changedNoteNames, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing,
@@ -24,7 +24,7 @@ const root = tmpDir('worca-team-seed-');
 useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { _testing.reset(); metricsTesting.reset(); });
+afterEach(() => { _testing.reset(); teamGit.reset(); });
 
 const NOW = '2026-10-17T10:00:00.000Z';
 const LATER = '2026-10-17T11:00:00.000Z';

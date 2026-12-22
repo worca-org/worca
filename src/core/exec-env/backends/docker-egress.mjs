@@ -3,7 +3,7 @@
 // network (`--network none`): a raw socket in it reaches nothing, not the internet, not this machine, not the local
 // network. Its HTTPS_PROXY points at the in-container relay (../docker-egress-relay.mjs), which carries each connection
 // over `docker exec` stdio to here. Here, the egress proxy of src/core/egress-proxy.mjs applies the project's policy
-// (open, or allow listed hosts only, from WORCA_EGRESS_ALLOW / WORCA_EGRESS_DENY) and this module's connector dials:
+// (open, or allow listed hosts only: dockerNetwork's lists) and this module's connector dials:
 //
 // - Never an address of this machine (loopback, its own interfaces), link-local (cloud metadata) or multicast, after
 //   resolving the name and pinning the address it checked. Worca's own server and its local proxy listen on loopback.
@@ -20,7 +20,7 @@ import net from 'node:net';
 import http from 'node:http';
 import dns from 'node:dns/promises';
 import { networkInterfaces } from 'node:os';
-import { createProxy, normalizeHost } from '../../egress-proxy.mjs';
+import { createProxy, endToEndHeaders, normalizeHost, sendBody } from '../../egress-proxy.mjs';
 import { httpsProxyFor, withoutProxyLogin } from '../../env-proxy.mjs';
 import { classifyAddress } from '../../net-address.mjs';
 
@@ -135,16 +135,16 @@ export function sandboxConnector({ mode, env = process.env, lookup, onRefuse = (
     },
     forward(req, res, { host, port, url }) {
       route(host, port).then((r) => {
+        if (res.destroyed) return;   // the client left during the lookup
         let target;
         if (r.proxy) { const u = new URL(r.proxy); target = { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || 80, path: url.href }; }
         else target = { host: r.address, port, path: url.pathname + url.search };
-        const headers = { ...req.headers }; delete headers['proxy-authorization']; delete headers['proxy-connection'];
-        const up = http.request({ ...target, method: req.method, headers, timeout: CONNECT_TIMEOUT_MS });
+        const up = http.request({ ...target, method: req.method, headers: endToEndHeaders(req.headers), timeout: CONNECT_TIMEOUT_MS });
         up.on('timeout', () => up.destroy(new Error('timeout')));
         up.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end(`bad gateway: ${host} did not answer\n`); else res.destroy(); });
-        up.on('response', (ur) => { try { res.writeHead(ur.statusCode, ur.headers); } catch { res.destroy(); up.destroy(); return; } ur.pipe(res); });
+        up.on('response', (ur) => { try { res.writeHead(ur.statusCode, endToEndHeaders(ur.headers)); } catch { res.destroy(); up.destroy(); return; } ur.pipe(res); });
         res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-        req.pipe(up);
+        sendBody(req, up);
       }, (err) => {
         const body = `Worca: ${err.message}\n`;
         res.writeHead(err.status || 502, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(body) }).end(body);
@@ -190,7 +190,7 @@ export class EgressRelay {
     const connector = sandboxConnector({ mode: this.policy.mode, env: this.env, lookup: this.lookup, onRefuse });
     this.server = createProxy({ policy: this.policy, connector, log: (line) => {
       const m = / DENY \S+ (\S+)$/.exec(line);
-      if (m) onRefuse(m[1].replace(/:\d+$/, ''), this.policy.mode === 'allow' ? 'it is not on the allow list (WORCA_EGRESS_ALLOW), or WORCA_EGRESS_DENY names it' : 'WORCA_EGRESS_DENY names it');
+      if (m) onRefuse(m[1].replace(/:\d+$/, ''), this.policy.mode === 'allow' ? 'it is not on the allow list (WORCA_SANDBOX_EGRESS_ALLOW, or WORCA_EGRESS_ALLOW where that is not set), or WORCA_EGRESS_DENY names it' : 'WORCA_EGRESS_DENY names it');
     } });
     await new Promise((res, rej) => { this.server.once('error', rej); this.server.listen(0, '127.0.0.1', () => { this.server.off('error', rej); res(); }); });
     this.proxyPort = this.server.address().port;
@@ -198,8 +198,8 @@ export class EgressRelay {
     let ready; let fail;
     const readyP = new Promise((res, rej) => { ready = res; fail = rej; });
     let buf = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d) => {
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d) => {
       buf += d;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
@@ -212,7 +212,8 @@ export class EgressRelay {
     let err = '';
     child.stderr?.setEncoding?.('utf8');
     child.stderr?.on('data', (d) => { err = (err + d).slice(-2000); });
-    child.stdin.on('error', () => {});
+    child.stdin?.on('error', () => {});
+    child.on('error', (e) => fail(new Error(`the sandbox network relay could not start (${e.code || e.message})`)));
     child.on('close', (code) => {
       for (const s of this.conns.values()) s.destroy();
       this.conns.clear();

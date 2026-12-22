@@ -2,8 +2,9 @@
 // every P3 detector applies (one fact per (file, dir, key, target host), cleaned unresolved items, minified JS
 // skipped), and resolving a path / image reference to a workspace member. Pure except for the
 // process.platform read in samePathOrInside. Never throws on bad input.
-import { resolve, sep, basename } from 'node:path';
+import { resolve, basename } from 'node:path';
 import { LIMITS } from '../../../../shared/workspace-map/limits.mjs';
+import { pathInside } from '../../../fs-scope.mjs';
 import { isTestPath } from '../../files.mjs';
 
 /** A file under a `docs/`, `examples/` or `samples/` directory (singular too): a sample deployment or config,
@@ -273,12 +274,8 @@ export function blankComments(text, { slash = true, hash = false, quotes = '"\'`
 }
 
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
-const canon = (p) => { const r = resolve(p); return FOLD ? r.toLowerCase() : r; };
 /** true when `inner` is `outer` or inside it (case folded on win32/darwin). */
-export function samePathOrInside(outer, inner) {
-  const o = canon(outer); const i = canon(inner);
-  return i === o || i.startsWith(o.endsWith(sep) ? o : o + sep);
-}
+export const samePathOrInside = (outer, inner) => pathInside(outer, inner, { fold: FOLD });
 
 /** The member whose projectDir is (or contains) the path `ref` written in member file `rel`
  *  (relative refs resolve against the file's directory under the member's projectDir;

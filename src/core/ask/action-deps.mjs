@@ -6,16 +6,17 @@
 // (ui/server.mjs wires the real ones), so this module does no I/O of its own.
 import { receiptCard } from './receipt.mjs';
 import { RUN_SWITCH_OPTIONS } from '../../shared/away-mode/labels.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 import { redactHead } from './redact.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 
 const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
-const FINISHED = new Set(['done', 'stopped', 'error']);
 const AWAY_WORDS = Object.freeze({ auto: 'Following away hours', here: "I'm back", on: "I'm away now", off: 'Paused' });
 const RUN_SWITCH_WORDS = Object.freeze(Object.fromEntries(RUN_SWITCH_OPTIONS.map((o) => [o.value, o.label])));
 const STATUS_WORDS = Object.freeze({ running: 'Running', paused: 'Paused', interrupted: 'Interrupted', pausing: 'Pausing', starting: 'Starting' });
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${redactHead(t, n - 1)}…` : t; };
 const msg = (err) => String((err && err.body && err.body.error) || (err && err.message) || err || 'unknown error');
-const parseObj = (v) => { if (v && typeof v === 'object') return v; try { const o = JSON.parse(v); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+const parseObj = (v) => (v && typeof v === 'object' ? v : parseJsonOr(v, {}, { accept: 'object' }));
 const nightOf = (entry) => (entry && entry.orch && entry.orch.state && entry.orch.state.night && entry.orch.state.night.override) || 'auto';
 /** A resume refusal only the user's own click gets past (resumeRun's confirmation gates, R8). */
 const needsUser = (err) => {
@@ -84,7 +85,7 @@ export function createChatActionHost({
     if (kind === 'stop') {
       if (run.row && run.row.archived_at) return notice(`${run.title} is archived; restore it from History first`);
       if (run.status === 'interrupted') return notice(`${run.title} is interrupted: it stays resumable and can't be stopped`);
-      if (FINISHED.has(run.status)) return notice(`${run.title} is already ${run.status}`);
+      if (ENDED_SET.has(run.status)) return notice(`${run.title} is already ${run.status}`);
       // stop() can end a live run here or a paused one from its row — never a run another process is driving.
       if (!run.live && run.status !== 'paused') return notice(`Could not stop ${run.title}: it was not started here`);
       return proposed({ type: 'run-stop', runId: run.live ? run.live.id : null, pipelineId: run.pipelineId, title: run.title, branch: featureOf(run.row), status: run.status });
@@ -92,7 +93,7 @@ export function createChatActionHost({
     if (kind === 'direction') {
       const text = String((req && req.text) || '').trim();
       if (!text) return notice('Could not send the direction: it is empty');
-      if (FINISHED.has(run.status)) return notice(`${run.title} is already ${run.status}: a direction would never be read`);
+      if (ENDED_SET.has(run.status)) return notice(`${run.title} is already ${run.status}: a direction would never be read`);
       let rec;
       try {
         // A live run takes it straight (review P2-5: a run still starting may have no saved row for postDirection yet);
@@ -113,7 +114,7 @@ export function createChatActionHost({
     if (kind === 'pull-request') {
       if (!run.row) return notice(`Could not offer a pull request for ${run.title}: it has no saved record yet`);
       if (run.row.archived_at) return notice(`${run.title} is archived; restore it from History first`);
-      if (!FINISHED.has(run.status)) return notice(`${run.title} is ${run.status}: a pull request is for a finished run`);
+      if (!ENDED_SET.has(run.status)) return notice(`${run.title} is ${run.status}: a pull request is for a finished run`);
       const pr = run.row.target !== 'workspace' ? prState(run.row.id) : null;
       if (pr && pr.url) return notice(`${run.title} already has a pull request: ${pr.url}`);
       let facts;
@@ -187,7 +188,7 @@ export function createChatActionHost({
       case 'run-away': {
         const entry = liveRun(String(t.pipelineId || t.runId || ''));
         // A run that finished since can no longer change its switch (setNightOverride refuses): changed, not a failed write.
-        if (!entry || FINISHED.has(String(entry.status)) || nightOf(entry) !== raw.after) return changed();
+        if (!entry || ENDED_SET.has(String(entry.status)) || nightOf(entry) !== raw.after) return changed();
         const r = await awaySwitchFor(null)({ kind: 'run', runId: entry.id, mode: raw.before }, { actor });
         return r && r.ok ? reverted(card) : failed((r && r.error) || 'Away mode on this run did not change');
       }
@@ -207,7 +208,7 @@ export function createChatActionHost({
   async function stop(card, { actor = 'local' } = {}) {
     const run = runOf(card && (card.pipelineId || card.runId));
     if (run.status === 'interrupted') return { ok: false, code: 'INTERRUPTED', error: "An interrupted run can't be stopped; it stays resumable" };
-    if (FINISHED.has(run.status)) return { ok: false, code: 'FINISHED', error: `The run is already ${run.status}` };
+    if (ENDED_SET.has(run.status)) return { ok: false, code: 'FINISHED', error: `The run is already ${run.status}` };
     try {
       if (run.live && (!SETTLED.has(run.status) || run.status === 'paused')) await stopRun(run.live.id, actor);
       else if (run.pipelineId) await stopPausedPipeline(run.pipelineId, actor);

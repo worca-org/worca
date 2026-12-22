@@ -20,6 +20,7 @@ import { currentOwner } from '../billing.mjs';
 import { extensionForAttachment } from './attachment-kind.mjs';
 import { mergeContexts } from './contexts.mjs';
 import { isSurfaceMode } from './thread-modes.mjs';
+import { PATCHABLE_CARD_TYPES } from './proposal-kinds.mjs';
 import { supersedeSafeBlock } from '../../shared/ask-merge-safe.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 
@@ -899,12 +900,13 @@ export function findRunQuestionCards(pipelineId, questionId) {
 const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after', 'supersededBy', 'sequenceId',
   'starting', 'held'];
 
-/** Patch ⊆ {state, runId, error, workflowId} on one card block. A WORKFLOW card (card.type === 'workflow') and a
- *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
- *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a RUN QUESTION card (its `by` / `reason`, plan 06), a PR fix-run `progress` card, whose outcome lands later,
- *  and a Design chat card (`design-round`: its build's outcome; `design-questions`: its answers; `design-sound`: its answers, its kept
- *  brief cleared, `keyNeeded`; `design-gate`: the gate fields and `designId`) also take a SHALLOW `card` sub-patch; a run
- *  card's `card` is never touched (its key set is pinned). The 'proposed' precondition is the caller's (route) business. */
+/** Whether a card takes a SHALLOW `card` sub-patch: its outcome, its answers or its saved id lands after it was shown.
+ *  A run card's `card` is never touched (its key set is pinned); a `progress` card takes one only when it follows a pull
+ *  request fix run, whose outcome lands later. */
+const takesCardPatch = (card) => !!card && (PATCHABLE_CARD_TYPES.has(card.type) || (card.type === 'progress' && !!card.fix));
+
+/** Patch ⊆ CARD_PATCH_KEYS on one card block, plus the `card` sub-patch of the types that take one. The 'proposed'
+ *  precondition is the caller's (route) business. */
 export function updateCardBlock(threadId, cardId, patch = {}) {
   return tx(() => {
     const found = findCard(threadId, cardId);
@@ -914,20 +916,31 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
     const sub = patch.card && typeof patch.card === 'object' && !Array.isArray(patch.card) ? patch.card : null;
     const blocks = found.message.blocks.map((b) => {
       if (!(b && b.kind === 'card' && b.id === cardId)) return b;
-      const subPatchable = !!(b.card && (b.card.type === 'workflow' || b.card.type === 'metrics'
-        || b.card.type === 'policy' || b.card.type === 'schedule' || b.card.type === 'model' || b.card.type === 'clone' || b.card.type === 'web'
-        || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'proxy' || b.card.type === 'environment'
-        || b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request'
-        || b.card.type === 'changes' || b.card.type === 'sequence-stop'
-        || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
-        || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
-        || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'
-        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound' || b.card.type === 'design-gate'
-        || b.card.type === 'run-question'));
-      return { ...b, ...allowed, ...(sub && subPatchable ? { card: { ...(b.card || {}), ...sub } } : {}) };
+      return { ...b, ...allowed, ...(sub && takesCardPatch(b.card) ? { card: { ...b.card, ...sub } } : {}) };
     });
     prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);
     return blocks.find((b) => b && b.kind === 'card' && b.id === cardId);
+  });
+}
+
+/** Every card block of the messages whose stored blocks hold `likeNeedle`, rewritten by `mapBlock(block, threadId)` in one
+ *  transaction. A card it returns as it came is left alone; a value that is no list of blocks is passed over. Returns the
+ *  number of cards changed. */
+function sweepCards(likeNeedle, mapBlock) {
+  return tx(() => {
+    let n = 0;
+    for (const r of prepare('SELECT id, thread_id, blocks FROM ask_messages WHERE blocks LIKE ?').all(`%${likeNeedle}%`)) {
+      const prev = parse(r.blocks, []);
+      if (!Array.isArray(prev)) continue;
+      const before = n;
+      const blocks = prev.map((b) => {
+        const next = b && b.kind === 'card' ? mapBlock(b, r.thread_id) : b;
+        if (next !== b) n += 1;
+        return next;
+      });
+      if (n > before) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
+    }
+    return n;
   });
 }
 
@@ -935,22 +948,8 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
  *  after a restart can never finish — it fails with `text` (the folder may hold a partial clone;
  *  the next attempt refuses it as existing). Returns the number of cards failed. */
 export function sweepCloningCards({ text = 'interrupted by a restart; the clone did not finish' } = {}) {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare("SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%\"state\":\"cloning\"%'").all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.state === 'cloning' && b.card && b.card.type === 'clone')) return b;
-        changed = true; n += 1;
-        return { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } };
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
-  });
+  return sweepCards('"state":"cloning"', (b) => (b.state === 'cloning' && b.card && b.card.type === 'clone'
+    ? { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } } : b));
 }
 
 /** Chat flow C4: the line a card Worca was starting gets when the server restarted in the middle of the start. */
@@ -961,45 +960,19 @@ const RESTARTED_HELD = Object.freeze({ code: 'refused', why: 'Not started by its
  *  have started its run before the restart); any other card only loses the key. Returns the number of cards swept;
  *  `swept`, when given, gets `{ threadId, block }` for each swept card (the boot hands a widget button's hold back). */
 export function sweepStartingCards({ swept = null } = {}) {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare("SELECT id, thread_id, blocks FROM ask_messages WHERE blocks LIKE '%\"starting\":true%'").all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.starting)) return b;
-        changed = true; n += 1;
-        const block = b.state === 'proposed' ? { ...b, starting: null, held: { ...RESTARTED_HELD } } : { ...b, starting: null };
-        if (Array.isArray(swept)) swept.push({ threadId: r.thread_id, block });
-        return block;
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
+  return sweepCards('"starting":true', (b, threadId) => {
+    if (!b.starting) return b;
+    const block = { ...b, starting: null, ...(b.state === 'proposed' ? { held: { ...RESTARTED_HELD } } : {}) };
+    if (Array.isArray(swept)) swept.push({ threadId, block });
+    return block;
   });
 }
 
 /** Boot sweep for run question cards (plan 06, C4): a question is open only while its run is live, and no run is live
  *  after a restart, so every card still `proposed` closes with reason `restart`. Returns the number of cards closed. */
 export function sweepRunQuestionCards() {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare(`SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%"type":"${RUN_QUESTION_TYPE}"%'`).all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.state === 'proposed' && b.card && b.card.type === RUN_QUESTION_TYPE)) return b;
-        changed = true; n += 1;
-        return { ...b, state: 'closed', card: { ...b.card, reason: 'restart' } };
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
-  });
+  return sweepCards(`"type":"${RUN_QUESTION_TYPE}"`, (b) => (b.state === 'proposed' && b.card && b.card.type === RUN_QUESTION_TYPE
+    ? { ...b, state: 'closed', card: { ...b.card, reason: 'restart' } } : b));
 }
 
 /** Boot sweep for Design chat receipts: no frame tells a `design-round` card its build was cut short by a restart,
@@ -1007,23 +980,10 @@ export function sweepRunQuestionCards() {
  *  that is a string and differs; null leaves the card alone. The store imports nothing from design: the caller maps.
  *  Returns the number of cards changed. */
 export function sweepDesignRoundCards(stateOfBuild) {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare("SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%\"type\":\"design-round\"%'").all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && (b.state === 'running' || b.state === 'paused') && b.card && b.card.type === 'design-round')) return b;
-        const state = stateOfBuild(b.card.buildId);
-        if (typeof state !== 'string' || state === b.state) return b;
-        changed = true; n += 1;
-        return { ...b, state };
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
+  return sweepCards('"type":"design-round"', (b) => {
+    if ((b.state !== 'running' && b.state !== 'paused') || !b.card || b.card.type !== 'design-round') return b;
+    const state = stateOfBuild(b.card.buildId);
+    return typeof state === 'string' && state !== b.state ? { ...b, state } : b;
   });
 }
 

@@ -2,6 +2,8 @@
 // of runs (group page card plan, Task 1). Pure, no DOM, no node: imports. The Runs-list row (plan 2) composes its line
 // from groupHeadline. `row` is runs-list.mjs groupRow's output: { model (groupModel), members[] (each with `model`,
 // `title`, `position`, `plans?`, `run?`, `startedAt?`), groupKind, stop?, grow? }.
+import { pauseWord } from './pause-words.mjs';
+import { doneStatusWord } from './ship-words.mjs';
 import { reviewReasonText, reviewerStopSentence, REVIEWER_STOP_WORDS } from './reviewer-stop-words.mjs';
 import { buildMembersOf, growStopText, isGrowStop, memberRunNumber, sequenceStopAlso, sequenceStopHead } from './run-sequence-words.mjs';
 
@@ -21,8 +23,6 @@ const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
 const WAIT_STATES = new Set(['waiting']);
 const LIVE_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);
 const SETTLED = new Set(['ready', 'in-review', 'merged']);
-const PAUSE_WORD = Object.freeze({ usage_limit: 'the usage limit was reached', cost_pipeline: 'the run cost limit was reached',
-  cost_total: 'the total cost limit was reached' });
 
 /** "one" … "twenty", digits above. */
 export const countWord = (n) => (Number.isInteger(n) && n >= 0 && n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : String(n));
@@ -194,7 +194,7 @@ export function groupHeadline(row) {
   if (m.noShip) return { headline: 'Nothing to ship', sub: doneN };
   if (SETTLED.has(state)) {
     if (m.prUnknown) return { headline: 'PR status unknown', sub: doneN };
-    return { headline: state === 'ready' ? 'Ready to ship' : state === 'in-review' ? 'In review' : 'Merged', sub: doneN };
+    return { headline: doneStatusWord(state), sub: doneN };
   }
   const stop = row.stop;
   if (stop && isGrowStop(stop)) return { headline: 'Planning stopped', sub: '' };
@@ -380,7 +380,7 @@ export function groupCard(row, ctx = {}) {
       const r = cur.run || {};
       const resets = r.limitResetAt ? at(r.limitResetAt) : '';
       card.help = r.pauseReason === 'usage_limit' && resets ? `The usage limit was reached. Run ${k} goes on by itself at ${resets}.`
-        : `Run ${k} is paused: ${PAUSE_WORD[r.pauseReason] || 'it was paused'}.`;
+        : `Run ${k} is paused: ${pauseWord(r.pauseReason, 'group') || 'it was paused'}.`;
       act('paused', resets ? `Goes on at ${resets}` : 'Paused', '', ['resume'], { resume: 'Resume now' });
       break;
     }

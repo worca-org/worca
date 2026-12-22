@@ -7,9 +7,12 @@
 // each row's button (keyed by its follow), so the focus stays.
 import { paintStatusDot } from '../status-dot.mjs';
 import { clockWords } from './run-card-view.mjs';
+import { setText, setAttr, setHidden } from '../dom.mjs';
 import { USER_AGENT_ICON } from '../graph/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { sanitizeIcon } from '../../../src/shared/graph/manifest.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 /** The most rows the strip shows; the rest are "+N more". */
 export const STRIP_MAX = 3;
@@ -28,9 +31,7 @@ const HEAD_DOT = Object.freeze({
   working: { ...RUN_STATES.working, state: 'working' },
 });
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
-const plural = (n, one, many) => (n === 1 ? one : many);
 const avaSvg = (glyph) => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
   + `${sanitizeIcon(glyph) || USER_AGENT_ICON}</svg>`;
@@ -46,11 +47,6 @@ function make(doc, tag, cls, parent) {
   if (parent) parent.append(n);
   return n;
 }
-function setText(n, text) { const t = String(text ?? ''); if (n.textContent !== t) n.textContent = t; }
-function setAttr(n, name, value) {
-  if (value == null) { if (n.hasAttribute(name)) n.removeAttribute(name); } else if (n.getAttribute(name) !== String(value)) n.setAttribute(name, String(value));
-}
-function setHidden(n, hidden) { if (n.hidden !== !!hidden) n.hidden = !!hidden; }
 
 /**
  * Whether a follow is at work: it has not ended, and its card (when known) says so too.
@@ -218,11 +214,11 @@ export function headLiveOf(entries) {
   if (!cards.length) return null;
   const stateOf = (c) => (isObj(c) ? str(c.state) : 'starting');
   const needs = cards.filter((c) => stateOf(c) === 'needs-you').length;
-  if (needs) return { kind: 'needs-you', text: `${needs} ${plural(needs, 'run needs', 'runs need')} you` };
+  if (needs) return { kind: 'needs-you', text: `${plural(needs, 'run needs', 'runs need')} you` };
   const starting = cards.filter((c) => stateOf(c) === 'starting').length;
-  if (starting) return { kind: 'starting', text: `${starting} ${plural(starting, 'run', 'runs')} starting` };
+  if (starting) return { kind: 'starting', text: `${plural(starting, 'run')} starting` };
   const agents = cards.reduce((n, c) => n + (isObj(c) && Number.isFinite(c.agentCount) && c.agentCount > 0 ? c.agentCount : 0), 0);
-  return { kind: 'working', text: `${cards.length} ${plural(cards.length, 'run', 'runs')} · ${agents} ${plural(agents, 'agent', 'agents')} working` };
+  return { kind: 'working', text: `${plural(cards.length, 'run')} · ${plural(agents, 'agent')} working` };
 }
 
 /**

@@ -3,6 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window']) Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
@@ -146,6 +147,48 @@ test('a conflicting note started anyway sends noteOverrides; a NOT_READY answer 
 });
 
 const LIVE = [start({ run: { status: 'running', phase: 'plan', costUsd: 0.1, href: '#running/r0' } })];
+
+test('Escape while the note is checked is Cancel: the check is stopped, nothing is asked, and no run starts', async () => {
+  const calls = fakeApi({ ...BASE(() => feature()), 'POST /api/requirements/4/start': STARTED });
+  const answer = globalThis.fetch;
+  let release;
+  let signal = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (!url.endsWith('/note-check')) return answer(url, opts);
+    signal = opts.signal;
+    await new Promise((r) => { release = r; });
+    return answer(url, opts);
+  };
+  const { host, view, opened } = make();
+  await view.show('feature/4');
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  type(ui('runsetup-note'), 'Use the new button');
+  ui('runsetup-go').click();
+  await settle();
+  assert.equal(signal.aborted, false, 'the note check is out');
+  pressEscape(window);
+  await settle(2);
+  assert.equal(discardPrompt(document), null, 'the note is not asked about: the start would go on behind the question');
+  assert.equal(overlay(), null, 'the overlay is closed');
+  assert.equal(signal.aborted, true, 'the charged check is stopped');
+  release();
+  await settle();
+  assert.equal(posts(calls, 'start').length, 0, 'nothing starts after it');
+  assert.deepEqual(opened, []);
+
+  // Before the check the same note is an unsaved edit: Escape asks.
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  type(ui('runsetup-note'), 'Use the new button');
+  pressEscape(window);
+  await settle(2);
+  assert.ok(discardPrompt(document), 'a typed note is not dropped without a question');
+  discardChanges(document);
+  await settle(2);
+  assert.equal(overlay(), null);
+  host.remove();
+});
 
 test('a live run: the confirm comes before the overlay, Cancel stops, and confirming sends confirmRunning', async () => {
   const calls = fakeApi({ ...BASE(() => feature({ state: 'ready', starts: LIVE })), 'POST /api/requirements/4/start': STARTED });

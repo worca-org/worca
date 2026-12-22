@@ -1,7 +1,9 @@
 // ui/public/tool-files.mjs — the Files tool (issue 1064): a read-only browser of the tab's folder (a project's own, a run
 // member's, a chat's). One folder level at a time and one file as text; nothing here writes. The server keeps every
 // path inside the folder (src/core/tool-folder.mjs) and resolves the folder from the tab's ids.
+import { button, h as el } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { jsonFetch } from './http.mjs';
 import { scopeQuery } from './tool-tabs.mjs';
 import { previewKindFor } from './artifacts/common.mjs';
 import { loadPreview, NO_PREVIEW } from './artifacts/stage.mjs';
@@ -76,16 +78,9 @@ export function markLine(stage, line, endLine = null) {
 }
 
 export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const button = (cls, text) => { const b = make('button', cls, text); b.type = 'button'; return b; };
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
   const epochs = new Map();     // tab id → draw number: a later draw (or the tab leaving) wins over an answer in flight
-  async function getJson(url) {
-    const r = await fetch(url);
-    let j = null;
-    try { j = await r.json(); } catch { j = null; }
-    if (!r.ok) throw Object.assign(new Error((j && j.error) || `HTTP ${r.status}`), { status: r.status, code: j && j.code });
-    return j;
-  }
+  const getJson = (url) => jsonFetch('GET', url, null, { fetch });
 
   /** `focus`: a step the user took (a row, a crumb, Back, the member pick) — the redraw replaces the focused control, so
    *  the focus waits on the tool while it loads and then lands on the first row (or Back), never on <body>. */
@@ -144,7 +139,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     nav.replaceChildren();
     const parts = path ? path.split('/') : [];
     const crumb = (text, rel, current) => {
-      const b = button('tool-crumb', text);
+      const b = button(doc, text, { cls: 'tool-crumb' });
       if (current) b.setAttribute('aria-current', 'location');
       else b.addEventListener('click', () => go({ path: rel || undefined, file: undefined, line: undefined, endLine: undefined }));
       return b;
@@ -168,7 +163,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     const list = make('ul', 'tool-files-list');
     if (path) {
       const li = make('li', 'tool-files-item');
-      const up = button('tool-files-row is-up');
+      const up = button(doc, null, { cls: 'tool-files-row is-up' });
       up.append(icon(doc, 'arrow-up', 14), make('span', 'tool-files-name', 'Up one folder'));
       up.addEventListener('click', () => go({ path: path.split('/').slice(0, -1).join('/') || undefined }));
       li.append(up);
@@ -178,7 +173,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
       const isDir = e.type === 'dir' || (e.type === 'link' && e.target === 'dir');
       const isFile = e.type === 'file' || (e.type === 'link' && e.target === 'file');
       const li = make('li', 'tool-files-item');
-      const b = button(`tool-files-row is-${e.type}`);
+      const b = button(doc, null, { cls: `tool-files-row is-${e.type}` });
       b.disabled = !isDir && !isFile;
       if (e.type === 'link' && !e.target) b.title = 'This link leads outside the folder';
       b.append(icon(doc, isDir ? 'folder' : 'file', 14), make('span', 'tool-files-name', e.name));
@@ -200,7 +195,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     const v = make('div', 'tool-file');
     const head = make('div', 'tool-file-head');
     if (back) {
-      const b = button('btn btn-sm btn-quiet tool-file-back');
+      const b = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'tool-file-back' });
       b.append(icon(doc, 'chevron-left', 14), make('span', null, 'Folder'));
       b.addEventListener('click', back);
       head.append(b);
@@ -218,7 +213,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
       toggle.setAttribute('role', 'group');
       toggle.setAttribute('aria-label', 'Markdown view');
       for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
-        const m = button(null, label);
+        const m = button(doc, label);
         m.dataset.mode = mode;
         toggle.append(m);
       }
@@ -271,7 +266,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
   function infoBox(reason, rel, urls) {
     const box = make('div', 'tool-file-info');
     box.append(make('p', 'tool-note', reason));
-    const dl = button('btn btn-sm', 'Download');
+    const dl = button(doc, 'Download', { size: 'sm' });
     const msg = make('p', 'tool-note tool-error');
     msg.hidden = true;
     dl.addEventListener('click', async () => {

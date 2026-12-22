@@ -19,6 +19,8 @@ import { WORKSPACE_KEY_RE, readWorkspace } from '../../../src/core/workspaces.mj
 import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { BULK_ACTIONS } from '../../../src/shared/run-bulk.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
+import { LIVE_SET } from '../../../src/shared/run-status.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 import { pipeline } from 'node:stream';
 import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
 import { sendError } from '../http.mjs';
@@ -31,8 +33,7 @@ import { sendError } from '../http.mjs';
  * (or the teardown re-created the dir after the archive). False too, at once, when the run goes live again meanwhile
  * (a resume): the caller's own live check then answers. `ms` 0 only checks.
  */
-const LIVE_STATUSES = ['running', 'starting', 'created', 'pausing'];
-const liveInProcess = (id) => [...runs.values()].some((r) => (r.pipelineId === id || r.id === id) && LIVE_STATUSES.includes(String(r.status || '').toLowerCase()));
+const liveInProcess = (id) => [...runs.values()].some((r) => (r.pipelineId === id || r.id === id) && LIVE_SET.has(String(r.status || '').toLowerCase()));
 async function untilRunSettled(id, ms = 60000) {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -179,7 +180,6 @@ app.post('/api/runs/bulk', async (req, res) => {
   const { action, targets = [], groups = [] } = req.body || {};
   if (!BULK_ACTIONS.includes(action)) return badRequest(res, 'action must be stop, archive, delete or restore');
   if (!Array.isArray(targets) || !Array.isArray(groups) || targets.length + groups.length > 500) return badRequest(res, 'targets and groups must be arrays (500 at most)');
-  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   if (![...targets, ...groups].every((x) => isObj(x) && (x.members == null || (Array.isArray(x.members) && x.members.every(isObj)))))
     return badRequest(res, 'every target, group and member must be an object');
   const by = actorOf(req);
@@ -273,7 +273,7 @@ app.delete('/api/runs/:id', async (req, res) => {
       const fr = findPipelineRowById(id);
       if (fr && !fr.archived_at && (workModeOfRow(fr) === 'folder' || !!folderFacts(fr).changes)
         && !(await archiveKeepsWork(fr))
-        && !['running', 'starting', 'created', 'pausing'].includes(String(fr.status || '').toLowerCase())) { await stopMemberServices(id); closedFirst = true; }
+        && !LIVE_SET.has(String(fr.status || '').toLowerCase())) { await stopMemberServices(id); closedFirst = true; }
       return archivePipeline({
         workspaceKey: workspaceId || null,
         key: workspaceId ? null : (projectKey || null),

@@ -318,6 +318,10 @@ test('a policy with a Setup group validates; malformed Setup fields are dropped 
   }
   assert.equal(bad.doc.fields['setup.uiLevel'].value, 'advanced');   // the rest still applies
   assert.match(bad.warnings.find((w) => w.startsWith('models.roles')), /role "fast" is not one of deep \| everyday \| quick/);
+  // Each harness has its own efforts: Codex knows `minimal`, Claude does not.
+  const roleEffort = (harness, effort) => validateValue(fieldMeta('models.roles'), { [harness]: { deep: { model: 'm-1', effort } } });
+  assert.equal(roleEffort('codex', 'minimal'), null);
+  assert.match(roleEffort('claude', 'minimal'), /^claude\.deep: effort must be one of low \| medium/);
   assert.match(bad.warnings.find((w) => w.startsWith('setup.sync')), /unknown field "pushUrl"/);
 });
 

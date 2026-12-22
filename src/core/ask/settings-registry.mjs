@@ -15,7 +15,9 @@ import {
 } from '../settings.mjs';
 import { RUN_ENGINES, MODEL_ENGINES, ASK_ENGINES, EFFORTS, SUBAGENT_MODELS, effortsForEngine } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
-import { MODEL_ROLES, ROLE_LABELS, ROLE_HARNESSES, isCliDecides } from '../../shared/model-roles.mjs';
+import { isObj } from '../../shared/is.mjs';
+import { MODEL_ROLES, ROLE_LABELS, ROLE_HARNESSES, isCliDecides, jobSlot } from '../../shared/model-roles.mjs';
+import { HELPER_JOBS } from '../../shared/model-jobs.mjs';
 import { describeExecEnvs } from '../exec-env/index.mjs';
 import { DEFAULT_E2B_MAX_SANDBOXES, DEFAULT_E2B_MAX_WAIT_MIN } from '../exec-env/e2b-config.mjs';
 import { DEFAULT_DOCKER_MAX_SANDBOXES, DEFAULT_DOCKER_MAX_WAIT_MIN, DEFAULT_RESOURCES as DOCKER_DEFAULT_RESOURCES } from '../exec-env/backends/docker.mjs';
@@ -42,7 +44,6 @@ export const SETTING_EXCLUSIONS = Object.freeze([
 const exclusionOf = (id) => SETTING_EXCLUSIONS.find((e) => e.match.some((m) => id === m || id.startsWith(`${m}.`))) || null;
 const WRITE_NEVER = new Set(['root', 'projectsRoot', 'actions']);
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const canon = (v) => (Array.isArray(v) ? v.map(canon) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
 /** The same stored value? undefined and null both mean unset; key order never matters. */
 export const sameValue = (a, b) => JSON.stringify(canon(a ?? null)) === JSON.stringify(canon(b ?? null));
@@ -70,7 +71,6 @@ const CHAT_ENGINE = choice(ASK_ENGINES.map((e) => [e, engineLabel(e)]));
 const EXEC_ENV = choice(describeExecEnvs().map((e) => [e.name, e.label]));
 const NOTIFY = Object.freeze({ question: 'Approval / question needed', done: 'Run finished', error: 'Run failed', paused: 'Run paused', away: 'Away hours start or end' });
 const JOBS = Object.freeze({ title: 'Title model', classifier: 'Auto workflow classifier model', overview: 'Run overview model', prDescription: 'PR description model', memoryDefrag: 'Memory defragment model', workspaceScan: 'Workspace scan model', secondOpinion: 'Second-opinion reviewer model' });
-const CLAUDE_HELPER_KEYS = Object.freeze({ title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel' });
 const CODEX_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'memoryDefrag', 'workspaceScan', 'secondOpinion']);
 const SECOND_OPINION_ID = 'models.claude.secondOpinion';
 const RUN_JOBS = new Set(['title', 'classifier', 'overview', 'prDescription']);
@@ -130,6 +130,21 @@ const topKey = (key) => ({ read: (s) => ownKey(s, key), body: (unit) => ({ [key]
 /** A stored slot read as its {model, effort} only: a hand-edited extra field never reaches a reply or a Revert. */
 const pickPair = (p) => (p ? Object.fromEntries(['model', 'effort'].filter((k) => Object.hasOwn(p, k)).map((k) => [k, p[k]])) : null);
 const pairDef = (id, label, group, engine, read, body) => userDef({ id, label, group, read: (s) => pickPair(read(s)), body, fmt: pairText, allowed: pairAllowed(engine), check: pairCheck(engine) });
+/** The {model, effort} pair of a job that always runs on Claude, stored under a top-level settings `key` of its own.
+ *  `assert` is the Settings page's own check of that key. */
+const claudePairDef = ({ id, label, key, assert }) => userDef({ id, label, group: 'Models', fmt: pairText, allowed: pairAllowed('claude'),
+  read: (s) => {
+    const { model, effort } = isObj(s[key]) ? s[key] : {};
+    return typeof model === 'string' && model.trim() ? { model: model.trim(), ...(typeof effort === 'string' && effort ? { effort } : {}) } : null;
+  },
+  body: (unit) => ({ [key]: unit && unit.model ? { model: unit.model, effort: unit.effort || '' } : null }),
+  check: async (v, ctx) => {
+    const pair = assert(v, await ctx.models());
+    if (!pair) return null;
+    const value = { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) };
+    await ctx.slot([{ id: ctx.def.id, engine: 'claude', value }]);   // in the catalog is not enough: it must run on Claude
+    return value;
+  } });
 
 function buildUserDefs(roles, scanDefaults) {
   const defs = [
@@ -232,7 +247,7 @@ function buildUserDefs(roles, scanDefaults) {
       read: (s) => pickPair(isObj(s.modelRoles) && isObj(s.modelRoles[e]) && isObj(s.modelRoles[e][r]) ? s.modelRoles[e][r] : null),
       body: (unit) => ({ modelRoles: { [e]: { [r]: unit ?? null } } }),
       fmt: pairText, allowed: `a model ${engineLabel(e)} can run, with any effort`, check: roleCheck(e) }))),
-    ...Object.entries(CLAUDE_HELPER_KEYS).map(([job, key]) => userDef({ id: `models.claude.utility.${job}`, label: `${JOBS[job]} (${engineLabel('claude')})`, group: 'Models',
+    ...HELPER_JOBS.claude.filter((j) => j.modelOnly).map((j) => [j.key, jobSlot('claude', j.key)]).map(([job, key]) => userDef({ id: `models.claude.utility.${job}`, label: `${JOBS[job]} (${engineLabel('claude')})`, group: 'Models',
       fmt: pairText, allowed: '{"model": a Claude model from list_models}',
       read: (s) => (typeof s[key] === 'string' && s[key].trim() ? { model: s[key].trim() } : null),
       body: (unit) => ({ [key]: unit && unit.model ? unit.model : '' }),
@@ -244,41 +259,11 @@ function buildUserDefs(roles, scanDefaults) {
         return value;
       } })),
     // The agent wizard's Generate: always Claude and project-less, so user scope only (not a cascade id).
-    userDef({ id: AGENT_GEN_ID, label: 'Agent generation model', group: 'Models', fmt: pairText, allowed: pairAllowed('claude'),
-      read: (s) => (isObj(s.agentGenModel) && typeof s.agentGenModel.model === 'string' && s.agentGenModel.model.trim()
-        ? { model: s.agentGenModel.model.trim(), ...(typeof s.agentGenModel.effort === 'string' && s.agentGenModel.effort ? { effort: s.agentGenModel.effort } : {}) } : null),
-      body: (unit) => ({ agentGenModel: unit && unit.model ? { model: unit.model, effort: unit.effort || '' } : null }),
-      check: async (v, ctx) => {
-        const pair = assertAgentGenModelInput(v, await ctx.models());
-        if (!pair) return null;
-        const value = { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) };
-        await ctx.slot([{ id: ctx.def.id, engine: 'claude', value }]);   // in the catalog is not enough: it must run on Claude
-        return value;
-      } }),
+    claudePairDef({ id: AGENT_GEN_ID, label: 'Agent generation model', key: 'agentGenModel', assert: assertAgentGenModelInput }),
     // Smart run naming's one call: always Claude and project-less, so user scope only (not a cascade id).
-    userDef({ id: NAMING_ID, label: 'Run naming model', group: 'Models', fmt: pairText, allowed: pairAllowed('claude'),
-      read: (s) => (isObj(s.namingModel) && typeof s.namingModel.model === 'string' && s.namingModel.model.trim()
-        ? { model: s.namingModel.model.trim(), ...(typeof s.namingModel.effort === 'string' && s.namingModel.effort ? { effort: s.namingModel.effort } : {}) } : null),
-      body: (unit) => ({ namingModel: unit && unit.model ? { model: unit.model, effort: unit.effort || '' } : null }),
-      check: async (v, ctx) => {
-        const pair = assertNamingModelInput(v, await ctx.models());
-        if (!pair) return null;
-        const value = { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) };
-        await ctx.slot([{ id: ctx.def.id, engine: 'claude', value }]);
-        return value;
-      } }),
+    claudePairDef({ id: NAMING_ID, label: 'Run naming model', key: 'namingModel', assert: assertNamingModelInput }),
     // The Second-opinion reviewer: a Claude { model, effort } pair on its own key, user scope only.
-    userDef({ id: SECOND_OPINION_ID, label: `${JOBS.secondOpinion} (${engineLabel('claude')})`, group: 'Models', fmt: pairText, allowed: pairAllowed('claude'),
-      read: (s) => (isObj(s.secondOpinionModel) && typeof s.secondOpinionModel.model === 'string' && s.secondOpinionModel.model.trim()
-        ? { model: s.secondOpinionModel.model.trim(), ...(typeof s.secondOpinionModel.effort === 'string' && s.secondOpinionModel.effort ? { effort: s.secondOpinionModel.effort } : {}) } : null),
-      body: (unit) => ({ secondOpinionModel: unit && unit.model ? { model: unit.model, effort: unit.effort || '' } : null }),
-      check: async (v, ctx) => {
-        const pair = assertSecondOpinionModelInput(v, await ctx.models());
-        if (!pair) return null;
-        const value = { model: pair.model, ...(pair.effort ? { effort: pair.effort } : {}) };
-        await ctx.slot([{ id: ctx.def.id, engine: 'claude', value }]);
-        return value;
-      } }),
+    claudePairDef({ id: SECOND_OPINION_ID, label: `${JOBS.secondOpinion} (${engineLabel('claude')})`, key: 'secondOpinionModel', assert: assertSecondOpinionModelInput }),
     ...CODEX_JOBS.map((job) => pairDef(RUN_JOBS.has(job) ? `models.codex.utility.${job}` : `models.codex.${job}`, `${JOBS[job]} (${engineLabel('codex')})`, 'Models', 'codex',
       (s) => (isObj(s.utilityModels) && isObj(s.utilityModels.codex) && isObj(s.utilityModels.codex[job]) ? s.utilityModels.codex[job] : null),
       (unit) => ({ utilityModels: { codex: { [job]: unit ?? null } } }))),

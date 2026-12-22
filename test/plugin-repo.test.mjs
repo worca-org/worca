@@ -401,6 +401,13 @@ test('plugin repo git calls carry the host-scoped Bitbucket helper too (a git-ba
   assert.ok(Object.values(env).includes(BB_GIT_CREDENTIAL_HELPER));
 });
 
+test('plugin repo git calls get no secret they have no use for: a Bitbucket Server or tracker token, a write token', async () => {
+  const env = await withEnv({ WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined,
+    WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined,
+    WORCA_ADO_WRITE_TOKEN: 'ado-write', WORCA_BB_WRITE_TOKEN: 'bb-write', WORCA_BB_SERVER_TOKEN: 'bbs-tok', WORCA_JIRA_TOKEN: 'jira-tok' }, () => pluginGitEnv());
+  for (const v of ['ado-write', 'bb-write', 'bbs-tok', 'jira-tok']) assert.equal(Object.values(env).includes(v), false, v);
+});
+
 test('discoverAtCommit: discovery at a given commit of a checkout — index authoritative, version read from that commit', async () => {
   const root = mkdtempSync(join(scratch, 'disc-'));
   await git(root, 'init', '-q', '-b', 'main');

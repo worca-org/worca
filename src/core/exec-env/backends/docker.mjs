@@ -19,7 +19,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { engineCredential, remotePreflight } from '../policy.mjs';
 import { REMOTE_ENGINES } from '../../../shared/exec-env.mjs';
-import { parseAllow, parseHostList, hostMatches } from '../../egress-proxy.mjs';
+import { hostMatches } from '../../egress-proxy.mjs';
+import { sandboxAllowList } from '../../sandbox-egress.mjs';
 import { redactHead, redactLastLines } from '../../ask/redact.mjs';
 import { dockerBaseVersion, defaultImageName, projectImageName, renderSandboxDockerfile, renderSandboxProjectDockerfile,
   isImageRef, DEFAULT_IMAGE_REPO } from './docker-image.mjs';
@@ -149,8 +150,8 @@ function call(runner, args, { input = null, timeoutMs = CALL_TIMEOUT_MS, onLine 
     try { child = runner.spawn(args, { stdin: input !== null, env }); } catch (err) { reject(unreachableError(err?.code || err?.message, err)); return; }
     const out = []; let err = ''; let lineBuf = ''; let settled = false;
     const line = (d) => { if (!onLine) return; lineBuf += d; let i; while ((i = lineBuf.indexOf('\n')) >= 0) { try { onLine(lineBuf.slice(0, i)); } catch { /* a listener */ } lineBuf = lineBuf.slice(i + 1); } };
-    child.stdout.on('data', (d) => { out.push(Buffer.from(d)); if (onLine) line(String(d)); });
-    child.stderr.on('data', (d) => { err = (err + d).slice(-KEEP_STDERR); line(String(d)); });
+    child.stdout?.on('data', (d) => { out.push(Buffer.from(d)); if (onLine) line(String(d)); });
+    child.stderr?.on('data', (d) => { err = (err + d).slice(-KEEP_STDERR); line(String(d)); });
     const timer = timeoutMs ? setTimeout(() => { if (settled) return; settled = true; try { child.kill('SIGKILL'); } catch { /* gone */ } reject(unreachableError(`docker ${args[0]} did not answer within ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs) : null;
     timer?.unref?.();
     child.on('error', (e) => { if (settled) return; settled = true; clearTimeout(timer); reject(unreachableError(e?.code === 'ENOENT' ? 'the docker command is not installed' : e?.code || e?.message, e)); });
@@ -160,7 +161,7 @@ function call(runner, args, { input = null, timeoutMs = CALL_TIMEOUT_MS, onLine 
       const buf = Buffer.concat(out);
       resolve({ code: code ?? 1, stdout: binary ? buf : buf.toString('utf8'), stderr: err });
     });
-    if (input !== null) { child.stdin.on('error', () => {}); child.stdin.end(input); }
+    if (input !== null) { child.stdin?.on('error', () => {}); child.stdin?.end(input); }
   });
 }
 
@@ -304,10 +305,10 @@ export function dockerClient(runner, { env = process.env, resources = null, look
     let child;
     try { child = runner.spawn(args, { env: pass, stdin }); } catch (err) { throw unreachableError(err?.code || err?.message, err); }
     let out = ''; let err = ''; let killed = false; let timedOut = false; let killing = null;
-    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8');
     // A stdin command is the long-lived model relay: its stdout carries every request body, so none of it is kept.
-    child.stdout.on('data', (d) => { if (!stdin && out.length < KEEP_OUTPUT) out += d; try { onStdout?.(d); } catch { /* a listener */ } });
-    child.stderr.on('data', (d) => { if (!stdin) err = (err + d).slice(-KEEP_STDERR); try { onStderr?.(d); } catch { /* a listener */ } });
+    child.stdout?.on('data', (d) => { if (!stdin && out.length < KEEP_OUTPUT) out += d; try { onStdout?.(d); } catch { /* a listener */ } });
+    child.stderr?.on('data', (d) => { if (!stdin) err = (err + d).slice(-KEEP_STDERR); try { onStderr?.(d); } catch { /* a listener */ } });
     child.stdin?.on?.('error', () => {});
     const closed = new Promise((res) => {
       child.once('error', (e) => res({ spawnError: e }));
@@ -595,12 +596,13 @@ export function dockerServerIdentity(env = process.env) {
   return { id: `docker:${where}`, label: `Docker on this machine (${where})` };
 }
 
-/** The sandbox network of a project whose `egress` is `allow`: WORCA_EGRESS_ALLOW (empty: the default list; ".x" is x
- *  and its subdomains) minus WORCA_EGRESS_DENY, enforced by Worca's relay (docker-egress.mjs); null while it is open. */
+/** The sandbox network of a project whose `egress` is `allow`: the same list as an E2B sandbox (sandboxAllowList; empty:
+ *  the default list; ".x" is x and its subdomains) minus WORCA_EGRESS_DENY, enforced by Worca's relay
+ *  (docker-egress.mjs); null while it is open. */
 export function dockerNetwork({ config = {}, env = process.env } = {}) {
   if (config?.egress !== 'allow') return null;
-  const deny = parseHostList(env.WORCA_EGRESS_DENY).filter((d) => d !== '.invalid');
-  const allowOut = parseAllow(env.WORCA_EGRESS_ALLOW).filter((a) => !deny.includes(a) && !deny.some((d) => !a.startsWith('.') && hostMatches(a, d, { subdomainsOnly: true })));
+  const { allow, deny } = sandboxAllowList(env);
+  const allowOut = allow.filter((a) => !deny.includes(a) && !deny.some((d) => !a.startsWith('.') && hostMatches(a, d, { subdomainsOnly: true })));
   return { allowOut, denyOut: deny };
 }
 

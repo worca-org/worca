@@ -383,6 +383,17 @@ test('network: open is null; allow is WORCA_EGRESS_ALLOW (or the default list) m
   assert.match(dockerBackend.networkHelp, /raw socket reaches nothing/);
 });
 
+test('network: in a box the operator\'s list arrives as WORCA_SANDBOX_EGRESS_ALLOW, which wins, as for an E2B sandbox', () => {
+  const allow = (env) => dockerNetwork({ config: { egress: 'allow' }, env });
+  assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example,.acme.example' }), { allowOut: ['git.acme.example', '.acme.example'], denyOut: [] });
+  assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example,b.acme.example', WORCA_EGRESS_ALLOW: 'pypi.org', WORCA_EGRESS_DENY: 'b.acme.example,.invalid' }),
+    { allowOut: ['git.acme.example'], denyOut: ['b.acme.example'] });
+  assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: '', WORCA_EGRESS_ALLOW: 'pypi.org' }).allowOut, allow({}).allowOut, 'set empty means the default list');
+  // Its own subtraction: names and addresses stay together, and a denied subdomain stays reachable only through its wildcard.
+  assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: '.acme.example,a.acme.example,10.0.0.5', WORCA_EGRESS_DENY: '.acme.example,10.0.0.0/8' }),
+    { allowOut: ['10.0.0.5'], denyOut: ['.acme.example', '10.0.0.0/8'] });
+});
+
 test('settings: dockerSandbox memory, cpus, pids and runtime are checked; build proxies never carry a login or loopback', () => {
   assert.deepEqual(sandboxResources(undefined), { resources: { memory: '4g', cpus: 2, pids: 2048, runtime: null }, warnings: [] });
   assert.deepEqual(sandboxResources({ memory: '8G', cpus: 4, pids: 4096, runtime: 'runsc' }).resources, { memory: '8g', cpus: 4, pids: 4096, runtime: 'runsc' });

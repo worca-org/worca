@@ -5,14 +5,14 @@
 // or recoloured. The picker owns three snapshot-visible hidden inputs (.agent-f-icon, .agent-f-iconimage,
 // .agent-f-iconstaged); every other control carries `aip-transient` so the form's unsaved-changes snapshot skips it.
 import { agentIconOf } from './graph/view.mjs';
-import { icon } from './icons.mjs';
+import { button, h as make } from './dom.mjs';
+import { icon, strokeSvg } from './icons.mjs';
 import {
   ICON_IMAGE_EDGE, ICON_IMAGE_MAX_BYTES, ICON_SOURCE_MAX_BYTES, checkIconFile, checkIconName, checkPastedMarkup, fileNameToIconName, imageDataUrl, isIconImageUrl,
 } from '../../src/shared/graph/agent-icon.mjs';
 import { buildGallery, filterGallery } from '../../src/shared/graph/icon-gallery.mjs';
 
 const ICONS_URL = '/api/agent-icons';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const PINNED_ID = 'current';
 const MSG_SOURCE_TOO_BIG = 'That file is larger than 5 MB. Choose a smaller image.';
 const MSG_UNREADABLE_FILE = 'That file could not be read as an image.';
@@ -78,20 +78,10 @@ export function createAgentIconPicker({
   const listeners = [];
 
   // ── tiny DOM helpers ───────────────────────────────────────────────────────
-  const h = (tag, cls, txt) => {
-    const e = doc.createElement(tag);
-    if (cls) e.className = cls;
-    if (txt !== undefined) e.textContent = txt;
-    return e;
-  };
+  const h = (tag, cls, txt) => make(doc, tag, cls, txt);
   const on = (target, type, fn, capture = false) => {
     target.addEventListener(type, fn, capture);
     listeners.push(() => target.removeEventListener(type, fn, capture));
-  };
-  const button = (cls, label) => {
-    const b = h('button', `btn btn-sm ${cls}`, label);
-    b.type = 'button';
-    return b;
   };
   const hiddenInput = (cls) => {
     const i = h('input', cls);
@@ -99,14 +89,7 @@ export function createAgentIconPicker({
     return i;
   };
   const glyphSvg = (body) => {
-    const s = doc.createElementNS(SVG_NS, 'svg');
-    s.setAttribute('viewBox', '0 0 24 24');
-    s.setAttribute('fill', 'none');
-    s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '2');
-    s.setAttribute('stroke-linecap', 'round');
-    s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
+    const s = strokeSvg(doc, []);
     s.innerHTML = body;                                  // agentIconOf output: sanitised, or the shipped placeholder
     return s;
   };
@@ -164,8 +147,8 @@ export function createAgentIconPicker({
   fileInput.type = 'file';
   fileInput.accept = 'image/png,image/svg+xml,.png,.svg';
   fileInput.hidden = true;
-  const uploadBtn = button('aip-upload', 'Upload image');
-  const pasteBtn = button('aip-paste-toggle', 'Paste markup');
+  const uploadBtn = button(doc, 'Upload image', { size: 'sm', cls: 'aip-upload' });
+  const pasteBtn = button(doc, 'Paste markup', { size: 'sm', cls: 'aip-paste-toggle' });
   pasteBtn.setAttribute('aria-expanded', 'false');
   const actions = h('div', 'aip-actions');
   actions.append(uploadBtn, pasteBtn, fileInput);
@@ -185,8 +168,8 @@ export function createAgentIconPicker({
   nameInput.maxLength = 40;
   nameInput.placeholder = 'Name this icon';
   nameInput.setAttribute('aria-label', 'Icon name');
-  const addBtn = button('btn-primary aip-add', 'Add to gallery');
-  const cancelBtn = button('aip-cancel', 'Cancel');
+  const addBtn = button(doc, 'Add to gallery', { size: 'sm', variant: 'primary', cls: 'aip-add' });
+  const cancelBtn = button(doc, 'Cancel', { size: 'sm', cls: 'aip-cancel' });
   const stageActions = h('div', 'aip-stage-actions');
   stageActions.append(cancelBtn, addBtn);                 // Cancel, then the primary, on the right
   stage.append(nameInput, stageActions);
@@ -296,7 +279,7 @@ export function createAgentIconPicker({
     if (!shown.length) {
       const empty = h('div', 'aip-empty');
       empty.append(h('span', '', `No icons found for "${trim(query)}".`));
-      const clear = button('aip-clear', 'Clear search');
+      const clear = button(doc, 'Clear search', { size: 'sm', cls: 'aip-clear' });
       empty.appendChild(clear);
       gallery.appendChild(empty);
     }

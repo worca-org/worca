@@ -7,9 +7,11 @@ import { readdir, lstat, stat, mkdir, readlink, symlink, open } from 'node:fs/pr
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { worcaHome } from './projects.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { samePath } from './project-kind.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { inRealFolder } from './real-folder.mjs';
+import { abortError } from './async-util.mjs';
 import { readAtMost, readRegularText } from './regular-file.mjs';
 
 export { readAtMost, readRegularText };
@@ -62,7 +64,6 @@ export function sizeLabel(bytes) {
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
-const within = (p, root) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
 
 // M3: Node has no openat, and O_NOFOLLOW guards only a path's last part: a FOLDER above swapped for a link (by a process an
 // agent left behind) between a containment check and an open resolves the lstat and the open alike through it. Linux — the
@@ -78,7 +79,8 @@ const fdPaths = process.platform === 'linux'
 async function fdInside(fd, root) {
   if (!fdPaths.resolve) return true;
   if (!root) return false;
-  try { const p = await fdPaths.resolve(fd); return typeof p === 'string' && within(p, root); } catch { return false; }
+  // A handle on something that is no path (`pipe:[7]`) is nowhere: read as a path, it would be one below the current folder.
+  try { const p = await fdPaths.resolve(fd); return isAbsolute(p) && pathInside(root, p); } catch { return false; }
 }
 /** Tests: swap the descriptor pair (`resolve(fd)` → its real path; `dir(fd)` → a path that lists the open folder, null to
  *  list by path) to drive the Linux checks on any OS. Returns the previous pair, to pass back. */
@@ -88,23 +90,13 @@ export const _testing = {
 
 const folds = (platform) => platform === 'darwin' || platform === 'win32';
 const toPosix = (p) => String(p).split(sep).join('/');
-const isInside = (child, parent, platform) => {
-  const rel = relative(parent, child);
-  if (!rel) return samePath(child, parent, platform);
-  if (rel.startsWith('..') || isAbsolute(rel)) {
-    if (!folds(platform)) return false;
-    const c = child.toLowerCase(); const p = parent.toLowerCase();
-    return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep);
-  }
-  return true;
-};
 
 const WORCA_HOME_REFUSAL = Object.freeze({ error: "This folder is worca's own data folder.", code: 'FOLDER_IS_WORCA_HOME' });
 
 function worcaHomeRefusal(root, home, platform) {
   const r = real(root); const h = real(home);
   if (samePath(r, h, platform)) return { ...WORCA_HOME_REFUSAL };
-  for (const sub of ['runs', 'store']) if (isInside(r, join(h, sub), platform)) return { ...WORCA_HOME_REFUSAL };
+  for (const sub of ['runs', 'store']) if (pathInside(join(h, sub), r, { fold: folds(platform) })) return { ...WORCA_HOME_REFUSAL };
   return null;
 }
 
@@ -315,7 +307,7 @@ export function rewriteLinkTarget(target, fromRoots, toRoot) {
   return target;
 }
 
-function abortError() { const e = new Error('The folder copy was aborted'); e.name = 'AbortError'; e.code = 'ABORT_ERR'; return e; }
+const stopError = () => abortError('The folder copy was aborted', { code: 'ABORT_ERR' });
 
 /** Copy `root` to `dest` (a fresh dir) and describe what the copy starts with. */
 export async function copyFolder(root, dest, { limits = folderCopyLimits(), home = worcaHome(), platform = process.platform, signal, onWarn = () => {} } = {}) {
@@ -341,7 +333,7 @@ export async function copyFolder(root, dest, { limits = folderCopyLimits(), home
   };
   for (const e of entries) {
     if (e.type !== 'dir') continue;
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     // dir modes are not restored: the copy stays writable. Never `recursive` (c6): the walk is pre-order, so the parent
     // exists, and an EEXIST means the run disk folds names — `Docs/` and `docs/` of a case-sensitive source would merge.
     try { await mkdir(destOf(e.rel)); } catch (err) {
@@ -350,7 +342,7 @@ export async function copyFolder(root, dest, { limits = folderCopyLimits(), home
     }
   }
   const one = async (e) => {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const dst = destOf(e.rel);
     if (dst.length > 259) longPath = true;
     if (e.type === 'file') {
@@ -397,7 +389,7 @@ export async function copyFolder(root, dest, { limits = folderCopyLimits(), home
     nFiles++;
   };
   for (let i = 0; i < work.length; i += COPY_PARALLEL) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     await Promise.all(work.slice(i, i + COPY_PARALLEL).map(one));
   }
   const unread = unreadableWarning(unreadList.sort(byCodeUnit));
@@ -467,7 +459,7 @@ async function sniffBinary(path, root) {
 function parentInside(abs, rootReal) {
   let d;
   try { d = realpathSync(dirname(abs)); } catch { return false; }
-  return within(d, rootReal);
+  return pathInside(rootReal, d);
 }
 
 /** A run member's copy root, checked from server-trusted parts: a real folder (never a link) whose realpath is exactly

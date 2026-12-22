@@ -6,9 +6,10 @@
 // not the Worca home's database and settings modules, which roughly doubled a worker's start.
 import { realpathSync, statSync, fstatSync, readdirSync, readSync, closeSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { join, isAbsolute, resolve, sep } from 'node:path';
+import { join, isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { ASK_DENY_RULES, askPathDenied, globMatcher, toPosix } from './deny-rules.mjs';
+import { pathInside } from '../fs-scope.mjs';
 import { PEM_KEY_RE, redactAskText } from './redact.mjs';
 import { openRegularFileSync } from '../regular-file.mjs';
 
@@ -45,9 +46,8 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
   const pins = Array.isArray(pinned) && pinned.length === roots.length ? pinned : roots.map(real);
   const rootReal = (i) => { const now = real(roots[i]); return now !== null && (pins[i] == null || now === pins[i]) ? now : null; };
   const rootReals = () => roots.map((_, i) => rootReal(i)).filter(Boolean);
-  const inside = (p, r) => p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
   /** The root a checked path is in, for the open (readHead). */
-  const rootOf = (p) => rootReals().find((r) => inside(p, r)) ?? '';
+  const rootOf = (p) => rootReals().find((r) => pathInside(r, p)) ?? '';
   const denied = (p) => askPathDenied(p, { rules, home });
   function check(raw, tool) {
     const want = typeof raw === 'string' ? raw.trim() : '';
@@ -56,7 +56,7 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     const abs = resolve(want);
     const rp = real(abs);
     if (!rp) throw new AskFileError(`${tool}: ${abs} does not exist`);
-    if (!rootReals().some((r) => inside(rp, r))) throw new AskFileError(`${tool}: ${abs} is ${outsideText}`);
+    if (!rootReals().some((r) => pathInside(r, rp))) throw new AskFileError(`${tool}: ${abs} is ${outsideText}`);
     const rule = denied(abs) || denied(rp);
     if (rule) throw new AskFileError(`${tool}: ${abs} is protected (${rule})`);
     return rp;

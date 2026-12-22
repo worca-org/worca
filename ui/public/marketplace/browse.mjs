@@ -4,27 +4,15 @@ import { KIND_ORDER, KINDS, chip, glyphTile, kindTile, addsSummary, secretsSumma
 import { filterCatalog, groupCatalog, facetCounts, marketplaceHealth, shortDate } from './catalog.mjs';
 import { relTime, renderNeedsGit } from '../plugins-view.mjs';
 import { fieldError, clearFieldErrors } from '../feedback.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 const EMPTY_URL = 'Enter a marketplace repo (https://github.com/owner/repo, owner/repo, or a local path).';
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
 
 /** A Browse tile: button.mk-tile[data-key]; its accessible name is its visible text (LC-P3-14). */
 export function renderTile(doc, item) {
-  const tile = button(doc, 'mk-tile');
+  const tile = button(doc, null, { cls: 'mk-tile' });
   tile.dataset.key = item.key;
   tile.dataset.focusKey = `tile:${item.key}`;
   const meta = make(doc, 'span', 'mk-tile-meta');
@@ -96,7 +84,7 @@ export function renderNoMarketplaces(doc, { onAdd }) {
 }
 
 function facet(doc, { attr, value, label, n, pressed, tone = null, chipEl = null }) {
-  const b = button(doc, 'mk-facet');
+  const b = button(doc, null, { cls: 'mk-facet' });
   b.dataset[attr] = value;
   b.dataset.focusKey = `${attr}:${value}`;
   b.setAttribute('aria-pressed', String(pressed));
@@ -137,7 +125,7 @@ function empty(doc, state) {
   const q = state.filters.q.trim();
   box.append(glyphTile(doc, 'search', 'n', { size: 'lg' }));
   if (q) box.append(make(doc, 'h3', 'mk-empty-title', `No plugins match “${q}”`));
-  box.append(corpus, q ? button(doc, 'btn mk-clear-search', 'Clear search') : button(doc, 'btn mk-clear-filters', 'Clear filters'));
+  box.append(corpus, q ? button(doc, 'Clear search', { cls: 'btn mk-clear-search' }) : button(doc, 'Clear filters', { cls: 'btn mk-clear-filters' }));
   return box;
 }
 
@@ -154,7 +142,7 @@ function shell(doc, panel, page) {
   search.placeholder = 'Search plugins';
   search.setAttribute('aria-label', 'Search plugins');
   search.autocomplete = 'off';
-  const clear = button(doc, 'btn btn-quiet btn-sm btn-icon mk-search-clear');
+  const clear = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-search-clear' });
   clear.setAttribute('aria-label', 'Clear search');
   clear.append(icon(doc, 'x', 14));
   clear.hidden = true;
@@ -207,13 +195,13 @@ function header(doc, state, el, page) {
   } else if (syncedAt) {
     el.append(make(doc, 'span', 'mk-meta mk-synced', `Synced ${relTime(syncedAt)}`));
   }
-  const refresh = button(doc, 'btn btn-quiet btn-icon mk-refresh');
+  const refresh = button(doc, null, { variant: 'quiet', cls: 'btn-icon mk-refresh' });
   refresh.setAttribute('aria-label', 'Refresh marketplaces');
   refresh.dataset.focusKey = 'refresh';
   refresh.append(icon(doc, 'refresh', 16));
   if (state.refreshing) { refresh.setAttribute('aria-disabled', 'true'); refresh.setAttribute('aria-busy', 'true'); }
   refresh.addEventListener('click', () => { if (!page.state.refreshing) page.load({ refresh: true }); });
-  const add = button(doc, 'btn mk-add-mkt');
+  const add = button(doc, null, { cls: 'btn mk-add-mkt' });
   add.dataset.focusKey = 'add-mkt';
   add.append(icon(doc, 'plus', 16), 'Add marketplace');
   add.addEventListener('click', () => page.act('openAddMarketplace', { opener: add }));

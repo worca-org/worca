@@ -8,24 +8,12 @@
 import { renderHarnessTiles } from './harness-tiles.mjs';
 import { modelMark } from './brand-marks.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 
 const str = (v) => (typeof v === 'string' && v ? v : '');
 /** /api/config rows carry `upstreamModel`, not `upstream`: what the mark's vendor lookup reads (as model-picker.mjs). */
 const withUpstream = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
-
-function make(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
 
 /** A block under its small heading (h2.mdl-sect). */
 function block(doc, title, level) {
@@ -40,7 +28,7 @@ function block(doc, title, level) {
 function harnessLine(doc, vm) {
   const line = make(doc, 'div', 'mdl-jobs-line');
   line.dataset.minLevel = 'expert';
-  const def = button(doc, 'btn btn-sm mdl-default-btn', 'Default for new runs');
+  const def = button(doc, 'Default for new runs', { size: 'sm', cls: 'mdl-default-btn' });
   def.setAttribute('aria-pressed', String(!!vm.isDefault));
   def.disabled = !vm.canDefault;
   if (str(vm.defaultTitle)) def.title = vm.defaultTitle;
@@ -51,7 +39,7 @@ function harnessLine(doc, vm) {
 /** One role tile, the button of its own picker: the role and what it is for, the model (mark, name, chevron) and its
  *  effort ("xhigh effort", "Model default effort"; nothing while the role is unset). */
 function roleTile(doc, r) {
-  const tile = button(doc, 'mdl-tile');
+  const tile = button(doc, null, { cls: 'mdl-tile' });
   tile.dataset.setting = r.id;
   tile.setAttribute('aria-haspopup', 'menu');
   tile.setAttribute('aria-expanded', 'false');
@@ -86,7 +74,7 @@ function jobRow(doc, r) {
   txt.append(make(doc, 'span', 'mdl-job-name', r.name), make(doc, 'span', 'mdl-job-sub', str(r.sub)));
   const control = make(doc, 'div', 'drow-control');
   const effort = str(r.effort);
-  const pick = button(doc, r.inherit ? 'mdl-pick inherit' : 'mdl-pick');
+  const pick = button(doc, null, { cls: r.inherit ? 'mdl-pick inherit' : 'mdl-pick' });
   pick.setAttribute('aria-haspopup', 'menu');
   pick.setAttribute('aria-expanded', 'false');
   pick.setAttribute('aria-label', `Model for ${r.name}: ${r.text}${effort ? `, effort ${effort}` : ''}`);
@@ -96,12 +84,12 @@ function jobRow(doc, r) {
   pick.append(icon(doc, 'chevron-down', 14));
   control.append(pick);
   if (r.canTest) {
-    const t = button(doc, 'btn btn-quiet btn-sm mdl-job-test', 'Test');
+    const t = button(doc, 'Test', { size: 'sm', variant: 'quiet', cls: 'mdl-job-test' });
     t.setAttribute('aria-label', `Test the model for ${r.name}`);
     control.append(t);
   }
   if (r.own) {
-    const x = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-job-clear');
+    const x = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-job-clear' });
     x.setAttribute('aria-label', `Remove the override for ${r.name}`);
     x.append(icon(doc, 'x', 14));
     control.append(x);
@@ -122,7 +110,7 @@ function jobCard(doc, s) {
   const head = make(doc, 'div', 'card-head mdl-card-h');
   head.append(make(doc, 'h2', null, s.title), make(doc, 'span', 'badge', String(s.count)));
   if (str(s.overrideLabel)) {
-    const over = button(doc, 'btn btn-sm mdl-override');
+    const over = button(doc, null, { size: 'sm', cls: 'mdl-override' });
     over.setAttribute('aria-haspopup', 'dialog');
     over.setAttribute('aria-expanded', 'false');
     over.append(icon(doc, 'plus', 14), doc.createTextNode(s.overrideLabel));
@@ -135,7 +123,7 @@ function jobCard(doc, s) {
     const more = make(doc, 'div', 'mdl-more-line');
     more.append(make(doc, 'span', null, str(s.moreText)));
     if (s.canFold) {
-      const all = button(doc, 'btn btn-quiet btn-sm mdl-show-all', s.showingAll ? 'Show less' : 'Show all');
+      const all = button(doc, s.showingAll ? 'Show less' : 'Show all', { size: 'sm', variant: 'quiet', cls: 'mdl-show-all' });
       all.dataset.minLevel = 'expert';
       more.append(all);
     }
@@ -177,7 +165,7 @@ export function renderJobs(vm, { doc = globalThis.document, engines = null, lock
   for (const s of vm.sections || []) root.append(jobCard(doc, s));
   const bar = make(doc, 'div', 'mdl-savebar');
   bar.hidden = !vm.dirty;
-  bar.append(make(doc, 'span', 'note', str(vm.dirtyText)), button(doc, 'btn mdl-discard', 'Discard'), button(doc, 'btn btn-primary mdl-save', 'Save'));
+  bar.append(make(doc, 'span', 'note', str(vm.dirtyText)), button(doc, 'Discard', { cls: 'btn mdl-discard' }), button(doc, 'Save', { variant: 'primary', cls: 'mdl-save' }));
   root.append(bar);
   return root;
 }
@@ -241,7 +229,7 @@ export function openOverrideMenu({ doc, win, anchor, section, onPick }) {
     head.append(make(doc, 'span', null, words), n);
     list.append(head);
     const items = mine.map((c) => {
-      const b = button(doc, 'menu-item');
+      const b = button(doc, null, { cls: 'menu-item' });
       b.setAttribute('role', 'menuitem');
       b.tabIndex = -1;
       b.dataset.setting = c.id;

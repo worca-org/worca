@@ -6,11 +6,12 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
-import { SEQUENCE_CARD_TYPE, buildRunSequenceCard, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
+import { SEQUENCE_CARD_TYPE, buildRunProposalCard, buildRunSequenceCard, createCardHolds, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
+import { PROJECT_CARD } from './fixtures/run-proposal-card.mjs';
 
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
@@ -37,12 +38,12 @@ const block = (card = SEQ, extra = {}) => ({ kind: 'card', id: 'card_00a0c501', 
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
-  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: [], cleared: [], subs: 0, unsubs: 0, branchReads: 0, branchOpts: [] };
+  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: 0, subs: 0, unsubs: 0, branchReads: 0, branchOpts: [] };
   const listeners = new Set();
-  dom.window.setInterval = (fn, ms) => { rec.intervals.push({ fn, ms }); return rec.intervals.length; };
-  dom.window.clearInterval = (n) => { rec.cleared.push(n); };
+  dom.window.setInterval = () => { rec.intervals += 1; return rec.intervals; };
   const ctx = {
     doc, win: dom.window,
+    ...(over.now ? { now: over.now } : {}),
     threadId: () => TID,
     announce: (t) => rec.announced.push(t),
     postCard: async (b, body) => { rec.posts.push({ id: b.id, body }); return over.postCard ? over.postCard(body) : { ok: true }; },
@@ -308,6 +309,50 @@ test('Start 4 runs reads Starting… and a second press posts nothing', async ()
   assert.equal(startLabel(c), 'Starting…', 'an accepted start waits for the flip frame');
 });
 
+/** A run's card or a sequence's with no branch of its own, whose starts wait for `answers.shift()`. */
+function bothCards(answers) {
+  const start = () => { const r = answers.shift(); return r instanceof Error ? Promise.reject(r) : r; };
+  return [
+    ['a run', buildRunProposalCard, { ...PROJECT_CARD, sourceBranch: null, projectDir: SEQ.projectDir }, { startRun: start }],
+    ['a sequence', buildRunSequenceCard, { ...SEQ, sourceBranch: null }, { startSequence: start }],
+  ];
+}
+test('a run card and a sequence card take a refused start the same way: live again, with the reason or the branch to pick', async () => {
+  const cases = [
+    { name: 'a refusal in words', answer: () => ({ ok: false, status: 403, error: 'total cost limit reached' }), extra: () => 'total cost limit reached', branch: 'main', blocked: false },
+    { name: 'a lost connection', answer: () => new TypeError('Failed to fetch'), extra: (what) => new RegExp(`^Could not ${what}: `), branch: 'main', blocked: false },
+    { name: 'a branch the server asks for', answer: () => ({ ok: false, status: 400, error: 'pick', code: 'source-branch-required', members: [] }), extra: () => SOURCE_BRANCH_TEXT.pick, branch: 'Pick a branch', blocked: true },
+  ];
+  for (const { name, answer, extra, branch, blocked } of cases) {
+    for (const [which, build, card, start] of bothCards([answer(), answer()])) {
+      const say = `${which}, ${name}`;
+      const t = makeCtx();
+      const b = block(card);
+      // The person picked a branch: a server that asks for one again takes that pick back.
+      const picks = new Map(blocked ? [[b.id, { from: 'local', name: 'dev' }]] : []);
+      Object.assign(t.ctx, start, { cardHolds: createCardHolds(), cardPicks: picks });
+      const made = build(b, t.ctx);
+      t.doc.getElementById('m').appendChild(made.el);
+      await settle();
+      const q = (sel) => made.el.querySelector(sel);
+      click(q('.rpc-start'));
+      assert.equal(made.el.dataset.state, 'starting', `${say}: busy while it is out`);
+      assert.ok(q('.rpc-start').hasAttribute('data-busy'), say);
+      await settle();
+      assert.equal(made.el.dataset.state, 'proposed', `${say}: live again`);
+      assert.equal(q('.rpc-start').hasAttribute('data-busy'), false, say);
+      const want = extra(which === 'a run' ? 'start the run' : 'start the runs');
+      if (want instanceof RegExp) assert.match(q('.rpc-extra').textContent, want, say);
+      else assert.equal(q('.rpc-extra').textContent, want, say);
+      assert.equal(q('.rpc-branch-from').textContent, branch, say);
+      assert.equal(q('.rpc-start').getAttribute('aria-disabled'), blocked ? 'true' : null, say);
+      assert.equal(picks.size, 0, say);
+      assert.equal(t.ctx.cardHolds.get(b.id), null, `${say}: the press holds nothing any more`);
+      made.dispose();
+    }
+  }
+});
+
 test('a refusal with code source-branch-required shows Pick a branch and the amber line', async () => {
   const c = await paint({ ...SEQ, sourceBranch: null }, {
     startSequence: () => ({ ok: false, status: 400, error: 'Pick a source branch.', code: 'source-branch-required', members: [] }),
@@ -387,7 +432,9 @@ const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ?
 
 test('answered: Started runs · title · View runs opens #group/seq_…; pokes of a member run read it again', async () => {
   const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }, { position: 2, run: null }] };
-  const c = await paint(SEQ, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
+  let t = 1_000_000;
+  const c = await paint(SEQ, { readSequence: () => ({ ...view }), now: () => t }, { state: 'started', sequenceId: SEQ_ID });
+  const tick = async (ms) => { t += ms; c.made.handle.tick(); await settle(); };
   assert.deepEqual(c.rec.reads, [SEQ_ID]);
   const line = c.q('.rpc-line');
   assert.equal(line.dataset.line, 'started');
@@ -401,8 +448,6 @@ test('answered: Started runs · title · View runs opens #group/seq_…; pokes o
   const act = c.q('.rpc-line-act');
   assert.equal(act.textContent, 'View runs');
   assert.equal(act.getAttribute('href'), `#group/${SEQ_ID}`);
-  assert.equal(c.rec.intervals.length, 1);
-  assert.equal(c.rec.intervals[0].ms, 30_000);
   c.poke('p_other', 'state');
   await settle();
   assert.equal(c.rec.reads.length, 1, "another run's poke reads nothing");
@@ -412,11 +457,45 @@ test('answered: Started runs · title · View runs opens #group/seq_…; pokes o
   assert.equal(c.rec.reads.length, 2);
   assert.equal(c.q('.rpc-line-word').textContent, 'Started runs', 'the word never changes');
   assert.equal(endWord(c), 'Needs you');
+  await tick(29_999);
+  assert.equal(c.rec.reads.length, 2, '30s after the last read, whichever asked for it');
   view.state = 'done';
-  c.rec.intervals[0].fn();
-  await settle();
+  await tick(1);
   assert.equal(c.rec.reads.length, 3);
-  assert.deepEqual(c.rec.cleared, [1], 'done: no more reads');
+  assert.equal(endWord(c), 'Finished');
+  await tick(60_000);
+  assert.equal(c.rec.reads.length, 3, 'done: no more reads');
+  assert.equal(c.rec.intervals, 0, 'the card has no timer of its own: the panel ticks it');
+});
+
+test('answered: a read that is out is waited for, one that failed is made again 30s later, and a disposed card reads nothing', async () => {
+  let t = 1_000_000;
+  let answer = () => ({ id: SEQ_ID, state: 'working', members: [] });
+  const c = await paint(SEQ, { readSequence: () => answer(), now: () => t }, { state: 'started', sequenceId: SEQ_ID });
+  const tick = async (ms) => { t += ms; c.made.handle.tick(); await settle(); };
+  let release = null;
+  answer = () => new Promise((r) => { release = r; });
+  await tick(30_000);
+  assert.equal(c.rec.reads.length, 2);
+  await tick(45_000);
+  assert.equal(c.rec.reads.length, 2, 'one read is out at a time');
+  answer = () => null;
+  release(null);
+  await settle();
+  assert.equal(c.rec.reads.length, 2, 'and none piled up behind it');
+  assert.equal(c.q('.rpc-line').dataset.state, 'working', 'a read that failed keeps the line as it was');
+  await tick(29_999);
+  assert.equal(c.rec.reads.length, 2);
+  await tick(1);
+  assert.equal(c.rec.reads.length, 3);
+  // A sequence that stopped may go on: it is read until it is done or canceled.
+  answer = () => ({ id: SEQ_ID, state: 'stopped', members: [] });
+  await tick(30_000);
+  await tick(30_000);
+  assert.equal(c.rec.reads.length, 5);
+  c.made.dispose();
+  await tick(60_000);
+  assert.equal(c.rec.reads.length, 5);
 });
 
 test('answered: the line is the anchor alone: who works now is the chat\'s agents line, never the card', async () => {
@@ -434,7 +513,9 @@ test('answered done: the green check and Finished, the title; canceled: the dark
   assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
   assert.equal(endWord(c), 'Finished');
   assert.equal(c.q('.rpc-line-title').textContent, 'Team invites and billing');
-  assert.equal(c.rec.intervals.length, 0, 'a finished sequence is never read again');
+  c.made.handle.tick();
+  await settle();
+  assert.equal(c.rec.reads.length, 1, 'a finished sequence is never read again');
   const x = await paint(SEQ, { readSequence: () => ({ id: SEQ_ID, state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   assert.ok(x.q('.rpc-line .status-dot').classList.contains('is-dark-grey'));
   assert.equal(endWord(x), 'Stopped');
@@ -523,7 +604,7 @@ test('the panel: a started card reads GET /api/run-sequences/<id>', async () => 
   const { ctx, rec } = await openWith(SEQ, { state: 'started', sequenceId: SEQ_ID });
   assert.deepEqual(rec.gets, [`/api/run-sequences/${SEQ_ID}`]);
   assert.equal(ctx.doc.querySelector('.rpc-seq .rpc-line-word').textContent, 'Started runs');
-  ctx.panel.destroy();   // the card's 30s re-read goes with it
+  ctx.panel.destroy();
 });
 
 test('the panel: a started run-sequence card is never a run progress card, registered or not (isProgressBlock)', async () => {

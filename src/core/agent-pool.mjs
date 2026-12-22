@@ -10,11 +10,12 @@
 // Nobody in particular ('local', no signed-in person) keeps the shared WORCA_AGENT_USER.
 // More people than users: the rest share by a stable hash, with one warning — still
 // better than one uid for everyone, and the operator can raise the pool.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { agentIdentity, claimExtrasDir, claimForAgent } from './agent-user.mjs';
 import { currentOwner } from './billing.mjs';
+import { writeFileAtomicSync } from './fs-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -70,11 +71,8 @@ export function agentIdentityFor(person, env = process.env, { file = null } = {}
   const before = readAssignments(f);
   const r = assignPoolUser(who, pool.users, before);
   if (r.assignments !== before) {
-    try {
-      const tmp = `${f}.tmp-${process.pid}`;
-      writeFileSync(tmp, JSON.stringify({ people: r.assignments }, null, 2), { mode: 0o600 });
-      renameSync(tmp, f);
-    } catch (err) { console.warn(`[worca] agent pool: could not save the assignment for ${who}: ${err.message}`); }
+    try { writeFileAtomicSync(f, JSON.stringify({ people: r.assignments }, null, 2), { mode: 0o600 }); }
+    catch (err) { console.warn(`[worca] agent pool: could not save the assignment for ${who}: ${err.message}`); }
   }
   if (r.shared && !warnedFull) {
     warnedFull = true;

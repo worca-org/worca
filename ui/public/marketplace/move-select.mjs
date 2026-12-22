@@ -5,6 +5,7 @@
 // section caches them); a failed load is asked again on the next open or by Try again. Pure DOM; `doc` is injected.
 import { icon } from '../icons.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
+import { h } from '../dom.mjs';
 
 export const FALLBACK_ERROR = 'Worca could not finish that. Try again.';
 /** Letters typed within this long make one type-ahead word. */
@@ -43,7 +44,7 @@ const dotOf = (t) => `mk-tu-dot mk-tu-dot-${t.kind === 'status' ? (t.category ||
 export function createMoveSelect({ doc, project = '', value = null, general = false, label = null, loadStatuses = () => [],
   onChange = () => {}, host = null, now = () => Date.now() }) {
   const uid = `mk-tu-ms${++seq}`;
-  const mk = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const mk = (tag, cls, text) => h(doc, tag, cls, text);
   const name = label || (general ? 'All projects: move to' : `${project}: move to`);
   let current = value || { kind: 'none' };
   let loaded = null;

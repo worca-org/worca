@@ -139,6 +139,8 @@ test('openRouterKeyInfo: GET {base}/key with the key, normalised; the key itself
   const line = formatOpenRouterKeyInfo(info);
   assert.equal(line, 'credit $9.50 of $10.00 left · free-model requests today 997 / 1000 · rate limit 20 per 10s');
   assert.equal(formatOpenRouterKeyInfo({ limit: null, usage: 1.25, isFreeTier: true, freeDaily: null }), 'no credit limit · $1.25 used · free tier');
+  assert.equal(formatOpenRouterKeyInfo({ limit: null, usage: 0.004 }), 'no credit limit · <$0.01 used', 'spend under a cent is not free');
+  assert.equal(formatOpenRouterKeyInfo({ limit: 2000, limitRemaining: 1234.5 }), 'credit $1,234.50 of $2,000.00 left');
   // The live API answers `requests: -1` for a key with no rate limit of its own: nothing to show.
   const unlimited = await openRouterKeyInfo(OR_BASE, 'k', { fetch: stub({ '/api/v1/key': { data: { limit: null, usage: 0, rate_limit: { requests: -1, interval: '10s' } } } }) });
   assert.equal(unlimited.rateLimit, null);

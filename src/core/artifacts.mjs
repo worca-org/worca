@@ -44,7 +44,9 @@ import { planVersionOf } from '../shared/plan-version.mjs';
 import { parsePlanRef, planCopyName } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
 import { errText, firstLine } from '../shared/error-text.mjs';
+import { LIVE } from '../shared/run-status.mjs';
 import { proseHead } from './ask/redact.mjs';
+import { parseJsonOr } from './json-file.mjs';
 
 // ── DB row <-> state object mapping (Phase 3) ──────────────────────────────────
 // JSON columns are TEXT; (de)serialize at THIS boundary only. Reads are fail-safe:
@@ -1818,10 +1820,10 @@ export function listRunPrIndex() {
  */
 export const INTERRUPTED_STATUS = 'interrupted';
 
-// The non-terminal statuses a run can be frozen at by a crash. 'pausing' is the
+// The statuses a run can be frozen at by a crash are the live ones. 'pausing' is the
 // graceful-shutdown window — a crash there is an interruption. 'paused' is NOT
-// here: it is intentional and indefinite, never swept.
-const RECONCILE_NON_TERMINAL = ['created', 'starting', 'running', 'pausing'];
+// among them: it is intentional and indefinite, never swept.
+const RECONCILE_NON_TERMINAL = LIVE;
 
 /**
  * Staleness window (ms). A non-terminal row older than this AND not live is dead.
@@ -2430,8 +2432,7 @@ const RESULTS_FILE = 'results.json';
 async function readResultsJson(dir) {
   if (!dir) return null;
   try {
-    const res = JSON.parse(await readRegularText(join(dir, RESULTS_FILE)));
-    return res && typeof res === 'object' ? res : null;
+    return parseJsonOr(await readRegularText(join(dir, RESULTS_FILE)), null, { accept: 'object' });
   } catch {
     return null;
   }
@@ -2801,20 +2802,7 @@ async function listPipelinesNow(projectDir, opts, workspaceKey) {
   const pipelinesDir = artifactPaths(projectDir, workspaceKey).pipelines;
   const dirById = await runDirIndex(pipelinesDir);
   const rows = getDb().prepare(`
-    SELECT id, project_key, workspace_key, target, title, status, started_at, updated_at, total_cost_usd, total_active_ms,
-           elapsed_ms, elapsed_since, heartbeat_at,
-           branch, workspace_meta, guardrails_id, run_setup, started_by, pr_url, pr_state,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseReason') AS pause_reason,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseDetail') AS pause_detail,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitEngine') AS limit_engine,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitResetAt') AS limit_reset_at,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitScope') AS limit_scope,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitModel') AS limit_model,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.modelConfirm') AS model_confirm,
-           resume_point IS NOT NULL AS has_resume_point,
-           ${RUN_ENGINE_SQL} AS run_engine,
-           ${RUN_ENGINES_SQL} AS run_engines,
-           ${OUTCOME_NOTE_SQL}
+    SELECT ${HISTORY_COLUMNS_SQL}
     FROM pipelines
     WHERE ${workspaceKey ? 'workspace_key = ?' : 'project_key = ?'} AND archived_at IS NULL AND is_test IS NULL
     ORDER BY started_at DESC
@@ -2881,20 +2869,7 @@ onDbClose(() => { sharedList = null; });
 
 async function listAllPipelinesNow(opts, { batchSize = 16 } = {}) {
   const rows = getDb().prepare(`
-    SELECT id, project_key, workspace_key, target, title, status, started_at, updated_at,
-           total_cost_usd, total_active_ms, elapsed_ms, elapsed_since, heartbeat_at,
-           branch, workspace_meta, guardrails_id, run_setup, started_by, pr_url, pr_state, archived_at,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseReason') AS pause_reason,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseDetail') AS pause_detail,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitEngine') AS limit_engine,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitResetAt') AS limit_reset_at,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitScope') AS limit_scope,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitModel') AS limit_model,
-           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.modelConfirm') AS model_confirm,
-           resume_point IS NOT NULL AS has_resume_point,
-           ${RUN_ENGINE_SQL} AS run_engine,
-           ${RUN_ENGINES_SQL} AS run_engines,
-           ${OUTCOME_NOTE_SQL}
+    SELECT ${HISTORY_COLUMNS_SQL}, archived_at
     FROM pipelines
     WHERE archived_at IS ${opts.archived ? 'NOT NULL' : 'NULL'} AND deleted_at IS NULL AND is_test IS NULL
     ORDER BY COALESCE(updated_at, started_at) DESC, project_key, id
@@ -3009,7 +2984,7 @@ function lastPr(last) {
 }
 
 /** When a run ended (ms), for how long its "no PR" answer holds; null while it is still live. */
-const LIVE_STATUSES = new Set(['created', 'starting', 'running', 'pausing', 'paused']);
+const LIVE_STATUSES = new Set([...LIVE, 'paused']);
 const runEndedAtOf = (status, updatedMs) => (LIVE_STATUSES.has(status) ? null : updatedMs || null);
 
 /**
@@ -3365,6 +3340,22 @@ export function runEngineOfRow(row) {
 }
 /** runEnginesOfRow as a SELECT expression: the outcome's harness list as JSON text, NULL for a one-harness run. */
 const RUN_ENGINES_SQL = `json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.runEngines')`;
+/** What rowToHistoryEntry reads of a run, for both history lists: of the large JSON columns (outcome, resume_point) only
+ *  the facts a list row shows. */
+const HISTORY_COLUMNS_SQL = `id, project_key, workspace_key, target, title, status, started_at, updated_at,
+           total_cost_usd, total_active_ms, elapsed_ms, elapsed_since, heartbeat_at,
+           branch, workspace_meta, guardrails_id, run_setup, started_by, pr_url, pr_state,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseReason') AS pause_reason,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.pauseDetail') AS pause_detail,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitEngine') AS limit_engine,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitResetAt') AS limit_reset_at,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitScope') AS limit_scope,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.limitModel') AS limit_model,
+           json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.modelConfirm') AS model_confirm,
+           resume_point IS NOT NULL AS has_resume_point,
+           ${RUN_ENGINE_SQL} AS run_engine,
+           ${RUN_ENGINES_SQL} AS run_engines,
+           ${OUTCOME_NOTE_SQL}`;
 /** A list of harness names (two or more strings), or null. */
 const validEngines = (v) => (Array.isArray(v) && v.length > 1 && v.every((e) => typeof e === 'string' && e) ? [...v] : null);
 /** A run's progress facts hold something worth saving: a task count, a review pass or a role review. */
@@ -3660,7 +3651,7 @@ export async function readMemoryLedger(dir) {
 
 /** Local helper: read + JSON-parse a file of the run folder, null on any failure and for a link (an agent can write there). */
 async function readJsonFile(p) {
-  try { return JSON.parse(await readRegularText(p)); } catch { return null; }
+  try { return parseJsonOr(await readRegularText(p), null); } catch { return null; }
 }
 
 /**

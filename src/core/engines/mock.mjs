@@ -16,6 +16,8 @@ import { safeEmit } from './spawn.mjs';
 import { writeMockC4 } from '../c4-mock.mjs';
 import { demoAskReply, demoChunks } from '../demo-scenario.mjs';
 import { runMockDesign } from './mock-design.mjs';
+import { abortError } from '../async-util.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 import { validateDesignQuestions } from '../ask/design-payload.mjs';
 
 export const MOCK_SPAWN_LOG_MAX = 500;
@@ -52,14 +54,7 @@ function parseMarkers(prompt, systemPrompt) {
 
 /** Parse a MOCK_*_FORM marker's one-line JSON, or null. A malformed marker must
  *  degrade to the canned body, never throw inside the mock. */
-function tryParseMockJson(raw) {
-  try {
-    const v = JSON.parse(String(raw));
-    return v && typeof v === 'object' ? v : null;
-  } catch {
-    return null;
-  }
-}
+const tryParseMockJson = (raw) => parseJsonOr(raw, null, { accept: 'object' });
 
 /** The MOCK_ASK_FORM body, or null. MOCK_ASK_FORM_DATA (`<file>#<key>`) replaces its `data` with
  *  a JSON file an earlier card wrote into the pipeline dir (beside `askPath`), so a mock form shows
@@ -552,7 +547,7 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   abortIfNeeded(signal);
   if (fail || maxTurns || maxBudget) {
     // Probed on 2.1.239: these subtypes exit 1 with EMPTY stderr, so runClaudeProcess rejects with the
-    // stdout `result` text (MOCK_FAIL) or 'no stderr' (the limits). turn.mjs (P2) reads the
+    // stdout `result` text (MOCK_FAIL) or 'no stderr' (the limits). ask/turn.mjs reads the
     // reducer's resultSubtype before classifying the rejection.
     const err = new Error(`claude exited with code 1: ${fail ? 'mock failure' : 'no stderr'}`);
     err.errorClass = null;
@@ -562,11 +557,7 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
 }
 
 function abortIfNeeded(signal) {
-  if (signal?.aborted) {
-    const err = new Error('aborted');
-    err.name = 'AbortError';
-    throw err;
-  }
+  if (signal?.aborted) throw abortError('aborted');
 }
 
 /**

@@ -3,7 +3,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusWord } from '../ui/public/ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusWord } from '../src/shared/ship-words.mjs';
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
@@ -88,9 +88,9 @@ test('PR wording: buttons and dialog titles in index.html say "PR"; the Create P
 
 test('PR words: no JS module under ui/public repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
   // index.html keeps 'Create PR' as the static fallback that setShipItLabel overwrites on every open.
-  const files = walkFrom('ui/public').filter((f) => f !== 'ui/public/ship-words.mjs');
+  const files = walkFrom('ui/public');
   const hits = files.filter((f) => /['"`](?:Create PR|View PRs?)['"`]/.test(noComments(readRepo(f))));
-  assert.deepEqual(hits, [], 'read the label from ui/public/ship-words.mjs');
+  assert.deepEqual(hits, [], 'read the label from src/shared/ship-words.mjs');
 });
 
 test('no "Ship it" or "View pull request" label is left in ui/public (comments aside)', () => {

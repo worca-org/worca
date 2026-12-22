@@ -9,6 +9,7 @@ import { setTypedTeamRepo, teamOverHttps, teamRepoState } from '../../../src/cor
 import { isSafeBranchName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { ensureHouseBrief, writeHouseBriefPins } from '../../../src/core/house-brief.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
+import { createKeyedQueue } from '../../../src/core/keyed-queue.mjs';
 import { enableTeamMetrics, projectMetricsStatus, setRecordMyRuns } from '../../../src/core/metrics/sync.mjs';
 import { enableTeamPolicy, projectPolicyStatus } from '../../../src/core/policy/sync.mjs';
 import { effectiveSyncSettings, projectSyncBlock, projectSyncEvents } from '../../../src/core/project-sync.mjs';
@@ -29,15 +30,8 @@ async function typedTeamRepoFor(p, raw) {
 // P6: over HTTPS one team setup at a time per project — the typed repo a request stores is the one its enable uses, and a
 // failed enable forgets the repo before the next setup reads it (two dialogs on one Folder never cross repositories).
 // With git (no typed repository is taken): no queue.
-const teamSetupTails = new Map();
-function withTeamSetup(p, fn) {
-  if (!teamOverHttps(p.path)) return fn();
-  const run = (teamSetupTails.get(p.key) || Promise.resolve()).then(() => fn());
-  const tail = run.then(() => {}, () => {});
-  teamSetupTails.set(p.key, tail);
-  tail.then(() => { if (teamSetupTails.get(p.key) === tail) teamSetupTails.delete(p.key); });
-  return run;
-}
+const teamSetups = createKeyedQueue();
+const withTeamSetup = (p, fn) => (teamOverHttps(p.path) ? teamSetups.run(p.key, fn) : fn());
 
 app.get('/api/projects/:key/team-metrics', async (req, res) => {
   const p = await tmProject(req, res); if (!p) return;

@@ -21,10 +21,12 @@ const CAPTURED_AT = 'b811a8f65';
 const UPDATE = process.env.UPDATE_ASK_CARDS_GOLDEN === '1';
 const golden = UPDATE ? { capturedAt: CAPTURED_AT, cases: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'));
 after(() => { if (UPDATE) writeFileSync(FIXTURE, `${JSON.stringify(golden, null, 2)}\n`); });
+/** The markup as nodes: the order an element's attributes were set in is not part of a drawing, all the rest is. */
+const parse = (html) => { const box = doc.createElement('div'); box.innerHTML = html; return box; };
 const check = (name, value) => {
   if (UPDATE) { golden.cases[name] = value; return; }
   assert.ok(name in golden.cases, `${name} is in the golden`);
-  assert.equal(value, golden.cases[name], name);
+  if (!parse(value).isEqualNode(parse(golden.cases[name]))) assert.equal(value, golden.cases[name], name);
 };
 
 /** The module at `now` (the new home) when it exists, else at `was` (the old one); `name` must be one of its exports. */

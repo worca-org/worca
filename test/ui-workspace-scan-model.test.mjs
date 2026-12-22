@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { backdropClick, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { engineLabel, engineChoiceLabel } from '../src/shared/engine-switch.mjs';
 
@@ -411,4 +412,109 @@ test('closing the window removes its engine listener: a later change of the hidd
   engineTo(window, 'codex');
   assert.equal(doc.getElementById('sm-scan-model').value, 'claude-opus-5-5', 'the closed window\'s pickers stay as they were');
   assert.equal(doc.getElementById('sm-agent-model').closest('.field').hidden, false);
+});
+
+test('one Escape closes one dialog: over the Add projects dialog it reaches the scan window alone, and the page stays', async () => {
+  const { window } = await boot({ ws: [WS[1]] });
+  await addMember(window);
+  const doc = window.document;
+  const scan = doc.getElementById('scan-model-modal');
+  const add = doc.getElementById('plugin-modal');
+  assert.deepEqual([scan, add].map((m) => m.classList.contains('hidden')), [false, false], 'the scan window is over the still-open Add dialog');
+  pressEscape(window);
+  assert.equal(scan.classList.contains('hidden'), true);
+  assert.equal(add.classList.contains('hidden'), false, 'the dialog under it did not hear that Escape');
+  assert.equal(discardPrompt(doc), null, 'nor was it asked to discard its picks');
+  await settle(10);
+  assert.equal(add.classList.contains('hidden'), true, 'the members were added: it closes on its own');
+  assert.equal(window.location.hash, '#workspaces/wks-b2b2b2b2b2b2000002');
+});
+
+test('a changed scan pick is asked about before Escape drops it; a click beside the window never closes it', async () => {
+  let release;
+  const holdConfig = { on: false, wait: new Promise((r) => { release = r; }) };
+  const { window, putBodies } = await boot({ holdConfig });
+  await open(window, 'wks-a1a1a1a1a1a1000001');
+  const doc = window.document;
+  const scan = doc.getElementById('scan-model-modal');
+  const shown = () => !scan.classList.contains('hidden');
+  const opener = doc.querySelector('#ws-detail .ws-scan-model');
+  holdConfig.on = true;
+  click(window, opener);
+  await settle();
+  click(window, doc.getElementById('scan-model-ok'));      // pressed while the lists still load
+  release();
+  await settle();
+  backdropClick(window, scan);
+  assert.ok(shown());
+  pressEscape(window);
+  assert.equal(discardPrompt(doc), null, 'the saved pick that loaded is no change');
+  assert.equal(shown(), false);
+  click(window, opener);
+  await settle();
+  const model = doc.getElementById('sm-scan-model');
+  model.value = 'claude-sonnet-5';
+  model.dispatchEvent(new window.Event('change', { bubbles: true }));
+  pressEscape(window);
+  assert.ok(discardPrompt(doc));
+  keepEditing(doc);
+  await settle();
+  assert.ok(shown());
+  assert.equal(model.value, 'claude-sonnet-5');
+  pressEscape(window);
+  discardChanges(doc);
+  await settle();
+  assert.equal(shown(), false);
+  assert.equal(putBodies.length, 0);
+});
+
+test("a page's own Escape is the only key that leaves it, and only while nothing over the page wants that key", async () => {
+  const { window, show } = await boot();
+  const doc = window.document;
+  const stays = async (why) => {
+    await settle();
+    assert.equal(window.location.hash, '#workspace-create', why);
+  };
+  show('workspace-create');
+  await settle();
+  doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+  await stays('another key is no Escape');
+
+  const guide = doc.createElement('div');
+  guide.className = 'guide-layer';
+  doc.body.append(guide);
+  pressEscape(window);
+  await stays('the guide has its own Escape');
+  guide.remove();
+
+  const takes = (e) => e.preventDefault();
+  window.addEventListener('keydown', takes, true);
+  pressEscape(window);
+  window.removeEventListener('keydown', takes, true);
+  await stays('a key another handler took is used up');
+
+  click(window, doc.getElementById('topnav-ask'));
+  await settle();
+  const opener = doc.querySelector('#ask-side .ask-side-thread');
+  click(window, opener);
+  await settle();
+  assert.equal(opener.getAttribute('aria-expanded'), 'true');
+  pressEscape(window);
+  assert.equal(opener.getAttribute('aria-expanded'), 'false', "the chat's own popover took it");
+  await stays('one Escape closes one thing');
+
+  pressEscape(window);
+  await settle();
+  assert.notEqual(window.location.hash, '#workspace-create');
+
+  show('runs');
+  await settle();
+  const ask = () => doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }));
+  const over = doc.getElementById('plugin-modal');
+  over.classList.remove('hidden');
+  ask();
+  assert.equal(doc.querySelector('.keys-modal'), null, 'no sheet of keys on top of an open dialog');
+  over.classList.add('hidden');
+  ask();
+  assert.ok(doc.querySelector('.keys-modal'));
 });

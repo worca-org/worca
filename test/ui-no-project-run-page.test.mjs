@@ -142,7 +142,7 @@ test('a resume ticket of a run without a project says No project in Schedules, n
     if (u.endsWith('/api/schedules')) return ok({ schedules: [], tickets: [ticket], chains: [], counts: { scheduled: 1 } });
     return arms(u) || ok({});
   } });
-  globalThis.DOMParser = ctx.window.DOMParser;   // the rows' icons parse SVG through it (schedules-view.mjs svgIcon)
+  globalThis.DOMParser = ctx.window.DOMParser;   // the ring of a running row parses its SVG through it (schedules-view.mjs)
   go(ctx.window, 'schedules');
   await settle(ctx.window, 6);
   const doc = ctx.window.document;

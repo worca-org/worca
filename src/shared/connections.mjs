@@ -81,7 +81,8 @@ export function harnessesLabel(m) {
   return l.length < 2 ? (l[0] || '') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`;
 }
 
-// Effort vocabularies per harness (model-env.mjs EFFORTS / CODEX_EFFORTS / CURSOR_EFFORTS / COPILOT_EFFORTS / GOOSE_EFFORTS / OPENCODE_EFFORTS / GEMINI_EFFORTS / QWEN_EFFORTS; kept equal by a test).
+// Effort vocabularies per harness, the one list for the server and the browser. model-env.mjs names each one for core
+// (EFFORTS, CODEX_EFFORTS, …) and says what the engine's own flag does with it.
 export const HARNESS_EFFORTS = Object.freeze({
   claude: Object.freeze(['medium', 'high', 'xhigh', 'max']),
   codex: Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
@@ -94,8 +95,8 @@ export const HARNESS_EFFORTS = Object.freeze({
 });
 
 /** The efforts a harness gives a model whose own support there is unknown: a stored entry without `efforts`, a model
- *  of another harness it reaches, a built-in no cache lists. Codex's are the four it had before its per-model lists
- *  (model-env.mjs CODEX_DEFAULT_EFFORTS, kept equal by a test); every other harness's are its whole vocabulary. */
+ *  of another harness it reaches, a built-in no cache lists. Codex's are the four it had before its per-model lists;
+ *  every other harness's are its whole vocabulary. */
 export const HARNESS_DEFAULT_EFFORTS = Object.freeze({ ...HARNESS_EFFORTS, codex: Object.freeze(['minimal', 'low', 'medium', 'high']) });
 
 /** Every effort word, lowest first. */

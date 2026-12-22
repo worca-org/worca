@@ -444,7 +444,7 @@ test('codexLimitsPoll: a reading when one of the newest rollouts moved; null whe
   assert.equal(await codexLimitsPoll()(), null, 'under the test runner the real codex homes are never read');
 });
 
-test('runCodexProcess: settleUsage records the reading after a completed turn', POSIX, async () => {
+test('runCodexProcess: settling records the reading after a completed turn', POSIX, async () => {
   _resetUsageLimitsForTests();
   const reset = Math.floor(Date.now() / 1000) + 3600;
   const home = codexHomeWithRollout([tokenCount(10, 1, 0, { timestamp: new Date().toISOString(), rate_limits: { primary: win(86, 300, { resets_at: reset }) } })]);

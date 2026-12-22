@@ -3,6 +3,7 @@
 // existing row and button classes are used. Moved out of ui/public/shape/attached-body.mjs and plan-body.mjs (plan 08,
 // slice 08-2); the old files re-export or call it.
 import { cardHead, answerSender, errLine } from '../ask/card-chrome.mjs';
+import { h as make } from '../dom.mjs';
 
 /** The card's title and kind chip, as the step card names an attached ask. */
 export const AGREEMENT_TITLE = 'Your turn: agree the requirements';
@@ -25,7 +26,7 @@ export function agreedSeqsFor(features) {
 /** The body element; `onAnswer({ decision: 'approve', agreedSeqs })` runs on Agree. */
 export function renderAgreementBody(doc, plan, { onAnswer } = {}) {
   const features = featuresOf(plan);
-  const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const body = h('div', 'plan-body plan-card shape-reqs shape-attached');
   const pending = features.filter((f) => !f.agreed).length;
   body.appendChild(h('div', 'plan-sub', pending === 1 ? '1 feature needs your agreement' : `${pending} features need your agreement`));

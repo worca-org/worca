@@ -3,13 +3,7 @@
 // Layout hooks use the shared Marketplace / Models classes; the page-only ones carry the `cx-` prefix.
 import { icon } from '../icons.mjs';
 import { glyphTile } from '../marketplace/kinds.mjs';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from '../dom.mjs';
 
 export const CX_TABS = [['sets', 'Sets', 'connectors'], ['servers', 'Servers', 'connectors/servers'], ['skills', 'Skills', 'connectors/skills']];
 

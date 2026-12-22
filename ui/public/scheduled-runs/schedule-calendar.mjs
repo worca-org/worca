@@ -5,16 +5,12 @@
 //   paintCalendar(aside, month, { onPick(dayKey), onClose() })
 //     month = { title, days: [{ key, n, label, today, other, picked, done, bad, will }] }   (35 or 42 cells, Monday first)
 //   focusCalendar(aside)   focus the roving cell (the picked day, else today, else the month's first day)
+import { h } from '../dom.mjs';
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const STEP = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
+const el = (tag, cls, text) => h(document, tag, cls, text);
 
 const cells = (aside) => [...aside.querySelectorAll('.sx-cal-day')];
 

@@ -14,6 +14,8 @@ import { looksLikeSecret } from '../policy/registry.mjs';
 import { TAGGED_MARK_RE } from './redact.mjs';
 import { markTag, redactTagged } from './mark-tags.mjs';
 import { holdsForeignMark } from './mask-guard.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const MCP_CHANGE_KINDS = Object.freeze(['add', 'edit', 'remove', 'import']);
 export const MCP_PAGE = 'Connectors › MCP servers';
@@ -42,10 +44,6 @@ export const MCP_ERRORS = Object.freeze({
 });
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-export const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 const WHOLE_REF_RE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const AUTH_PREFIX_RE = /^(?:Bearer|Basic|Token)\s+/i;
 /** One value the chat may never show or store: a known token shape, a JWT, or a long opaque string. */
@@ -310,7 +308,7 @@ export function effectsOf(name, def, engines) {
  *   importChange?: (input:object, opts:{pin:object|null}) => Promise<object> }} r
  */
 export function createMcpChangeValidator(r) {
-  // D19: registry errors quote the model's input (a name, an env key); every error is scrubbed before it returns.
+  // Registry errors quote the model's input (a name, an env key); every error is scrubbed before it returns.
   const fail = (errors) => ({ ok: false, errors: errors.map(scrub) });
   // change.expect is the stored definition's sha256 digest: long hex by design, never a value, so it is not screened.
   const done = (card) => (cardLeaks({ ...card, change: { ...card.change, expect: undefined } }) ? fail([MCP_ERRORS.cardSecret]) : { ok: true, card });
@@ -380,7 +378,7 @@ export function createMcpChangeValidator(r) {
     for (const [label, v] of before) if (!after.has(label)) changes.push({ op: 'remove', label, before: withoutTags(v) });
     const gone = (entry.def.fields || []).filter((f) => f.secret && !def.fields.some((x) => x.key === f.key && x.secret));
     const warnings = [...built.warnings, ...gone.map((f) => `secret field ${f.label} goes: the value each set stored for it is dropped`)];
-    // D18: a stored secret that stays while the command line or URL changes now goes to the NEW destination; one
+    // A stored secret that stays while the command line or URL changes now goes to the NEW destination; one
     // that stays while an env / header entry is added or changed (NODE_OPTIONS, LD_PRELOAD, a proxy) can be read
     // by new code or routed elsewhere. Its own row is unchanged, so `changes` does not show it: say it in a warning.
     const readable = mapSlots(now, (v) => withoutTags(v));
@@ -401,20 +399,8 @@ export function createMcpChangeValidator(r) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on an MCP card. */
-export function mcpEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] mcp card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] mcp card ${cardId} failed: ${eventText(scrub(result?.error || 'unknown error'), 200)}; "${summary}"`;
-  return `[worca event] mcp card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(scrub(result.detail), 300)}` : ''}`;
-}
+export const mcpEventPrompt = (answer) => cardEventPrompt('mcp', answer, { summary: 200, error: 200, detail: 300, scrub });
 
 /** The user-row notice above the event turn. */
-export function mcpNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(scrub(result?.error || 'unknown error'), 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(scrub(result.detail), 200)}` : ''}`;
-}
+export const mcpNoticeText = (answer) => cardNoticeText(answer, { summary: 160, scrub });

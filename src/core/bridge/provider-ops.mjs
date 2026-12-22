@@ -30,6 +30,7 @@ import { brokerEnabled, brokerInfo, cachedBrokerInfo, mintSpawnToken, revokeSpaw
 import { routeUpstream } from '../broker-routing.mjs';
 import { resolveBillTo } from '../billing.mjs';
 import { harnessesOf } from '../../shared/connections.mjs';
+import { fmtUsd } from '../../shared/format.mjs';
 import { opencodeModelIds } from '../engines/opencode.mjs';
 import { agyModels } from '../engines/gemini.mjs';
 
@@ -69,6 +70,7 @@ async function brokerFailure(res, what) {
   return `${what} answered ${res.status}`;
 }
 import { isOpenRouter } from './openrouter.mjs';
+import { isMaskedEcho } from '../../shared/is.mjs';
 
 /** OpenRouter's API base: the OpenRouter row's own address (providers.openrouter), where a key of that row goes. */
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -245,14 +247,31 @@ async function brokerProviders(all, person) {
   return out;
 }
 
+/** A copy of `patch` without the `keys` that come back masked ("keep"): deleted, because an undefined key clears the
+ *  stored one. */
+function dropMaskedKeys(patch, keys) {
+  const p = { ...patch };
+  for (const k of keys) if (isMaskedEcho(p[k])) delete p[k];
+  return p;
+}
+
+/** Save `patch` to a stored block with one key, `apiKey`, through its setter `update`: a masked echo is dropped, and
+ *  with the credential broker on a real key is refused (`what` names it), because worca then stores no keys at all.
+ *  Anything but an object goes to the setter as it is, which refuses it in the block's own words. */
+async function patchKeyedBlock(patch, update, what) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return update(patch);
+  const p = dropMaskedKeys(patch, ['apiKey']);
+  if (typeof p.apiKey === 'string' && p.apiKey.trim()) refuseWithBroker(what);
+  return update(p);
+}
+
 /**
  * Patch a provider from the UI/CLI; masked key echoes are dropped ("keep"). A copilot patch may carry
  * `agreedSignOut`, which is not stored: the sign-in this write may drop (settings.mjs updateProvider).
  */
 export async function patchProvider(name, patch = {}) {
   if (!UPSTREAM_PROVIDERS.includes(name)) throw new Error(`unknown provider ${JSON.stringify(name)}`);
-  const p = { ...patch };
-  for (const k of ['apiKey', 'githubToken']) if (typeof p[k] === 'string' && p[k].startsWith('••')) delete p[k];
+  const p = dropMaskedKeys(patch, ['apiKey', 'githubToken']);
   // Credential broker: keys are per person, on the key page; worca stores none.
   if (brokerEnabled() && ['apiKey', 'githubToken'].some((k) => typeof p[k] === 'string' && p[k].trim())) refuseWithBroker('store a provider key');
   if (name !== 'copilot') return updateProvider(name, p);
@@ -276,8 +295,7 @@ export async function patchSpeech(patch = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('speech patch must be an object');
   const p = {};
   for (const [kind, side] of Object.entries(patch)) {
-    p[kind] = side && typeof side === 'object' && !Array.isArray(side) ? { ...side } : side;
-    if (p[kind] && typeof p[kind].apiKey === 'string' && p[kind].apiKey.startsWith('••')) delete p[kind].apiKey;
+    p[kind] = side && typeof side === 'object' && !Array.isArray(side) ? dropMaskedKeys(side, ['apiKey']) : side;
   }
   // Credential broker: worca stores no keys at all (same rule as patchProvider).
   if (brokerEnabled() && Object.values(p).some((s) => s && typeof s.apiKey === 'string' && s.apiKey.trim())) refuseWithBroker('store a speech key');
@@ -286,22 +304,12 @@ export async function patchSpeech(patch = {}) {
 
 /** Patch the images block from the UI (Design pictures): masked key echoes are dropped ("keep"). */
 export async function patchImages(patch = {}) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return updateImages(patch);
-  const p = { ...patch };
-  if (typeof p.apiKey === 'string' && p.apiKey.startsWith('••')) delete p.apiKey;
-  // Credential broker: worca stores no keys at all (same rule as patchSpeech).
-  if (brokerEnabled() && typeof p.apiKey === 'string' && p.apiKey.trim()) refuseWithBroker('store an image service key');
-  return updateImages(p);
+  return patchKeyedBlock(patch, updateImages, 'store an image service key');
 }
 
 /** Patch the sound block from the UI (Design sound): masked key echoes are dropped ("keep"). */
 export async function patchSound(patch = {}) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return updateSound(patch);
-  const p = { ...patch };
-  if (typeof p.apiKey === 'string' && p.apiKey.startsWith('••')) delete p.apiKey;
-  // Credential broker: worca stores no keys at all (same rule as patchImages).
-  if (brokerEnabled() && typeof p.apiKey === 'string' && p.apiKey.trim()) refuseWithBroker('store a sound key');
-  return updateSound(p);
+  return patchKeyedBlock(patch, updateSound, 'store a sound key');
 }
 
 /**
@@ -323,12 +331,7 @@ export function openRouterAccount() {
 
 /** Patch the OpenRouter row (providers.openrouter) from the UI/CLI: masked key echoes are dropped ("keep"). */
 export async function patchOpenRouter(patch = {}) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return updateOpenRouter(patch);
-  const p = { ...patch };
-  if (typeof p.apiKey === 'string' && p.apiKey.startsWith('••')) delete p.apiKey;
-  // Credential broker: worca stores no keys at all (same rule as patchProvider).
-  if (brokerEnabled() && typeof p.apiKey === 'string' && p.apiKey.trim()) refuseWithBroker('store a provider key');
-  return updateOpenRouter(p);
+  return patchKeyedBlock(patch, updateOpenRouter, 'store a provider key');
 }
 
 // ── Copilot models: list for import, import ─────────────────────────────────
@@ -706,14 +709,13 @@ export async function openRouterKeyInfo(baseUrl, apiKey, { fetch: f = globalThis
 /** One line for the OpenRouter row (Models › Providers) and `worca models test`. Pure. */
 export function formatOpenRouterKeyInfo(info) {
   if (!info) return '';
-  const usd = (n) => `$${n.toFixed(2)}`;
   const bits = [];
   if (info.limit !== null && info.limit !== undefined) {
     const left = info.limitRemaining ?? (info.usage !== null && info.usage !== undefined ? Math.max(0, info.limit - info.usage) : null);
-    bits.push(left !== null ? `credit ${usd(left)} of ${usd(info.limit)} left` : `credit limit ${usd(info.limit)}`);
+    bits.push(left !== null ? `credit ${fmtUsd(left)} of ${fmtUsd(info.limit)} left` : `credit limit ${fmtUsd(info.limit)}`);
   } else {
     bits.push('no credit limit');
-    if (info.usage !== null && info.usage !== undefined) bits.push(`${usd(info.usage)} used`);
+    if (info.usage !== null && info.usage !== undefined) bits.push(`${fmtUsd(info.usage)} used`);
   }
   if (info.freeDaily) bits.push(`free-model requests today ${info.freeDaily.remaining} / ${info.freeDaily.limit}`);
   if (info.isFreeTier) bits.push('free tier');
@@ -770,7 +772,7 @@ export async function testProviderConnection(name, { fetch: f = globalThis.fetch
     try { await copilotToken(token, { fetch: f, force: true, enterpriseHost: copilotAccountHost(c) }); return { ok: true }; } catch (err) { return { ok: false, message: err.message || String(err) }; }
   }
   if (name === 'openrouter') {
-    const typed = typeof apiKey === 'string' && !apiKey.startsWith('••') ? apiKey.trim() : null;
+    const typed = typeof apiKey === 'string' && !isMaskedEcho(apiKey) ? apiKey.trim() : null;
     const { base, key, text } = typed === null
       ? openRouterAccount()
       : { base: OPENROUTER_BASE_URL, key: { value: resolveProviderSecret(typed, process.env, null) }, text: typed };
@@ -779,7 +781,7 @@ export async function testProviderConnection(name, { fetch: f = globalThis.fetch
   }
   if (!UPSTREAM_PROVIDERS.includes(name)) return { ok: false, message: `unknown provider ${name}` };
   const stored = providerConfig(name);
-  const typedKey = typeof apiKey === 'string' && !apiKey.startsWith('••') ? apiKey.trim() : null;
+  const typedKey = typeof apiKey === 'string' && !isMaskedEcho(apiKey) ? apiKey.trim() : null;
   const p = {
     ...stored,
     ...(baseUrl && isUpstreamBaseUrl(baseUrl) ? { baseUrl: baseUrl.trim().replace(/\/+$/, '') } : {}),

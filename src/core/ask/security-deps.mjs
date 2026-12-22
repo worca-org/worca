@@ -24,6 +24,7 @@ import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { validateEnvSpecChange, validateEnvBuild, validateSandboxConfig } from './env-proposal.mjs';
 import { securityToolFamily } from './security-tools.mjs';
 import { redactAskText } from './redact.mjs';
+import { loopbackBridge } from './bridge-client.mjs';
 
 /** The docs the chat cites for these questions (by path, as it cites every doc). */
 export const SECURITY_DOCS = Object.freeze(['docs/choose-a-setup.md', 'docs/security-overview.md', 'docs/hardened-box.md',
@@ -240,16 +241,8 @@ export async function securityBridgeOp(op, body = {}, { proxyStatus = null, live
 
 /** The bridge the classic child was handed this turn, or null (relay mode, an outside client). */
 export function securityBridge({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  let cfg = null;
-  try { cfg = JSON.parse(env.WORCA_ASK_PROXY || 'null'); } catch { cfg = null; }
-  const token = typeof env.ASK_PROXY_TOKEN === 'string' ? env.ASK_PROXY_TOKEN : '';
-  if (!(cfg && typeof cfg.url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\//.test(cfg.url) && token)) return null;
-  return async (op, body = {}) => {
-    const res = await fetchImpl(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ask-proxy': token }, body: JSON.stringify({ ...body, op }) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error || `worca answered HTTP ${res.status}`);
-    return j.result;
-  };
+  const bridge = loopbackBridge({ env, cfgVar: 'WORCA_ASK_PROXY', tokenVar: 'ASK_PROXY_TOKEN', header: 'x-worca-ask-proxy', fetchImpl });
+  return bridge ? bridge.call : null;
 }
 
 /** The sandbox preflight propose_run runs when it builds a card (proposal.mjs execEnvReady): through the bridge in the

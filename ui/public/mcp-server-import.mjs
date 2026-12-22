@@ -6,6 +6,7 @@
 // arrives masked; secrets become empty secret fields. The imported servers join no set.
 // `modal` is the Connectors page's centred dialog (connectors-layers.mjs) (`afterClose`: its header Close runs the step's Cancel; the shell
 // clears that hook on every open). Text goes in with textContent only.
+import { h } from './dom.mjs';
 
 export const IMPORT_MAX = 10;
 export const IMPORT_HINT = 'Imported servers join no set: turn them on in a set on Connectors › MCP servers.';
@@ -14,12 +15,6 @@ const INTRO = 'Worca reads these files and changes nothing in them. Values are n
 // A template literal: test/shared-graph-purity.test.mjs reads a quoted string ending in that word as a module specifier.
 const IMPORT_PATH = `/api/mcp/import`;
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** A row can be ticked iff discoveryView marked it importable: not in worca already, and nothing blocks it. */
@@ -231,7 +226,7 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     st.body = { projectKey: st.key || null, servers };
     busy = true;
     tell(msg, 'Building the review…', '');
-    const r = await api('POST', IMPORT_PATH, st.body);
+    const r = await api('POST', IMPORT_PATH, st.body, { asks: true });
     busy = false;
     if (!onScreen(msg)) return;
     if (!r.ok) {
@@ -286,7 +281,7 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     if (busy || !onScreen(msg)) return;
     busy = true;
     tell(msg, 'Building the review…', '');
-    const r = await api('POST', IMPORT_PATH, st.body);
+    const r = await api('POST', IMPORT_PATH, st.body, { asks: true });
     busy = false;
     if (!onScreen(msg)) return;
     if (!r.ok) return listStep(errorOf(r));

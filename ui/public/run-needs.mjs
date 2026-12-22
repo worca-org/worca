@@ -6,6 +6,8 @@ import { canResolvePr } from './run-head.mjs';
 import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
 import { watchWhy } from '../../src/shared/run-model.mjs';
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { plural } from '../../src/shared/text.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
 import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
@@ -15,7 +17,6 @@ export const NEED_ORDER = Object.freeze(['question', 'kept', 'cost', 'usage-limi
   'watch-stopped', 'fixing', 'conflicts', 'checks-failing', 'sandbox-review', 'network', 'away', 'warnings', 'scope']);
 
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
-const ENDED = new Set(['done', 'stopped', 'error']);
 const WATCH_FIXING = new Set(['starting', 'fixing', 'publishing']);
 const QUOTE_MAX = 140;
 const KEPT_WORDS = 'The changes could not be committed.';
@@ -34,7 +35,6 @@ const COST_ACTIONS = Object.freeze({
 /** A whole finite count of at least 0, else 0. */
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
 const str = (v) => (v == null ? '' : String(v));
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const cap = (s) => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}` : s);
 const obj = (v) => (v && typeof v === 'object' ? v : null);
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -166,7 +166,7 @@ export function runNeeds(input) {
   const x = obj(input) || {};
   const status = str(x.status);
   const parked = PARKED.has(status);
-  const ended = ENDED.has(status);
+  const ended = ENDED_SET.has(status);
   const adv = normalizeLevel(x.level) !== 'simple';
   const pause = obj(x.pause) || {};
   const reason = str(pause.reason);

@@ -10,6 +10,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { shq } from './shell.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
 import { copyRegularFile, readRegularText } from '../regular-file.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 import { DEFAULT_SECRET_PATHS, HISTORY_ADDED_ARGS, HISTORY_REMEDY, isSecretPath } from '../secret-paths.mjs';
 
 const execFileP = promisify(execFile);
@@ -179,11 +180,7 @@ export async function hookPaths({ worktreeDir, paths }) {
   hooksPath = hooksPath.replace(/^\.\//, '').replace(/\/+$/, '');
   return paths.filter((p) => isHookPath(p, hooksPath));
 }
-const parseJson = (text) => {
-  if (text == null) return null;
-  try { const v = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
-  catch { return null; }
-};
+const parseJson = (text) => parseJsonOr(text, null, { accept: 'record' });
 /** The names of `now` (an object, or nothing) that `was` lacks or holds differently. Removals are not changes. */
 const changedNames = (was, now) => (now && typeof now === 'object' ? Object.keys(now) : [])
   .filter((n) => !was || typeof was !== 'object' || !Object.hasOwn(was, n) || !isDeepStrictEqual(was[n], now[n]));

@@ -136,6 +136,9 @@ test('extractors: components, card types, workflows', () => {
   assert.equal(componentLine('ui/public/x.mjs', '// ui/public/x.mjs\n// the x view. More.\nexport {};'), 'ui/public/x.mjs — the x view.');
   assert.equal(componentLine('ui/public/y.mjs', 'import a from "a";'), 'ui/public/y.mjs');
   assert.deepEqual(cardTypeNames("const ASK_COMPOSER_CARD_TYPES = ['agent-draft','script-draft'];\nif (card.type === 'web') {}"), ['web', 'agent-draft', 'script-draft']);
+  assert.deepEqual(cardTypeNames("export const CARD_TYPES = new Set([\n  'metrics', 'policy',\n  // a composer card's line\n  'canvas-edit',\n]);"),
+    ['metrics', 'policy', 'canvas-edit'], 'a Set of types counts like a list');
+  assert.deepEqual(cardTypeNames("const A_CARD_TYPES = Object.freeze(['x-one']);\nconst B_CARD_TYPE = 'x-two';"), ['x-one', 'x-two']);
   assert.deepEqual(workflowLines('wf.mjs', "deepFreeze({ id: 'wf_default', name: 'Default', nodes: [] })"), ['wf_default — Default (wf.mjs)']);
 });
 

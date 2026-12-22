@@ -17,6 +17,8 @@ import { testModel } from '../model-test.mjs';
 import { ROLE_LABELS, MODEL_ROLES } from '../../shared/model-roles.mjs';
 import { roleDefaultFor } from '../role-defaults.mjs';
 import { ENGINES } from '../../shared/engine-switch.mjs';
+import { PROVIDER_LABELS } from '../../shared/connections.mjs';
+import { isMaskedEcho } from '../../shared/is.mjs';
 import { SAVED_TEXT, SAVED_OFF_TEXT, PORT_PENDING_TEXT } from '../../shared/network-proxy-text.mjs';
 
 export const SETUP_GROUPS = Object.freeze({
@@ -32,8 +34,7 @@ const PROVIDER_FIELDS = Object.freeze({
   openai: ['baseUrl', 'apiKey', 'importModels'],
   anthropic: ['baseUrl', 'apiKey'],
 });
-// The labels Models › Providers shows (ui/public/bridge-view.mjs PROVIDER_LABELS and its field labels).
-export const PROVIDER_LABELS = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
+// The field labels Models › Providers shows (ui/public/bridge-view.mjs).
 const PROVIDER_FIELD_LABELS = Object.freeze({ baseUrl: 'Base URL', apiKey: 'API key', accountType: 'Account type', enterpriseHost: 'GHE.com host', importModels: 'Import models' });
 // The Network proxy card's login labels (ui/public/settings-network-proxy.mjs).
 export const LOGIN_LABELS = Object.freeze({ domain: 'Domain', user: 'User name', password: 'Password' });
@@ -110,7 +111,6 @@ function importIds(name, v) {
   }
   return v.map((x) => x.trim());
 }
-const isMaskedEcho = (v) => typeof v === 'string' && v.startsWith('••');
 
 /**
  * Seal a provider patch's key in place (settings.mjs sealSecrets: with the secret vault on it becomes a vault

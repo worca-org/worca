@@ -13,10 +13,10 @@
 export const PROPOSE_RUN_SEQUENCE_DESCRIPTION = 'Propose several runs in a row. Worca starts them by itself when the person asked for the work in their message (the answer says start "now"); otherwise it becomes a card the person starts (start "card", with why). Each run builds one plan and starts on the branch of the run before it; if one fails, the rest wait. Give plansFirst (a large task: a workflow that writes plans runs first, then each plan is built), fromRun (a run that left a plan index, plans.json) or plans (2 to 20, each with a plan or a brief). One plan is one run: use propose_run with plan. One Git project only. Returns {ok:true, card, start} or {ok:false, errors}.';
 
 /**
- * @param {{deps: object, SCHEMA: object, str: (v:any) => string, scopeError: Function, pinnedScope: Function, withStart: Function}} h  tools.mjs's helpers
+ * @param {{deps: object, SCHEMA: object, targetOf: (input:any) => object|null, scopeError: Function, pinnedScope: Function, withStart: Function}} h  tools.mjs's helpers
  * @returns {{defs: object[], handlers: Record<string, Function>}}
  */
-export function sequenceToolFamily({ deps, SCHEMA, str, scopeError, pinnedScope, withStart = (r) => r }) {
+export function sequenceToolFamily({ deps, SCHEMA, targetOf, scopeError, pinnedScope, withStart = (r) => r }) {
   const seq = deps && deps.sequences && typeof deps.sequences === 'object' && typeof deps.sequences.validate === 'function' ? deps.sequences : null;
   if (!seq) return { defs: [], handlers: {} };
   // A plan as propose_run takes it (Plan 03 C9); its 32000 cap is RUN_PLAN_CARD_TEXT_MAX, written out: no imports here.
@@ -59,8 +59,6 @@ export function sequenceToolFamily({ deps, SCHEMA, str, scopeError, pinnedScope,
       }) },
   ];
   const hasChat = typeof deps.pinnedScope === 'function';
-  const targetOf = (input) => (str(input?.projectKey) ? { projectKey: str(input.projectKey) }
-    : str(input?.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);
   const handlers = {
     async propose_run_sequence(input) {
       const raw = input && typeof input === 'object' && !Array.isArray(input) ? input : {};

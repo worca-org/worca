@@ -4,12 +4,7 @@
 // POST /api/sources/call — is the ONLY I/O. Testable under jsdom with a fake
 // `call` and injected timers; app.js owns mounting + submit.
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 // debounce(fn, ms, timers?) — trailing-edge. `timers` lets tests inject a
 // manual clock ({ setTimeout, clearTimeout }); defaults wrap the globals.

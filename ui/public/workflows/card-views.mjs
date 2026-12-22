@@ -2,7 +2,9 @@
 // The DOM of a drafted agent / script card and of a proposed whole workflow, shared by the Workflows chat
 // (chat-cards.mjs: canvas buttons) and Ask Worca (ask-composer-cards.mjs: no canvas). Pure DOM: the host passes the
 // state to show, the callbacks and any extra buttons; nothing here posts, saves or touches a canvas.
+import { button as makeButton, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 /** The green saved/applied chip: a check icon, then the words. */
 export function okChip(h, text) {
@@ -10,23 +12,20 @@ export function okChip(h, text) {
   s.append(icon(s.ownerDocument, 'check', 12), ` ${text}`);
   return s;
 }
-export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const RUNNER_SIDE = { code: 'code: edits the worktree (implementer tool set)', memory: 'memory: edits worca memory only (no Bash)' };
 
 /** `h` builds an element. `button` runs its click handler once at a time — in flight: aria-disabled + a flag, never
  *  `disabled`: Chrome moves the focus of a button that turns disabled to <body>, where the canvas owns the keys (the next
  *  Backspace deletes the selected card, an arrow nudges it) — and calls onChange when it settles. */
 export function cardKit(doc, { onChange = () => {} } = {}) {
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const button = (text, cls, onClick) => {
-    const b = h('button', cls || 'btn btn-sm', text);
-    b.type = 'button';
     let busy = false;
-    b.addEventListener('click', async () => {
+    const b = makeButton(doc, text, { cls: cls || 'btn btn-sm', onClick: async () => {
       if (b.disabled || busy) return;
       busy = true; b.setAttribute('aria-disabled', 'true');
       try { await onClick(); } finally { busy = false; b.removeAttribute('aria-disabled'); onChange(); }
-    });
+    } });
     return b;
   };
   return { h, button };

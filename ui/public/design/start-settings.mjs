@@ -8,9 +8,10 @@ import { createModelPills } from './model-pills.mjs';
 import { startModelsUrl } from './library.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { DESIGN_FAST_DEFAULT, DESIGN_FAST_LABEL, DESIGN_PICTURES_DEFAULT } from '../../../src/shared/design-names.mjs';
+import { h } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 const LIMITS_URL = '/api/design/limits';
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const fresh = () => ({ fast: DESIGN_FAST_DEFAULT, pictures: DESIGN_PICTURES_DEFAULT, models: null });
 let session = fresh();
@@ -24,7 +25,7 @@ export function _resetDesignStartSettings() { session = fresh(); }
  *   pictures: () => boolean|undefined, engine: () => string|null, setProject: (key: string|null) => void, destroy: () => void}}
  */
 export function createDesignStartSettings({ doc, win, fetch: fetchFn, projectKey = null, mode = 'up' }) {
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   let project = projectKey;
   let destroyed = false;
   // The gear: the models on the engine a design made now would build on (the project's or the Default engine), Build
@@ -54,7 +55,7 @@ export function createDesignStartSettings({ doc, win, fetch: fetchFn, projectKey
     } catch {
       body = null;
     }
-    if (destroyed || !isObject(body) || !Number.isInteger(body.fast) || !Number.isInteger(body.calm)) return;
+    if (destroyed || !isObj(body) || !Number.isInteger(body.fast) || !Number.isInteger(body.calm)) return;
     capEl.textContent = `up to ${body.fast}`;
   }
   void loadLimits();

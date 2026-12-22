@@ -8,6 +8,7 @@
 // Pure: no fs, no node: builtins, no DOM — the Scripts page imports it straight
 // from /src/shared (test/shared-graph-purity.test.mjs).
 import { readConfigPorts, paramValueError, MIN_TIMEOUT_MS } from './script-meta.mjs';
+import { isObj } from '../is.mjs';
 
 export const CASES_VERSION = 1;
 export const MAX_CASES = 32;
@@ -17,7 +18,6 @@ export const MAX_CASE_INPUT_BYTES = 262144;        // W9: a case input is inline
 export const CASE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 export const EXPECT_VERDICTS = Object.freeze(['clean', 'blocking', 'error']);
 
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** BYTES, not characters: the cap is a file-size cap (TextEncoder works in both hosts). */
 const byteLength = (s) => new TextEncoder().encode(String(s)).length;
 
@@ -63,7 +63,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
   const errors = [];
   const cases = [];
   if (raw === undefined || raw === null) return { cases, errors };
-  if (!isObject(raw)) {
+  if (!isObj(raw)) {
     errors.push('cases file must be an object { version: 1, cases: [...] }');
     return { cases, errors };
   }
@@ -79,7 +79,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
 
   for (let i = 0; i < raw.cases.length && cases.length < MAX_CASES; i += 1) {
     const kase = raw.cases[i];
-    if (!isObject(kase)) { errors.push(`cases[${i}]: each case must be an object`); continue; }
+    if (!isObj(kase)) { errors.push(`cases[${i}]: each case must be an object`); continue; }
     const id = typeof kase.id === 'string' ? kase.id.trim() : '';
     if (!CASE_ID_RE.test(id)) { errors.push(`cases[${i}]: bad case id "${id}"`); continue; }
     if (seen.has(id)) { errors.push(`cases[${i}]: duplicate case id "${id}"`); continue; }
@@ -98,9 +98,9 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
     // sidecar-ported one must not carry one at all.
     let ownPorts = null;
     if (meta && meta.ports === 'config') {
-      if (kase.ports !== undefined && kase.ports !== null && !isObject(kase.ports)) {
+      if (kase.ports !== undefined && kase.ports !== null && !isObj(kase.ports)) {
         bad('ports must be an object { inputs: [...], outputs: [...] }');
-      } else if (isObject(kase.ports)) ownPorts = kase.ports;
+      } else if (isObj(kase.ports)) ownPorts = kase.ports;
     } else if (kase.ports !== undefined && kase.ports !== null && !lenient) {
       // lenient: the script dropped `ports: "config"` after the case was saved.
       // The stale set is ignored and the sidecar's own ports stand — dropping the
@@ -118,7 +118,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
 
     const params = {};
     if (kase.params !== undefined && kase.params !== null) {
-      if (!isObject(kase.params)) bad('params must be an object');
+      if (!isObj(kase.params)) bad('params must be an object');
       else {
         for (const [pid, value] of Object.entries(kase.params)) {
           const d = declared.get(pid);
@@ -139,12 +139,12 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
 
     const inputs = {};
     if (kase.inputs !== undefined && kase.inputs !== null) {
-      if (!isObject(kase.inputs)) bad('inputs must be an object keyed by input port id');
+      if (!isObj(kase.inputs)) bad('inputs must be an object keyed by input port id');
       else {
         for (const [pid, spec] of Object.entries(kase.inputs)) {
           const port = inPorts.get(pid);
           if (!port) { if (!lenient) bad(`"${pid}" is not an input port of script "${key}"`); continue; }
-          if (!isObject(spec)) { bad(`input "${pid}" must be { text } or { fired: true }`); continue; }
+          if (!isObj(spec)) { bad(`input "${pid}" must be { text } or { fired: true }`); continue; }
           // lenient: the port was RETYPED under the stored spec — skipped like a
           // removed one, because a dropped case is a deleted case one save later.
           if (port.type === 'void') {
@@ -166,7 +166,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
     // a case travels between machines inside a plugin.
     let cwd = { kind: 'scratch' };
     if (kase.cwd !== undefined && kase.cwd !== null) {
-      if (!isObject(kase.cwd) || (kase.cwd.kind !== 'scratch' && kase.cwd.kind !== 'project')) {
+      if (!isObj(kase.cwd) || (kase.cwd.kind !== 'scratch' && kase.cwd.kind !== 'project')) {
         bad('cwd must be { kind: "scratch" } or { kind: "project", projectKey }');
       } else if (kase.cwd.kind === 'project') {
         const pk = typeof kase.cwd.projectKey === 'string' ? kase.cwd.projectKey.trim() : '';
@@ -185,7 +185,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
 
     let expect = null;
     if (kase.expect !== undefined && kase.expect !== null) {
-      if (!isObject(kase.expect)) bad('expect must be an object { verdict?, fired?, summaryIncludes? }');
+      if (!isObj(kase.expect)) bad('expect must be an object { verdict?, fired?, summaryIncludes? }');
       else {
         const e = {};
         if (kase.expect.verdict !== undefined) {
@@ -238,7 +238,7 @@ export function normalizeCases(raw, meta, { shipped = false, lenient = false } =
  * @returns {{pass: boolean, diffs: string[]}|null}
  */
 export function evaluateExpect(expect, result) {
-  if (!isObject(expect)) return null;
+  if (!isObj(expect)) return null;
   const diffs = [];
   const status = result && typeof result.status === 'string' ? result.status : 'nothing';
   if (expect.verdict !== undefined && expect.verdict !== status) diffs.push(`expected ${expect.verdict}, got ${status}`);

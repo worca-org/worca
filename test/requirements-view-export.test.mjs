@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { backdropClick, discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'KeyboardEvent', 'HTMLElement', 'window']) {
@@ -359,6 +360,110 @@ test('setup: Shift+Tab from the title wraps to the last control; Escape while co
   assert.deepEqual([[...dlg().querySelectorAll('.req-export-lab')].map(text), input.value], [['worca'], 'にほん']);
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(dlg(), null);
+});
+
+/** Type `value` into a Labels field and press Enter. */
+const addLabel = async (input, value) => {
+  input.value = value;
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+};
+
+test('setup, preview, again: Escape asks once a choice changed; what loading filled in, and a change put back, are no change', async () => {
+  const preview2 = (b) => preview({ fields: { ...FIELDS, labels: [...(b.labels || ['worca']), 'worca-FEAT-7'] } });
+  const linked = () => feature({ export: XV({ link: LINK }) });
+  const cases = [
+    ['setup', () => openSetupFrom(SETUP_ROUTES(SAVED)), () => addLabel(q('setup-lab-in'), 'web'), () => q('setup-lab-x-1').click()],
+    ['preview', () => openExport(feature(), { [`POST ${PREVIEW_URL}`]: preview2 }), () => addLabel(q('export-lab-in'), 'web'), () => q('export-lab-x-1').click()],
+    ['again', () => openExport(linked(), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode }) }), () => q('again-comment').click(), () => q('again-update').click()],
+  ];
+  for (const [name, open, edit, undo] of cases) {
+    await open();
+    await settle();
+    await edit();
+    backdropClick(window, dlg().closest('.req-dlg-wrap'));
+    assert.ok(dlg() && !discardPrompt(document), `${name}: a click outside does nothing`);
+    pressEscape(window);
+    assert.ok(discardPrompt(document) && dlg(), `${name}: Escape asks`);
+    keepEditing(document);
+    await settle();
+    undo();
+    await settle();
+    pressEscape(window);
+    assert.deepEqual([discardPrompt(document), dlg()], [null, null], `${name}: put back, Escape closes`);
+  }
+});
+
+test('preview: Show all alone is no change; a comment and the Connect line have nothing to lose: a click outside closes them', async () => {
+  await openExport(feature(), { [`POST ${PREVIEW_URL}`]: () => preview() });
+  q('export-more').click();
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null]);
+  await openExport(feature({ export: XV({ link: LINK }) }), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, comment: 'Changed.' }) });
+  q('again-comment').click();
+  q('again-continue').click();
+  await settle();
+  assert.equal(text(dlg().querySelector('h2')), 'Comment on SHOP-123');
+  backdropClick(window, dlg().closest('.req-dlg-wrap'));
+  assert.equal(dlg(), null);
+  const { host } = await openFeature(feature({ export: XV({ tracker: null, canExport: false, hasSetup: false }) }));
+  q('menu-export', host).click();
+  q('mi-connect', host).click();
+  assert.equal(text(dlg().querySelector('h2')), 'Connect a tracker');
+  backdropClick(window, dlg().closest('.req-dlg-wrap'));
+  assert.equal(dlg(), null);
+});
+
+test('setup: with no connection picked yet, or after a load that failed half way, a change put back is no change', async () => {
+  const noConn = { [`GET ${SETUP_URL}`]: { setup: null, trackers: TRACKERS, defaultProfile: null } };
+  const halfWay = { [`POST ${SETUP_URL}/options`]: (b) => (b.project ? { __status: 502, body: { error: 'Jira is down.' } } : optionsAnswer(b)) };
+  for (const over of [noConn, halfWay]) {
+    await openSetupFrom({ ...SETUP_ROUTES(), ...over });
+    await settle();
+    await addLabel(q('setup-lab-in'), 'web');
+    q('setup-lab-x-1').click();
+    pressEscape(window);
+    assert.deepEqual([discardPrompt(document), dlg()], [null, null]);
+  }
+});
+
+test('setup: a label typed before the setup loaded is a change; Escape asks after the load too', async () => {
+  const slow = held((b) => optionsAnswer(b));
+  await openSetupFrom({ ...SETUP_ROUTES(SAVED), [`POST ${SETUP_URL}/options`]: slow.route });
+  await settle();
+  const input = q('setup-lab-in');
+  input.value = 'web';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  for (let i = 0; i < 3; i += 1) { slow.release(); await settle(); }   // the projects, the issue types, the fields
+  assert.equal(q('setup-project').value, 'SHOP', 'loaded');
+  pressEscape(window);
+  assert.ok(discardPrompt(document), 'the load does not make the typed words the starting point');
+  discardChanges(document);
+  await settle();
+  assert.equal(dlg(), null);
+});
+
+test('the question over an export dialog stays usable: a live repaint and a resize to a phone with Feature chat open leave it alone', async () => {
+  const phone = withPhone(false);
+  try {
+    const m = await openFeature(feature(), { ...SETUP_ROUTES(SAVED), [`GET ${F}/helper`]: () => ({ messages: [], answering: false, estimate: null }) });
+    q('helper-toggle', m.host).click();
+    await settle();
+    q('menu-export', m.host).click();
+    q('mi-export-setup', m.host).click();
+    await settle();
+    await addLabel(q('setup-lab-in'), 'web');
+    pressEscape(window);
+    phone.set(true);
+    assert.equal(discardPrompt(document).closest('[inert]'), null, 'the phone sheet behind does not hold it');
+    await m.view.show('feature/7');
+    assert.equal(discardPrompt(document).closest('[inert]'), null, 'nor does the export dialog');
+    assert.ok(m.nav.inert, 'the page is inert');
+    discardChanges(document);
+    await settle();
+    assert.equal(dlg(), null);
+  } finally { phone.restore(); }
 });
 
 test('CSS (board 26): the label field shares the chips row, the buttons sit under a rule, a radio row is 28 px', () => {
@@ -850,6 +955,29 @@ test('NOT_READY while the preview is open (the feature stopped being Ready): the
   assert.equal(text(q('export-go')), 'Create in Jira');
 });
 
+test('NOT_READY while "Discard changes?" is up: the dialog under the question stays and says it; Keep editing goes back to it', async () => {
+  const slow = held(() => ({ __status: 409, body: { error: NOT_READY_MSG, failing: ['interview'] } }));
+  await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.labels ? slow.route(b) : preview()) });
+  await addLabel(q('export-lab-in'), 'web');
+  pressEscape(window);
+  assert.ok(discardPrompt(document), 'the label is a change: Escape asks while the fresh preview is out');
+  slow.release();
+  await settle();
+  assert.ok(discardPrompt(document), 'the question is still up');
+  assert.ok(q('export-go'), 'and so is the preview it asks about');
+  assert.equal(text(dlg().querySelector('[role="alert"]')), NOT_READY_MSG);
+  keepEditing(document);
+  await settle();
+  assert.equal(q('export-go').disabled, false, 'Try again, which then asks for the reason');
+  slow.release();
+  q('export-go').click();
+  await settle();
+  slow.release();
+  await settle();
+  assert.equal(text(dlg().querySelector('h2')), 'Export FEAT-7 before it’s Ready?');
+  q('export-keep').click();
+});
+
 test('NOT_READY for Export again: the Not Ready dialog, then Export again with the reason', async () => {
   const { calls } = await openExport(feature({ export: XV({ link: LINK }) }), { [`POST ${PREVIEW_URL}`]: (b) => (b.reason ? AGAIN({ mode: b.mode })
     : { __status: 409, body: { error: NOT_READY_MSG, failing: ['interview'] } }) });
@@ -1073,6 +1201,12 @@ test('D15: the start-before-Ready dialog and the runs card carry the same switch
   await settle();
   const sw = q('report-dialog');
   assert.deepEqual([sw.checked, text(sw.closest('label'))], [true, 'Report back to SHOP-123']);
+  sw.click();
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null], 'the switch is already kept on the feature: Escape does not ask');
+  q('start-anyway', host).click();
+  assert.equal(q('report-dialog').checked, false);
+  q('report-dialog').click();
   const area = document.getElementById('req-dlg-reason');
   area.value = 'Now.';
   area.dispatchEvent(new window.Event('input'));

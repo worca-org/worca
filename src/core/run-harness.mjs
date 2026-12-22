@@ -71,11 +71,12 @@ import { memoryRoot, listMemory, renderMemoryBlock, bumpScopeState, readScopeSta
 import { isTeamMemoryOn, refreshTeamLayerWithin, mountTeamLayer, queueTeamChanges, teamChangesFromSync, teamClientText, memoryLoadPlans, loadFilteredDirs } from './memory-team.mjs';
 import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta } from './cost-budget.mjs';
 import {
-  writeRunManifest, readRunManifest, updateRunManifest, rmGuarded, rescueModifiedMounts,
-  scanStrayEntries, copyRunManifestTo, removeInjectedPaths, stripClaudeMdFence,
+  writeRunManifest, readRunManifest, updateRunManifest, appendRunManifestWarnings, rmGuarded,
+  rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, removeInjectedPaths, stripClaudeMdFence,
   RETAIN_REASONS, removeRunMcpConfig,
 } from './run-manifest.mjs';
 import { removeRunScratch } from './run-manifest.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
 import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow, tracksPath } from './run-context.mjs';
@@ -139,6 +140,7 @@ import { execEnvLimit } from './settings.mjs';
 import { modelSlot, manifestModels, manifestNeedsModel, missingCredentials, describeMissing } from './broker-routing.mjs';
 import { syncPluginSlots } from './plugin-broker-slots.mjs';
 import { recoveryDelayMs, sleepAbortable } from './recovery-backoff.mjs';
+import { abortError, isAbort } from './async-util.mjs';
 import {
   resolveFailure, isTerminal, markTerminal, answerFromDecision,
   REASON, pauseConsequences, describePauseReason, RECOVERY_MAX_AUTO_ATTEMPTS,
@@ -257,6 +259,8 @@ const ERR_STREAM = Object.freeze({ stream: 'err' });
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
+import { isObj } from '../shared/is.mjs';
 export { WORKTREE_STAGE };
 
 /** Consecutive failed state writes that pause a running run (3.6). */
@@ -417,13 +421,7 @@ export function resumedElapsedMs({ elapsedMs, elapsedSince, anchor, now, stepSum
   return (elapsedMs || 0) + tail;
 }
 
-export function isAbort(err) {
-  // NAME only. Every abort/stop throw in this codebase stamps name='AbortError'
-  // (see stop()/_checkAbort/claude-runner); sniffing the message here also
-  // matched real CLI failures containing "aborted"/"stopped" and swallowed
-  // their terminal error line, recovery, and decomposed failure detection.
-  return !!err && err.name === 'AbortError';
-}
+export { isAbort };
 
 /** Pause sentinel: thrown to unwind _dispatch when pause() was requested. */
 export function pauseErr() {
@@ -434,15 +432,6 @@ export function pauseErr() {
 
 export function isPause(err) {
   return !!err && err.name === 'PauseError';
-}
-
-/** Fail-safe JSON.parse for nullable DB text columns; null on absent/bad JSON. */
-function safeParse(text) {
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch {
-    return null;
-  }
 }
 
 export function firstLine(text) {
@@ -1402,9 +1391,7 @@ export class RunHarness extends EventEmitter {
     if (this.pendingQuestion) {
       const pq = this.pendingQuestion;
       this.pendingQuestion = null;
-      const err = new Error('stopped');
-      err.name = 'AbortError';
-      pq.reject(err);
+      pq.reject(abortError('stopped'));
     }
   }
 
@@ -2182,9 +2169,9 @@ export class RunHarness extends EventEmitter {
       this.state.prompt = row.prompt;
       this.state.startedBy = row.started_by ?? null;
       this.state.startedBySource = row.started_by_source ?? null;
-      this.state.stepper = safeParse(row.stepper);
-      this.state.tools = safeParse(row.tools);
-      this.state.branch = safeParse(row.branch);
+      this.state.stepper = parseJsonOr(row.stepper, null);
+      this.state.tools = parseJsonOr(row.tools, null);
+      this.state.branch = parseJsonOr(row.branch, null);
       // Parked time (autonomy = active ÷ (wall − paused)). A paused row is measured from the
       // stamp _completePaused wrote into the point; an interrupted row from the last heartbeat
       // (the last time the dead process was seen alive — reconcileStaleRunning keeps it for
@@ -2503,7 +2490,7 @@ export class RunHarness extends EventEmitter {
     // artifacts.mjs whitelist fold). Absent ⇒ 'legacy', correct for every
     // pre-change row. A run can therefore never be resumed into a mode it was not
     // started in, no matter when the default flips or rolls back.
-    const meta = safeParse(row.workspace_meta);
+    const meta = parseJsonOr(row.workspace_meta, null);
     const recordedRaw = this.isWorkspace ? meta?.runRootMode : this.state.branch?.runRootMode;
     this._modeRecorded = !!recordedRaw;                       // a setup-incomplete point may carry none
     // (A setup paused in createWorktree now persists a pending member record in `branch`,
@@ -3484,7 +3471,7 @@ export class RunHarness extends EventEmitter {
     void stage;
     const r = await this._refreshFolderChanges(key, files);
     if (!r) return null;
-    const settled = ['done', 'stopped', 'error'].includes(this.state.status);
+    const settled = ENDED_SET.has(this.state.status);
     const state = !settled || r.files.length ? 'pending' : 'discarded';
     if (state !== 'pending') await this._settleFolderState(key, files, state);
     return r;
@@ -4958,15 +4945,8 @@ export class RunHarness extends EventEmitter {
       await removeFolderTree(join(worcaHome(), 'store'), base).catch(() => {});
       delete this.state.skillMount;
       if (warning && !reported.has(warning)) this._log('skills', 'warn', warning);
-      if (this.runRoot) {
-        try {
-          const cur = (await readRunManifest(this.runRoot)) || {};
-          const warnings = Array.isArray(cur.warnings) ? cur.warnings : [];
-          const add = warning && !warnings.includes(warning) ? [warning] : [];
-          // A run that never had a layer writes nothing (byte-identical run.json); undefined drops the key.
-          if ('skillMount' in cur || add.length) await updateRunManifest(this.runRoot, { skillMount: undefined, warnings: [...warnings, ...add] });
-        } catch { /* best-effort: the run log has the line */ }
-      }
+      // Best-effort: the run log has the line. A run that never had a layer writes nothing.
+      await appendRunManifestWarnings(this.runRoot, warning ? [warning] : [], { skillMount: undefined });
       return null;
     }
     const { result, mounted, skipped, mount } = plan;
@@ -5037,13 +5017,7 @@ export class RunHarness extends EventEmitter {
       if (hooked.length) lines.push(skillHooksIgnoredText(engine, hooked));
     }
     for (const w of lines) if (!reported.has(w)) this._log('skills', 'warn', w);
-    if (this.runRoot) {
-      try {
-        const cur = (await readRunManifest(this.runRoot)) || {};
-        const warnings = Array.isArray(cur.warnings) ? cur.warnings : [];
-        await updateRunManifest(this.runRoot, { skillMount: record, warnings: [...warnings, ...lines.filter((w) => !warnings.includes(w))] });
-      } catch { /* best-effort: the run log has the lines */ }
-    }
+    await appendRunManifestWarnings(this.runRoot, lines, { skillMount: record });   // best-effort: the run log has the lines
     return this.skillLayer;
   }
 
@@ -5069,15 +5043,9 @@ export class RunHarness extends EventEmitter {
     // The durable timeline too: the assembly's audit line said what the run would load.
     if (this.pipeline?.dir) appendAudit(this.pipeline.dir, "Set skills dropped: this machine's Claude Code refuses --plugin-dir; later agents run without them.");
     this._emit('state', this.getState());   // the run page's card turns blocked now, not at the next state frame
-    // run.json writes during dispatch share the §10 chain (an unlocked read-modify-write).
-    this._mcpChain(async () => {
-      if (!this.runRoot) return;
-      try {
-        const cur = (await readRunManifest(this.runRoot)) || {};
-        const warnings = Array.isArray(cur.warnings) ? cur.warnings : [];
-        await updateRunManifest(this.runRoot, { ...(record ? { skillMount: record } : {}), warnings: warnings.includes(line) ? warnings : [...warnings, line] });
-      } catch { /* best-effort: the run log has the line */ }
-    });
+    // On the §10 chain: a pause and the teardown wait for run.json writes started during dispatch. Best-effort: the run log
+    // has the line.
+    this._mcpChain(() => appendRunManifestWarnings(this.runRoot, [line], record ? { skillMount: record } : {}));
   }
 
   /**
@@ -5122,8 +5090,7 @@ export class RunHarness extends EventEmitter {
   async _checkedMemoryLedger({ cwd, mount, dirs }) {
     let ledger;
     try { ledger = JSON.parse(await readRegularText(this._memoryLedgerPath())); } catch { return null; }
-    const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-    if (!isObject(ledger) || !isObject(ledger.baseline) || !Array.isArray(ledger.dirs)) return null;
+    if (!isObj(ledger) || !isObj(ledger.baseline) || !Array.isArray(ledger.dirs)) return null;
     const named = new Set(ledger.dirs.filter((d) => typeof d?.rel === 'string').map((d) => d.rel));
     const kept = dirs.filter((d) => named.has(d.rel));
     const own = new Set(dirs.map((d) => d.rel));
@@ -5136,7 +5103,7 @@ export class RunHarness extends EventEmitter {
     const rules = cwd ? memoryRulesPath(cwd) : null;
     const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
     // D24: memory.json is agent-writable; memoryTotals throws on a null entry, and the state carries memorySummary() from the restore on.
-    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObject) : [] };
+    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [] };
   }
 
   /** Mount the memory store into this run — best-effort. Memory is additive (spec §4.3):
@@ -6576,12 +6543,7 @@ export class RunHarness extends EventEmitter {
   async _recordRunWarning(text, attr = null) {
     if (this.mcpLayer?.redact.length) text = createRedactor(this.mcpLayer.redact).text(text);   // MCP registry §5.5.3
     this._log('worktree', 'warn', text, attr);
-    if (!this.runRoot) return;
-    try {
-      const cur = (await readRunManifest(this.runRoot)) || {};
-      const warnings = Array.isArray(cur.warnings) ? cur.warnings : [];
-      await updateRunManifest(this.runRoot, { warnings: [...warnings, text] });
-    } catch { /* best-effort */ }
+    await appendRunManifestWarnings(this.runRoot, [text]);
   }
 
   /**
@@ -6657,15 +6619,9 @@ export class RunHarness extends EventEmitter {
     }
     // Persist NOW. The callers' later _persist() is best-effort/swallowed; the
     // retention stamp must not ride on it (F2's crash window). _persist() also
-    // swallows internally, so call the writer directly to observe a real failure.
+    // swallows internally, so write past it to observe a real failure.
     try {
-      if (this.telemetry) {
-        const t0 = performance.now();
-        await writeState(this.pipeline?.dir ?? null, this.state);
-        this.telemetry.persisted(performance.now() - t0, this.state.steps?.length || 0);
-      } else {
-        await writeState(this.pipeline?.dir ?? null, this.state);
-      }
+      await this._timedWrite(this.pipeline?.dir ?? null, this.state);
     } catch (e) {
       this._log('git', 'error',
         `retention stamp could not be persisted (${e?.message || e}); ` +
@@ -6710,7 +6666,7 @@ export class RunHarness extends EventEmitter {
     // try's harness carries no opts.workflowTest (final review C1).
     if (this._isTestTry()) return;
     if (this.workMode !== 'git') return;
-    if (this._isWorkspaceScan() || !this.state.id || !['done', 'stopped', 'error'].includes(this.state.status)) return;
+    if (this._isWorkspaceScan() || !this.state.id || !ENDED_SET.has(this.state.status)) return;
     const { afterRunBaseCheck } = await import('./base-conflicts.mjs');   // lazy, like checkout.mjs
     await afterRunBaseCheck(this.state.id, { log: (m) => this._log('git', 'info', m) });
     await this._mirrorBranchRecords();
@@ -7936,7 +7892,7 @@ export class RunHarness extends EventEmitter {
   setNightOverride(mode, by = 'local') {
     if (!NIGHT_TOGGLES.includes(mode)) throw Object.assign(new Error('mode must be auto | on | off'), { code: 'BAD_NIGHT_MODE' });
     const status = this.state.status;
-    if (status === 'done' || status === 'stopped' || status === 'error') {
+    if (ENDED_SET.has(status)) {
       throw Object.assign(new Error(`the run is ${status}: its Away mode switch can no longer change`), { code: 'NIGHT_NOT_LIVE' });
     }
     this._night.override = mode;
@@ -8848,9 +8804,7 @@ export class RunHarness extends EventEmitter {
 
   _checkAbort() {
     if (this.abort.signal.aborted || this.state.status === 'stopped') {
-      const err = new Error('stopped');
-      err.name = 'AbortError';
-      throw err;
+      throw abortError('stopped');
     }
   }
 
@@ -9533,8 +9487,8 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  /** §10: run.json.mcpStatus and its warnings go through ONE chain — updateRunManifest is an
-   *  unlocked read-modify-write and fan-out nodes emit `system/init` concurrently. A pause and the
+  /** §10: run.json.mcpStatus and its warnings go through ONE chain: each step reads the manifest, decides
+   *  and writes, and fan-out nodes emit `system/init` concurrently. A pause and the
    *  teardown drain and close it (a later event must not write behind a resume or recreate the
    *  removed run root). */
   _mcpChain(fn) {
@@ -10294,13 +10248,7 @@ export class RunHarness extends EventEmitter {
       // in state): _rowHandedOff reads it back. A resumed run's new harness never writes this token.
       const st = this._pauseToken && rpNow && typeof rpNow === 'object'
         ? { ...this.state, resumePoint: { ...rpNow, pausedBy: this._pauseToken } } : this.state;
-      if (this.telemetry) {
-        const t0 = performance.now();
-        await this._persistWrite(this.pipeline.dir, st);
-        this.telemetry.persisted(performance.now() - t0, st.steps?.length || 0);
-      } else {
-        await this._persistWrite(this.pipeline.dir, st);
-      }
+      await this._timedWrite(this.pipeline.dir, st);
       this._persistFailures = 0;
       return true;
     } catch (err) {
@@ -10319,6 +10267,13 @@ export class RunHarness extends EventEmitter {
 
   /** The one state write (a seam for the failure test). */
   _persistWrite(dir, st) { return writeState(dir, st); }
+
+  /** The state write, its time in the run telemetry while that is on. A failed write throws and is not timed. */
+  async _timedWrite(dir, st) {
+    const t0 = performance.now();
+    await this._persistWrite(dir, st);
+    this.telemetry?.persisted(performance.now() - t0, st.steps?.length || 0);
+  }
 
   /** True once a PAUSED harness no longer owns its pipeline row. A resume builds a NEW harness on
    *  the same row, and work started here can outlive the pause (the fire-and-forget run title gets

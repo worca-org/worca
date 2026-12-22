@@ -11,7 +11,7 @@ import { _testing as cap, gitMissingResult } from '../src/core/git-available.mjs
 import { withNoGit, gitArrives } from './helpers/git-off.mjs';
 import { listRemotes, hasGh, findPrForBranch, prMergeable, createPr, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { commitInfo, _testing as gitSync } from '../src/core/git-sync.mjs';
-import { runGit, _testing as metricsGit } from '../src/core/metrics/sync.mjs';
+import { runTeamGit, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { runGitCapture } from '../src/core/worktree.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
@@ -20,7 +20,7 @@ import { clearStaleGitLocks } from '../src/core/git-lock.mjs';
 import { envForShell } from '../src/core/graph/script-runner.mjs';
 
 useTempHome(after);
-afterEach(() => { cap.reset(); gitInfo.reset(); gitSync.reset(); metricsGit.reset(); });
+afterEach(() => { cap.reset(); gitInfo.reset(); gitSync.reset(); teamGit.reset(); });
 const repo = gitDir('p0-wrap');                        // built while git is on (suite WORCA_GIT=1)
 const counter = () => { const calls = []; return { calls, fn: async (...a) => { calls.push(a); return { ok: true, stdout: '', stderr: '', code: 0 }; } }; };
 
@@ -49,9 +49,9 @@ test('async wrappers while git is missing', async (t) => {
       assert.equal(await commitInfo(repo, 'HEAD'), null);
       assert.equal(r.calls.length, 0);
     } },
-    { name: 'metrics/policy runGit: the failure shape, no call', run: async () => {
-      const r = counter(); metricsGit.setGit(r.fn);
-      assert.deepEqual(await runGit(repo, ['status']), gitMissingResult());
+    { name: 'team branches (metrics, policy, memory): the failure shape, no call', run: async () => {
+      const r = counter(); teamGit.setGit(r.fn);
+      assert.deepEqual(await runTeamGit(repo, ['status']), gitMissingResult());
       assert.equal(r.calls.length, 0);
     } },
     { name: 'worktree.mjs and the harness: a real spawn would print "git version"; both return the shape', run: async () => {

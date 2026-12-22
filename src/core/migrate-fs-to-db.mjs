@@ -24,6 +24,7 @@ import { join, resolve, dirname, relative } from 'node:path';
 import { worcaHome } from './projects.mjs';
 import { vcsAtUpgrade } from './project-kind.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import {
   projectKey, storeRoot, workspacesStoreRoot,
 } from './store.mjs';
@@ -32,7 +33,7 @@ import {
 
 /** Parse a JSON file; missing/corrupt -> undefined (never throws). */
 function readJsonSafe(file) {
-  try { return JSON.parse(readRegularTextSync(file, { follow: true })); } catch { return undefined; }   // a link is the person's own
+  try { return parseJsonOr(readRegularTextSync(file, { follow: true }), undefined); } catch { return undefined; }   // a link is the person's own
 }
 /** Read a text file; missing -> undefined (never throws). */
 function readTextSafe(file) {

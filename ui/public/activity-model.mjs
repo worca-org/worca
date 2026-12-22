@@ -17,6 +17,7 @@ import { needsYouItems, needsYouStops, liveRow, histRow, cmpNeeds } from './runs
 import { growStopText, isGrowStop, sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { zonedParts, formatInstant } from '../../src/shared/schedule/recurrence.mjs';
+import { relTime as ageOf } from '../../src/shared/format.mjs';
 
 export const RECENT_MAX = 4;
 export const SEEN_KEY = 'worca-cc.activity.seenAt';
@@ -103,17 +104,7 @@ function stopRow(g, place) {
 }
 
 /** A short age: '' for a non-finite time, then now · Nm · Nh · yesterday · Nd. */
-export function relTime(ms, now = Date.now()) {
-  if (!Number.isFinite(ms) || !Number.isFinite(now)) return '';
-  const s = Math.max(0, Math.floor((now - ms) / 1000));
-  if (s < 60) return 'now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h`;
-  if (h < 48) return 'yesterday';
-  return `${Math.floor(h / 24)}d`;
-}
+export const relTime = (ms, now = Date.now()) => ageOf(ms, { now, style: 'compact' });
 
 const FINISHED = Object.freeze({
   done: { verb: 'finished', icon: 'check' },

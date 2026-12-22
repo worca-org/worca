@@ -41,6 +41,7 @@ test('"Run checks" runs Doctor; "Run again" re-runs; a failed request is a faile
   await settle();
   assert.equal(m.$('[data-sec="health"] .mk-chip').textContent.trim(), '8 of 8 checks passed');
   assert.equal(m.$('.mk-health-run').textContent.trim(), 'Run again');
+  assert.deepEqual(m.asked.map((c) => c[1]), ['/api/plugins/github-source/doctor'], 'a check stores nothing: a lost answer leaves nothing to look at');
   m.$('.mk-health-run').click();
   await settle();
   assert.equal(m.$('[data-sec="health"] .mk-chip').textContent.trim(), '0 of 1 checks passed');
@@ -476,6 +477,94 @@ test('while Save is out, Escape and Cancel wait; a seeded secret stays blank', a
   const m2 = mount({ routes: base({ 'GET /api/plugins/github-source/config': ok(cfg) }) });
   await m2.manage.open('github-source', { seeds: { apiKey: 'nope' } });
   assert.equal(m2.$('[data-group="source:github"] [data-key="apiKey"]').value, '', 'a secret is never seeded');
+});
+
+test('while Test connection saves the changes first, no way out asks or closes; the test itself holds nothing', async () => {
+  const put = deferred();
+  const call = deferred();
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(() => call.p), 'PUT /api/plugins/dual/config': () => put.p } });
+  await m.manage.open('dual');
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-group="source:alpha"] .mk-test').click();
+  await settle();
+  const state = () => [m.manage.isOpen(), !!m.doc.querySelector('dialog.discard-modal')];
+  escape(m);
+  m.$('[data-act="cancel"]').click();
+  await settle();
+  assert.deepEqual(state(), [true, false]);
+  put.resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.$('[data-act="cancel"]').disabled, false);
+  escape(m);
+  await settle();
+  assert.deepEqual(state(), [false, false], 'the change is saved: nothing to ask about');
+  call.resolve(ok({ ok: true, result: { ok: true } }));
+  await settle();
+});
+
+test('two Tests that save at once: the first answer frees nothing, the second one does', async () => {
+  const gates = [deferred(), deferred()];
+  let n = 0;
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(ok({ ok: true, result: { ok: true } })), 'PUT /api/plugins/dual/config': () => gates[n++].p } });
+  await m.manage.open('dual');
+  for (const [group, value] of [['source:alpha', 'a2'], ['source:beta', 'b2']]) {
+    pick(m, group, 'token', value);
+    m.$(`[data-group="${group}"] .mk-test`).click();
+  }
+  await settle();
+  assert.equal(puts(m).length, 2, 'both writes are out');
+  gates[0].resolve(ok({ ok: true }));
+  await settle();
+  escape(m);
+  await settle();
+  assert.deepEqual([m.manage.isOpen(), m.$('[data-act="cancel"]').disabled], [true, true]);
+  gates[1].resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.$('[data-act="cancel"]').disabled, false);
+  escape(m);
+  assert.equal(m.manage.isOpen(), false);
+});
+
+test('while Test connection saves the changes first: no Review update, landing link or Remove…', async () => {
+  const gate = deferred();
+  const m = mount({ routes: base({ 'PUT /api/plugins/github-source/config': () => gate.p, 'POST /api/sources/call': ok({ ok: true, result: { ok: true } }) }) });
+  const leave = async () => {
+    m.$('.mk-review-update').click();
+    m.$('.mk-remove').click();
+    m.$('.mk-add-row a.mk-link').click();
+    await settle();
+  };
+  await m.manage.open('github-source');
+  pick(m, 'source:github', 'closeOnDone', 'yes');
+  m.$('[data-group="source:github"] .mk-test').click();
+  await settle();
+  await leave();
+  assert.deepEqual([m.page.acts.length, m.navigated.length, m.doc.querySelector('dialog.discard-modal')], [0, 0, null]);
+  gate.resolve(ok({ ok: true }));
+  await settle();
+  await leave();
+  assert.deepEqual([m.page.acts.map((a) => a[0]), m.navigated], [['openUpdateReview', 'openRemove'], ['#new']], 'the test itself holds nothing');
+});
+
+test('a Save pressed while Test connection saves holds the sheet until its own answer, not the test\'s', async () => {
+  const gates = [deferred(), deferred()];
+  let n = 0;
+  const m = mount({ plugins: [DUAL_ROW], routes: { ...dual(ok({ ok: true, result: { ok: true } })), 'PUT /api/plugins/dual/config': () => gates[n++]?.p ?? ok({ ok: true }) } });
+  await m.manage.open('dual');
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-group="source:alpha"] .mk-test').click();
+  await settle();
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.equal(puts(m).length, 2, 'both writes are out');
+  gates[0].resolve(ok({ ok: true }));
+  await settle();
+  escape(m);
+  await settle();
+  assert.deepEqual([m.manage.isOpen(), m.$('[data-act="cancel"]').disabled], [true, true]);
+  gates[1].resolve(ok({ ok: true }));
+  await settle();
+  assert.equal(m.manage.isOpen(), false);
 });
 
 test('Test connection: a field error is shown on its field only; a test that saved leaves Save nothing to send', async () => {

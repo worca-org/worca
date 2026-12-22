@@ -50,8 +50,10 @@ import { SEED_TEMPLATES } from './graph/seed-templates.mjs';
 import { modelForEngine } from './config.mjs';
 import { describePauseReason } from './failure-policy.mjs';
 import { readRegularText } from './regular-file.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { REPORT_REASON_IDS, reasonById, normalizeInclude } from '../shared/report-reasons.mjs';
 import { isMemberDispatch } from '../shared/graph/sessions.mjs';
+import { plural } from '../shared/text.mjs';
 
 const require = createRequire(import.meta.url);
 const PKG = require('../../package.json');
@@ -444,7 +446,7 @@ async function readRunArtifacts(row) {
   let dir;
   try { dir = await runDirForRow(row); } catch { return { results: null, overview: null }; }
   const readJson = async (name) => {
-    try { return JSON.parse(await readRegularText(join(dir, name))); } catch { return null; }
+    try { return parseJsonOr(await readRegularText(join(dir, name)), null); } catch { return null; }
   };
   // results.json and overview.json ONLY. The diff patch is never opened.
   return { results: await readJson(RESULTS_FILE), overview: await readJson(OVERVIEW_FILE) };
@@ -457,11 +459,7 @@ function normalizeReason(raw) {
   return REPORT_REASON_IDS.includes(id) ? id : 'something-else';
 }
 
-function parseJson(value) {
-  if (value == null) return null;
-  if (typeof value === 'object') return value;
-  try { return JSON.parse(value); } catch { return null; }
-}
+const parseJson = (value) => (typeof value === 'object' ? value : parseJsonOr(value, null));
 
 /**
  * Build the report payload for one run.
@@ -799,7 +797,6 @@ function fenceFor(json) {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
 
 function detailsBlock(payload, json) {
   const fence = fenceFor(json);

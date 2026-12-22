@@ -5,6 +5,7 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { openRegularFile } from './regular-file.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { resolveInside } from './workspace-map/files.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { assembleResults } from './results.mjs';
@@ -32,7 +33,6 @@ export function cleanRel(rel) {
   return parts.join('/');
 }
 
-const insideReal = (realRoot, real) => real === realRoot || real.startsWith(realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`);
 // A link can lead to the .git folder under another name (a committed `g -> .git`): judge the REAL path's own segments too.
 const realHidden = (realRoot, real) => real.slice(realRoot.length).split(sep).some(isHidden);
 
@@ -44,7 +44,7 @@ async function locate(root, rel) {
   if (!abs) throw badPath();
   let real;
   try { real = await realpath(abs); } catch { throw new ToolFolderError('NOT_FOUND', 'That file or folder is not there any more.'); }
-  if (!insideReal(realRoot, real)) throw badPath('That link leads outside this folder.');
+  if (!pathInside(realRoot, real)) throw badPath('That link leads outside this folder.');
   if (realHidden(realRoot, real)) throw badPath('The .git folder is not shown here.');
   return { realRoot, real };
 }
@@ -83,7 +83,7 @@ export async function listFolder(root, relIn = '') {
       let target = null;
       try {
         const r = await realpath(full);
-        if (insideReal(realRoot, r) && !realHidden(realRoot, r)) { const s = await stat(r); target = s.isDirectory() ? 'dir' : s.isFile() ? 'file' : null; }
+        if (pathInside(realRoot, r) && !realHidden(realRoot, r)) { const s = await stat(r); target = s.isDirectory() ? 'dir' : s.isFile() ? 'file' : null; }
       } catch { target = null; }
       entries.push({ name: d.name, type: 'link', target });
     } else entries.push({ name: d.name, type: 'other' });

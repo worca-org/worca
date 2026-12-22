@@ -15,43 +15,27 @@ import { existsSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs'; // plugin skill roots (Task 2)
+import { enabledPlugins, pluginCurrentDir } from './plugins-lock.mjs'; // plugin skill roots
 
-/**
- * Ordered plugin skill roots for resolveSkill's ctx.pluginDirs: every ENABLED
- * plugin's current/skills dir that exists, lexicographic by plugin name (the
- * same determinism as pluginAgentLayers). try/catch mirrors userAgentsDir():
- * no resolvable home / no lock => [] — zero plugins is byte-identical to today.
- * @returns {Array<{plugin: string, dir: string}>}
- */
-export function pluginSkillDirs() {
+/** Every ENABLED plugin's current/<sub> dir that exists, lexicographic by plugin name (the same determinism as
+ *  pluginAgentLayers). try/catch mirrors userAgentsDir(): no resolvable home / no lock => []. */
+function pluginSubdirs(sub) {
   try {
-    const lock = readPluginsLock();
-    return Object.keys(lock)
-      .sort()
-      .filter((name) => lock[name] && lock[name].enabled !== false)
-      .map((name) => ({ plugin: name, dir: join(pluginCurrentDir(name), 'skills') }))
+    return enabledPlugins()
+      .map((name) => ({ plugin: name, dir: join(pluginCurrentDir(name), sub) }))
       .filter(({ dir }) => existsSync(dir));
   } catch {
     return [];
   }
 }
 
-/** The enabled plugins' `assets/` folders, same order and same guards as
- *  pluginSkillDirs. A plugin agent may declare `requiresAssets`, and without
+/** Ordered plugin skill roots for resolveSkill's ctx.pluginDirs.
+ *  @returns {Array<{plugin: string, dir: string}>} */
+export function pluginSkillDirs() { return pluginSubdirs('skills'); }
+
+/** The enabled plugins' `assets/` folders. A plugin agent may declare `requiresAssets`, and without
  *  this layer stageAssets could only ever look inside worca itself. */
-export function pluginAssetDirs() {
-  try {
-    const lock = readPluginsLock();
-    return Object.keys(lock)
-      .sort()
-      .filter((name) => lock[name] && lock[name].enabled !== false)
-      .map((name) => ({ plugin: name, dir: join(pluginCurrentDir(name), 'assets') }))
-      .filter(({ dir }) => existsSync(dir));
-  } catch {
-    return [];
-  }
-}
+export function pluginAssetDirs() { return pluginSubdirs('assets'); }
 
 /**
  * S2 (path-segment guard). A skill name is used as a PATH SEGMENT at both mount

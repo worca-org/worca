@@ -366,6 +366,6 @@ test('tests-app.mjs: the liked routes, the suggestions call, the tries to pick, 
   const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
   assert.match(ctl, /wftCall\('PUT', `\$\{base\}\/examples\/\$\{session\.exampleId\}\/liked`/);
   assert.match(ctl, /wftCall\('DELETE', `\$\{base\}\/examples\/\$\{session\.exampleId\}\/liked`\)/);
-  assert.match(ctl, /wftCall\('POST', '\/api\/workflow-tests\/suggest-criteria', \{ workflowId: past\.workflowId, pipelineId: past\.pipelineId, note \}\)/);
+  assert.match(ctl, /wftCall\('POST', '\/api\/workflow-tests\/suggest-criteria', \{ workflowId: past\.workflowId, pipelineId: past\.pipelineId, note \}, \{ asks: true \}\)/);
   assert.match(ctl, /likedTries: /);
 });

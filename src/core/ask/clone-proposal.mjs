@@ -9,11 +9,9 @@ import { planClone, CloneError } from '../clone-project.mjs';
 import { isAzureHost } from '../../shared/azure-remote.mjs';
 import { isBitbucketHost } from '../../shared/bitbucket-remote.mjs';
 import { isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
+import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 
 /** How the clone authenticates, in words for the card. `mode` = githubMode(), `adoMode` / `bbMode` / `bbServerMode`
  *  = the Azure / Bitbucket Cloud / Bitbucket Server credential modes. */
@@ -80,23 +78,12 @@ export function createCloneValidator(r) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a clone card, or its clone ended. */
-export function cloneEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] clone card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') {
-    return `[worca event] clone card ${cardId} failed${result?.code ? ` (${eventText(result.code, 40)})` : ''}: ${eventText(result?.error || 'unknown error', 300)}; "${summary}"`;
-  }
-  const where = result?.project ? `; project ${eventText(result.project.name, 100)} at ${eventText(result.project.path, 300)}` : '';
-  return `[worca event] clone card ${cardId} applied: cloned and registered${where}; "${summary}"`;
+export function cloneEventPrompt(answer) {
+  const p = answer.result?.project;
+  const where = p ? `; project ${eventText(p.name, 100)} at ${eventText(p.path, 300)}` : '';
+  return cardEventPrompt('clone', answer, { summary: 200, error: 300, code: true, applied: `: cloned and registered${where}` });
 }
 
 /** The user-row notice above the event turn. */
-export function cloneNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not clone (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Cloned: ${s}${result?.project?.path ? ` · ${clip(result.project.path, 200)}` : ''}`;
-}
+export const cloneNoticeText = (answer) => cardNoticeText(answer, { summary: 160, verb: 'clone', done: 'Cloned', more: (r) => r?.project?.path });

@@ -43,7 +43,7 @@
 // bootstrap value or a plain scalar toggle, so a table would buy nothing.
 //
 // IMPORTANT: this module imports NOTHING from the core graph (Node builtins
-// plus the zero-import model-env.mjs and night/config.mjs leaves, the
+// plus src/shared, the model-env.mjs and night/config.mjs leaves, the
 // web-allowlist.mjs leaf, which imports only node:net and node:url, and the
 // secrets/settings-resolver.mjs leaf, which imports only node:fs and refs.mjs). projects.mjs imports it, so
 // importing projects.mjs back would make worcaHome() -> getWorcaRoot() ->
@@ -55,14 +55,13 @@
 
 import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
 import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
-import { mkdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir, availableParallelism } from 'node:os';
-import { randomBytes } from 'node:crypto';
 import {
   EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag, envOptIn,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
@@ -87,6 +86,7 @@ import { DEFAULT_DOCKER_MAX_SANDBOXES, DEFAULT_DOCKER_MAX_WAIT_MIN, sandboxResou
 import { normalizePins, storedPins } from '../shared/home-pins.mjs';
 import { DEFAULT_PATTERN, DEFAULT_TYPES, TYPE_RE, patternProblem } from '../shared/naming/pattern.mjs';
 import { IMAGE_SERVICES, IMAGE_SHAPES, originOf } from '../shared/image-services.mjs';
+import { isObj } from '../shared/is.mjs';
 export { IMAGE_SERVICES, IMAGE_SHAPES };
 
 /**
@@ -111,6 +111,16 @@ export function readSettings() {
   } catch {
     return {};
   }
+}
+
+/**
+ * True under the node:test runner unless the test sandboxes HOME/USERPROFILE and says so with
+ * WORCA_TEST_ALLOW_HOME_FALLBACK: settings.json lives under HOME, not WORCA_HOME, so without the sandbox the file is the
+ * developer's own. A guarded reader then answers "unset", so their picks and keys never leak into a test, and a
+ * guarded writer refuses.
+ */
+export function homeGuarded() {
+  return !!process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 }
 
 /** The configured root base, or '' when unset/blank. Synchronous, never throws. */
@@ -526,7 +536,7 @@ export const TEAM_MEMORY_ONLY = 'only';
 // thresholds, but readDefragThreshold reads only its own four keys and memoryCaps() —
 // which feeds every memory sync — never carries them.
 const DEFRAG_MODEL_MAX_LEN = 200;
-const UNSET_DEFRAG_MODEL = Object.freeze({ model: null, effort: null });
+const UNSET_PAIR = Object.freeze({ model: null, effort: null });
 // The reader runs on every GET /api/settings, every memory report and every defragment run: a
 // hand-edited bad value is one mistake — warn once per key + value, not once per request.
 const warnedDefragModel = new Set();
@@ -539,18 +549,16 @@ function warnDefragModelOnce(key, value, tail) {
 
 /** The STORED pair: `{ model, effort }`, both null when unset (= the workflow default). Sync and
  *  never throws. An effort without a model means nothing and reads as unset; a bad value warns
- *  (once) and reads as unset. Under the node:test runner it reads unset unless the test sandboxes
- *  HOME and sets WORCA_TEST_ALLOW_HOME_FALLBACK (the listGlobalModels guard): settings.json lives
- *  under HOME, not WORCA_HOME, so a developer's own pick must never leak into a mock run. */
+ *  (once) and reads as unset. Reads unset while homeGuarded(). */
 export function memoryDefragModel() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return { ...UNSET_DEFRAG_MODEL };
+  if (homeGuarded()) return { ...UNSET_PAIR };
   const d = memoryBlock().defrag;
-  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ...UNSET_DEFRAG_MODEL }; // readDefragThreshold warns about the block
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ...UNSET_PAIR }; // readDefragThreshold warns about the block
   const m = d.model;
-  if (m === undefined) return { ...UNSET_DEFRAG_MODEL };
+  if (m === undefined) return { ...UNSET_PAIR };
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
     warnDefragModelOnce('model', m, 'defragment runs use the workflow default');
-    return { ...UNSET_DEFRAG_MODEL };
+    return { ...UNSET_PAIR };
   }
   const e = d.effort;
   const effort = typeof e === 'string' && EFFORTS.includes(e) ? e : null;
@@ -571,7 +579,7 @@ export function assertMemoryDefragModelInput(input, models = null) {
   return assertModelPairInput('memoryDefrag', input, models);
 }
 
-/** The `{ model, effort }` pair check shared by memoryDefrag, agentGenModel, namingModel and commandSummaryModel; `key`
+/** The `{ model, effort }` pair check shared by memoryDefrag, secondOpinionModel and every makeModelPair setting; `key`
  *  names the setting in every message. */
 function assertModelPairInput(key, input, models) {
   if (input === '' || input === null || input === undefined) return null;
@@ -606,7 +614,6 @@ function assertModelPairInput(key, input, models) {
 export async function setMemoryDefragModel(input, { models = null } = {}) {
   const pair = assertMemoryDefragModelInput(input, models);
   const settings = readSettings();
-  const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const memory = isObj(settings.memory) ? { ...settings.memory } : {};
   const defrag = isObj(memory.defrag) ? { ...memory.defrag } : {};
   delete defrag.model;
@@ -628,9 +635,9 @@ export async function setMemoryDefragModel(input, { models = null } = {}) {
 const warnedWorkspaceScan = new Set();
 
 /** The STORED pick, or null when unset or unreadable (a bad hand edit warns once and reads unset).
- *  The memoryDefragModel node:test guard: settings.json lives under HOME, not WORCA_HOME. */
+ *  Reads unset while homeGuarded(). */
 export function workspaceScanModels() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return null;
+  if (homeGuarded()) return null;
   const s = readSettings();
   const raw = s && s.workspaces && typeof s.workspaces === 'object' && !Array.isArray(s.workspaces) ? s.workspaces.scan : undefined;
   if (raw === undefined) return null;
@@ -713,7 +720,6 @@ export async function setWorkspaceScanModels(input, { models = null } = {}) {
   const checked = assertWorkspaceScanInput(input, models);
   const { allowUnguardedEngine: _consent, ...pick } = checked || {};   // Settings never stores consent (D8)
   const settings = readSettings();
-  const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const ws = isObj(settings.workspaces) ? { ...settings.workspaces } : {};
   if (checked) ws.scan = pick; else delete ws.scan;
   if (Object.keys(ws).length) settings.workspaces = ws; else delete settings.workspaces;
@@ -925,7 +931,7 @@ export async function setAskMaxBudgetUsd(input) {
 // `askWeb` = { enabled, allowedDomains, search? }. Off by default; the allowlist is enforced by
 // worca's own MCP server (web-fetch.mjs). The search key is only ever a ${VAR} reference read from
 // worca's environment — a literal key is refused so settings.json never holds one.
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isBool = (v) => typeof v === 'boolean';
 
 function normalizeAskWebSearch(s) {
   if (s === null || s === undefined || s === '') return null;
@@ -1173,11 +1179,7 @@ export async function setPersonNightModeToggle(person, v, { now = Date.now() } =
   if (!awayPerPerson() || !k) return false;
   const all = readAwayPeople();
   all[k] = { toggle: v === 'here' ? 'auto' : v, ...(v === 'here' ? { hereSince: new Date(now).toISOString() } : {}) };
-  await mkdir(join(defaultRoot(), '.worca-cc'), { recursive: true });
-  const file = awayPeopleFile();
-  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, JSON.stringify(all, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-  await rename(tmp, file);
+  writeJsonAtomic(awayPeopleFile(), all, { mode: 0o600 });
   return true;
 }
 
@@ -1422,61 +1424,6 @@ export async function setActionsSettings(patch = {}) {
   return actionsSettings();
 }
 
-// ── The keys POST /api/settings understands ──────────────────────────────────
-// The route keeps a legacy contract: a body naming NONE of these clears root
-// (test/settings-projects-root.test.mjs "a bodyless POST resets root"). Every
-// setter's key is listed HERE, beside the setters, so a new key cannot forget
-// to join a hand-maintained exclusion list in the route and wipe the root on
-// its first save.
-export const SETTINGS_POST_KEYS = Object.freeze([
-  'root', 'projectsRoot', 'chat',
-  'pipelineCostLimitUsd', 'totalCostLimitUsd', 'costLimitResetPeriod', 'humanRateUsdPerHour',
-  'askMaxTurns', 'askMaxBudgetUsd',
-  'askWeb',                                  // Chat web access { enabled, allowedDomains, search }
-  'smartNaming',                             // Smart run naming { suggestTitle, suggestBranch, pattern, types, trigger, addRunId }
-  'debugSpawnEnabled',
-  'keepAwake',                               // the account menu's Keep awake switch (default on)
-  'chatLinksInPanel',                        // Settings › Chat: open chat links in the panel (default on, issue 1064)
-  'resumeAfterUsageLimit',
-  'updateCheck',                             // Settings › About: check npm for a newer stable Worca (#841)
-  'titleModel', 'hideBuiltinModels',
-  'hideBuiltinEngines',                      // Models › Catalogue: Codex / Copilot hide their built-ins { codex?, copilot? }
-  'theme',
-  'screensaver',                             // Settings › Appearance: the screensaver { enabled, idleMinutes }
-  'uiLevel',                                // interface mode (docs/ui-levels.md)
-  'flags',                                   // feature flags { key: bool } (docs/feature-flags.md)
-  'autoWorkflowModel',                       // auto-workflow spec D14
-  'prDescriptionModel',                      // the "Ship it?" modal's Generate with AI
-  'autoGeneratePrDescription',               // run that Generate with AI when the modal opens
-  'memoryDefrag',                            // Settings › Memory: the defragment model + effort
-  'agentGenModel',                           // the agent wizard's Generate: model + effort (Claude, user-level)
-  'namingModel',                             // Smart run naming's model + effort (Models › Jobs › Helper jobs, Claude, user-level)
-  'commandSummaryModel',                     // Command summaries' model + effort (Models › Jobs › Helper jobs, Claude, user-level)
-  'secondOpinionModel',                      // Second-opinion reviewer's model + effort (Models › Jobs › Helper jobs, Claude, user-level)
-  'workspaceScan',                           // Settings › Runs › Workspaces: the scan's models
-  'schedule',                                // scheduled-run defaults { graceMin, ifMissed, maxFailures }
-  'nightMode',                               // night mode user layer (night/config.mjs fields)
-  'nightModeToggle',                         // night mode live switch: auto | on | off
-  'sync',                                    // sync before run (#527) { beforeRun, remote, refreshMinutes, onDiverged }
-  'networkWait',                             // Settings › General › Wait for the network {enabled, maxWaitMin}
-  'runLimits',                               // Settings › Runs › Machine load { maxConcurrentRuns, testWorkers, keepRunsDays }
-  'actions',                                 // Settings › Runs › Actions { keep, portLow, portHigh, editor, terminal, maxCheckouts, previewPorts }
-  'runEngine', 'stepModels', 'utilityModels',
-  'modelRoles',                              // Models › Jobs › Roles: { <engine>: { deep|everyday|quick: { model, effort } } }
-  'requirementsInterview',                  // Models › Jobs › Helper jobs: the requirements interview { model, effort }
-  'execEnv', 'e2bMaxSandboxes', 'e2bMaxWaitMin', // the execution environment (docs/e2b.md)
-  'dockerMaxSandboxes', 'dockerMaxWaitMin', 'dockerSandbox', // the Local sandbox (Docker) backend (docs/local-sandbox.md)
-  'askEngine', 'askModels',                  // Chat's engine for new chats and its model per engine (user-only, D17)
-  'designModels',                            // Models › Jobs › Design: { <engine>: { lead|builder: { model, effort } } }
-  'tagDimensions',                           // Settings › Tags › Tag dimensions [{ key, label, values, required, default? }]
-  'enforceTags',                             // Settings › Tags › Require mandatory tags to start a run
-]);
-
-// Keys a stale tab or an older client may still POST, read by nothing now. The route counts them as known, so a body
-// naming only one is ignored instead of becoming the legacy root-clearing body (plan 08: `guideModel`, the old Shaper's
-// Guide). A key is moved here, never just dropped from SETTINGS_POST_KEYS.
-export const RETIRED_SETTINGS_KEYS = Object.freeze(['guideModel']);
-
 let projectLayerReader = null;
 export function setProjectLayerReader(fn) { projectLayerReader = typeof fn === 'function' ? fn : null; }
 function projectOverride(id, scope) {
@@ -1486,22 +1433,142 @@ function projectOverride(id, scope) {
 
 export const UTILITY_JOBS = Object.freeze(['title', 'classifier', 'overview', 'prDescription', 'memoryDefrag', 'workspaceScan', 'secondOpinion']);
 const MODEL_PAIR_MAX_LEN = 200;
-const homeGuarded = () => !!process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+
+// ── One factory per shape of setting ─────────────────────────────────────────
+// Settings of one shape differ only in data: the key, the default, the words of a warning. A factory answers that data
+// with its `read`, `assert` and `write`; each setting exports them under its own names and joins USER_SETTINGS.
+// Every `read` is sync, runs at use time and never throws; every `write` checks its input first and answers
+// `{ [key]: value }`. Only the pair and engine-map readers answer "unset" while homeGuarded(): the model ids and the
+// switches are read as stored in every test.
+
+/**
+ * One helper job's `{ model, effort }` pair: user-level and Claude-only (the job runs on Claude and has no project).
+ * `read` answers both null when unset. A bad hand edit warns once and reads as unset; a bad effort alone reads as the
+ * model's default effort. `assert` is assertModelPairInput: with `models` (the effective catalog) the model must name an
+ * entry, comes back in the catalog's casing, and the effort must be one that entry offers; null clears.
+ * @param {string} key
+ * @param {{model: string, effort: string}} warnTail  what the job does instead of a bad model, and of a bad effort
+ */
+function makeModelPair(key, warnTail) {
+  const warned = new Set();
+  const warnOnce = (value, tail) => {
+    const id = JSON.stringify(value);
+    if (warned.has(id)) return;
+    warned.add(id);
+    console.warn(`[worca] invalid ${key} ${id}; ${tail}`);
+  };
+  const read = () => {
+    if (homeGuarded()) return { ...UNSET_PAIR };
+    const v = readSettings()[key];
+    if (v === undefined || v === null) return { ...UNSET_PAIR };
+    const m = isObj(v) ? v.model : undefined;
+    if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
+      warnOnce(v, warnTail.model);
+      return { ...UNSET_PAIR };
+    }
+    const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
+    if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, warnTail.effort);
+    return { model: m.trim(), effort };
+  };
+  const assert = (input, models = null) => assertModelPairInput(key, input, models);
+  const write = async (input, { models = null } = {}) => {
+    const pair = assert(input, models);
+    await writeSettingsKeys({ [key]: pair === null ? undefined : pair.effort ? pair : { model: pair.model } });
+    return { [key]: read() };
+  };
+  return { key, kind: 'modelPair', default: UNSET_PAIR, warnTail, read, assert, write };
+}
+
+/**
+ * One catalog model id; '' = unset, and the job's own module picks a default from the catalog. With `models` (the
+ * effective catalog) `assert` takes only an id that names an entry and answers it in the catalog's casing; without it the
+ * id passes as given (CLI, tests). Empty, null and undefined answer null: clear.
+ */
+function makeModelId(key) {
+  const read = () => {
+    const v = readSettings()[key];
+    return typeof v === 'string' ? v.trim() : '';
+  };
+  const assert = (input, models = null) => {
+    if (input === '' || input === null || input === undefined) return null;
+    if (typeof input !== 'string' || !input.trim()) throw new Error(`${key} must be a catalog model id`);
+    const id = input.trim();
+    if (!Array.isArray(models)) return id;
+    const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === id.toLowerCase());
+    if (!hit) throw new Error(`unknown model "${id}"; add it to the catalog first`);
+    return hit.id;
+  };
+  const write = async (input, { models = null } = {}) => {
+    await writeSettingsKeys({ [key]: assert(input, models) ?? undefined });
+    return { [key]: read() };
+  };
+  return { key, kind: 'modelId', default: '', warnTail: null, read, assert, write };
+}
+
+/** One switch. The default is never stored, so `next` (the value to store, pure) answers undefined for it. */
+function makeBool(key, def) {
+  const warnTail = `using the default (${def})`;
+  const read = () => {
+    const v = readSettings()[key];
+    if (v === undefined) return def;
+    if (isBool(v)) return v;
+    console.warn(`[worca] invalid ${key} ${JSON.stringify(v)}; ${warnTail}`);
+    return def;
+  };
+  const assert = (input) => { if (!isBool(input)) throw new Error(`${key} must be true or false`); };
+  const next = (input) => { assert(input); return input === def ? undefined : input; };
+  const write = async (input) => {
+    await writeSettingsKeys({ [key]: next(input) });
+    return { [key]: read() };
+  };
+  return { key, kind: 'bool', default: def, warnTail, read, assert, next, write };
+}
+
+/** An engine map after a patch, pure, over an ALREADY asserted patch: null clears one pick, an engine left without
+ *  picks goes, and undefined = delete the whole map. */
+function nextEngineMap(current, patch) {
+  const all = isObj(current) ? { ...current } : {};
+  for (const [engine, picks] of Object.entries(patch)) {
+    const cur = isObj(all[engine]) ? { ...all[engine] } : {};
+    for (const [name, pair] of Object.entries(picks)) { if (pair === null) delete cur[name]; else cur[name] = pair; }
+    if (Object.keys(cur).length) all[engine] = cur; else delete all[engine];
+  }
+  return Object.keys(all).length ? all : undefined;
+}
+
+/**
+ * One `{ <engine>: { <role or job>: { model, effort } } }` map; {} when unset. `write` merges a patch into it.
+ * @param {string} key
+ * @param {(input: *) => object} assert  the map's own check: which engines and names it takes differs per map
+ * @param {{answersWritten?: boolean}} [o]  answer what was written instead of reading it back: the two differ only
+ *   while homeGuarded(), where a read answers {}
+ */
+function makeEngineMap(key, assert, { answersWritten = false } = {}) {
+  const read = () => {
+    if (homeGuarded()) return {};
+    const value = readSettings()[key];
+    return isObj(value) ? value : {};
+  };
+  const write = async (input) => {
+    const patch = assert(input);
+    const settings = readSettings();
+    const v = nextEngineMap(settings[key], patch);
+    if (v === undefined) delete settings[key]; else settings[key] = v;
+    await persistSettings(settings);
+    return { [key]: answersWritten ? v ?? {} : read() };
+  };
+  return { key, kind: 'engineMap', default: {}, warnTail: null, read, assert, write };
+}
+
 export function runEngineSetting() {
   if (homeGuarded()) return undefined;
   const value = readSettings().runEngine;
   return value === null ? undefined : value;
 }
-export function stepModelsSetting() {
-  if (homeGuarded()) return {};
-  const value = readSettings().stepModels;
-  return isObj(value) ? value : {};
-}
-export function utilityModelsSetting() {
-  if (homeGuarded()) return {};
-  const value = readSettings().utilityModels;
-  return isObj(value) ? value : {};
-}
+const STEP_MODELS = makeEngineMap('stepModels', assertStepModelsInput);
+export const stepModelsSetting = STEP_MODELS.read;
+const UTILITY_MODELS = makeEngineMap('utilityModels', assertUtilityModelsInput);
+export const utilityModelsSetting = UTILITY_MODELS.read;
 /** Ask Worca's engine for NEW chats (cascading-settings-design.md D17): user-only; a chat can move to another engine later (#943, POST /api/ask/threads/:id/engine).
  *  Drops any stored engine that is no longer a Chat engine (e.g. a leftover `gemini` from Gemini CLI) so new chats fall back cleanly to Claude. */
 export function askEngineSetting() {
@@ -1578,11 +1645,10 @@ export async function setAskModels(input) {
 export const DESIGN_AGENT_ROLES = Object.freeze(['lead', 'builder']);
 /** The Models page's Design picks, { <engine>: { lead?: {model, effort?}, builder?: {model, effort?} } } (user-only). A
  *  design's own pick wins over these; an unset one falls back to the Deep thinking (lead) or Everyday tasks (builder) role. */
-export function designModelsSetting() {
-  if (homeGuarded()) return {};
-  const value = readSettings().designModels;
-  return isObj(value) ? value : {};
-}
+const DESIGN_MODELS = makeEngineMap('designModels', assertDesignModelsInput, { answersWritten: true });
+export const designModelsSetting = DESIGN_MODELS.read;
+export const nextDesignModels = nextEngineMap;
+export const setDesignModels = DESIGN_MODELS.write;
 /** One Design pick: { model, effort? } with a model, or null to clear. `engine` checks the effort. */
 export function normalizeDesignPick(engine, input, label = 'model') {
   const pair = normalizeModelPair(engine, input, label);
@@ -1602,23 +1668,6 @@ export function assertDesignModelsInput(input) {
     }
   }
   return out;
-}
-/** setDesignModels' merge, pure, over an ALREADY asserted patch. undefined = delete. */
-export function nextDesignModels(current, patch) {
-  const all = isObj(current) ? { ...current } : {};
-  for (const [engine, roles] of Object.entries(patch)) {
-    const cur = isObj(all[engine]) ? { ...all[engine] } : {};
-    for (const [role, pair] of Object.entries(roles)) { if (pair === null) delete cur[role]; else cur[role] = pair; }
-    if (Object.keys(cur).length) all[engine] = cur; else delete all[engine];
-  }
-  return Object.keys(all).length ? all : undefined;
-}
-/** Merge a Design pick patch (null clears a pick) and write it. Returns what it wrote, so the answer holds under homeGuarded. */
-export async function setDesignModels(input) {
-  const patch = assertDesignModelsInput(input); const settings = readSettings();
-  const v = nextDesignModels(settings.designModels, patch);
-  if (v === undefined) delete settings.designModels; else settings.designModels = v;
-  await persistSettings(settings); return { designModels: v ?? {} };
 }
 export function assertRunEngineInput(input) {
   if (input === null || input === undefined || input === '') return null;
@@ -1736,9 +1785,6 @@ export const EXEC_ENV_SETTING_KEYS = Object.freeze([...Object.keys(E2B_INTS), 'd
 export function assertExecEnvSettingInput(key, input) {
   return key === 'dockerSandbox' ? assertDockerSandboxInput(input) : assertE2bIntInput(key, input);
 }
-export function setExecEnvSettingKey(key, input) {
-  return key === 'dockerSandbox' ? setDockerSandboxSetting(input) : setE2bIntSetting(key, input);
-}
 const ROLE_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export function assertStepModelsInput(input) {
   if (!isObj(input)) throw new Error('stepModels must be { <engine>: { <role>: { model, effort } | null } }');
@@ -1754,23 +1800,13 @@ export function assertStepModelsInput(input) {
   }
   return out;
 }
-export async function setStepModels(input) {
-  const patch = assertStepModelsInput(input); const settings = readSettings();
-  const all = isObj(settings.stepModels) ? { ...settings.stepModels } : {};
-  for (const [engine, roles] of Object.entries(patch)) {
-    const current = isObj(all[engine]) ? { ...all[engine] } : {};
-    for (const [role, pair] of Object.entries(roles)) pair === null ? delete current[role] : current[role] = pair;
-    if (Object.keys(current).length) all[engine] = current; else delete all[engine];
-  }
-  if (Object.keys(all).length) settings.stepModels = all; else delete settings.stepModels;
-  await persistSettings(settings); return { stepModels: stepModelsSetting() };
-}
-/** modelRoles (D1, D5): { <engine>: { deep|everyday|quick: { model, effort? } } }. Empty under node:test (homeGuarded). */
-export function modelRolesSetting() {
-  if (homeGuarded()) return {};
-  const value = readSettings().modelRoles;
-  return isObj(value) ? value : {};
-}
+export const setStepModels = STEP_MODELS.write;
+/** modelRoles (D1, D5): { <engine>: { deep|everyday|quick: { model, effort? } } }. */
+const MODEL_ROLE_PICKS = makeEngineMap('modelRoles', assertModelRolesInput, { answersWritten: true });
+export const modelRolesSetting = MODEL_ROLE_PICKS.read;
+/** The server canonicalises the ids of an asserted patch before this merge. */
+export const nextModelRoles = nextEngineMap;
+export const setModelRoles = MODEL_ROLE_PICKS.write;
 /** A role names a model; its effort is any reasoning level, mapped to the harness's nearest one when used (effortOn). */
 export function normalizeRolePair(input, label = 'role') {
   if (input === null || input === undefined || input === '') return null;
@@ -1802,23 +1838,6 @@ export function assertModelRolesInput(input) {
   }
   return out;
 }
-/** setModelRoles' merge, pure, over an ALREADY asserted patch (the server canonicalises ids in between). undefined = delete. */
-export function nextModelRoles(current, patch) {
-  const all = isObj(current) ? { ...current } : {};
-  for (const [engine, roles] of Object.entries(patch)) {
-    const cur = isObj(all[engine]) ? { ...all[engine] } : {};
-    for (const [role, pair] of Object.entries(roles)) { if (pair === null) delete cur[role]; else cur[role] = pair; }
-    if (Object.keys(cur).length) all[engine] = cur; else delete all[engine];
-  }
-  return Object.keys(all).length ? all : undefined;
-}
-/** Merge a role patch (null clears a role) and write it. Returns what it wrote, so the answer holds under homeGuarded. */
-export async function setModelRoles(input) {
-  const patch = assertModelRolesInput(input); const settings = readSettings();
-  const v = nextModelRoles(settings.modelRoles, patch);
-  if (v === undefined) delete settings.modelRoles; else settings.modelRoles = v;
-  await persistSettings(settings); return { modelRoles: v ?? {} };
-}
 export function assertUtilityModelsInput(input) {
   if (!isObj(input)) throw new Error('utilityModels must be { <engine>: { <job>: { model, effort } | null } }');
   const out = {};
@@ -1835,17 +1854,7 @@ export function assertUtilityModelsInput(input) {
   }
   return out;
 }
-export async function setUtilityModels(input) {
-  const patch = assertUtilityModelsInput(input); const settings = readSettings();
-  const all = isObj(settings.utilityModels) ? { ...settings.utilityModels } : {};
-  for (const [engine, jobs] of Object.entries(patch)) {
-    const current = isObj(all[engine]) ? { ...all[engine] } : {};
-    for (const [job, pair] of Object.entries(jobs)) pair === null ? delete current[job] : current[job] = pair;
-    if (Object.keys(current).length) all[engine] = current; else delete all[engine];
-  }
-  if (Object.keys(all).length) settings.utilityModels = all; else delete settings.utilityModels;
-  await persistSettings(settings); return { utilityModels: utilityModelsSetting() };
-}
+export const setUtilityModels = UTILITY_MODELS.write;
 export function normalizeModelPair(engine, input, label = 'model') {
   if (input === null || input === undefined || input === '') return null;
   if (!isObj(input)) throw new Error(`${label} must be { model, effort } or null`);
@@ -2085,204 +2094,51 @@ export async function setScreensaver(input) {
 // '' = unset: the runtime resolves a default from the catalog
 // (src/core/auto/model.mjs). Read at use time like every other stored setting.
 
-/** The configured classifier model id, or '' when unset. */
-export function autoWorkflowModel() {
-  const v = readSettings().autoWorkflowModel;
-  return typeof v === 'string' ? v.trim() : '';
-}
-
-/**
- * Validate a POST value. With `models` (the effective catalog) the id must name an
- * entry and comes back in the catalog's casing; without it the id is returned as
- * given (CLI, tests). Empty/null/undefined means "clear".
- * @returns {string|null} the canonical id to store, null to clear
- * @throws {Error} on a non-string or an id the catalog does not carry
- */
-export function assertAutoWorkflowModelInput(input, models = null) {
-  if (input === '' || input === null || input === undefined) return null;
-  if (typeof input !== 'string' || !input.trim()) throw new Error('autoWorkflowModel must be a catalog model id');
-  const id = input.trim();
-  if (!Array.isArray(models)) return id;
-  const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === id.toLowerCase());
-  if (!hit) throw new Error(`unknown model "${id}"; add it to the catalog first`);
-  return hit.id;
-}
-
-export async function setAutoWorkflowModel(input, { models = null } = {}) {
-  const id = assertAutoWorkflowModelInput(input, models);
-  const settings = readSettings();
-  if (id === null) delete settings.autoWorkflowModel; else settings.autoWorkflowModel = id;
-  await persistSettings(settings);
-  return { autoWorkflowModel: autoWorkflowModel() };
-}
+const AUTO_WORKFLOW_MODEL = makeModelId('autoWorkflowModel');
+export const autoWorkflowModel = AUTO_WORKFLOW_MODEL.read;
+export const assertAutoWorkflowModelInput = AUTO_WORKFLOW_MODEL.assert;
+export const setAutoWorkflowModel = AUTO_WORKFLOW_MODEL.write;
 
 // ── PR description model (the "Ship it?" modal's Generate with AI) ──────────
 // '' = unset: the runtime resolves a Sonnet-class default from the catalog
 // (src/core/pr-description.mjs). Read at use time like every other stored setting.
 
-/** The configured PR-description model id, or '' when unset. */
-export function prDescriptionModel() {
-  const v = readSettings().prDescriptionModel;
-  return typeof v === 'string' ? v.trim() : '';
-}
-
-/**
- * Validate a POST value exactly like assertAutoWorkflowModelInput: with `models`
- * (the effective catalog) the id must name an entry and comes back in the
- * catalog's casing. Empty/null/undefined means "clear".
- * @returns {string|null} the canonical id to store, null to clear
- * @throws {Error} on a non-string or an id the catalog does not carry
- */
-export function assertPrDescriptionModelInput(input, models = null) {
-  if (input === '' || input === null || input === undefined) return null;
-  if (typeof input !== 'string' || !input.trim()) throw new Error('prDescriptionModel must be a catalog model id');
-  const id = input.trim();
-  if (!Array.isArray(models)) return id;
-  const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === id.toLowerCase());
-  if (!hit) throw new Error(`unknown model "${id}"; add it to the catalog first`);
-  return hit.id;
-}
-
-export async function setPrDescriptionModel(input, { models = null } = {}) {
-  const id = assertPrDescriptionModelInput(input, models);
-  const settings = readSettings();
-  if (id === null) delete settings.prDescriptionModel; else settings.prDescriptionModel = id;
-  await persistSettings(settings);
-  return { prDescriptionModel: prDescriptionModel() };
-}
+const PR_DESCRIPTION_MODEL = makeModelId('prDescriptionModel');
+export const prDescriptionModel = PR_DESCRIPTION_MODEL.read;
+export const assertPrDescriptionModelInput = PR_DESCRIPTION_MODEL.assert;
+export const setPrDescriptionModel = PR_DESCRIPTION_MODEL.write;
 
 // ── Agent generation model (Workflows › Agents › + › Generate) ───────────────
 // `agentGenModel`: the { model, effort } pair of the agent wizard's one claude call
 // (agent-gen.mjs). User-level and Claude-only: agent generation always runs on Claude and has
 // no project, so there is no project override and no other engine's slot. Unset = the CLI's
 // default model. Read when Generate is clicked (server.mjs startAgentGen).
-const warnedAgentGenModel = new Set();
-
-/** The STORED pair: `{ model, effort }`, both null when unset. Sync and never throws: a bad hand
- *  edit warns once and reads as unset (a bad effort alone reads as the model's default effort).
- *  The memoryDefragModel node:test guard: settings.json lives under HOME, not WORCA_HOME. */
-export function agentGenModel() {
-  if (homeGuarded()) return { model: null, effort: null };
-  const v = readSettings().agentGenModel;
-  if (v === undefined || v === null) return { model: null, effort: null };
-  const warnOnce = (what, tail) => {
-    const id = JSON.stringify(what);
-    if (warnedAgentGenModel.has(id)) return;
-    warnedAgentGenModel.add(id);
-    console.warn(`[worca] invalid agentGenModel ${id}; ${tail}`);
-  };
-  const m = isObj(v) ? v.model : undefined;
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'agent generation uses the CLI default');
-    return { model: null, effort: null };
-  }
-  const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'agent generation uses the model\'s default effort');
-  return { model: m.trim(), effort };
-}
-
-/**
- * Validate a POST value exactly like assertMemoryDefragModelInput: `{ model, effort }`, or null /
- * '' / a blank model to clear. With `models` (the effective catalog) the model must name an entry —
- * it comes back in the catalog's casing — and the effort must be one that entry offers.
- * @returns {{model:string, effort:(string|null)}|null} the pair to store, null to clear
- * @throws {Error} on a malformed value, an effort without a model, an unknown model or an effort
- *   the model does not offer
- */
-export function assertAgentGenModelInput(input, models = null) {
-  return assertModelPairInput('agentGenModel', input, models);
-}
-
-export async function setAgentGenModel(input, { models = null } = {}) {
-  const pair = assertAgentGenModelInput(input, models);
-  const settings = readSettings();
-  if (pair === null) delete settings.agentGenModel;
-  else settings.agentGenModel = pair.effort ? pair : { model: pair.model };
-  await persistSettings(settings);
-  return { agentGenModel: agentGenModel() };
-}
+const AGENT_GEN_MODEL = makeModelPair('agentGenModel', {
+  model: 'agent generation uses the CLI default', effort: 'agent generation uses the model\'s default effort' });
+export const agentGenModel = AGENT_GEN_MODEL.read;
+export const assertAgentGenModelInput = AGENT_GEN_MODEL.assert;
+export const setAgentGenModel = AGENT_GEN_MODEL.write;
 
 // ── Run naming model (Models › Jobs › Helper jobs › Run naming) ───
 // `namingModel`: the { model, effort } pair of Smart run naming's one cheap call (naming.mjs suggestNames).
 // User-level and Claude-only like agentGenModel: naming always runs on Claude (auxTextCall) and the New run
 // form's suggestion is not a run, so there is no project override and no other engine's slot. Unset = the
 // cheapest ready Claude model at its lowest effort (naming.mjs#resolveNamingModel).
-const warnedNamingModel = new Set();
-
-/** The STORED pair: `{ model, effort }`, both null when unset. Sync and never throws (agentGenModel's rules). */
-export function namingModel() {
-  if (homeGuarded()) return { model: null, effort: null };
-  const v = readSettings().namingModel;
-  if (v === undefined || v === null) return { model: null, effort: null };
-  const warnOnce = (what, tail) => {
-    const id = JSON.stringify(what);
-    if (warnedNamingModel.has(id)) return;
-    warnedNamingModel.add(id);
-    console.warn(`[worca] invalid namingModel ${id}; ${tail}`);
-  };
-  const m = isObj(v) ? v.model : undefined;
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'run naming uses the cheapest ready Claude model');
-    return { model: null, effort: null };
-  }
-  const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'run naming uses the model\'s default effort');
-  return { model: m.trim(), effort };
-}
-
-/** Validate a POST value exactly like assertAgentGenModelInput. */
-export function assertNamingModelInput(input, models = null) {
-  return assertModelPairInput('namingModel', input, models);
-}
-
-export async function setNamingModel(input, { models = null } = {}) {
-  const pair = assertNamingModelInput(input, models);
-  const settings = readSettings();
-  if (pair === null) delete settings.namingModel;
-  else settings.namingModel = pair.effort ? pair : { model: pair.model };
-  await persistSettings(settings);
-  return { namingModel: namingModel() };
-}
+const NAMING_MODEL = makeModelPair('namingModel', {
+  model: 'run naming uses the cheapest ready Claude model', effort: 'run naming uses the model\'s default effort' });
+export const namingModel = NAMING_MODEL.read;
+export const assertNamingModelInput = NAMING_MODEL.assert;
+export const setNamingModel = NAMING_MODEL.write;
 
 // ── Command summaries model (Models › Jobs › Helper jobs › Command summaries) ───
 // `commandSummaryModel`: the { model, effort } pair of the chat command summary call (ask/command-summary.mjs).
 // User-level and Claude-only like namingModel. Unset = the cheapest ready Claude model at its lowest effort
 // (naming.mjs#resolveNamingModel); none ready = no summary, the row keeps the raw command.
-const warnedCommandSummaryModel = new Set();
-
-/** The STORED pair: `{ model, effort }`, both null when unset. Sync and never throws (namingModel's rules). */
-export function commandSummaryModel() {
-  if (homeGuarded()) return { model: null, effort: null };
-  const v = readSettings().commandSummaryModel;
-  if (v === undefined || v === null) return { model: null, effort: null };
-  const warnOnce = (what, tail) => {
-    const id = JSON.stringify(what);
-    if (warnedCommandSummaryModel.has(id)) return;
-    warnedCommandSummaryModel.add(id);
-    console.warn(`[worca] invalid commandSummaryModel ${id}; ${tail}`);
-  };
-  const m = isObj(v) ? v.model : undefined;
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'command summaries use the cheapest ready Claude model');
-    return { model: null, effort: null };
-  }
-  const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'command summaries use the model\'s default effort');
-  return { model: m.trim(), effort };
-}
-
-export function assertCommandSummaryModelInput(input, models = null) {
-  return assertModelPairInput('commandSummaryModel', input, models);
-}
-
-export async function setCommandSummaryModel(input, { models = null } = {}) {
-  const pair = assertCommandSummaryModelInput(input, models);
-  const settings = readSettings();
-  if (pair === null) delete settings.commandSummaryModel;
-  else settings.commandSummaryModel = pair.effort ? pair : { model: pair.model };
-  await persistSettings(settings);
-  return { commandSummaryModel: commandSummaryModel() };
-}
+const COMMAND_SUMMARY_MODEL = makeModelPair('commandSummaryModel', {
+  model: 'command summaries use the cheapest ready Claude model', effort: 'command summaries use the model\'s default effort' });
+export const commandSummaryModel = COMMAND_SUMMARY_MODEL.read;
+export const assertCommandSummaryModelInput = COMMAND_SUMMARY_MODEL.assert;
+export const setCommandSummaryModel = COMMAND_SUMMARY_MODEL.write;
 
 // ── Second-opinion reviewer (Models › Jobs › Helper jobs › Second-opinion reviewer) ───
 // `secondOpinionModel`: the { model, effort } pair of the one role a role review names as `secondOpinion`, so
@@ -2323,21 +2179,12 @@ export async function setSecondOpinionModel(input, { models = null } = {}) {
 // "OFF ⇒ byte-identical spawn env" invariant).
 export const DEFAULT_DEBUG_SPAWN_ENABLED = false;
 
-const isBool = (v) => typeof v === 'boolean';
-
-/** @throws {Error} unless `input` is a boolean (the route and the setter share this). */
-export function assertDebugSpawnInput(input) {
-  if (!isBool(input)) throw new Error('debugSpawnEnabled must be true or false');
-}
-
-/** STORED spawn-debug preference: boolean, default OFF. Invalid stored value ⇒ OFF (loudly). */
-export function debugSpawnEnabled() {
-  const v = readSettings().debugSpawnEnabled;
-  if (v === undefined) return DEFAULT_DEBUG_SPAWN_ENABLED;
-  if (isBool(v)) return v;
-  console.warn(`[worca] invalid debugSpawnEnabled ${JSON.stringify(v)}; using the default (${DEFAULT_DEBUG_SPAWN_ENABLED})`);
-  return DEFAULT_DEBUG_SPAWN_ENABLED;
-}
+const DEBUG_SPAWN = makeBool('debugSpawnEnabled', DEFAULT_DEBUG_SPAWN_ENABLED);
+export const assertDebugSpawnInput = DEBUG_SPAWN.assert;
+/** The STORED preference; effectiveDebugSpawn is what a spawn does. */
+export const debugSpawnEnabled = DEBUG_SPAWN.read;
+/** Persists the preference and nothing else: the runner reads it per spawn, so this process's env stays untouched. */
+export const setDebugSpawnEnabled = DEBUG_SPAWN.write;
 
 /**
  * What the runner will actually do on the next spawn, and why. ONE precedence
@@ -2353,20 +2200,6 @@ export function effectiveDebugSpawn() {
   const v = process.env.WORCA_DEBUG_SPAWN;
   if (v !== undefined && v !== '') return { enabled: envFlag('WORCA_DEBUG_SPAWN'), source: 'env' };
   return { enabled: debugSpawnEnabled(), source: 'settings' };
-}
-
-/**
- * Persist the preference. Nothing else: the runner reads it back per spawn, so
- * the change is live everywhere without touching this process's environment.
- * @throws {Error} unless `input` is a boolean.
- */
-export async function setDebugSpawnEnabled(input) {
-  assertDebugSpawnInput(input);
-  const settings = readSettings();
-  if (input === DEFAULT_DEBUG_SPAWN_ENABLED) delete settings.debugSpawnEnabled;
-  else settings.debugSpawnEnabled = input;
-  await persistSettings(settings);
-  return { debugSpawnEnabled: debugSpawnEnabled() };
 }
 
 // ── Keep awake (the account menu's switch) ──────────────────────────────────
@@ -2491,89 +2324,30 @@ export async function setChatLinksInPanel(input) {
 // ── Resume after a usage limit (opt-in) ──────────────────────────────────────
 export const DEFAULT_RESUME_AFTER_USAGE_LIMIT = false;
 
-/** @throws {Error} unless `input` is a boolean (the route and the setter share this). */
-export function assertResumeAfterUsageLimitInput(input) {
-  if (!isBool(input)) throw new Error('resumeAfterUsageLimit must be true or false');
-}
-
+const RESUME_AFTER_USAGE_LIMIT = makeBool('resumeAfterUsageLimit', DEFAULT_RESUME_AFTER_USAGE_LIMIT);
+export const assertResumeAfterUsageLimitInput = RESUME_AFTER_USAGE_LIMIT.assert;
 /** D6: schedule a usage-limit pause's resume for just after the reset, unattended. */
-export function resumeAfterUsageLimit() {
-  const v = readSettings().resumeAfterUsageLimit;
-  if (v === undefined) return DEFAULT_RESUME_AFTER_USAGE_LIMIT;
-  if (isBool(v)) return v;
-  console.warn(`[worca] invalid resumeAfterUsageLimit ${JSON.stringify(v)}; using the default (${DEFAULT_RESUME_AFTER_USAGE_LIMIT})`);
-  return DEFAULT_RESUME_AFTER_USAGE_LIMIT;
-}
-
-/** @throws {Error} unless `input` is a boolean. */
-export async function setResumeAfterUsageLimit(input) {
-  assertResumeAfterUsageLimitInput(input);
-  const settings = readSettings();
-  if (input === DEFAULT_RESUME_AFTER_USAGE_LIMIT) delete settings.resumeAfterUsageLimit;
-  else settings.resumeAfterUsageLimit = input;
-  await persistSettings(settings);
-  return { resumeAfterUsageLimit: resumeAfterUsageLimit() };
-}
+export const resumeAfterUsageLimit = RESUME_AFTER_USAGE_LIMIT.read;
+export const setResumeAfterUsageLimit = RESUME_AFTER_USAGE_LIMIT.write;
 
 // ── Draft the PR description automatically (opt-in) ──────────────────────────
 export const DEFAULT_AUTO_GENERATE_PR_DESCRIPTION = false;
 
-/** @throws {Error} unless `input` is a boolean (the route and the setter share this). */
-export function assertAutoGeneratePrDescriptionInput(input) {
-  if (!isBool(input)) throw new Error('autoGeneratePrDescription must be true or false');
-}
-
+const AUTO_GENERATE_PR_DESCRIPTION = makeBool('autoGeneratePrDescription', DEFAULT_AUTO_GENERATE_PR_DESCRIPTION);
+export const assertAutoGeneratePrDescriptionInput = AUTO_GENERATE_PR_DESCRIPTION.assert;
 /** The Create PR dialog runs its Generate with AI on open when this is on. */
-export function autoGeneratePrDescription() {
-  const v = readSettings().autoGeneratePrDescription;
-  if (v === undefined) return DEFAULT_AUTO_GENERATE_PR_DESCRIPTION;
-  if (isBool(v)) return v;
-  console.warn(`[worca] invalid autoGeneratePrDescription ${JSON.stringify(v)}; using the default (${DEFAULT_AUTO_GENERATE_PR_DESCRIPTION})`);
-  return DEFAULT_AUTO_GENERATE_PR_DESCRIPTION;
-}
-
-/** setAutoGeneratePrDescription's value, pure: the default is elided (undefined = delete). */
-export function nextAutoGeneratePrDescription(input) {
-  assertAutoGeneratePrDescriptionInput(input);
-  return input === DEFAULT_AUTO_GENERATE_PR_DESCRIPTION ? undefined : input;
-}
-
-/** @throws {Error} unless `input` is a boolean. */
-export async function setAutoGeneratePrDescription(input) {
-  const v = nextAutoGeneratePrDescription(input);
-  const settings = readSettings();
-  if (v === undefined) delete settings.autoGeneratePrDescription;
-  else settings.autoGeneratePrDescription = v;
-  await persistSettings(settings);
-  return { autoGeneratePrDescription: autoGeneratePrDescription() };
-}
+export const autoGeneratePrDescription = AUTO_GENERATE_PR_DESCRIPTION.read;
+export const nextAutoGeneratePrDescription = AUTO_GENERATE_PR_DESCRIPTION.next;
+export const setAutoGeneratePrDescription = AUTO_GENERATE_PR_DESCRIPTION.write;
 
 // ── Check for new Worca versions (issue #841) ────────────────────────────────
 export const DEFAULT_UPDATE_CHECK = true;
 
-/** @throws {Error} unless `input` is a boolean (the route and the setter share this). */
-export function assertUpdateCheckInput(input) {
-  if (!isBool(input)) throw new Error('updateCheck must be true or false');
-}
-
-/** Whether the About card may ask npm for the latest version. Read at use time. */
-export function updateCheckEnabled() {
-  const v = readSettings().updateCheck;
-  if (v === undefined) return DEFAULT_UPDATE_CHECK;
-  if (isBool(v)) return v;
-  console.warn(`[worca] invalid updateCheck ${JSON.stringify(v)}; using the default (${DEFAULT_UPDATE_CHECK})`);
-  return DEFAULT_UPDATE_CHECK;
-}
-
-/** @throws {Error} unless `input` is a boolean. */
-export async function setUpdateCheck(input) {
-  assertUpdateCheckInput(input);
-  const settings = readSettings();
-  if (input === DEFAULT_UPDATE_CHECK) delete settings.updateCheck;
-  else settings.updateCheck = input;
-  await persistSettings(settings);
-  return { updateCheck: updateCheckEnabled() };
-}
+const UPDATE_CHECK = makeBool('updateCheck', DEFAULT_UPDATE_CHECK);
+export const assertUpdateCheckInput = UPDATE_CHECK.assert;
+/** Whether the About card may ask npm for the latest version. */
+export const updateCheckEnabled = UPDATE_CHECK.read;
+export const setUpdateCheck = UPDATE_CHECK.write;
 
 // ---------------------------------------------------------------------------
 // Global model catalog (configurable-models-design.md §4.1). Stored entries are
@@ -2686,12 +2460,8 @@ function sanitizeModelCost(raw, id) {
  * throws.
  */
 export function listGlobalModels() {
-  // Under the node:test runner the real ~/.worca-cc/settings.json must not
-  // leak models into tests (mirrors projects.mjs#worcaHome's guard): treat the
-  // catalog as EMPTY unless the test sandboxes HOME/USERPROFILE itself and
-  // says so via WORCA_TEST_ALLOW_HOME_FALLBACK. Reads never throw, so empty —
-  // not an error — is the degradation.
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return [];
+  // Reads never throw, so an empty catalog, not an error, is what a guarded test sees.
+  if (homeGuarded()) return [];
   const raw = readSettings().models;
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -2797,7 +2567,7 @@ function assertEnvPairs(env, { allowNull = false } = {}) {
 /** Catalog WRITES under node:test would hit the user's REAL settings.json —
  *  throw unless the test sandboxes HOME and opts in (worcaHome-guard mirror). */
 export function assertTestSettingsAccess() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) {
+  if (homeGuarded()) {
     throw new Error(
       'global model catalog write under the node:test runner; sandbox HOME/USERPROFILE ' +
       'and set WORCA_TEST_ALLOW_HOME_FALLBACK=1 (tests must never touch the real ~/.worca-cc)'
@@ -3045,7 +2815,7 @@ function sanitizeProvider(name, raw) {
  */
 export function providerConfig(name) {
   if (!UPSTREAM_PROVIDERS.includes(name)) throw new Error(`unknown provider ${JSON.stringify(name)}`);
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return providerDefaults(name);
+  if (homeGuarded()) return providerDefaults(name);
   const all = readSettings().providers;
   const raw = all && typeof all === 'object' && !Array.isArray(all) ? all[name] : undefined;
   return { ...providerDefaults(name), ...sanitizeProvider(name, raw) };
@@ -3468,7 +3238,7 @@ function sanitizeSpeech(raw) {
 /** Effective speech config: defaults under the stored block. The key stays raw (literal or ${VAR}). */
 export function speechConfig() {
   const d = { stt: { ...SPEECH_DEFAULTS.stt }, tts: { ...SPEECH_DEFAULTS.tts } };
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return d;
+  if (homeGuarded()) return d;
   const all = readSettings().providers;
   const s = sanitizeSpeech(speechObj(all) ? all.speech : undefined);
   return { stt: { ...d.stt, ...s.stt }, tts: { ...d.tts, ...s.tts } };
@@ -3564,7 +3334,7 @@ function effectiveImages(block, opts) {
 
 /** Effective images config: the preset under the stored block. The key stays raw (literal or ${VAR}). */
 export function imagesConfig() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return effectiveImages(undefined);
+  if (homeGuarded()) return effectiveImages(undefined);
   const all = readSettings().providers;
   return effectiveImages(isObj(all) ? all.images : undefined);
 }
@@ -3637,7 +3407,7 @@ function sanitizeSound(raw, { quiet = false } = {}) {
 
 /** Effective sound config: the default under the stored block. The key stays raw (literal or ${VAR}). */
 export function soundConfig() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return { apiKey: '' };
+  if (homeGuarded()) return { apiKey: '' };
   const all = readSettings().providers;
   return { apiKey: '', ...sanitizeSound(isObj(all) ? all.sound : undefined) };
 }
@@ -3732,7 +3502,7 @@ function sanitizeOpenRouter(raw, { quiet = false } = {}) {
  * @returns {{ apiKey: string, maxConcurrent: number, order: string[], sort: ''|'price'|'throughput'|'latency', allowFallbacks: boolean }}
  */
 export function openRouterConfig() {
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return openRouterDefaults();
+  if (homeGuarded()) return openRouterDefaults();
   const all = readSettings().providers;
   return { ...openRouterDefaults(), ...sanitizeOpenRouter(isObj(all) ? all.openrouter : undefined) };
 }
@@ -3881,17 +3651,16 @@ const ONBOARDING_FLAGS = Object.freeze(['hidden', 'welcomeSeen', 'workspaceGuide
 const ONBOARDING_KEYS = Object.freeze([...ONBOARDING_FLAGS, 'guidesSeen', 'guidesReset']);
 const SEEN_ONLY_KEYS = Object.freeze(['guidesSeen', 'workspaceGuideSeen']);
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // Only known area ids holding exactly true survive a read; anything else stored is ignored.
 function storedGuidesSeen(raw) {
-  if (!isPlainObject(raw)) return {};
+  if (!isObj(raw)) return {};
   return Object.fromEntries(Object.entries(raw).filter(([k, v]) => isGuideAreaId(k) && v === true));
 }
 
 export function onboardingPrefs() {
   const o = readSettings().onboarding;
-  const obj = isPlainObject(o) ? o : {};
+  const obj = isObj(o) ? o : {};
   return {
     ...Object.fromEntries(ONBOARDING_FLAGS.map((k) => [k, obj[k] === true])),
     guidesSeen: storedGuidesSeen(obj.guidesSeen),
@@ -3900,11 +3669,11 @@ export function onboardingPrefs() {
 
 /** @throws {Error} unless every present key is a known flag holding a boolean, or a valid guidesSeen / guidesReset. */
 export function assertOnboardingPrefsInput(patch) {
-  if (!isPlainObject(patch)) throw new Error('onboarding prefs must be an object');
+  if (!isObj(patch)) throw new Error('onboarding prefs must be an object');
   for (const [k, v] of Object.entries(patch)) {
     if (!ONBOARDING_KEYS.includes(k)) throw new Error(`unknown onboarding key ${JSON.stringify(k)}`);
     if (k === 'guidesSeen') {
-      if (!isPlainObject(v)) throw new Error('onboarding.guidesSeen must be an object');
+      if (!isObj(v)) throw new Error('onboarding.guidesSeen must be an object');
       for (const [area, seen] of Object.entries(v)) {
         if (!isGuideAreaId(area)) throw new Error(`unknown how-it-works area ${JSON.stringify(area)}`);
         if (typeof seen !== 'boolean') throw new Error(`onboarding.guidesSeen.${area} must be true or false`);
@@ -3917,7 +3686,7 @@ export function assertOnboardingPrefsInput(patch) {
 
 /** True when the patch only records that a guide was opened (it must not pin the interface mode). */
 export function isSeenOnlyPatch(patch) {
-  if (!isPlainObject(patch)) return false;
+  if (!isObj(patch)) return false;
   const keys = Object.keys(patch);
   return keys.length > 0 && keys.every((k) => SEEN_ONLY_KEYS.includes(k));
 }
@@ -4340,3 +4109,79 @@ export async function setNetworkProxy(patch) {
   await persistSettings(settings);
   return networkProxySettings();
 }
+
+// ── The user settings, one row per key ───────────────────────────────────────
+// The keys POST /api/settings understands, in the order it writes them. The route keeps a legacy contract: a body naming
+// NONE of them clears root (test/settings-projects-root.test.mjs "a bodyless POST resets root"), so a setting without a
+// row here would wipe the root on its first save. What the route adds to a key (its checks, its frame) is
+// SETTINGS_PATCH_ROWS in ui/server.mjs; test/user-settings-table.test.mjs holds both tables to the same keys.
+//
+// { key, kind, default, warnTail, read, write }: a getter's and a setter's name do not follow from the key, so the row
+// names them. `read` is the person's own value: called without a scope, no project layer applies. `kind` is the factory
+// that made the row, or 'own' for a setting read and written by hand; `warnTail` is what a warning about an unreadable
+// stored value ends with, where a factory writes it.
+const own = (key, def, read, write) => ({ key, kind: 'own', default: def, warnTail: null, read, write });
+
+export const USER_SETTINGS = Object.freeze([
+  own('root', '', getWorcaRoot, setWorcaRoot),
+  own('chat', { notify: Object.fromEntries(CHAT_NOTIFY_EVENTS.map((e) => [e, true])), channels: {}, scriptTools: true, suggestions: true,
+    summariseCommands: true, replyToRuns: true, runStart: 'auto' }, chatPrefs, setChatPrefs),
+  own('projectsRoot', '', rawProjectsRoot, setProjectsRoot),
+  own('pipelineCostLimitUsd', null, pipelineCostLimitUsd, setPipelineCostLimitUsd),
+  own('totalCostLimitUsd', null, totalCostLimitUsd, setTotalCostLimitUsd),
+  own('costLimitResetPeriod', DEFAULT_COST_RESET_PERIOD, costLimitResetPeriod, setCostLimitResetPeriod),
+  own('humanRateUsdPerHour', null, humanRateUsdPerHour, setHumanRateUsdPerHour),
+  own('askMaxTurns', DEFAULT_ASK_MAX_TURNS, askMaxTurns, setAskMaxTurns),
+  own('askMaxBudgetUsd', DEFAULT_ASK_MAX_BUDGET_USD, askMaxBudgetUsd, setAskMaxBudgetUsd),
+  own('askWeb', { enabled: false, anyHost: false, allowedDomains: [], search: null }, askWeb, setAskWeb),
+  own('smartNaming', SMART_NAMING_DEFAULTS, smartNaming, setSmartNaming),
+  DEBUG_SPAWN,
+  own('keepAwake', DEFAULT_KEEP_AWAKE, keepAwakeEnabled, setKeepAwake),                         // a graduated flag: the old flag still counts
+  own('chatLinksInPanel', DEFAULT_CHAT_LINKS_IN_PANEL, chatLinksInPanel, setChatLinksInPanel),  // an unreadable value warns nobody
+  RESUME_AFTER_USAGE_LIMIT,
+  AUTO_GENERATE_PR_DESCRIPTION,
+  UPDATE_CHECK,
+  own('titleModel', null, titleModel, setTitleModel),                                           // unset is null, and the server checks the catalog
+  own('hideBuiltinModels', DEFAULT_HIDE_BUILTIN_MODELS, hideBuiltinModels, setHideBuiltinModels),   // a save also records that the person chose
+  own('hideBuiltinEngines', {}, hideBuiltinEngines, setHideBuiltinEngines),
+  own('theme', DEFAULT_THEME, theme, setTheme),
+  own('screensaver', DEFAULT_SCREENSAVER, screensaverSettings, setScreensaver),
+  own('uiLevel', null, uiLevel, setUiLevel),
+  own('flags', {}, storedFlags, writeStoredFlags),                                              // the whole stored map; flags.mjs setFlags takes a patch
+  AUTO_WORKFLOW_MODEL,
+  PR_DESCRIPTION_MODEL,
+  own('memoryDefrag', UNSET_PAIR, memoryDefragModel, setMemoryDefragModel),                     // stored under memory.defrag, beside the thresholds
+  AGENT_GEN_MODEL,
+  NAMING_MODEL,
+  COMMAND_SUMMARY_MODEL,
+  own('secondOpinionModel', null, secondOpinionModelSetting, setSecondOpinionModel),            // unset is null, and a bad value reads as unset silently
+  own('workspaceScan', null, workspaceScanModels, setWorkspaceScanModels),
+  own('runEngine', undefined, runEngineSetting, setRunEngineSetting),
+  own('execEnv', undefined, execEnvSetting, setExecEnvSetting),
+  ...Object.keys(E2B_INTS).map((key) => own(key, null, () => e2bIntSettingRaw(key), (input) => setE2bIntSetting(key, input))),
+  own('dockerSandbox', null, dockerSandboxSettingRaw, setDockerSandboxSetting),
+  STEP_MODELS,
+  DESIGN_MODELS,
+  MODEL_ROLE_PICKS,
+  UTILITY_MODELS,
+  own('askEngine', undefined, askEngineSetting, setAskEngineSetting),
+  own('askModels', {}, askModelsSetting, setAskModels),                                         // one pick per engine, not one per role
+  own('requirementsInterview', undefined, requirementsInterviewSetting, setRequirementsInterview),   // an effort alone is a pick
+  own('schedule', { graceMin: DEFAULT_SCHEDULE_GRACE_MIN, ifMissed: DEFAULT_SCHEDULE_IF_MISSED, maxFailures: DEFAULT_SCHEDULE_MAX_FAILURES },
+    scheduleDefaults, setScheduleDefaults),
+  own('nightMode', {}, nightModeSettings, setNightMode),
+  own('nightModeToggle', 'auto', nightModeToggle, setNightModeToggle),
+  own('sync', DEFAULT_SYNC_SETTINGS, syncDefaults, setSyncDefaults),
+  own('networkWait', DEFAULT_NETWORK_WAIT, networkWaitSettings, setNetworkWait),
+  own('runLimits', DEFAULT_RUN_LIMITS, runLimits, setRunLimits),
+  own('tagDimensions', [], userTagDimensions, setUserTagDimensions),
+  own('enforceTags', false, userEnforceTags, setUserEnforceTags),
+  own('actions', DEFAULT_ACTIONS_SETTINGS, actionsSettings, setActionsSettings),
+]);
+
+export const SETTINGS_POST_KEYS = Object.freeze(USER_SETTINGS.map((row) => row.key));
+
+// Keys a stale tab or an older client may still POST, read by nothing now. The route counts them as known, so a body
+// naming only one is ignored instead of becoming the legacy root-clearing body (`guideModel`: the old Shaper's Guide).
+// A key is moved here, never just dropped from USER_SETTINGS.
+export const RETIRED_SETTINGS_KEYS = Object.freeze(['guideModel']);

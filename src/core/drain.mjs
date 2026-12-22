@@ -13,6 +13,7 @@
 // Pure helpers only; ui/server.mjs owns the live state.
 
 import { envOptIn } from './model-env.mjs';
+import { LIVE_SET } from '../shared/run-status.mjs';
 
 export const DRAIN_TIMEOUT_DEFAULT_MS = 20_000;
 const DRAIN_TIMEOUT_MAX_MS = 600_000;
@@ -52,7 +53,7 @@ export function autoResumeMode(env = process.env) {
 }
 
 /** Run statuses that a drain waits for (a run still on its way to a pause or a start). */
-export const DRAIN_ACTIVE_STATUSES = new Set(['created', 'starting', 'running', 'pausing']);
+export const DRAIN_ACTIVE_STATUSES = LIVE_SET;
 
 /**
  * The runs to resume on start, oldest first. `rows`: pipelines rows with id, status,

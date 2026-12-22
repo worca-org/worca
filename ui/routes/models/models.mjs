@@ -11,6 +11,7 @@ import { policyCatalogModels } from '../../../src/core/policy/cache.mjs';
 import { addGlobalModel, hideBuiltinModels, listGlobalModels, maskStoredSecret, resolveProviderSecret, updateGlobalModel } from '../../../src/core/settings.mjs';
 import { VAULT_MESSAGES, isVaultRef } from '../../../src/core/secrets/refs.mjs';
 import { settingsSecretField, settingsVaultState } from '../../../src/core/secrets/settings-resolver.mjs';
+import { isMaskedEcho } from '../../../src/shared/is.mjs';
 import { badRequest, emitChanged, modelTestsInFlight, resolveProjectDir } from '../../server.mjs';
 
 export function register(app) {
@@ -47,7 +48,6 @@ const maskedGlobalModel = (m, readiness = new Map()) => ({
   ...(m.upstream ? { upstream: { ...m.upstream, ...(m.upstream.apiKey ? { apiKey: maskEnvValue(m.upstream.apiKey, 'models.upstream.apiKey') } : {}) } } : {}),
   ...bridgeFacts(m, readiness),
 });
-const isMaskedEcho = (v) => typeof v === 'string' && v.startsWith('••');
 const maskedGlobalModels = () => {
   const flagged = costUnreliableModelIds(); // §4.6 observed flag, merged for the editor's badge
   const readiness = new Map();

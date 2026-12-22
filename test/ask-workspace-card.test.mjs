@@ -12,7 +12,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import {
-  createWorkspaceChangeValidator, workspaceEventPrompt, workspaceNoticeText, WORKSPACE_CHANGE_KINDS,
+  createWorkspaceChangeValidator, pin, workspaceEventPrompt, workspaceNoticeText, WORKSPACE_CHANGE_KINDS,
 } from '../src/core/ask/workspace-proposal.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
@@ -227,7 +227,7 @@ test('tool: propose_workspace_change validates in the child, fills a pinned work
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const t = createAskTools({
-    limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ workspaceId: WS.id }),
+    limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ workspaceId: WS.id }), pins: { workspace: pin },
     workspaceChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'workspace' } }; } },
   });
   const def = t.list().find((d) => d.name === 'propose_workspace_change');

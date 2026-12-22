@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { appendRegularFile, readRegularText } from './regular-file.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 
 export const DIRECTIONS_FILE = 'directions.ndjson';
 /** Artifact kind indexed in the `artifacts` table (mirrors RUN_LOG_KIND). */
@@ -26,7 +27,7 @@ export const DIRECTION_MAX_CHARS = 4000;
  *  (command-router.mjs). They disagreed: chat resolved against a live-only set
  *  that excluded `paused`, so the one state the inbox exists for was refused on
  *  the one surface built for it. */
-export const DIRECTIONS_CLOSED = Object.freeze(new Set(['done', 'error', 'stopped']));
+export const DIRECTIONS_CLOSED = ENDED_SET;
 
 export function newDirectionId() {
   return 'd' + randomBytes(4).toString('hex');

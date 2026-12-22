@@ -15,6 +15,7 @@ import {
 import { ASK_LIMITS } from './limits.mjs';
 import { holdsHidingMark } from './mask-guard.mjs';
 import { redactProse } from './redact.mjs';
+import { BREAKS_RE, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 /** A one-off run further out than this is almost certainly a misread date. */
 export const MAX_AHEAD_MS = 366 * 86_400_000;
@@ -29,8 +30,6 @@ const ENDED_PIPELINE = Object.freeze({ error: 'ended with an error', stopped: 'w
 const pipelineEnded = (ref) => (ref.status === 'interrupted' && ref.resumable === true ? null : ENDED_PIPELINE[ref.status]);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 /** The CLI parsers name their flag; the model passed a field, so the field is named instead. */
 const fieldError = (msg, field) => String(msg || '').replace(/--(?:every|at)\b:?\s*/g, '').replace(/^/, `${field}: `);
@@ -181,7 +180,7 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
     const found = await getItem(id);
     if (!found) return { ok: false, errors: [`no schedule or scheduled run "${id}" — list_schedules shows the ids`] };
     const { kind, item } = found;
-    // A run sequence's member ticket is changed only from its sequence (plan 04 Δ6); the server refuses it too.
+    // A run sequence's member ticket is changed only from its sequence; the server refuses it too.
     if (kind === 'once' && ((item.after && item.after.policy === 'hold') || (typeof sequenceOf === 'function' && sequenceOf(item.id)))) {
       return { ok: false, errors: [SEQUENCE_TICKET_REFUSAL] };
     }
@@ -312,20 +311,8 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a schedule card. */
-export function scheduleEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] schedule card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] schedule card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] schedule card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
+export const scheduleEventPrompt = (answer) => cardEventPrompt('schedule', answer, { summary: 200, error: 200, detail: 300, cut: clip });
 
 /** The user-row notice above the event turn. */
-export function scheduleNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const scheduleNoticeText = (answer) => cardNoticeText(answer, { summary: 160, cut: clip });

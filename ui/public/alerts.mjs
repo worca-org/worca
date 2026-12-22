@@ -11,6 +11,7 @@
 
 import { oldShaperCard } from '../../src/shared/old-shaper-card.mjs';
 import { cardAwaitsPerson } from '../../src/shared/chat-run-start.mjs';
+import { pauseWord } from '../../src/shared/pause-words.mjs';
 
 export const ALERT_KEYS = Object.freeze({ notify: 'worca-cc.alerts.notify', badge: 'worca-cc.alerts.badge' });
 export const TITLE_PREFIX = 'Worca: ';
@@ -34,21 +35,6 @@ export const ASK_CARD_TITLES = Object.freeze({
 });
 export const ASK_GENERIC_TITLE = 'Chat proposal to review';
 export const ASK_BODY = 'Open the chat to review it.';
-/** Pause reason (failure-policy REASON) → notification title. A reason not listed — no reason
- * (Pause pressed) or 'drain' (the server stopping) — waits on nobody, so it never notifies. */
-export const PAUSE_TITLES = Object.freeze({
-  usage_limit: 'Usage limit reached',
-  recoverable: 'Run paused on an error',
-  error: 'Run paused on an error',
-  cost_pipeline: 'Cost cap reached',
-  cost_total: 'Cost cap reached',
-  cost_pipeline_policy: 'Cost cap reached',
-  cost_total_policy: 'Cost cap reached',
-  night_guardrail: 'Night guardrail reached',
-  time_limit: 'A step hit its time limit',
-  terminated: 'Run paused when worca was stopped',
-  model_confirm: 'Confirm the model to continue',   // #1450: a premium model nobody chose
-});
 export const SCHEDULE_TITLE = 'Scheduled run needs attention';
 export const BLOCKED_HINT = 'Notifications are blocked for this site in your browser settings.';
 const UNSUPPORTED_HINT = "This browser doesn't support desktop notifications.";
@@ -67,9 +53,11 @@ function runCopy(run, kindTitleText) {
 const runTarget = (run) => (run.href ? { runId: run.runId, href: run.href } : { runId: run.runId });
 
 export function questionTag(runId, questionId) { return `worca:${runId}:${questionId}`; }
-/** The title for a pause that waits on a person, or null. */
+/** The title for a pause that waits on a person, or null: no reason (Pause pressed) and 'drain' (the server stopping)
+ *  wait on nobody, so they never notify. */
 export function pauseTitle(reason) {
-  return typeof reason === 'string' && Object.hasOwn(PAUSE_TITLES, reason) ? TITLE_PREFIX + PAUSE_TITLES[reason] : null;
+  const title = pauseWord(reason, 'title');
+  return title ? TITLE_PREFIX + title : null;
 }
 export function askCardTitle(card) {
   const c = card && typeof card === 'object' ? card : {};

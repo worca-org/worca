@@ -1,6 +1,7 @@
 // ui/public/extension-settings-view.mjs — Settings → General → "Browser extension" (docs/browser-extension.md).
 // A detached element: no fetch, no listeners — app.js owns I/O and the Revoke clicks ([data-revoke]).
 import { copyButton } from './copy-button.mjs';
+import { h } from './dom.mjs';
 
 const BROWSERS = Object.freeze({ chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' });
 
@@ -13,7 +14,7 @@ const day = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number
 const shortOrigin = (o) => { const s = String(o || '').replace(/^[a-z-]+:\/\//, ''); return s.length > 12 ? `${s.slice(0, 12)}…` : s; };
 
 export function renderExtensionPairings(data, { doc = document } = {}) {
-  const make = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const root = make('div', 'xp');
   if (data && data.remoteMode) {
     root.append(make('p', 'xp-empty', 'Pairing is off while remote access is on: the browser extension works with a local Worca only.'));
@@ -55,7 +56,7 @@ const validInstall = (d) => d && typeof d === 'object' && Array.isArray(d.builds
 /** Settings → Browser extension → Install. `data` is GET /api/extension/install; `browser` the tab to open on.
  *  Tabs carry [data-xi-browser] and Copy path carries [data-copy-path]: app.js owns the clicks (selectInstallBrowser, clipboard). */
 export function renderExtensionInstall(data, { doc = document, browser = 'chrome' } = {}) {
-  const make = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const root = make('div', 'xi');
   root.append(make('h3', 'subsection-title xi-head', 'Install'));
   if (!validInstall(data)) { root.append(make('p', 'xp-empty', 'Could not load the packaged browser extension.')); return root; }

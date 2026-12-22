@@ -5,9 +5,10 @@
 // whether the managed settings forbid the flag (`disableSideloadFlags`: the CLI then refuses to start). Best-effort
 // reads that never throw: an unreadable file is "nothing installed" / "not forbidden" (the spawn safety net covers
 // a managed file Worca could not read).
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
+import { readJsonFileSync } from '../json-file.mjs';
 
 /**
  * A spawn refused because of the skills layer (§4.1 safety net — P4's graph executor and P6's Ask turn test a failed
@@ -47,12 +48,7 @@ export function managedSettingsFiles(platform = process.platform, env = process.
 }
 
 /** A JSON object read from `file`, or null (missing, unreadable, not JSON, not an object). */
-function readObject(file) {
-  try {
-    const v = JSON.parse(readFileSync(file, 'utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
-  } catch { return null; }
-}
+const readObject = (file) => readJsonFileSync(file, null, { accept: 'record' });
 
 /** `disableSideloadFlags` as the CLI layers it: the managed file, then each drop-in in name order (a later file wins). */
 function sideloadDisabledAt(file) {

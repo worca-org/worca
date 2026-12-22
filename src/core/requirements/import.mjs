@@ -4,12 +4,11 @@
 // can import" (D2): every call runs here, server-side, through callSource with the connection's profile (D15). Nothing is written to
 // the tracker. A failure is A6's reach sentence (design U1: Import and Export read alike); the log keeps its first line only.
 import { createHash } from 'node:crypto';
-import { callSource as shimCallSource } from '../plugin-shim.mjs';
 import { tx } from '../db.mjs';
 import { redactAskText } from '../ask/redact.mjs';
 import { RequirementsError, LIMITS, clip } from './spec.mjs';
 import { getExportSetup, linkByTicket, createFeature, saveExportLink, appendTurn, listAttachments } from './store.mjs';
-import { trackersWith, keptList, defaultConnection, connectionLabel, sameConn, reachSentence, firstLine, trackerTimeoutMs } from './trackers.mjs';
+import { trackersWith, keptList, defaultConnection, connectionLabel, sameConn, reachSentence, connectionFrom, options, text, trackerCall as callTracker } from './trackers.mjs';
 import { exportDate } from './ticket.mjs';
 import { IMPORT_LIMITS, processTicket, pickDefaults, commentsFileName, commentsMarkdown } from './ticket-import.mjs';
 import { REQ_ATTACH_LIMITS, checkNewFiles, displayName } from './attachments.mjs';
@@ -19,8 +18,6 @@ import { insertDownloadRow } from './attachment-fetch.mjs';
 /** D17: importOptions, searchTickets and importTicket (which may page through comments), or the source's longer `timeoutMs`. */
 export const IMPORT_TIMEOUT_MS = 60_000;
 
-const callOf = (d) => (d && typeof d.callSource === 'function' ? d.callSource : shimCallSource);
-const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 /** The longest search cursor taken back from the page; a longer one from the tracker is not offered (final review M3). */
 const CURSOR_MAX = 500;
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -30,26 +27,10 @@ const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/i;
 /** D2: the sources that can import (A6's probe, its `import` answer). */
 export const importSources = (d = {}) => trackersWith('import', d);
 
-/** One import op through the connection, in IMPORT_TIMEOUT_MS (trackerTimeoutMs). Any failure is A6's sentence (D16, U1: reachSentence turns a
- *  message that is not product copy into a fixed phrase); the log keeps the first line only (M3: never a plugin's stderr). */
-async function trackerCall(d, name, conn, op, args) {
-  try {
-    return await callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined, op, args, timeoutMs: trackerTimeoutMs(d, conn, IMPORT_TIMEOUT_MS) });
-  } catch (err) {
-    const kind = (err && err.kind) || 'plugin';
-    console.error(`requirements: import op ${op} via ${conn.plugin}/${conn.sourceId} failed (${kind}):`, firstLine(err));
-    if (kind === 'unimplemented') throw new RequirementsError('TRACKER', `${name || 'The tracker'} cannot import any more.`, { kind: 'unimplemented' });
-    throw new RequirementsError('TRACKER', reachSentence(name, { kind, message: err && err.message }), { kind });
-  }
-}
+const trackerCall = (d, name, conn, op, args) => callTracker(d, name, conn, op, args, { floorMs: IMPORT_TIMEOUT_MS, verb: 'import' });
 
 /** The connection a request names when it is one of an importing source's (else BAD_REQUEST), and that source. */
-export async function sourceFor(body, d) {
-  const conn = { plugin: text(body.plugin, 64), sourceId: text(body.sourceId, 64), profile: text(body.profile, 64) || null };
-  const t = (await importSources(d)).find((x) => x.plugin === conn.plugin && x.sourceId === conn.sourceId);
-  if (!t || !t.profiles.some((p) => (p.id || null) === conn.profile)) throw new RequirementsError('BAD_REQUEST', 'Choose a connection from the list.');
-  return { conn, t };
-}
+export const sourceFor = async (body, d) => connectionFrom(body, await importSources(d));
 
 /** D3: where the picker starts: the export setup's connection and tracker project when that connection can import, else A6's
  *  default connection and All projects. */
@@ -68,8 +49,6 @@ export async function importView(scope, { memberKeys = [] } = {}, d = {}) {
   return { sources: sources.map((s) => ({ plugin: s.plugin, sourceId: s.sourceId, name: s.name, profiles: s.profiles })),
     ...importDefaults(scope, sources, { memberKeys }) };
 }
-
-const options = (v) => (Array.isArray(v) ? v.filter((x) => x && x.value != null).map((x) => ({ value: String(x.value), label: String(x.label ?? x.value) })) : []);
 
 /** POST …/options (D3): the connection's projects. */
 export async function importOptions(scope, body = {}, d = {}) {

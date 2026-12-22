@@ -4,9 +4,10 @@
 // slot written inside a section is never expanded.
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, mkdirSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { Parser } from 'htmlparser2';
 import { DesignError } from './ids.mjs';
+import { pathInside } from '../fs-scope.mjs';
 import { copyTreeOut } from './paths.mjs';
 import { openRegularFileSync, readRegularTextSync } from '../regular-file.mjs';
 import {
@@ -17,6 +18,7 @@ import { boardCss, filmPlanScript, isBoardKind, isDeckKind, isDocKind, isFilmKin
 import { scanHeadings, tocHtml } from './doc-kind.mjs';
 import { readLookSource } from './look-source.mjs';
 import { SOUND_DIR, soundTracks } from './sound.mjs';
+import { escapeHtml } from '../../shared/html.mjs';
 
 /** The attribute that marks the bridge `<script>` (C-7, M10). `dist` and `standalone` never carry it. */
 export const BRIDGE_MARKER = 'data-worca-bridge';
@@ -50,10 +52,7 @@ function mimeFor(url) {
 }
 
 /** True when `p` is strictly below `root`; both already real paths. */
-function inside(root, p) {
-  const rel = relative(root, p);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
+const inside = (root, p) => pathInside(root, p, { strict: true, fold: process.platform === 'win32' });
 
 /**
  * A regular file's text when its real path is inside the real `workDir`, BOM stripped; otherwise null.
@@ -300,10 +299,6 @@ function footScripts(workDir, included, { kind, plan, mode, embedded = false }) 
 function footText(scripts, files) {
   return scripts.map(({ name, text }) => (files ? `<script src="${name}"></script>` : `<script>${text}</script>`)).join('\n');
 }
-
-const HTML_ESC = Object.freeze({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' });
-/** A value for an attribute (doc-kind.mjs's own is not exported); a number is `String(n)`. */
-const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => HTML_ESC[c]);
 
 /**
  * A film's sound (SPEC §5 Tracks) as the elements film.js plays when the film is opened alone: one `<audio>` per clip

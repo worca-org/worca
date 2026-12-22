@@ -3,8 +3,8 @@
 // and the event/notice text of the model card (docs/models.md "Chat"). Pure: every reader
 // and every dry-run setter is injected (model-deps.mjs binds the real ones), so the MCP child
 // validates for the model's self-correction and the parent turn re-validates authoritatively —
-// the policy-proposal.mjs split. Nothing here writes; applying a card is ui/server.mjs's
-// business, behind the user's click.
+// the policy-proposal.mjs split. Nothing here writes; applying a card is the cards
+// route's business (ui/routes/chat/thread-cards.mjs), behind the user's click.
 //
 // Why a card: the catalog and the providers are machine-wide settings every run spawns with,
 // and a wrong base URL or key breaks every pipeline that names the model. Credentials never
@@ -14,6 +14,9 @@ import { isVaultRef } from '../secrets/refs.mjs';
 import { copilotBlockHost } from '../ghe-host.mjs';
 import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
 import { modelEnvRef, maskModelEnvValue, isLocalBaseUrl, isTranslatedApi, UPSTREAM_PROVIDERS, effortsForEngine } from '../model-env.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { PROVIDER_LABELS } from '../../shared/connections.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const MODEL_CHANGE_KINDS = Object.freeze(['add_model', 'edit_model', 'remove_model', 'provider', 'import_copilot', 'import_endpoint']);
 const MAX_IMPORT = 40;
@@ -46,10 +49,6 @@ export const MODEL_ERRORS = Object.freeze({
 });
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 const isClear = (v) => v === null || v === '';
 
 /**
@@ -349,7 +348,7 @@ export function createModelChangeValidator(r) {
     if (name !== 'copilot' && !after.apiKey && !(name === 'openai' && isLocalBaseUrl(after.baseUrl))) {
       warnings.push(`no API key; models through ${name} show "needs sign-in" until the user sets one`);
     }
-    const title = { copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' }[name];
+    const title = PROVIDER_LABELS[name];
     return { ok: true, card: {
       type: 'model', kind: 'provider', target: name, summary: `Change the ${title} provider`, note,
       rows, warnings,
@@ -429,20 +428,8 @@ export function createModelChangeValidator(r) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a model card. */
-export function modelEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] model card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] model card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] model card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
+export const modelEventPrompt = (answer) => cardEventPrompt('model', answer, { summary: 200, error: 200, detail: 300 });
 
 /** The user-row notice above the event turn. */
-export function modelNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const modelNoticeText = (answer) => cardNoticeText(answer, { summary: 160 });

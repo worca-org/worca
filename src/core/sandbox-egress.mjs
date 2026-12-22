@@ -1,12 +1,13 @@
 // src/core/sandbox-egress.mjs
-// The E2B sandbox network for a project whose exec-env `egress` is `allow` (core-3). Its own module, importing only the
-// list parsers of egress-proxy.mjs: the e2b backend imports it at load, and egress-policy.mjs (the host's proxy) reads
-// settings, whose module loads the exec-env registry and so the backend — an import cycle.
+// The host lists of a sandbox whose exec-env `egress` is `allow` (E2B and the Local sandbox), and E2B's `network` made
+// from them. Its own module, importing only the list parsers of egress-proxy.mjs: the backends import it at load, and
+// egress-policy.mjs (the host's proxy) reads settings, whose module loads the exec-env registry and so the backends — an
+// import cycle.
 import { parseAllow, parseHostList, hostMatches } from './egress-proxy.mjs';
 
 // ── Sandbox egress (user docs: docs/e2b.md, Outbound network) ──
 // An E2B project whose `egress` is `allow` starts its sandboxes with `network: { allowOut, denyOut }` built from the
-// same list as docker/compose.egress.yml: WORCA_EGRESS_ALLOW (empty: DEFAULT_ALLOW), ".x" meaning x and its
+// same list as docker/compose.egress.yml (sandboxAllowList below; empty: DEFAULT_ALLOW), ".x" meaning x and its
 // subdomains, minus WORCA_EGRESS_DENY. E2B matches names on TLS SNI / the HTTP Host header, so an allowed name can be
 // spoofed to reach any address, and any name rule opens DNS; this stops casual egress, not a determined agent.
 
@@ -30,6 +31,19 @@ export function toE2bNetwork(allowOut, extraDeny = []) {
 }
 
 /**
+ * The hosts an `allow` sandbox may reach and the ones it may not, as listed: each backend subtracts the denied ones in
+ * its own terms. In a box behind the egress overlay, only the sidecar gets WORCA_EGRESS_ALLOW. The overlay hands Worca
+ * the same list as WORCA_SANDBOX_EGRESS_ALLOW, a name Worca's own outbound policy never reads. Set (even empty), it wins.
+ * `.invalid` is the platform's "nothing listed": it names no host, so it leaves the deny list. It stays in the allow
+ * list, which without it would be empty and so mean the default hosts.
+ * @returns {{allow: string[], deny: string[]}}
+ */
+export function sandboxAllowList(env = process.env) {
+  const listed = typeof env.WORCA_SANDBOX_EGRESS_ALLOW === 'string' ? env.WORCA_SANDBOX_EGRESS_ALLOW : env.WORCA_EGRESS_ALLOW;
+  return { allow: parseAllow(listed), deny: parseHostList(env.WORCA_EGRESS_DENY).filter((d) => d !== '.invalid') };
+}
+
+/**
  * The sandbox `network` for a project's exec-env config (`config.egress`), or null when it is open (the default).
  * E2B's denyOut takes no host names, so a denied name instead leaves allowOut; a denied name that only a wildcard
  * covers cannot be carved out of it and is listed in `unheldDeny` for the run log. IP and CIDR denies go in denyOut.
@@ -37,15 +51,12 @@ export function toE2bNetwork(allowOut, extraDeny = []) {
  */
 export function sandboxEgress(config, env = process.env) {
   if (config?.egress !== 'allow') return null;
-  // In a box behind the egress overlay, only the sidecar gets WORCA_EGRESS_ALLOW. The overlay hands Worca the same
-  // list as WORCA_SANDBOX_EGRESS_ALLOW, a name Worca's own outbound policy never reads. Set (even empty), it wins.
-  const allowList = typeof env.WORCA_SANDBOX_EGRESS_ALLOW === 'string' ? env.WORCA_SANDBOX_EGRESS_ALLOW : env.WORCA_EGRESS_ALLOW;
-  const deny = parseHostList(env.WORCA_EGRESS_DENY).filter((d) => d !== '.invalid');
+  const { allow, deny } = sandboxAllowList(env);
   const denyNames = deny.filter((d) => !isAddress(d));
   // A deny entry as the platform reads it: "x" that name only, ".x" its subdomains only.
   const denied = (host) => denyNames.some((d) => hostMatches(host, d, { subdomainsOnly: true }));
   const unheld = [];
-  const allowOut = toE2bAllow(parseAllow(allowList)).filter((a) => {
+  const allowOut = toE2bAllow(allow).filter((a) => {
     if (!a.startsWith('*.')) return !denied(a) && !deny.includes(a);
     const parent = a.slice(1);                               // "*.x" -> ".x"
     if (denyNames.some((d) => d === parent || (d.startsWith('.') && parent.endsWith(d)))) return false;

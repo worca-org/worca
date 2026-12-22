@@ -10,8 +10,9 @@
 //     stored path elsewhere is refused as a lost copy. Only invokeStartRun sets `_internal`, so a body cannot forge it.
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, join } from 'node:path';
 import { readRegularText } from './folder-copy.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { scheduleStageDir } from './scheduler.mjs';
 import { sequenceFilesDir, sequenceOfTicket } from './run-sequences.mjs';
 import { RUN_PLAN_MAX_BYTES, RunPlanError, normalizeRunPlan, planRefOf, readRunPlan, stageRunPlan } from './run-plan.mjs';
@@ -44,13 +45,11 @@ function stageRootsOf(ticket) {
   return [scheduleStageDir(ticket.id), ...(seq ? [sequenceFilesDir(seq.id, seq.position)] : [])];
 }
 
-const isUnder = (p, roots) => roots.some((root) => resolve(p).startsWith(resolve(root) + sep));
-
 /** A fired ticket's copy: the stored path under one of its stage roots, named for its planRef, a regular file. */
 async function readTicketCopy(stored, ticket) {
   const planPath = stored && typeof stored.planPath === 'string' ? stored.planPath : null;
   const ref = parsePlanRef(stored && stored.planRef);
-  if (!planPath || !ref || basename(planPath) !== planCopyName(ref.sha256) || !isUnder(planPath, stageRootsOf(ticket))) return null;
+  if (!planPath || !ref || basename(planPath) !== planCopyName(ref.sha256) || !stageRootsOf(ticket).some((root) => pathInside(root, planPath, { strict: true }))) return null;
   try {
     return { ref, planPath, text: await readRegularText(planPath, { maxBytes: RUN_PLAN_MAX_BYTES }) };
   } catch {

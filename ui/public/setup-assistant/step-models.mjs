@@ -11,10 +11,11 @@ import { icon } from '../icons.mjs';
 import { docsLink } from '../docs-links.mjs';
 import { GHE_COM_ACCOUNT_TYPE, copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { claudeCheckedWhere } from '../../../src/shared/claude-sign-in.mjs';
+import { PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 import { SETTINGS_KEYS_IN_FILE_TEXT } from '../../../src/shared/secret-vault-view.mjs';
 import {
   harnessModels, harnessModelCount, featuredModels, builtInModels, harnessName, modelsTab, signInCommand, pendingCopilotModels, copilotHostMove,
-  safeHttpUrl, OLLAMA_OPENAI_URL, namedImports,
+  roleNames, safeHttpUrl, OLLAMA_OPENAI_URL, namedImports,
 } from './answers.mjs';
 import { HOST_FIELD } from './copilot-flow.mjs';
 import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
@@ -23,7 +24,6 @@ import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
 const MAX_PICKS = 200;
 const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise'], [GHE_COM_ACCOUNT_TYPE, 'GHE.com tenant']]);
 const PROVIDERS = Object.freeze(['copilot', 'openai', 'anthropic']);
-const PROVIDER_NAMES = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
 const IN_USE = 'In use on Roles';
 /** Models on one page of a checklist: four rows of three columns, so an open row never makes the step scroll. */
 const PAGE_SIZE = 12;
@@ -34,11 +34,6 @@ const NO_CLAUDE = 'Other providers work with Claude Code only. Pick it on Harnes
 const KEYS_TITLE = 'Keys are saved';
 
 const checkOf = (detect, id) => (detect?.checks || []).find((c) => c?.id === id);
-/** Every model id a role or the Chat answer names: such a model is never dropped from an import list. */
-const roleNamed = (answers) => new Set([
-  ...Object.values(answers.models?.modelRoles || {}).flatMap((h) => Object.values(h || {}).map((v) => v?.model)),
-  answers.models?.askModel?.model,
-].filter(Boolean));
 
 /** Paint Models' body: the search with Add a provider, the rows (or what the search found), then Keys are saved. */
 export function paintModels(ctx) {
@@ -51,7 +46,7 @@ export function paintModels(ctx) {
   if (a.copilot && a.copilotConnected && !S.copilotModels.length && !S.copilotModelsAsked) void flow.loadModels();
   const { tabs } = modelsTab(S.answers, null, ctx.tabOpts());
   const claude = tabs.includes('claude');
-  const view = { ctx, doc, S, a, el, btn, flow, named: roleNamed(S.answers),
+  const view = { ctx, doc, S, a, el, btn, flow, named: roleNames(S.answers),
     gctx: { saved: S.saved, detect: S.detect, catalog: S.saved?.catalog || [], copilotModels: S.copilotModels, openaiModels: S.openaiKnown } };
 
   // Claude Code's own models with the providers; without it, each picked harness's own. A harness that Continue waits
@@ -86,7 +81,7 @@ export function paintModels(ctx) {
     const tiles = el('div', 'sg-add-tiles');
     for (const p of rest) {
       const t = btn(null, 'sg-add-tile', () => connect(view, p)); t.dataset.value = p;
-      const text = el('span', 'sg-line-text'); text.append(el('span', 'sg-line-name', PROVIDER_NAMES[p]), el('span', 'sg-line-sub', aboutLine(view, p)));
+      const text = el('span', 'sg-line-text'); text.append(el('span', 'sg-line-name', PROVIDER_LABELS[p]), el('span', 'sg-line-sub', aboutLine(view, p)));
       t.append(markTile(doc, { kind: 'provider', key: p }), text);
       tiles.append(t);
     }
@@ -241,7 +236,7 @@ function aboutLine({ S }, name) {
 /** Copilot, OpenAI-compatible or Anthropic-compatible, connected. */
 function providerRow(view, name) {
   const { doc, S, a } = view;
-  const r = { key: name, kind: name === 'anthropic' ? null : name, name: PROVIDER_NAMES[name], line: aboutLine(view, name),
+  const r = { key: name, kind: name === 'anthropic' ? null : name, name: PROVIDER_LABELS[name], line: aboutLine(view, name),
     mark: markTile(doc, { kind: 'provider', key: name, size: 'lg' }), rows: [], count: null, todo: '' };
   if (name === 'copilot') {
     if (!a.copilotConnected) r.todo = 'Sign in';
@@ -307,7 +302,7 @@ function removeButton(view, name) {
     ctx.set({ openProvider: '' }, { repaint: false });
     ctx.edit((x) => { x.access[name] = false; });
   });
-  b.dataset.value = name; b.setAttribute('aria-label', `Remove ${PROVIDER_NAMES[name]}`);
+  b.dataset.value = name; b.setAttribute('aria-label', `Remove ${PROVIDER_LABELS[name]}`);
   if (inUse()) { b.disabled = true; b.title = IN_USE; }
   return b;
 }
@@ -556,7 +551,7 @@ function checklist(view, r) {
   const { rows, isOn, added } = tally(view, kind);
   const bar = el('div', 'sg-pick-bar'); bar.dataset.kind = kind;
   const words = el('div', 'sg-pick-words');
-  const name = PROVIDER_NAMES[kind];
+  const name = PROVIDER_LABELS[kind];
   let acts;
   const all = btn(added ? 'Add all' : `Add all ${rows.length}`, 'btn btn-sm sg-pick-all', () => p.addAll(rows));
   all.dataset.value = kind; all.setAttribute('aria-label', `Add all models from ${name}`); all.disabled = p.full || rows.every((x) => isOn(x) || x.blocked);

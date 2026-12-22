@@ -12,7 +12,8 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from './projects.mjs'; // user agent layer root (read fresh per call)
-import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs'; // plugin layer roots (Task 2)
+import { enabledPlugins, pluginCurrentDir } from './plugins-lock.mjs'; // plugin layer roots
+import { pluginManifest } from './plugin-manifest-read.mjs';
 import { declaredApi, negotiatedApi, NOT_META_V2, ASK_NEEDS_API_4 } from './plugin-manifest.mjs'; // plugin API declared/negotiated by a layer's manifest
 import { WORCA_ASK_FORMS_API } from './plugin-api.mjs';
 import { normalizeAgentMeta, DEFAULT_ORDER } from '../shared/graph/agent-meta.mjs'; // meta v2 (one source: registry + store + UI)
@@ -230,29 +231,24 @@ export function userAgentsDir() {
  */
 export function pluginLayers(subdir) {
   try {
-    const lock = readPluginsLock();
-    return Object.keys(lock)
-      .sort()
-      .filter((name) => lock[name] && lock[name].enabled !== false)
+    return enabledPlugins()
       .map((name) => {
-        const dir = pluginCurrentDir(name);
-        let builtFor = null;
-        let api = null;
-        try {
-          const raw = JSON.parse(readFileSync(join(dir, 'worca-cc-plugin.json'), 'utf8'));
-          const range = raw?.engines?.['worca-cc-api'] ?? '';
-          // `|| null`: declaredApi('') is 0 (an unconstrained range accepts
-          // everything), and "built for plugin API 0" is not English. apiMismatch
-          // guards the same case the same way.
-          builtFor = declaredApi(range) || null;
-          // builtFor is the LOWEST integer the range accepts (what the plugin was
-          // written against); `api` is the HIGHEST host API it admits — what the
-          // plugin actually NEGOTIATES, and therefore what decides which host
-          // features it gets. `null` when the manifest is missing or unreadable:
-          // every feature gate below must fail CLOSED on it.
-          api = negotiatedApi(range);
-        } catch { builtFor = null; api = null; } // unreadable manifest: the message degrades, the skip does not
-        return { plugin: name, dir: join(dir, subdir), builtFor, api };
+        const layer = { plugin: name, dir: join(pluginCurrentDir(name), subdir), builtFor: null, api: null };
+        // The raw manifest: one the check refuses still says which API its agents were written for.
+        const { raw } = pluginManifest(name);
+        if (raw === undefined) return layer; // unreadable manifest: the message degrades, the skip does not
+        const range = raw?.engines?.['worca-cc-api'] ?? '';
+        // `|| null`: declaredApi('') is 0 (an unconstrained range accepts
+        // everything), and "built for plugin API 0" is not English. apiMismatch
+        // guards the same case the same way.
+        layer.builtFor = declaredApi(range) || null;
+        // builtFor is the LOWEST integer the range accepts (what the plugin was
+        // written against); `api` is the HIGHEST host API it admits — what the
+        // plugin actually NEGOTIATES, and therefore what decides which host
+        // features it gets. `null` when the manifest is missing or unreadable:
+        // every feature gate below must fail CLOSED on it.
+        layer.api = negotiatedApi(range);
+        return layer;
       })
       .filter(({ dir }) => existsSync(dir));
   } catch {

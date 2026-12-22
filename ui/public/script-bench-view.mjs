@@ -11,6 +11,7 @@ import {
 } from './script-forms.mjs';
 import { openArtifactPicker, readInputFile } from './artifact-picker.mjs';
 import { escapeHtml } from './code-editor.mjs';
+import { button } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import {
@@ -40,12 +41,6 @@ export function caseListFor(data) {
   };
 }
 
-const miniBtn = (doc, cls, label, kind = 'btn') => {
-  const b = h(doc, 'button', `btn ${kind} btn-sm ${cls}`, label);
-  b.type = 'button';
-  return b;
-};
-
 /** The case list. A WRITABLE case carries Rename and Delete; a shipped one (a
  *  built-in's or a plugin's own file) carries the lock and neither — the user's
  *  own cases for it live in the W18 overlay instead (caseListFor). */
@@ -62,7 +57,7 @@ function caseRows(doc, data, caseState) {
     dot.dataset.state = states.get(c.id) || 'none';
     pick.append(dot, h(doc, 'span', 'bench-case-name', c.name || c.id));
     row.appendChild(pick);
-    if (c.writable) row.append(miniBtn(doc, 'bench-case-rename', 'Rename'), miniBtn(doc, 'bench-case-delete', 'Delete'));
+    if (c.writable) row.append(button(doc, 'Rename', { size: 'sm', cls: 'bench-case-rename' }), button(doc, 'Delete', { size: 'sm', cls: 'bench-case-delete' }));
     else row.appendChild(h(doc, 'span', 'chip bench-lock', 'shipped'));
     list.appendChild(row);
   }
@@ -86,11 +81,11 @@ function casesStrip(doc, data, caseState, { unsaved = false } = {}) {
   // `.bench-case-actions` is the slot Update is added to and removed from, so the
   // other buttons never move as the selection changes.
   const actions = h(doc, 'div', 'bench-case-actions');
-  const addCase = miniBtn(doc, 'bench-add-case', 'Add case');
+  const addCase = button(doc, 'Add case', { size: 'sm', cls: 'bench-add-case' });
   addCase.prepend(icon(doc, 'plus', 14));
-  actions.append(miniBtn(doc, 'bench-save-case', 'Save as case'), addCase);
+  actions.append(button(doc, 'Save as case', { size: 'sm', cls: 'bench-save-case' }), addCase);
   col.appendChild(actions);
-  const all = miniBtn(doc, 'bench-run-all', 'Run all');
+  const all = button(doc, 'Run all', { size: 'sm', cls: 'bench-run-all' });
   all.disabled = unsaved || caseListFor(data).cases.length === 0;
   col.appendChild(all);
   if (unsaved) {
@@ -169,7 +164,7 @@ function expectRow(doc, declared) {
     o.value = value; o.textContent = label;
     sel.appendChild(o);
   }
-  const use = miniBtn(doc, 'bench-expect-from-result', 'Use result');
+  const use = button(doc, 'Use result', { size: 'sm', cls: 'bench-expect-from-result' });
   use.disabled = true;                       // nothing has run yet
   head.append(sel, use);
   row.appendChild(head);
@@ -218,9 +213,9 @@ function benchBar(doc, projects) {
   }
   wrap.appendChild(sel);
   bar.append(wrap, h(doc, 'span', 'sp'));
-  const stop = miniBtn(doc, 'bench-stop', 'Stop');
+  const stop = button(doc, 'Stop', { size: 'sm', cls: 'bench-stop' });
   stop.disabled = true;
-  bar.append(miniBtn(doc, 'bench-run', 'Test', 'btn-primary'), stop);
+  bar.append(button(doc, 'Test', { size: 'sm', variant: 'primary', cls: 'bench-run' }), stop);
   return bar;
 }
 
@@ -387,9 +382,9 @@ export function renderBenchResult(result, { doc = globalThis.document, highlight
   const tabs = h(doc, 'div', 'tabs bench-tabs');
   const panes = [];
   const addTab = (rtab, label) => {
-    const b = h(doc, 'button', panes.length === 0 ? 'tab on' : 'tab', label);
-    b.type = 'button'; b.dataset.rtab = rtab;
-    b.setAttribute('aria-pressed', panes.length === 0 ? 'true' : 'false');
+    const first = panes.length === 0;
+    const b = button(doc, label, { cls: first ? 'tab on' : 'tab', data: { rtab } });
+    b.setAttribute('aria-pressed', String(first));
     tabs.appendChild(b);
   };
   addTab('log', 'Log');
@@ -607,7 +602,7 @@ export function createBenchController({
     const existing = q('.bench-case-update');
     const kase = st.selected ? st.index.cases.find((c) => c.id === st.selected) : null;
     const wanted = Boolean(kase && kase.writable);
-    if (wanted && !existing) actions.insertBefore(miniBtn(doc, 'bench-case-update', 'Update case'), q('.bench-add-case'));
+    if (wanted && !existing) actions.insertBefore(button(doc, 'Update case', { size: 'sm', cls: 'bench-case-update' }), q('.bench-add-case'));
     else if (!wanted && existing) existing.remove();
   }
 

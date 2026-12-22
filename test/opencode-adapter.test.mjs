@@ -458,7 +458,8 @@ test('spawn: an error event rejects with its class; the stderr cause is in the m
   const fake = fakeOpencode(tmp(), null, { lines: frames('error-auth.jsonl'), exit: 1 });
   await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x', model: 'anthropic/x' }), (err) => err.errorClass === 'auth' && /API key is missing/.test(err.message));
   const unknown = fakeOpencode(tmp(), null, { lines: frames('error-unknown.jsonl'), exit: 1, stderr: text('stderr-model-not-found.txt') });
-  await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: unknown.bin, prompt: 'x', model: 'anthropic/x' }), /Model not found: anthropic\/claude-sonnet-4-5/);
+  await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: unknown.bin, prompt: 'x', model: 'anthropic/x' }),
+    (err) => /Model not found: anthropic\/claude-sonnet-4-5/.test(err.message) && !/Unexpected server error/.test(err.message));
 });
 
 test('spawn on OpenCode 2: a private server, the variant on the model, no --pure; a sub-agent\'s export reads its spend and closes the row', POSIX, async () => {

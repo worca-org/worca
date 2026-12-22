@@ -13,6 +13,7 @@ import { ASK_LIMITS } from './limits.mjs';
 import { sameDir, insideDir } from '../terminal/same-dir.mjs';
 import { redactAskText, redactCutText, redactHead } from './redact.mjs';
 import { threadFolder } from './store.mjs';
+import { quotable } from './card-event-text.mjs';
 
 const BLOCK_ID_RE = /^(t-[0-9a-f]{10}):(\d{1,9})$/;
 const codeError = (code, message) => Object.assign(new Error(message), { code });
@@ -29,7 +30,6 @@ export function parseBlockId(id) {
 }
 
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${redactHead(t, n - 1)}…` : t; };
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
 
 /** `[worca event] terminal block <id> exited <code>` — the event turn's prompt (issue #574). */
 export function terminalEventPrompt(b) {
@@ -37,7 +37,7 @@ export function terminalEventPrompt(b) {
   const why = b.status === 'stopped'
     ? (b.stoppedBy === 'ask:cap' ? '; stopped at the 30-minute cap' : `; stopped by ${String(b.stoppedBy || '').startsWith('ask:') ? 'Ask' : 'the user'}`)
     : b.status === 'interrupted' ? '; Worca restarted while it ran' : '';
-  return `[worca event] terminal block ${blockIdOf(b.sessionId, b.seq)} exited ${code}${why}; "${eventText(b.command, 200)}"`;
+  return `[worca event] terminal block ${blockIdOf(b.sessionId, b.seq)} exited ${code}${why}; "${quotable(clip(b.command, 200))}"`;
 }
 export function terminalNoticeText(b) {
   const code = b.exitCode == null ? '' : ` (exit ${b.exitCode})`;

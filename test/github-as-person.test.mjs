@@ -14,7 +14,7 @@ import { githubEnv, asPersonMode, resetPersonTokenCache } from '../src/core/gith
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
-import { metricsGitEnv } from '../src/core/metrics/sync.mjs';
+import { metricsGitEnv } from '../src/core/team-branch.mjs';
 import { planClone, runClone } from '../src/core/clone-project.mjs';
 import { fetchRemote, _testing as gitSync } from '../src/core/git-sync.mjs';
 import * as gitInfo from '../src/core/git-info.mjs';
@@ -287,10 +287,10 @@ test('shared installs, plugins and skills, read on worca\'s own credential', { s
   const bin = tmpDir('worca-asperson-bin-');
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const log = join(bin, 'log');
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$GH_TOKEN" >> '${log}'\nexit 128\n`, { mode: 0o755 });
-  await assert.rejects(withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` },
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$GH_TOKEN$WORCA_ADO_TOKEN$WORCA_JIRA_TOKEN" >> '${log}'\nexit 128\n`, { mode: 0o755 });
+  await assert.rejects(withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, WORCA_ADO_TOKEN: 'ado-pat', WORCA_JIRA_TOKEN: 'jira-tok' },
     () => asAda(() => stageImport({ kind: 'git', url: 'https://github.com/acme/skills' }))));
   assert.equal(existsSync(log), true);
-  assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], ['ghs_worcas_own']);
+  assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], ['ghs_worcas_own'], 'and no secret of another host');
   assert.deepEqual(asked, []);
 });

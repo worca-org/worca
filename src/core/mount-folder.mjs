@@ -7,17 +7,18 @@
 // agent runs (readMountLinks) and kept in the run's branch record in the database, which no agent can write; one is
 // followed later only while it still leads to the same folder.
 //
-// LEAF MODULE: node builtins and real-folder.mjs only (run-manifest.mjs loads it).
+// LEAF MODULE: node builtins, fs-scope.mjs and real-folder.mjs only (run-manifest.mjs loads it).
 
 import { lstatSync, realpathSync } from 'node:fs';
 import { lstat, readlink, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { notReal, openFolder } from './real-folder.mjs';
+import { pathInside } from './fs-scope.mjs';
 
 /** Every folder a mount may stand in, a parent before its children. */
 const MOUNT_PARENTS = ['.claude', '.claude/skills', '.claude/rules', '.agents', '.agents/skills', '.cursor', '.gemini'];
 
-const inside = (root, p) => { const r = relative(root, p); return r === '' || (!isAbsolute(r) && r.split(sep)[0] !== '..'); };
+const inside = (root, p) => pathInside(root, p, { fold: process.platform === 'win32' });
 const realOf = (p) => realpath(p).catch(() => null);
 
 /**

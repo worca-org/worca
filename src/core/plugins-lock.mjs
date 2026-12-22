@@ -5,12 +5,11 @@
 // reconcileSchema), and the plugin layer is machine-global like ~/.worca-cc/agents.
 // Lock shape: { [name]: { repo, subdir, pinnedSha, version, enabled,
 // installedAt, linked?: true, ...unknown keys preserved verbatim } }.
-// Sync IO mirrors settings.mjs: reads never throw; write is temp+rename atomic
-// (the settings.mjs `persistSettings` idiom, sync variant).
+// Sync IO mirrors settings.mjs: reads never throw; the write is atomic.
 
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { writeJsonAtomic } from './fs-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 
 /** Anti-traversal guard: a plugin name is a bare kebab dir stem, never a path. */
@@ -47,12 +46,20 @@ export function readPluginsLock() {
   }
 }
 
-/** Atomic write (temp+rename). Creates the plugins root on first use. */
+/**
+ * The names of the plugins that are not switched off, sorted: the order that decides which of two plugins wins a name.
+ * The list is the caller's own. An entry that holds nothing (`null`) says neither on nor off: most readers leave it out,
+ * `blank` keeps it.
+ * @param {{blank?: boolean}} [opts]
+ * @returns {string[]}
+ */
+export function enabledPlugins({ blank = false } = {}) {
+  const lock = readPluginsLock();
+  return Object.keys(lock).sort().filter((name) => (lock[name] ? lock[name].enabled !== false : blank));
+}
+
+/** Atomic write. Creates the plugins root on first use. */
 export function writePluginsLock(lock) {
-  const file = pluginsLockFile();
-  mkdirSync(pluginsRoot(), { recursive: true });
-  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, JSON.stringify(lock ?? {}, null, 2) + '\n', 'utf8');
-  renameSync(tmp, file);
+  writeJsonAtomic(pluginsLockFile(), lock ?? {});
   return lock ?? {};
 }

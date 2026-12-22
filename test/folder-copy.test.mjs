@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, chmodSync
 import { createHash } from 'node:crypto';
 import { join, sep } from 'node:path';
 import { copyFolder, checkFolderSize, folderCopyLimits, sizeLabel, scanChanges, buildChangesPatch,
-  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, openRegular } from '../src/core/folder-copy.mjs';
+  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, openRegular, _testing } from '../src/core/folder-copy.mjs';
 import { folderFiles } from '../src/core/project-kind.mjs';
 import { withFlipper } from './helpers/folder-flipper.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -37,6 +37,12 @@ test('copyFolder copies files and folders, leaves out .git (any depth), .worca-c
   assert.equal(readFileSync(join(dest, 'hello.txt'), 'utf8'), 'hello\n');
   for (const gone of ['.git', 'vendor/lib/.git', '.worca-cc', 'data/wh']) assert.equal(existsSync(join(dest, ...gone.split('/'))), false, gone);
   assert.equal(Math.trunc(statSync(join(dest, 'hello.txt')).mtimeMs), Math.trunc(statSync(join(src, 'hello.txt')).mtimeMs));
+});
+
+test('a stopped copy rejects as a stop: the name every caller checks, and the code the command line reads', async () => {
+  const src = tmp('src'); writeFileSync(join(src, 'a.txt'), 'a\n');
+  await assert.rejects(copyFolder(src, join(tmp('dst'), 'copy'), { signal: AbortSignal.abort() }),
+    { name: 'AbortError', code: 'ABORT_ERR', message: 'The folder copy was aborted' });
 });
 
 test('POSIX: exec bits survive, links stay links, an absolute link into the folder points into the copy', { skip: !posix }, async () => {
@@ -454,6 +460,15 @@ test('POSIX, M3: with every open checked inside its root, the scan still hashes 
     return [!!fh, !!none];
   });
   assert.deepEqual(opened, [true, false], 'inside its root it opens; with no root it fails closed');
+});
+
+test('an open handle on what is no path is in no folder, the current one included', async () => {
+  const file = join(tmp('src'), 'a.txt'); writeFileSync(file, 'a\n');
+  const prev = _testing.setFdPaths({ resolve: async () => 'pipe:[7]' });
+  let fh;
+  try { fh = await openRegular(file, statSync(file), { root: process.cwd() }); } finally { _testing.setFdPaths(prev); }
+  await fh?.close();
+  assert.equal(fh, null);
 });
 
 test('POSIX, M3: a folder missing at the patch\'s folder check is not inside (fails closed): a link that appears there before the lstat is never read', { skip: !posix }, async () => {

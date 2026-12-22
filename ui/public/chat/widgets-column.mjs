@@ -30,7 +30,10 @@
 // it for a moment.
 import { widgetView, bindTargets, widgetMark, aboutOf, rowsHero } from '../../../src/shared/chat-widgets/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
+import { createRunReads } from './run-source.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
 import { paintRunCard } from './run-card-view.mjs';
 import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
@@ -39,9 +42,10 @@ import { paintWidget, paintButtonFace } from './widget-card.mjs';
 import { widgetsMode, readClosed, setClosed } from './widgets-layout.mjs';
 import { keepFocus } from './keep-focus.mjs';
 import { chatSubject } from '../feedback.mjs';
-import { CREATE_PR_FAILED } from '../ship-words.mjs';
+import { CREATE_PR_FAILED } from '../../../src/shared/ship-words.mjs';
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
+import { h as make, setText, setAttr } from '../dom.mjs';
 
 const POST_HEADERS = Object.freeze({ 'Content-Type': 'application/json' });
 const widgetsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId)}/widgets`;
@@ -58,7 +62,6 @@ const ANCHOR_LIT_MS = 1600;
 /** What a run card's status line loses to the column's width: the group's padding (9, each side) and
  *  the card's line and padding (1 + 18, each side): a 306px column gives the line 250px, the card's content width. */
 const LINE_INSET = 2 * 9 + 2 * (1 + 18);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
 /** What a button's new state is said as (C13). */
@@ -72,15 +75,6 @@ const CHIP_DOTS = Object.freeze({
   wait: Object.freeze({ ...RUN_STATES.waiting, state: 'waiting' }),
   failed: Object.freeze({ ...RUN_STATES.failed, state: 'failed' }),
 });
-
-function make(doc, tag, cls) {
-  const n = doc.createElement(tag);
-  n.className = cls;
-  return n;
-}
-/** Writes only a change. */
-function setText(n, text) { if (n.textContent !== text) n.textContent = text; }
-function setAttr(n, name, value) { if (n.getAttribute(name) !== value) n.setAttribute(name, value); }
 
 /** The server's own words for a refusal, else the status. */
 async function reasonOf(res) {
@@ -110,8 +104,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
    *   strip?: HTMLElement|null, live?: HTMLElement|null, agents?: HTMLElement|null }} slots  `strip`: the live strip's
    *   host, beside the chip (C19); `live`: the head's label (`span.chat-head-live`); `agents`: the agents line's host, on
    *   top of the message box
-   * @param {object} ctx  the panel's: doc, win, threadId(), view(), host(), chatsPushWidth(), watch(fn),
-   *   announce(text), attachment(id), revealCard(cardId), revealQuestion(ref), revealNode(el), closeChats()
+   * @param {object} ctx  the panel's: doc, win, runReads (its shared run reads, run-source.mjs), threadId(), view(),
+   *   host(), chatsPushWidth(), watch(fn), announce(text), attachment(id), revealCard(cardId), revealQuestion(ref), revealNode(el), closeChats()
    */
   function mount(slots, ctx) {
     const { page, column } = slots;
@@ -151,11 +145,12 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let lit = null;              // { el, timer }: the anchor's card lit by a press in the agents line
     const keeper = keepFocus(column, doc);
 
+    const reads = ctx.runReads || createRunReads({ fetch, now });
     // The bound rows' facts; a change repaints the cards whose view changed (paint compares each view's JSON).
-    const live = createWidgetFacts({ runStore, fetch, now, onChange: () => { if (!destroyed && data) paint(); } });
+    const live = createWidgetFacts({ runStore, fetch, reads, now, onChange: () => { if (!destroyed && data) paint(); } });
     const facts = (kind, id) => live.facts(kind, id);
     // The followed runs' facts (C11): a change, and the tick of a group on screen, repaint (the card writes only changes).
-    const runFacts = createRunCardFacts({ runStore, fetch, now, doc,
+    const runFacts = createRunCardFacts({ runStore, fetch, reads, now, doc,
       onChange: () => { if (!destroyed && thread) paint(); },
       canCreatePr: () => { try { return !!controls && typeof controls.prHost === 'function' && controls.prHost() !== false; } catch { return false; } },
       shown: (f) => groupShown(f.key) || stripShown(f.key) || agentsShown() });
@@ -863,7 +858,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
           try { body = await res.json(); } catch { /* no body */ }
           return { status: res.status, ok: res.ok, body: body && typeof body === 'object' ? body : {} };
         } catch (e) {
-          return { failed: (e && e.message) || 'No answer' };
+          return { failed: UNREACHABLE_DETAIL };
         }
       })();
       try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
@@ -909,7 +904,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         const res = await fetch(widgetUrl(thread, id), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify(body) });
         return res.ok ? { ok: true } : { ok: false, status: res.status, detail: await reasonOf(res) };
       } catch (e) {
-        return { ok: false, status: 0, detail: (e && e.message) || 'No answer' };
+        return { ok: false, status: 0, detail: UNREACHABLE_DETAIL };
       }
     }
 
@@ -961,7 +956,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         const res = await fetch(groupUrl(at, key), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ folded: next }) });
         out = res.ok ? { ok: true } : { ok: false, detail: await reasonOf(res) };
       } catch (e) {
-        out = { ok: false, detail: (e && e.message) || 'No answer' };
+        out = { ok: false, detail: UNREACHABLE_DETAIL };
       }
       if (out.ok || destroyed || thread !== at) return;
       const back = { ...groupFold };
@@ -997,7 +992,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       try {
         res = await fetch(widgetUrl(at, id), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ hidden: false }) });
       } catch (e) {
-        notify({ tone: 'err', title: 'Could not show the widget again.', detail: (e && e.message) || 'No answer', subject: chatSubject(at) });
+        notify({ tone: 'err', title: 'Could not show the widget again.', detail: UNREACHABLE_DETAIL, subject: chatSubject(at) });
         return;
       }
       if (destroyed) return;

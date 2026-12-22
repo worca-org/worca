@@ -19,6 +19,7 @@ import { callSource, PluginOpError, setMockSourceResponses, _resetWithheldProxyN
 import { egressChildEnv } from '../src/core/egress-policy.mjs';
 import { startProxyNet, setProxyEnv, assertProxyRouting, NO_PROXY_HOST } from './helpers/proxy-net.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
+import { withNoDescriptors } from './helpers/no-descriptors.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -159,6 +160,10 @@ test('connector-thrown error maps to PluginOpError with the connector kind', asy
     callSource({ plugin: NAME, sourceId: 'main', op: 'boom' }),
     'auth', /token expired/,
   );
+});
+
+test('out of file handles: the call fails with that reason', async () => {
+  await rejectsKind(withNoDescriptors(() => callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp' })), 'protocol', /spawn failed: spawn EMFILE/);
 });
 
 test("unimplemented op yields kind 'unimplemented' + a 'does not implement' message", async () => {

@@ -11,7 +11,8 @@ import { SKILL_ID_RE } from '../../../src/core/skills-registry/ids.mjs';
 import { PROJECT_KEY_RE } from '../../../src/core/store.mjs';
 import { discoverForSettings, importMcpServers, previewMcpImport } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
-import { agentMayBeCaller, badRequest, isPlainObject } from '../../server.mjs';
+import { agentMayBeCaller, badRequest } from '../../server.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { sendError, sendMapped } from '../http.mjs';
 
@@ -35,7 +36,7 @@ function mcpServerId(req, res, param = 'serverId') {
 }
 /** `{ name, ...definition }` → [name, definition] with the name split off. */
 function mcpDefinitionBody(req) {
-  const { name, ...raw } = isPlainObject(req.body) ? req.body : {};
+  const { name, ...raw } = isObj(req.body) ? req.body : {};
   return [typeof name === 'string' ? name : '', raw];
 }
 
@@ -67,7 +68,7 @@ app.put('/api/mcp/servers/:id', async (req, res) => {
   if (!id) return;
   if (!id.startsWith('manual:')) return badRequest(res, 'only manual servers can be edited');
   try {
-    await editManualServer(id.slice('manual:'.length), isPlainObject(req.body) ? req.body : {});
+    await editManualServer(id.slice('manual:'.length), isObj(req.body) ? req.body : {});
     void retestServers((s) => s === id);
     res.json({ ok: true });
   } catch (err) { sendMcpError(res, err); }
@@ -132,7 +133,7 @@ app.put('/api/mcp/sets/:id/members/:serverId', async (req, res) => {
   const serverId = id && mcpServerId(req, res);
   if (!serverId) return;
   const patch = req.body;   // P1 putMember checks enabled, values and secrets
-  if (!isPlainObject(patch)) return badRequest(res, 'body must be an object');
+  if (!isObj(patch)) return badRequest(res, 'body must be an object');
   try {
     const ctx = await viewContext();
     const entry = ctx.catalog.find((e) => e.id === serverId);
@@ -181,7 +182,7 @@ app.put(SET_SKILL_PATHS, async (req, res) => {
   const skillId = id && setSkillId(req, res);
   if (!skillId) return;
   const patch = req.body;
-  if (!isPlainObject(patch)) return badRequest(res, 'body must be an object');
+  if (!isObj(patch)) return badRequest(res, 'body must be an object');
   const extra = Object.keys(patch).find((k) => k !== 'enabled');
   if (extra !== undefined) return badRequest(res, `"${extra}" cannot be set on a skill`);
   try {
@@ -322,9 +323,9 @@ app.get('/api/mcp/discover', async (req, res) => {
 const DIGEST_RE = /^[0-9a-f]{64}$/;
 /** Shape checks before any discovery or write: null when the body is fine, else [error, code]. typeof only, no coercion. */
 function importBodyProblem(b) {
-  if (!isPlainObject(b)) return ['body must be an object', 'BAD_REQUEST'];
+  if (!isObj(b)) return ['body must be an object', 'BAD_REQUEST'];
   const list = b.servers;
-  if (!Array.isArray(list) || list.length < 1 || list.length > 10 || !list.every(isPlainObject)) return ['servers must list 1–10 picks', 'BAD_REQUEST'];
+  if (!Array.isArray(list) || list.length < 1 || list.length > 10 || !list.every(isObj)) return ['servers must list 1–10 picks', 'BAD_REQUEST'];
   for (const p of list) {
     if (typeof p.id !== 'string' || p.id.length < 1 || p.id.length > 200) return ['each pick needs an id of 1–200 characters', 'BAD_REQUEST'];
     if (p.as !== undefined && (typeof p.as !== 'string' || p.as.length > 40)) return ['a worca name is at most 40 characters', 'BAD_REQUEST'];

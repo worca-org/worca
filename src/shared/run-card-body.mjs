@@ -3,11 +3,11 @@
 // sends only what the card named; the server takes the default of the moment for the rest. Pure, browser-safe.
 import { applyPresetStart } from './run-presets.mjs';
 import { planInputOfCard } from './plan-input.mjs';
+import { isObj } from './is.mjs';
 
 /** The named keys in C2's order. */
 const NAMED_ORDER = ['engine', 'execEnv', 'guardrails', 'models', 'pr', 'attachments', 'tags', 'preset'];
 const set = (v) => v !== undefined && v !== null;
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** The run card's target: `card.target` decides; a legacy card without `target` (before P3) is read from its ids.
  *  null = no usable target. */
@@ -27,8 +27,8 @@ export function namedOf(card) {
     engine: Boolean(card.engine),
     execEnv: Boolean(card.execEnv),
     guardrails: typeof card.guardrailsId === 'string' && card.guardrailsId !== '' && card.guardrailsId !== 'normal',
-    models: isObject(card.nodes) && Object.keys(card.nodes).length > 0,
-    pr: isObject(card.pr) && Boolean(card.pr.open),
+    models: isObj(card.nodes) && Object.keys(card.nodes).length > 0,
+    pr: isObj(card.pr) && Boolean(card.pr.open),
     attachments: Array.isArray(card.attachments) && card.attachments.length > 0,
     tags: Array.isArray(card.tags) && card.tags.length > 0,
     preset: set(card.preset),
@@ -82,7 +82,7 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
   }
   // The proposed per-agent picks apply only to the workflow they were proposed for.
   const nodes = {};
-  if (card.workflowId === body.workflowId && isObject(card.nodes)) {
+  if (card.workflowId === body.workflowId && isObj(card.nodes)) {
     for (const [id, p] of Object.entries(card.nodes)) {
       if (!p || typeof p !== 'object' || typeof p.model !== 'string' || !p.model) continue;
       nodes[id] = { model: p.model, effort: typeof p.effort === 'string' ? p.effort : '',
@@ -105,7 +105,7 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
     if (target === 'workspace') {
       body.workspaceId = card.workspaceId;
       if (card.sourceBranch) body.sourceBranch = card.sourceBranch;
-      if (isObject(card.sourceBranchByKey)) body.sourceBranchByKey = card.sourceBranchByKey;
+      if (isObj(card.sourceBranchByKey)) body.sourceBranchByKey = card.sourceBranchByKey;
     } else {
       const dir = typeof projectDirOf === 'function' ? projectDirOf(card.projectKey) : card.projectDir;
       if (!dir) return null;

@@ -6,10 +6,9 @@
 // HEAD.lock and the branch's ref lock too, so a commit killed at that point leaves all three.
 // The reftable ref backend (extensions.refStorage=reftable) locks reftable/tables.list.lock instead
 // of HEAD and ref lock files; it is out of scope: its leftover is not cleared here.
-import { execFile } from 'node:child_process';
 import { stat, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { gitAvailable } from './git-available.mjs';
+import { runGit } from './git-run.mjs';
 
 // git writes a lock once, when it takes it, so the mtime is the lock's age, not its last
 // activity. No git that worca or an agent runs should hold one this long; the one known
@@ -19,10 +18,11 @@ import { gitAvailable } from './git-available.mjs';
 // too, since a live git holds a ref lock for milliseconds, never for this long.
 export const STALE_INDEX_LOCK_MS = 10 * 60_000;
 
-function gitOut(cwd, args) {
-  return new Promise((done) => {
-    execFile('git', args, { cwd, timeout: 30_000 }, (err, stdout) => done(err ? null : String(stdout)));
-  });
+// No guard: symbolic-ref and rev-parse run no program a repository can name, and a checkout whose config the guard
+// refuses keeps its stale locks for good if it reads as "no checkout here".
+async function gitOut(cwd, args) {
+  const r = await runGit(cwd, args, { kill: 'close', guard: false });
+  return r.ok ? r.stdout : null;
 }
 
 /**
@@ -32,7 +32,6 @@ function gitOut(cwd, args) {
  * so no ref lock is checked.
  */
 async function gitLockPaths(cwd) {
-  if (!gitAvailable()) return [];
   const ref = (await gitOut(cwd, ['symbolic-ref', '-q', 'HEAD']))?.trim();
   const locks = [['index', 'index.lock'], ['HEAD', 'HEAD.lock'],
     ...(ref ? [['branch ref', `${ref}.lock`]] : []), ['packed-refs', 'packed-refs.lock']];

@@ -37,12 +37,12 @@ function runWorker(payload, { timeoutMs, execPath }) {
     let out = ''; let done = false;
     const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
     const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ error: 'the PAC file took too long' }); }, timeoutMs);
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (c) => { out += c; if (out.length > 64 * 1024) { child.kill('SIGKILL'); finish({ error: 'the PAC file answered too much' }); } });
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (c) => { out += c; if (out.length > 64 * 1024) { child.kill('SIGKILL'); finish({ error: 'the PAC file answered too much' }); } });
     child.on('error', () => finish({ error: 'the PAC file could not be evaluated' }));
     child.on('close', () => { try { finish(JSON.parse(out.trim().split('\n').pop() || '{}')); } catch { finish({ error: 'the PAC file could not be evaluated' }); } });
-    child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify(payload));
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(JSON.stringify(payload));
   });
 }
 

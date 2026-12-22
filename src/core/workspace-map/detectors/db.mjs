@@ -14,7 +14,7 @@
 //   consumes  table:<name> from SQL-shaped string literals and .sql queries (FROM / JOIN / INTO /
 //             UPDATE <name>; schema prefix kept; subqueries, CTE names and function FROMs skipped).
 import { splitLines, fact, lineIndex } from './lib/text.mjs';
-import { isSource, isMinified, langOf, stripComments, literals, firstPerKey } from './lib/code.mjs';
+import { isSource, isMinified, langOf, stripComments, literals, spanToClose, firstPerKey } from './lib/code.mjs';
 import { classifyValue } from './lib/urls.mjs';
 import { claimsConfig, configPairs } from './config-env.mjs';
 import { isTestPath } from '../files.mjs';
@@ -94,16 +94,7 @@ function runsFieldOp(code) {
 const NEXT_OP_RE = /\bmigrations\.[A-Z]\w{0,60}\s*\(/g;
 
 /** Text of the call's argument list from `pos` (inside the parens) to its closing ')', ≤ 3000 chars. */
-function callBody(code, pos) {
-  let depth = 0;
-  let j = pos;
-  for (; j < code.length && j - pos < 3000; j += 1) {
-    const c = code[j];
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth -= 1; }
-  }
-  return code.slice(pos, j);
-}
+const callBody = (code, pos) => code.slice(pos, spanToClose(code, pos, { max: 3000 }));
 // ORM mappings: [langs, regex, table group, schema group|0, label]
 const MAPPINGS = [
   [['java', 'kotlin'], /@Table\s*\(\s*(?:name\s*=\s*)?"([\w.]+)"(?:[^)]{0,300}?\bschema\s*=\s*"(\w+)")?/g, 1, 2, 'JPA @Table'],

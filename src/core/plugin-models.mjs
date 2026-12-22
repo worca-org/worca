@@ -7,40 +7,26 @@
 // resolves through worcaHome(), whose NODE_TEST_CONTEXT guard makes the lock
 // read return {} unless the test sandboxes WORCA_HOME itself.
 //
-// Import graph: plugins-lock + plugin-manifest + plugin-config only — config.mjs
+// Import graph: plugins-lock + plugin-manifest-read + plugin-config only — config.mjs
 // imports THIS module (never the reverse), and plugin-store.mjs may import
 // config.mjs, so nothing here may import either of them.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs';
-import { normalizeManifest } from './plugin-manifest.mjs';
+import { enabledPlugins } from './plugins-lock.mjs';
+import { pluginManifest } from './plugin-manifest-read.mjs';
 import { readPluginConfig, redactedConfig } from './plugin-config.mjs';
-
-/** Normalized manifest of an installed plugin's current/, or null. Never throws. */
-function manifestAt(name) {
-  try {
-    const raw = JSON.parse(readFileSync(join(pluginCurrentDir(name), 'worca-cc-plugin.json'), 'utf8'));
-    const res = normalizeManifest(raw, { dir: pluginCurrentDir(name) });
-    return res.ok ? res.manifest : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * RAW model contributions of every enabled plugin, alphabetical by plugin name,
  * models in manifest order: [{plugin, id, label, efforts, env?, secrets:[key]}].
  * `secrets` lists the modelSecrets keys this model's env references. No
  * cross-plugin dedupe here — that is listPluginModels' job; the uninstall
- * guard needs the raw view to compute its carve-outs. Never throws.
+ * guard needs the raw view to compute its carve-outs. `env`, `cost` and
+ * `upstream` are the manifest's own, frozen. Never throws.
  */
 export function allPluginModels() {
-  const lock = readPluginsLock();
   const out = [];
-  for (const name of Object.keys(lock).sort()) {
-    if (!lock[name] || lock[name].enabled === false) continue;
-    const manifest = manifestAt(name);
+  for (const name of enabledPlugins()) {
+    const { manifest } = pluginManifest(name);
     if (!manifest) continue;
     for (const m of manifest.models) {
       const secrets = Object.values(m.env ?? {})
@@ -82,7 +68,7 @@ export function listPluginModels() {
 
 /** modelSecrets of a plugin as a plugin-config schema (all secret text fields). */
 export function modelSecretsSchema(name) {
-  const manifest = manifestAt(name);
+  const { manifest } = pluginManifest(name);
   return (manifest?.modelSecrets ?? []).map((f) => ({
     key: f.key, type: 'text', label: f.label,
     secret: true, required: false, default: null, help: null, options: [],

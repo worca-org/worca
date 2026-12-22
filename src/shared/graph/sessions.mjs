@@ -10,13 +10,13 @@ import { SESSION_ID_RE, SESSION_MODES, MAX_SESSION_MEMBERS, SESSION_MIN_MEMBERS 
 import { mintId, normalizeSessions } from './template.mjs';
 import { LABEL_H } from './geometry.mjs';
 import { ENGINES, engineLabel, sessionSupport, SESSION_SUBAGENTS_VERIFIED } from '../engine-switch.mjs';
+import { isObj } from '../is.mjs';
 
 export const SESSION_DEFAULT_LABEL = 'One session';
 /** "One conversation" (mode `shared`) is selectable: Task 65 built its runtime, Task 66 turned this one switch on, which
  *  the toolbar's How menu, the inspector's segment and the run-start notice read. */
 export const SESSION_SHARED_SELECTABLE = true;
 const FLOW_IN_CLOSURE = new Set(['and', 'or', 'combine']);   // task and end never ride inside a session
-const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const text = (v) => (typeof v === 'string' && v.trim() ? v : null);
 
 /** A card's session id: its `config.session` string, on any kind (V25 judges the kind and the shape); else null. */

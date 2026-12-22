@@ -49,13 +49,48 @@ export function normalizeHost(host) {
   return h.replace(/\.+$/, '');
 }
 
-/** The client's headers minus the hop-by-hop proxy ones, for a direct route behind a connector. */
-function withoutProxyHeaders(headers) {
+/** Headers that belong to one connection only (RFC 9110 §7.6.1), the proxy login included. */
+const ONE_HOP = Object.freeze(['proxy-authorization', 'proxy-connection', 'connection', 'upgrade', 'keep-alive', 'te', 'trailer']);
+/** Headers that say where a message ends and which host it is for: always forwarded. */
+const KEPT = new Set(['content-length', 'transfer-encoding', 'host']);
+
+/**
+ * A plain HTTP message's headers for the next hop: without the ones of this hop and without any that `Connection`
+ * names. `Connection` never takes a KEPT one away. A body sent without its length reads as the next request on a
+ * kept-alive connection: a client could hide a request to a host the policy refuses in the body of an allowed one.
+ * For answers too: whether the upstream keeps its connection open says nothing about the client's, which stays open
+ * or closes as the client asked.
+ */
+export function endToEndHeaders(headers) {
   const out = { ...headers };
-  delete out['proxy-authorization'];
-  delete out['proxy-connection'];
+  const named = String(out.connection || '').split(',').map((h) => h.trim().toLowerCase()).filter((h) => h && !KEPT.has(h));
+  for (const h of [...ONE_HOP, ...named]) delete out[h];
   return out;
 }
+
+/**
+ * Send a client's body on to `up`. Only the end of the upstream's side stops it, never the end of the answer: a server
+ * may answer first and store the upload after. Once that side is closed the rest is read away, or the client's next
+ * request waits behind it.
+ * Once the answer is complete Node passes neither the socket's `drain` nor its `timeout` on to `up`, and says nothing
+ * when the client leaves: without the listeners here the pipe would wait for good, and `up` with it.
+ * `up` needs KEEP_OPEN where its agent keeps no connection: Node then sends `Connection: close` and closes the socket
+ * when the answer ends, however much of the body is still to come.
+ */
+export function sendBody(req, up) {
+  const drained = () => up.emit('drain');
+  const idle = () => up.destroy();   // before that the caller's own `timeout` runs first and says why
+  const gone = () => { if (!req.complete) up.destroy(); };   // the rest of the body never comes; a whole one still goes out
+  up.on('socket', (s) => s.on('drain', drained).on('timeout', idle));
+  up.on('response', () => req.socket.on('close', gone));
+  up.on('close', () => {
+    up.socket?.off('drain', drained).off('timeout', idle);
+    req.socket.off('close', gone);
+    req.unpipe(up); req.resume();
+  });
+  req.pipe(up);
+}
+export const KEEP_OPEN = Object.freeze({ connection: 'keep-alive' });
 
 /** "host", "host:443", "[::1]:443" -> { host, port } (port null when absent). */
 export function splitHostPort(target) {
@@ -285,7 +320,7 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     verdict(true, req.method, url.host);
     if (connector && connector.route(host) === 'upstream') { connector.forward(req, res, { host, port, url }); return; }
     const up = http.request({ host, port, method: req.method, path: url.pathname + url.search,
-      headers: connector ? withoutProxyHeaders(req.headers) : req.headers, timeout: L.connectTimeoutMs,
+      headers: { ...endToEndHeaders(req.headers), ...KEEP_OPEN }, timeout: L.connectTimeoutMs,
       agent: connector && connector.directAgent ? connector.directAgent : ownAgent });
     up.on('timeout', () => up.destroy(new Error('upstream timeout')));
     up.on('error', () => {
@@ -295,11 +330,11 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     up.on('response', (ur) => {
       up.setTimeout(L.idleTimeoutMs);
       ur.on('error', () => res.destroy());
-      try { res.writeHead(ur.statusCode, ur.headers); } catch { res.destroy(); up.destroy(); return; }
+      try { res.writeHead(ur.statusCode, endToEndHeaders(ur.headers)); } catch { res.destroy(); up.destroy(); return; }
       ur.pipe(res);
     });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    req.pipe(up);
+    sendBody(req, up);
   }
 
   function onConnect(req, clientSocket, head) {

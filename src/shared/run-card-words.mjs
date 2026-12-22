@@ -2,10 +2,10 @@
 // the workflow's working steps, a feature branch split so it loses its middle (C9b). Pure.
 import { formatInstant, describeRule } from './schedule/recurrence.mjs';
 import { rankNodes } from './graph/layout.mjs';
+import { clip } from './text.mjs';
 
 const WEEKDAYS = 'mo,tu,we,th,fr';
 const DAY_PLURAL = Object.freeze({ mo: 'Mondays', tu: 'Tuesdays', we: 'Wednesdays', th: 'Thursdays', fr: 'Fridays', sa: 'Saturdays', su: 'Sundays' });
-const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 /** The one time of a rule that runs once a day, else null. */
 function oneTime(rule) {

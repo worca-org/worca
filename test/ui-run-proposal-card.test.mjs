@@ -189,7 +189,8 @@ test('a network failure reads the house words (actionError), never a new sentenc
   const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'network error', cause: new TypeError('Failed to fetch') }) });
   click(c.q('.rpc-start'));
   await settle();
-  assert.match(c.q('.rpc-extra').textContent, /^Could not start the run: Worca's server could not be reached\. /);
+  assert.match(c.q('.rpc-extra').textContent, /^Could not start the run: Worca's server could not be reached\. .*check the Runs page/);
+  assert.doesNotMatch(c.q('.rpc-extra').textContent, /Nothing was started/, 'only the answer may be lost');
 });
 
 test('Decline posts dismissed and announces; the focus is the dismissed line\'s (Undo), never the composer (C9g, 05-3)', async () => {

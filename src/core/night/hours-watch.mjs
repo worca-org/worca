@@ -3,10 +3,10 @@
 // the hours or the zone is a click or an edit, never an edge, so it only moves the baseline.
 // Readers are injected (ui/server.mjs wires the real ones; tests pass fakes). Never throws.
 import { describeAwayMode, zoneOf } from '../../shared/away-mode/describe.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
+import { plural } from '../../shared/text.mjs';
 import { nightState, windowStartMs } from './activation.mjs';
 
-const TERMINAL = new Set(['done', 'stopped', 'error']);
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /**
  * @param {{readStatus:()=>{config:object, toggle:string, hereSince:number|null}, now?:()=>number, localZone?:string|null,
@@ -20,7 +20,7 @@ export function createAwayHoursWatch({ readStatus, now = Date.now, localZone = n
   function runsAnswered(st, t) {
     let n = 0;
     for (const r of liveRuns() || []) {
-      if (!r || TERMINAL.has(String(r.status)) || !r.night) continue;
+      if (!r || ENDED_SET.has(String(r.status)) || !r.night) continue;
       try {
         const { config } = effective(r.projectDir);
         const s = nightState({ config: { ...config, timeZone: zoneOf(config, localZone) }, toggle: st.toggle, hereSince: st.hereSince,

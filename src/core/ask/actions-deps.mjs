@@ -22,8 +22,8 @@ import { gitAvailable, GIT_MISSING } from '../git-available.mjs';
 import { defDigest } from '../mcp/definitions.mjs';
 import { createActionsChangeValidator } from './actions-proposal.mjs';
 import { redactAskText } from './redact.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
-const FINISHED = new Set(['done', 'stopped', 'error']);
 const ACTIVE = new Set(['starting', 'running', 'ready']);
 
 async function registeredProject(key) {
@@ -83,7 +83,7 @@ async function workspaceStacks(id) {
 export function checkoutBlocked(row) {
   if (!gitAvailable()) return GIT_MISSING.message;
   if (row.archived_at) return 'the run is archived';
-  if (!FINISHED.has(row.status)) return 'Check out is available once the run has finished';
+  if (!ENDED_SET.has(row.status)) return 'Check out is available once the run has finished';
   if (retainedWorkFor(row)) return 'the run kept uncommitted work in its worktree; recover or discard it first';
   return null;
 }

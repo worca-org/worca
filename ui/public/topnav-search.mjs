@@ -20,9 +20,9 @@
 // document — app.js creates this before any page-level Escape handler, and stopImmediatePropagation
 // keeps a run's detail from stepping back on the same key.
 import { searchRows, shortcutLabel, isSearchCombo } from './global-search.mjs';
-import { iconSvg } from './icons.mjs';
+import { h } from './dom.mjs';
+import { iconSvg, strokeSvg } from './icons.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 // Lucide, 24-unit grid (the canvas kit's icon set).
 const ICONS = Object.freeze({
   project: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'],
@@ -48,25 +48,10 @@ function icon(doc, kind) {
     t.setAttribute('class', 'tsearch-ic');
     return t;
   }
-  const s = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of Object.entries({ class: 'tsearch-ic', viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none',
-    stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
-    s.setAttribute(k, String(v));
-  }
-  for (const d of ICONS[kind] || []) {
-    const p = doc.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d);
-    s.appendChild(p);
-  }
-  return s;
+  return strokeSvg(doc, ICONS[kind] || [], { size: 16, stroke: 1.75, cls: 'tsearch-ic' });
 }
 
-function span(doc, cls, text) {
-  const n = doc.createElement('span');
-  n.className = cls;
-  n.textContent = text;
-  return n;
-}
+const span = (doc, cls, text) => h(doc, 'span', cls, text);
 
 /** A key the IME still owns: mid-composition, or WebKit's committing keydown (isComposing false, keyCode 229). */
 function imeKey(e) {

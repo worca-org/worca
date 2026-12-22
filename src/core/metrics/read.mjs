@@ -6,15 +6,17 @@ import { join, sep, resolve } from 'node:path';
 import { listProjects } from '../projects.mjs';
 import { listWorkspaces, memberWorkMode, readWorkspace, WORKSPACE_KEY_RE } from '../workspaces.mjs';
 import {
-  METRICS_DIR, REMOTE_REF, ensureWorktree, fetchMetricsBranch, runGit, withSlugLock, worktreePath, pushHint,
+  METRICS_DIR, REMOTE_REF, PROTECTION_HINT, ensureWorktree, fetchMetricsBranch, withSlugLock, worktreePath,
   resolveProjectSink, discoverProject, listOutbox, projectMetricsStatus, workspaceMetricsStatus, recordsLocally,
   metricsEvents, keepProjectRecord, snapshotPath, ensureSnapshot, refreshSnapshot, branchDirOf, projectSlug,
 } from './sync.mjs';
+import { runTeamGit, pushHint } from '../team-branch.mjs';
 import { teamOverHttps } from '../git-free/team-repo.mjs';
 import { repoOfSlug } from '../git-free/team-branch.mjs';
 import { onGitChange, gitMissingMessage } from '../git-available.mjs';
 import { readTeamMetricsPrefs } from '../config.mjs';
 import { projectKey } from '../store.mjs';
+import { mapLimit } from '../async-util.mjs';
 import { parseRecordLine } from '../../shared/team-metrics/aggregate.mjs';
 import { matchesWorkspace } from '../../shared/team-metrics/workspace-match.mjs';
 
@@ -128,13 +130,13 @@ function scheduleDeferredFetch(slug, projectDir, { forced = false, create = fals
         if (ok && r.changed) after = r.sha;   // before stays null: updated = changed
       } else {
         const dir = worktreePath(slug);
-        before = (await runGit(dir, ['rev-parse', REMOTE_REF], { timeoutMs: 10_000 })).stdout.trim();
+        before = (await runTeamGit(dir, ['rev-parse', REMOTE_REF], { timeoutMs: 10_000 })).stdout.trim();
         const f = await fetchMetricsBranch(dir);
         ok = f.ok; stderr = String(f.stderr || '').trim();
         if (ok) {
-          await runGit(dir, ['reset', '--hard', REMOTE_REF]);
-          await runGit(dir, ['clean', '-fdq']);
-          after = (await runGit(dir, ['rev-parse', REMOTE_REF], { timeoutMs: 10_000 })).stdout.trim();
+          await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
+          await runTeamGit(dir, ['clean', '-fdq']);
+          after = (await runTeamGit(dir, ['rev-parse', REMOTE_REF], { timeoutMs: 10_000 })).stdout.trim();
         }
       }
     } catch (err) { ok = false; stderr = String(err?.stderr || err?.message || err).trim(); }
@@ -145,15 +147,6 @@ function scheduleDeferredFetch(slug, projectDir, { forced = false, create = fals
   const tail = p.finally(() => { if (_deferred.get(copy) === tail) _deferred.delete(copy); });
   _deferred.set(copy, tail);
   return tail;
-}
-
-/** Promise.all with at most `limit` in flight, results in input order. */
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const worker = async () => { for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i], i); };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
 }
 
 async function readSink(slug, projectDir, { refresh, defer = false }) {
@@ -207,8 +200,8 @@ async function readSink(slug, projectDir, { refresh, defer = false }) {
       noteFetch(copy, { forced: !!decision.forced, ok: f.ok, now });
       if (f.ok && https) { /* the snapshot is already current */ }
       else if (f.ok) {
-        await runGit(dir, ['reset', '--hard', REMOTE_REF]);
-        await runGit(dir, ['clean', '-fdq']);
+        await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
+        await runTeamGit(dir, ['clean', '-fdq']);
       } else {
         fetchError = String(f.stderr || '').trim(); // offline: serve what the worktree has
       }
@@ -259,7 +252,7 @@ function syncFor(slug, prefs, pending) {
     lastError,
     lastErrorCode,
     // §4.7: "the chip shows the git stderr AND a hint to exempt worca-metrics".
-    hint: lastErrorCode === 'PUSH_REJECTED' ? pushHint(lastError) : null,
+    hint: lastErrorCode === 'PUSH_REJECTED' ? pushHint(lastError, PROTECTION_HINT) : null,
   };
 }
 

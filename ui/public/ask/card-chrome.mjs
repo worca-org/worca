@@ -3,16 +3,14 @@
 // and none double-posts), and the one `send` with its busy guard. Moved out of ui/public/shape/step-card.mjs (plan 08,
 // slice 08-2); the old file wraps it.
 import { askKindOf } from './registry.mjs';
+import { button, h } from '../dom.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
 
 /** The card's head: the title, then the kind chip when there is one. */
 export function cardHead(doc, title, chip) {
-  const head = doc.createElement('div');
-  head.className = 'ask-mcard-head step-head';
-  const t = doc.createElement('b'); t.className = 'ask-mcard-title'; t.textContent = title;
-  const c = doc.createElement('span'); c.className = 'ask-mcard-kind'; c.textContent = chip;
-  head.append(t, ...(chip ? [c] : []));
+  const head = h(doc, 'div', 'ask-mcard-head step-head');
+  head.append(h(doc, 'b', 'ask-mcard-title', title), ...(chip ? [h(doc, 'span', 'ask-mcard-kind', chip)] : []));
   return head;
 }
 
@@ -40,14 +38,11 @@ export function answerSender(deps, err, { after = () => {} } = {}) {
 }
 
 export const errLine = (doc) => {
-  const err = doc.createElement('div'); err.className = 'plan-err'; err.hidden = true; err.setAttribute('role', 'alert');
+  const err = h(doc, 'div', 'plan-err'); err.hidden = true; err.setAttribute('role', 'alert');
   return err;
 };
-export const ownButton = (doc, cls, text, onClick) => {
-  const b = doc.createElement('button'); b.type = 'button'; b.className = `btn ${cls}`; b.textContent = text;
-  b.addEventListener('click', (e) => { e.stopPropagation(); if (!b.disabled) onClick(); });
-  return b;
-};
+export const ownButton = (doc, cls, text, onClick) => button(doc, text, { cls: `btn ${cls}`,
+  onClick: (e) => { e.stopPropagation(); if (!e.currentTarget.disabled) onClick(); } });
 
 /** Run 4 (D4): the control a waiting question takes the focus on — the card's own primary (Approve 2 runs, Approve and
  *  build) when it has an enabled one in a foot that shows, else its open Ask for changes field, else its first control

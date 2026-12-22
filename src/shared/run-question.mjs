@@ -1,6 +1,7 @@
 // src/shared/run-question.mjs — a run's question as its own card in the chat that started the run (plan 06, C5;
 // README S21). Which links get one, the step's label, the heading in today's words, the line "You answered" (S12) and
-// where an answer leaves the card. No imports: the server and the browser share it.
+// where an answer leaves the card. The server and the browser share it.
+import { clip } from './text.mjs';
 
 export const RUN_QUESTION_TYPE = 'run-question';
 
@@ -45,11 +46,6 @@ export function runQuestionHeading(pq, step = '') {
   if (!who) return n > 1 ? `${n} questions` : 'A question';
   return n > 1 ? `${n} questions from ${who}` : `A question from ${who}`;
 }
-
-const clip = (s, max) => {
-  const t = String(s ?? '');
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
 
 const DECISION_WORDS = { approve: 'Approved', reject: 'Rejected', decline: 'Declined', revise: 'Changes asked',
   retry: 'Retry', skip: 'Skipped', stop: 'Stopped' };

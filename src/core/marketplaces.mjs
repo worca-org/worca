@@ -3,22 +3,21 @@
 // (URL, owner/repo, or local path) registered as a discovery source, with a
 // cached discovery snapshot so the Plugins view renders with zero network.
 // File conventions mirror plugins-lock.mjs: reads never throw, writes are
-// temp+rename atomic, unknown keys survive read-modify-write.
+// atomic, unknown keys survive read-modify-write.
 // Installed plugins do NOT depend on this registry — the lock's own
 // repo/subdir/pinnedSha provenance keeps update/uninstall working after a
 // marketplace is removed (spec §4.5).
 
-import {
-  existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync,
-} from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { writeJsonAtomic } from './fs-atomic.mjs';
 import { pluginsRoot, readPluginsLock, writePluginsLock } from './plugins-lock.mjs';
 import { addPluginRepo, repoCacheDir, repoSlug, removeSnapshotRoot } from './plugin-repo.mjs';
 import { inventoryFromCache } from './plugin-inventory.mjs';
 import { gitAvailable, gitMissingError } from './git-available.mjs';
 import { githubRepoOf } from './git-free/github.mjs';
+import { relTime } from '../shared/format.mjs';
 
 export function marketplacesFile() { return join(pluginsRoot(), 'marketplaces.json'); }
 
@@ -90,25 +89,8 @@ export function readMarketplaces() {
 }
 
 export function writeMarketplaces(state) {
-  const file = marketplacesFile();
-  mkdirSync(pluginsRoot(), { recursive: true });
-  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state ?? { seededBuiltin: false, marketplaces: {} }, null, 2) + '\n', 'utf8');
-  renameSync(tmp, file);
+  writeJsonAtomic(marketplacesFile(), state ?? { seededBuiltin: false, marketplaces: {} });
   return state;
-}
-
-// relTimeCore(iso, now) -> "just now"/"5m ago"/"3h ago"/"2d ago"/ISO date. Pure;
-// mirrors plugins-view.mjs relTime so core has no DOM dependency (C4).
-function relTimeCore(iso, now = Date.now()) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return String(iso || 'unknown');
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60); if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24); if (d < 30) return `${d}d ago`;
-  return String(iso).slice(0, 10);
 }
 
 /** Reduce a multi-line git failure to its first `fatal:` line; map the empty-repo
@@ -191,7 +173,7 @@ async function syncEntry(entry, { exec, onProgress = () => {} } = {}) {
     entry.warnings = found.warnings;
     delete entry.lastError;
   } catch (err) {
-    const when = entry.lastSync ? `last sync ${relTimeCore(entry.lastSync.at)}` : 'never synced';
+    const when = entry.lastSync ? `last sync ${relTime(entry.lastSync.at)}` : 'never synced';
     const msg = firstFatal(err);
     entry.warnings = [`${when}; refresh failed: ${msg}`,
       ...(entry.warnings || []).filter((w) => !/refresh failed:/.test(w))];

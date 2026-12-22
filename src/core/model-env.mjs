@@ -4,36 +4,38 @@
 // reserved-key policy for per-model routing env, whole-value ${VAR}
 // indirection, and the defensive spawn-time filter.
 //
-// This module imports only the zero-import src/shared/engine-switch.mjs (the engine list). settings.mjs — whose import contract forbids
+// This module imports only src/shared: engine-switch.mjs (the engine list) and connections.mjs (the effort lists, which
+// itself imports only engine-switch.mjs). settings.mjs — whose import contract forbids
 // core-graph modules (it would cycle via projects.mjs) — validates catalog
 // writes against this policy, and claude-runner.mjs applies the same policy
 // defensively at spawn time. Keeping the single source of truth in a
-// zero-import leaf lets both sides share it without bending either module's
+// leaf outside the core graph lets both sides share it without bending either module's
 // import contract; that is why the constant does NOT live next to
 // SPAWN_ENV_BASE in claude-runner.mjs.
 
 import { ENGINES, ENGINE_NAMES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES } from '../shared/engine-switch.mjs';
+import { HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS } from '../shared/connections.mjs';
 
-/** Reasoning-effort vocabulary. Canonical home is HERE (not config.mjs, which
- *  re-exports it) so settings.mjs can validate a catalog entry's `efforts`
- *  without importing the core graph. */
-export const EFFORTS = ['medium', 'high', 'xhigh', 'max'];
-export const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+// Reasoning-effort vocabularies: the names core and its adapters know the shared per-harness lists by (connections.mjs
+// HARNESS_EFFORTS, the one the browser reads too). Frozen, so a caller that wants its own order or subset copies first.
+/** Claude Code's. settings.mjs validates a catalog entry's `efforts` with it, without importing the core graph. */
+export const EFFORTS = HARNESS_EFFORTS.claude;
+export const CODEX_EFFORTS = HARNESS_EFFORTS.codex;
 /** The efforts a Codex model takes when nothing says which: a stored custom, plugin or team-policy entry without
  *  `efforts` (saved when these four were all of Codex's) and a built-in no models_cache.json lists. */
-export const CODEX_DEFAULT_EFFORTS = ['minimal', 'low', 'medium', 'high'];
+export const CODEX_DEFAULT_EFFORTS = HARNESS_DEFAULT_EFFORTS.codex;
 /** Cursor has no effort flag (engines/cursor.mjs capability `effort: false`). */
-export const CURSOR_EFFORTS = [];
+export const CURSOR_EFFORTS = HARNESS_EFFORTS.cursor;
 /** Goose's GOOSE_THINKING_EFFORT values (engines/goose.mjs); the provider decides what each one does. */
-export const GOOSE_EFFORTS = ['low', 'medium', 'high', 'max'];
+export const GOOSE_EFFORTS = HARNESS_EFFORTS.goose;
 /** OpenCode's `--variant` values (engines/opencode.mjs): the union of its providers' reasoning variants. */
-export const OPENCODE_EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'];
+export const OPENCODE_EFFORTS = HARNESS_EFFORTS.opencode;
 /** Qwen Code's `model.reasoningEffort` tiers (engines/qwen.mjs), set in worca's system settings per spawn. */
-export const QWEN_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const QWEN_EFFORTS = HARNESS_EFFORTS.qwen;
 /** Antigravity CLI's `--effort` values (engines/gemini.mjs): none through max. */
-export const GEMINI_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
-/** Copilot's `--reasoning-effort` values (engines/copilot.mjs COPILOT_EFFORTS; kept equal by a test). */
-export const COPILOT_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const GEMINI_EFFORTS = HARNESS_EFFORTS.gemini;
+/** Copilot's `--reasoning-effort` values (engines/copilot.mjs). */
+export const COPILOT_EFFORTS = HARNESS_EFFORTS.copilot;
 /** A Copilot built-in's catalog id is `copilot/<the id copilot --model takes>`: the bare ids clash with Codex's built-ins
  *  (gpt-5.5) and look like Claude's, and the catalog holds one row per id. A bridge import of the Copilot API uses
  *  `copilot-<id>` (connections.mjs suggestModelHandle), so the two never meet. */
@@ -92,13 +94,13 @@ export const ASK_ENGINES = [...CHAT_ENGINE_NAMES];
 /** A chat engine that runs locked down: every Ask engine but Claude. Its chat reads through worca's read_file / grep /
  *  glob and starts no registry MCP server. */
 export const lockedChatEngine = (engine) => engine !== 'claude' && ASK_ENGINES.includes(engine);
+/** Every effort `engine` knows; no engine, or a name worca does not know, reads as Claude. */
 export function effortsForEngine(engine) {
-  return engine === 'codex' ? CODEX_EFFORTS : engine === 'copilot' ? COPILOT_EFFORTS : engine === 'goose' ? GOOSE_EFFORTS : engine === 'opencode' ? OPENCODE_EFFORTS
-    : engine === 'qwen' ? QWEN_EFFORTS : engine === 'gemini' ? GEMINI_EFFORTS : OWN_SIGNIN_ENGINES.includes(engine) ? CURSOR_EFFORTS : EFFORTS;
+  return Object.hasOwn(HARNESS_EFFORTS, engine) ? HARNESS_EFFORTS[engine] : EFFORTS;
 }
 /** The efforts an entry of `engine` with no `efforts` of its own takes: Codex's four defaults, else the whole vocabulary. */
 export function defaultEffortsFor(engine) {
-  return engine === 'codex' ? CODEX_DEFAULT_EFFORTS : effortsForEngine(engine);
+  return Object.hasOwn(HARNESS_DEFAULT_EFFORTS, engine) ? HARNESS_DEFAULT_EFFORTS[engine] : EFFORTS;
 }
 export const ALL_EFFORTS = [...new Set([...EFFORTS, ...CODEX_EFFORTS, ...COPILOT_EFFORTS])];
 
@@ -256,7 +258,7 @@ export function modelEnvRef(value) {
 }
 
 // A Worca vault reference (src/core/secrets/refs.mjs VAULT_REF_PREFIX + 22 base64url characters), kept here so
-// this leaf imports nothing.
+// this leaf imports no core module.
 const VAULT_REF_RE = /^worca:vault:v1:[A-Za-z0-9_-]{22}$/;
 
 /**
@@ -311,7 +313,7 @@ const ON_WORDS = new Set(['1', 'true', 'yes', 'on']);
  * WORCA_SUBAGENT_HOOKS, WORCA_DEBUG_SPAWN, …): a denylist — anything but unset,
  * "", "0", "false", "no" and "off" (any case) is on. Several names may be given;
  * the first one that is set wins (WORCA_MOCK ?? ORCH_MOCK). Lives in this
- * zero-import leaf so every gate shares it instead of hand-copying the comparison.
+ * leaf so every gate shares it instead of hand-copying the comparison.
  * @param {Record<string, string|undefined>} env
  * @param {...string} names
  */
@@ -346,7 +348,7 @@ export function envOptIn(name, env = process.env) {
 /**
  * Mask a model-env VALUE for an operator-facing display (the Models editor):
  * six bullets + the last 4 chars when longer than 8, else six bullets. The
- * `••` prefix is what ui/server.mjs#isMaskedEcho keys on to treat an echoed
+ * `••` prefix is what src/shared/is.mjs isMaskedEcho keys on to treat an echoed
  * value as "keep", so the shape is a contract — change both together. For LOG
  * lines use describeModelEnvEntry: a per-spawn log must not carry a suffix.
  */
@@ -399,7 +401,7 @@ export function describeModelEnv(env) {
 // Lives HERE for the same reason the env policy does: BOTH catalog layers must
 // validate it against one rule. settings.mjs owns the user's global catalog and
 // plugin-manifest.mjs owns a plugin's models — neither may import the other, and
-// this leaf imports nothing. A plugin that ships a model routed at its own
+// this leaf imports no core module. A plugin that ships a model routed at its own
 // endpoint is exactly the case that needs a price pinned, so its manifest
 // carries `cost` with the same shape and the same validation as a global entry.
 
@@ -491,7 +493,7 @@ export function subagentModelIssue(v) {
 }
 
 // ── model bridge: `upstream` on a catalog entry (model-bridge-design.md §6.1) ──
-// Lives in this zero-import leaf for the same reason `cost` does: the user
+// Lives in this leaf for the same reason `cost` does: the user
 // catalog (settings.mjs) and a plugin manifest (plugin-manifest.mjs) validate
 // the same shape against one rule, and neither may import the other.
 //

@@ -22,11 +22,12 @@ import { EXEC_ENVS, selectExecEnv } from './exec-env/index.mjs';
 import { getExecBackend } from './exec-env/registry.mjs';
 import { remoteRefusesDefault } from './exec-env/policy.mjs';
 import { isSecretPathList } from './secret-paths.mjs';
+import { parseJsonOr } from './json-file.mjs';
 
 export const LAYERS = Object.freeze(['project', 'user', 'team']);
 const isObj = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const dig = (object, path) => path.reduce((value, key) => isObj(value) ? value[key] : undefined, object);
-const parseObj = (text) => { try { const value = JSON.parse(text); return isObj(value) ? value : {}; } catch { return {}; } };
+const parseObj = (text) => parseJsonOr(text, {}, { accept: 'record' });
 const pickPair = (value) => {
   if (!isObj(value)) return undefined;
   const pair = {};

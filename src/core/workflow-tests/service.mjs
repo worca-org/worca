@@ -13,10 +13,12 @@ import { findPipelineRowById, openArtifactUnder, readStepQuestions, readClarifyR
   readStoreMeta } from '../artifacts.mjs';
 import { isNoProjectKey, testCopyDirFor } from '../store.mjs';
 import { listProjects } from '../projects.mjs';
+import { mapLimit } from '../async-util.mjs';
 import { readProjectActions } from '../config.mjs';
 import { workModeOfRow } from '../project-kind.mjs';
 import { diffGraphs } from '../../shared/graph/diff-graphs.mjs';
 import { basicsList } from '../../shared/workflow-tests/checks.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 import { useLabel, testTitle, latestTitle, compareModel, TRIES_AT_ONCE } from '../../shared/workflow-tests/compare.mjs';
 import { loadScriptRegistry } from '../script-registry.mjs';
 import * as store from './store.mjs';
@@ -135,14 +137,6 @@ export async function cleanupTry(outcome) {
 /** The project's own setup command (its Actions settings), the default of an example's "Before each try, run". */
 const setupOf = (key) => { try { return readProjectActions(key).setup || null; } catch { return null; } };
 
-/** fn over every item, at most `limit` at once; the results keep the items' order. */
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const worker = async () => { while (next < items.length) { const i = next; next += 1; out[i] = await fn(items[i], i); } };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
 export const PROJECT_READS_AT_ONCE = 4;
 
 /** The editor's project select (board 32): every registered project, the branch its folder is on, its setup. Read only;
@@ -399,7 +393,7 @@ export async function pastRunSummary(pipelineId, { registry = loadAgentRegistry(
   let reason = null;
   let target = null;
   if (row.is_test) reason = 'test-try';
-  else if (!['done', 'stopped', 'error'].includes(row.status)) reason = 'not-finished';
+  else if (!ENDED_SET.has(row.status)) reason = 'not-finished';
   else if (row.target === 'workspace') reason = 'workspace-run';
   else if (!isNoProjectKey(row.project_key) && workModeOfRow(row) !== 'git') reason = 'folder-run';
   else if (!isNoProjectKey(row.project_key) && !startOfRow(row)) reason = 'no-start';

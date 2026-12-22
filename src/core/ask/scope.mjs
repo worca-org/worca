@@ -1,5 +1,7 @@
-// src/core/ask/scope.mjs — P4 chat scope (CONTRACT §4): the pure rules. No imports besides ./tools.mjs.
+// src/core/ask/scope.mjs — a chat's scope: the pure rules. It imports only ./tools.mjs and the text rules of a card's answer.
 // A chat's scope is No project (null), a project ({projectKey}) or a workspace ({workspaceId}).
+import { quotable } from './card-event-text.mjs';
+
 export { scopeRefusalText, targetInScope } from './tools.mjs';
 
 export const SCOPE_REASON_MAX = 200;
@@ -79,7 +81,7 @@ export function validateScopeSwitch(input, { scope = null, projects = [], asked 
 }
 
 function quote(t, n = 160) {
-  const s = String(t ?? '').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+  const s = quotable(String(t ?? '').replace(/\s+/g, ' ')).trim();
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 

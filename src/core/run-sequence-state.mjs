@@ -2,8 +2,8 @@
 // rows and hands them in. States are derived, never stored.
 
 import { reviewReasonText } from '../shared/reviewer-stop-words.mjs';
+import { LIVE_SET } from '../shared/run-status.mjs';
 
-const ACTIVE_RUN = new Set(['created', 'starting', 'running', 'pausing']);
 const SETTLED = new Set(['done', 'skipped']);
 /** A growing sequence's growth states that stop it once its members are settled (chat flow C15). */
 const GROW_STOPS = new Set(['held', 'failed']);
@@ -31,7 +31,7 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
     if (s === 'error' || (s === 'interrupted' && !hasResumePoint(row))) return 'failed';
     if (s === 'stopped') return 'stopped';
     if (s === 'paused' || s === 'interrupted') return 'paused';
-    if (ACTIVE_RUN.has(s)) {
+    if (LIVE_SET.has(s)) {
       const l = live(row.id);
       return l && l.asking ? 'needs-you' : 'working';
     }

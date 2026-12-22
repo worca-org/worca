@@ -15,9 +15,9 @@ import { readTeamPolicyPrefs, writeTeamPolicyPrefs } from '../src/core/config.mj
 import {
   enableTeamPolicy, discoverPolicy, resolveProjectPolicy, resolveWorkspacePolicy, publishPolicy, projectPolicyStatus,
   workspacePolicyStatus, listPolicyScopes, routeWorkspaceMembersPolicy, autoPolicyHome, policyEvents, worktreePath,
-  POLICY_BRANCH, POLICY_FILE, PROTECTION_HINT, _testing,
+  POLICY_BRANCH, POLICY_FILE, PROTECTION_HINT,
 } from '../src/core/policy/sync.mjs';
-import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
@@ -25,7 +25,7 @@ const root = tmpDir('worca-policy-sync-');
 useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { _testing.reset(); metricsTesting.reset(); policyEvents.removeAllListeners('changed'); });
+afterEach(() => { teamGit.reset(); policyEvents.removeAllListeners('changed'); });
 
 const policyOn = (bare) => JSON.parse(git(bare, 'show', `${POLICY_BRANCH}:${POLICY_FILE}`));
 
@@ -162,7 +162,7 @@ test('discovery: TTL-gated, offline keeps the verdict, a moved head refetches an
   assert.equal(fresh.doc.fields['cost.pipelineLimitUsd'].value, 12);
   assert.ok(events.includes('updated'));
   // Offline: the ls-remote fails; verdict and checkedAt are kept, the error is noted.
-  metricsTesting.setGit(async (cwd, args) => (args[0] === 'ls-remote' ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access' } : metricsTesting.defaultGit(cwd, args)));
+  teamGit.setGit(async (cwd, args) => (args[0] === 'ls-remote' ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access' } : teamGit.defaultGit(cwd, args)));
   const off = await discoverPolicy(gw, { force: true });
   assert.equal(off.present, true); assert.equal(off.checkedAt, fresh.checkedAt); assert.match(off.lastDiscoveryError, /unable to access/);
 });
@@ -212,7 +212,7 @@ test('discovery: a head cached by a build that did not know a field is read agai
   // A field this build does not know either is no reason to read again (no loop); a workspaceRuns field it knows is.
   writeTeamPolicyPrefs(key, { warnings: ['unknown field future.field'] });
   const calls = [];
-  metricsTesting.setGit(async (cwd, args) => { calls.push(args[0]); return metricsTesting.defaultGit(cwd, args); });
+  teamGit.setGit(async (cwd, args) => { calls.push(args[0]); return teamGit.defaultGit(cwd, args); });
   await discoverPolicy(gw, { force: true });
   assert.equal(calls.some((c) => c === 'fetch' || c === 'show'), false, calls.join(' '));
   writeTeamPolicyPrefs(key, { warnings: ['workspaceRuns.unknown field cost.totalLimitUsd'] });

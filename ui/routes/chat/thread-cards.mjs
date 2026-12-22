@@ -2,6 +2,7 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
 import { applyActionsChange } from '../../../src/core/ask/actions-deps.mjs';
+import { appliedOrDeclined, applyProposedCard } from '../../../src/core/ask/apply-card.mjs';
 import { applyAwayChange } from '../../../src/core/ask/away-deps.mjs';
 import { composerCardPatch, isComposerCard } from '../../../src/core/ask/composer-payload.mjs';
 import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
@@ -52,7 +53,8 @@ import { readWorkflow, writeGraphWorkflow } from '../../../src/core/workflows.mj
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../../src/core/workspaces.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { applyRunChanges, changesCardVerb } from '../../../src/core/run-changes.mjs';
-import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, SETTLED_RUN, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, runs, scheduleVerb, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
+import { ACTIONS_AGENT_REFUSAL, AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, SETTLED_RUN, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferredReplies, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, cardEventTexts, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, removeRecommendation, runs, scheduleVerb, soundCards, startCardEventTurn, startCloneJob, startEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
 import { errorResponse, sendError } from '../http.mjs';
 import { scrubGitText } from '../../../src/core/git-sync.mjs';
@@ -311,35 +313,17 @@ async function saveBuildCard(threadId, block, { acceptScripts = null } = {}) {
   return { ok: true, block: flipCard(threadId, block.id, { state: 'saved', workflowId }), workflowId };
 }
 
-/** Store the synthetic user-row notice and start (or queue) the assistant turn whose prompt is the event (spec §8.4, PD5/PD6/PD26). */
+/** The chat hears of a workflow card that was saved or declined (spec §8.4, PD5/PD6/PD26): the flip stands and the reply
+ *  waits while another one runs. */
 async function startWorkflowEventTurn(threadId, block, { declined = false, thenRun = false } = {}) {
-  const thread = askGetThread(threadId);
-  if (!thread) return null;
   const card = block.card || {};
   const state = declined ? 'declined' : 'saved';
-  const text = workflowEventPrompt({
-    cardId: block.id, state, workflowId: block.workflowId, name: redactAskText(card.name), thenRun, projectKey: card.projectKey || '', workspaceId: card.workspaceId || '',
+  return startEventTurn(threadId, {
+    text: workflowEventPrompt({
+      cardId: block.id, state, workflowId: block.workflowId, name: redactAskText(card.name), thenRun, projectKey: card.projectKey || '', workspaceId: card.workspaceId || '',
+    }),
+    notice: workflowNoticeText({ state, name: card.name, matched: !declined && card.adopted === true, thenRun }),
   });
-  const notice = workflowNoticeText({ state, name: card.name, matched: !declined && card.adopted === true, thenRun });
-  const mv = await askEventPick(threadId, thread);
-  if (!mv) return failedEventTurn(threadId, { error: 'no model available', status: 503 });
-  const start = () => {
-    // The context is read when the turn starts, never when the event was queued: a scope switch queued ahead of it
-    // must not be undone (P4, C Note 5).
-    const t = askGetThread(threadId) || thread;
-    return startAskTurn({ threadId, thread: t, ctx: t.context || {}, model: mv.model, effort: mv.effort, text, synthetic: { notice } });
-  };
-  if (askInFlight(threadId)) {
-    // PD5/PD26: the flip stands and the reply waits — settleJob drains the queue
-    // when the running turn ends, and a starter that cannot reserve a slot then
-    // posts a system notice rather than vanishing.
-    if (!askDeferred.has(threadId)) askDeferred.set(threadId, []);
-    askDeferred.get(threadId).push(start);
-    return { deferred: true };
-  }
-  const r = await start();
-  if (r.ok) return { assistantMessageId: r.assistantMessageId };
-  return failedEventTurn(threadId, { error: r.error, status: r.status, ...(r.budget ? { budget: r.budget } : {}) });
 }
 
 /** P4: the user's message a scope card continues — the newest typed user row before the card's message (event rows
@@ -355,6 +339,154 @@ function askScopeCardUserText(threadId, cardMessage) {
   }
   return text;
 }
+
+/** Apply a CONFIRMED workspace card: the registry write goes through the same core functions as the workspace routes, and
+ *  behind the same live-run guard; a new or changed member set is then discovered and re-scanned. */
+async function applyWorkspaceCard(card, body) {
+  const wid = card.change && card.change.workspaceId;
+  if (card.kind !== 'create' && card.kind !== 'rename' && wid && workspaceMembersBusy(wid)) {
+    throw new Error('cannot change the members of a workspace while a run or scan owns it');
+  }
+  const before = wid ? await readWorkspace(wid) : null;
+  // A removal re-scans as the user picked on the card (body.rescan), else as they asked Ask for
+  // (card.rescan when card.rescanAsked), else as worca recommends NOW — worked out at apply time,
+  // BEFORE the map is pruned. A pick the recommendation marks unavailable falls back to it, never
+  // to a failed card; afterMembersChanged re-checks feasibility at launch anyway. An unknown
+  // body.rescan is ignored, not a 400 (unlike the members route): the card's own radios are its
+  // only sender, and failing the Apply would lose a change the user already confirmed.
+  let rescanMode = 'full';
+  let rec = null;
+  const git = memoGitProbe();
+  if (card.kind === 'remove_member') {
+    rec = removeRecommendation(wid, card.change && card.change.projectPath, git);
+    const pick = RESCAN_CHOICES.includes(body.rescan) ? body.rescan
+      : card.rescanAsked && RESCAN_CHOICES.includes(card.rescan) ? card.rescan : rec.level;
+    rescanMode = pick === 'partial' && !rec.partialAvailable ? rec.level : pick;
+  }
+  let result = await applyWorkspaceChange(card, card.kind === 'remove_member' ? { remove: (w, p) => removeWorkspaceMember(w, p, { git }) } : {});
+  if (card.kind !== 'rename') {
+    // A new or changed member set: discover the new members and re-scan as chosen (adds: always full).
+    const ws = await readWorkspace(result.workspaceId);
+    if (ws) {
+      // A created workspace has no scan pick yet: its first scan takes Settings/defaults and keeps it (#1129).
+      let rescan = await afterMembersChanged(ws, ws.projectPaths.filter((p) => !(before?.projectPaths || []).includes(p)), { rescan: rescanMode, seedPick: card.kind === 'create' });
+      const short = rescan.mode === 'none' ? prunedNote(rec) : null;
+      if (short) rescan = { ...rescan, note: short };
+      const what = rescan.mode === 'none' ? 'map pruned, not re-scanned'
+        : rescan.runId ? (rescan.mode === 'partial' ? 'partial re-scan (the overview and notes are rewritten)' : 're-scanning the workspace')
+        : rescan.needsModel ? 'no re-scan (the workspace has no scan model yet; pick one with Re-scan on its page)'
+        : rescan.engineRefused?.overridable === true ? `no re-scan (${String(rescan.skipped).replace(/(,? or |; )tick Allow unguarded to run it (without them|with them as a partial guard)/g, '')}); press Re-scan on the workspace page to allow it`
+        : `no re-scan (${rescan.skipped || 'it could not start'})`;
+      result = { ...result, rescan: rescan.mode, ...(rescan.runId ? { rescanRunId: rescan.runId } : {}),
+        detail: `${result.detail} · ${what}${rescan.note ? `, ${rescan.note}` : ''}` };
+    }
+  }
+  emitChanged('workspaces-changed', card.kind === 'create' ? 'created' : card.kind === 'rename' ? 'renamed' : 'members');
+  if (result.clearedHomes.includes('policy')) emitChanged('team-policy-changed', 'policy-home');
+  return result;
+}
+
+/** An Apply a possible agent asks for is refused with `answer`: it must not plant, as the person, what their later click
+ *  would run. */
+const notFromAgent = (req, answer) => (agentMayBeCaller(req) ? answer : null);
+const withCode = (err) => ({ ok: false, error: errText(err), code: (err && err.code) || 'ERROR' });
+/** A git push that was refused: its hint, and what git said. */
+const withGitWords = (err) => ({ ...withCode(err), ...(err && err.hint ? { hint: err.hint } : {}), ...(err && err.stderr ? { stderr: redactHead(err.stderr, 2000) } : {}) });
+const EXEC_ENV_AGENT_REFUSAL = { status: 403, body: { error: 'Sandbox environments cannot be changed or built from inside the container while agent isolation is on. Open Worca through its published address.', code: 'EXEC_ENV_AGENT_BLOCKED' } };
+const EXEC_ENV_ORIGIN_REFUSAL = { status: 403, body: { error: 'Sandbox environments can only be changed from pages served by this Worca.', code: 'EXEC_ENV_CROSS_ORIGIN' } };
+
+/**
+ * What sets each card apart on its way through applyProposedCard (src/core/ask/apply-card.mjs), by type: proposed →
+ * applied | failed | declined. The change happens HERE, behind the click, never in the model's tool, and through the core
+ * functions the pages' own routes call, each of which checks it again. A card with steps here, and a chat event for its
+ * type (ui/server.mjs cardEventTexts), is complete; the clone and project cards below answer in their own way.
+ */
+const CARD_STEPS = {
+  // docs/scheduled-runs.md "Chat": start now, move, edit, cancel or delete, through the Schedules page's scheduleVerb.
+  schedule: ({ req }) => ({ apply: (card) => applyScheduleCard(card, { by: actorOf(req), bySource: resolveIdentity(req).source }) }),
+  // docs/models.md "Chat"
+  model: () => ({ apply: async (card) => { const result = await applyModelChange(card); emitChanged('settings-changed'); return result; } }),
+  // docs/guardrails.md "Web access": "For this chat" is recorded on the card itself (chatWebHosts reads it back each turn);
+  // "always" adds the exact host to settings. Checked again against the chat's web access now: off, or outside the team
+  // cap, fails.
+  web: ({ threadId }) => ({
+    checkBody: (body) => (body.state === 'applied' && body.scope !== 'chat' && body.scope !== 'always' ? 'scope must be "chat" or "always"' : null),
+    apply: async (card, { scope }) => {
+      const host = card.change?.host;
+      const now = askWebAccessFor(threadId, askGetThread(threadId)?.context || {});
+      if (!now.enabled) throw new Error('web access is off for this chat. Switch it on in Settings → Chat → Web access');
+      if (Array.isArray(now.teamCap) && !askHostAllowed(host, now.teamCap)) throw new Error(`${host} is outside the team policy's web allowlist`);
+      if (scope === 'always') { await addAskWebHost(host); emitChanged('settings-changed'); }
+      return { ok: true, scope };
+    },
+  }),
+  // docs/guardrails.md "Scripts the chat can write and run": the draft runs, or the saved script is replaced, through
+  // the chat's own script bundle (stamped ask:<threadId>): the switch, and the pin for a project run, are read now.
+  'script-approval': ({ req, threadId }) => ({
+    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
+    apply: async (card) => {
+      const result = await applyScriptCard(card, { scripts: askScriptDeps({ threadId }).scripts, pin: chatScopeOf(askGetThread(threadId)?.context) });
+      if (result.ok && card.kind === 'save') emitChanged('scripts-changed', 'updated');
+      return result;
+    },
+  }),
+  workspace: () => ({ apply: applyWorkspaceCard, failure: withCode }),
+  // docs/actions.md "Chat": the setters of PUT /api/projects/:key/actions and /api/workspaces/:id/actions, behind their
+  // agent guard. Applying stores config; it starts nothing.
+  actions: ({ req }) => ({
+    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
+    apply: (card) => applyActionsChange(card),
+    failure: (err) => { const r = withCode(err); return err && err.field ? { ...r, error: `${r.error} (${err.field})` } : r; },
+  }),
+  // docs/mcp-servers.md "Chat": the Settings routes' store calls (each re-validates under the registry lock). Applying saves
+  // a definition only; it adds the server to no set. No registry write while the chat replies: the panel shows "Chat is
+  // still replying. Try again once the answer lands." and the card stays proposed.
+  mcp: ({ req, threadId }) => ({
+    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
+    beforeApply: () => (askInFlight(threadId) ? { status: 409, body: { error: 'turn in flight' } } : null),
+    apply: (card) => applyMcpChange(card),
+    failure: (err) => { const r = withCode(err); return { ...r, error: scrub(r.error) }; },
+  }),
+  // docs/network-proxy.md "From Chat": a settings card and the enable card both save through proxyHost.saveSettings (the PUT
+  // /api/proxy/settings path, with its UNTESTED gate): an untested upstream is tested first, a person's Apply records the pass.
+  proxy: ({ req }) => ({
+    gate: () => notFromAgent(req, { status: 403, body: { error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' } }),
+    apply: (card) => applyProxyChange(card, { saveSettings: (p) => proxyHost.saveSettings(p), test: (p) => proxyHost.test(p, { record: true }) }),
+    failure: withCode,
+    after: () => emitChanged('settings-changed'),   // an open Settings › Runs tab repaints
+  }),
+  // docs/environment-spec.md "From Chat": the code the project page's routes call (put / delete …/exec-env/spec, PATCH
+  // …/exec-env/config, POST …/exec-env/build), behind their guards: the spec decides what every later sandbox holds, a
+  // build spends the server's backend credit.
+  environment: ({ req }) => ({
+    gate: () => notFromAgent(req, EXEC_ENV_AGENT_REFUSAL) || (terminalSameOrigin(req) ? null : EXEC_ENV_ORIGIN_REFUSAL),
+    apply: (card) => applyEnvironmentChange(card, { startBuild: ({ projectKey, backend }) => startEnvironmentBuild({ projectKey, backend, mock: mockEnabled(),
+      onState: (j) => broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) }) }),
+    failure: withCode,
+  }),
+  // docs/team-metrics.md, docs/team-policy.md "Chat": the change is the outward-facing part — a branch on origin, a commit
+  // to the team's policy, a marker on another repo, this machine's switch, the workspace's home.
+  metrics: () => ({ apply: (card) => applyMetricsChange(card), failure: withGitWords }),
+  policy: () => ({ apply: (card) => applyPolicyChange(card), failure: withGitWords }),
+  // Away mode writes this machine's stored settings (user) or one project's layer, like POST /api/settings / PATCH
+  // /api/config, and then does what they do: refresh every surface and re-arm live runs.
+  away: () => ({
+    apply: (card) => applyAwayChange(card),
+    failure: withGitWords,
+    after: () => {
+      emitChanged('settings-changed');
+      for (const e of runs.values()) { try { e.orch?.nightConfigChanged?.(); } catch { /* keep going */ } }
+    },
+  }),
+  // The card IS the stop warning. "Stop run" stops in-process (askChatActions.stop makes POST
+  // /api/stop's split); an interrupted run is refused. No event turn: like a run card, the run's own frames and the card
+  // say what happened.
+  'run-stop': ({ req }) => ({
+    startTurn: null,
+    apply: async (card) => { const r = await askChatActions.stop(card, { actor: actorOf(req) }); return r.ok ? { ok: true } : { ok: false, code: r.code, error: r.error }; },
+    failure: (err) => ({ ok: false, code: 'ERROR', error: errText(err) }),
+  }),
+};
 
 // D14 dismiss ("Not now" keeps a stub — the client renders state:'dismissed') for a RUN card;
 // the workflow-card state machine (spec §8.4) for a workflow one. The card is looked up BEFORE
@@ -564,29 +696,11 @@ async function askCardHandler(req, res) {
       postAskSystemNotice(id, r.notice);
       return res.json({ block });
     }
-    if (found.block.card && found.block.card.type === 'run-stop') {
-      // worca Chat P2 (R7): the card IS the stop warning — "Stop run" stops in-process (askChatActions.stop makes
-      // POST /api/stop's split); an interrupted run is refused. No event turn: like a run card, the run's own frames
-      // and the card say what happened.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        return res.json({ block });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let r;
-        try { r = await askChatActions.stop(found.block.card, { actor: actorOf(req) }); }
-        catch (err) { r = { ok: false, code: 'ERROR', error: err && err.message ? err.message : String(err) }; }
-        block = flipCard(id, cardId, r.ok ? { state: 'applied', card: { result: { ok: true } } }
-          : { state: 'failed', error: r.error, card: { result: { ok: false, code: r.code, error: r.error } } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      return res.json({ block });
+    if (Object.hasOwn(CARD_STEPS, found.block.card?.type || '')) {
+      const steps = { startTurn: startCardEventTurn, ...CARD_STEPS[found.block.card.type]({ req, threadId: id }) };
+      if (steps.startTurn) cardEventTexts(found.block.card.type);   // a type with no words is refused before its card flips
+      const answer = await applyProposedCard({ threadId: id, block: found.block, body }, { busy: askCardBusy, flip: flipCard, ...steps });
+      return res.status(answer.status).json(answer.body);
     }
     // Plan 08 (08-8a): a plain run's Changes card starts a round or a follow-up (src/core/run-changes.mjs). A feature's
     // Changes card (a featureId, or a landing in a feature's plan) is an old Shaper card: like a stored Ship, Route or
@@ -623,308 +737,18 @@ async function askCardHandler(req, res) {
       if (!block) return res.status(409).json({ error: 'card vanished' });
       return res.json({ block });
     }
-    if (found.block.card && found.block.card.type === 'schedule') {
-      // Schedule card (docs/scheduled-runs.md "Chat"): proposed → applied | failed | declined. The change —
-      // start now, move, edit, cancel, delete — happens HERE, behind the click, through the same scheduleVerb
-      // the Schedules page uses; never in the model's tool.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await applyScheduleCard(found.block.card, { by: actorOf(req), bySource: resolveIdentity(req).source }); }
-        catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err) }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'model') {
-      // Model card (docs/models.md "Chat"): proposed → applied | failed | declined. The catalog / provider
-      // write happens HERE, behind the click, through the same setters the Models view uses — each re-validates.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await applyModelChange(found.block.card); emitChanged('settings-changed'); }
-        catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err) }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'web') {
-      // Web card (docs/guardrails.md "Web access"): proposed → applied | failed | declined. "For this chat" is
-      // recorded on the card itself (chatWebHosts reads it back each turn); "always" adds the exact host to
-      // settings. Re-checked HERE against the chat's current web access: off, or outside the team cap, fails.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (body.state === 'applied' && body.scope !== 'chat' && body.scope !== 'always') return badRequest(res, 'scope must be "chat" or "always"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try {
-          const host = found.block.card.change?.host;
-          const now = askWebAccessFor(id, askGetThread(id)?.context || {});
-          if (!now.enabled) throw new Error('web access is off for this chat. Switch it on in Settings → Chat → Web access');
-          if (Array.isArray(now.teamCap) && !askHostAllowed(host, now.teamCap)) throw new Error(`${host} is outside the team policy's web allowlist`);
-          if (body.scope === 'always') { await addAskWebHost(host); emitChanged('settings-changed'); }
-          result = { ok: true, scope: body.scope };
-        } catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err) }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'script-approval') {
-      // G6 (docs/guardrails.md "Scripts the chat can write and run"): proposed → applied | failed | declined. The
-      // draft runs, or the saved script is replaced, HERE behind the click — never in the model's tool — through the
-      // chat's own script bundle (stamped ask:<threadId>), re-checked now: the switch, and the pin for a project run.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (body.state === 'applied' && agentMayBeCaller(req)) return refuseAgentCaller(res);
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        const card = found.block.card;
-        let result;
-        try { result = await applyScriptCard(card, { scripts: askScriptDeps({ threadId: id }).scripts, pin: chatScopeOf(askGetThread(id)?.context) }); }
-        catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err) }; }
-        if (result.ok && card.kind === 'save') emitChanged('scripts-changed', 'updated');
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'workspace') {
-      // Workspace card: proposed → applied | failed | declined. The registry write happens HERE, behind the
-      // click, through the same core functions as the workspace routes — and behind the same live-run guard.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        const card = found.block.card;
-        const wid = card.change && card.change.workspaceId;
-        let result;
-        try {
-          if (card.kind !== 'create' && card.kind !== 'rename' && wid && workspaceMembersBusy(wid)) {
-            throw new Error('cannot change the members of a workspace while a run or scan owns it');
-          }
-          const before = wid ? await readWorkspace(wid) : null;
-          // A removal re-scans as the user picked on the card (body.rescan), else as they asked Ask for
-          // (card.rescan when card.rescanAsked), else as worca recommends NOW — worked out at apply time,
-          // BEFORE the map is pruned. A pick the recommendation marks unavailable falls back to it, never
-          // to a failed card; afterMembersChanged re-checks feasibility at launch anyway. An unknown
-          // body.rescan is ignored, not a 400 (unlike the members route): the card's own radios are its
-          // only sender, and failing the Apply would lose a change the user already confirmed.
-          let rescanMode = 'full';
-          let rec = null;
-          const git = memoGitProbe();
-          if (card.kind === 'remove_member') {
-            rec = removeRecommendation(wid, card.change && card.change.projectPath, git);
-            const pick = RESCAN_CHOICES.includes(body.rescan) ? body.rescan
-              : card.rescanAsked && RESCAN_CHOICES.includes(card.rescan) ? card.rescan : rec.level;
-            rescanMode = pick === 'partial' && !rec.partialAvailable ? rec.level : pick;
-          }
-          result = await applyWorkspaceChange(card, card.kind === 'remove_member' ? { remove: (w, p) => removeWorkspaceMember(w, p, { git }) } : {});
-          if (card.kind !== 'rename') {
-            // A new or changed member set: discover the new members and re-scan as chosen (adds: always full).
-            const ws = await readWorkspace(result.workspaceId);
-            if (ws) {
-              // A created workspace has no scan pick yet: its first scan takes Settings/defaults and keeps it (#1129).
-              let rescan = await afterMembersChanged(ws, ws.projectPaths.filter((p) => !(before?.projectPaths || []).includes(p)), { rescan: rescanMode, seedPick: card.kind === 'create' });
-              const short = rescan.mode === 'none' ? prunedNote(rec) : null;
-              if (short) rescan = { ...rescan, note: short };
-              const what = rescan.mode === 'none' ? 'map pruned, not re-scanned'
-                : rescan.runId ? (rescan.mode === 'partial' ? 'partial re-scan (the overview and notes are rewritten)' : 're-scanning the workspace')
-                : rescan.needsModel ? 'no re-scan (the workspace has no scan model yet; pick one with Re-scan on its page)'
-                : rescan.engineRefused?.overridable === true ? `no re-scan (${String(rescan.skipped).replace(/(,? or |; )tick Allow unguarded to run it (without them|with them as a partial guard)/g, '')}); press Re-scan on the workspace page to allow it`
-                : `no re-scan (${rescan.skipped || 'it could not start'})`;
-              result = { ...result, rescan: rescan.mode, ...(rescan.runId ? { rescanRunId: rescan.runId } : {}),
-                detail: `${result.detail} · ${what}${rescan.note ? `, ${rescan.note}` : ''}` };
-            }
-          }
-          emitChanged('workspaces-changed', card.kind === 'create' ? 'created' : card.kind === 'rename' ? 'renamed' : 'members');
-          if (result.clearedHomes.includes('policy')) emitChanged('team-policy-changed', 'policy-home');
-        } catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR' }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'actions') {
-      // Actions card (docs/actions.md "Chat"): proposed → applied | failed | declined. The config write happens
-      // HERE, behind the click, through the same core setters as PUT /api/projects/:key/actions and
-      // /api/workspaces/:id/actions — each re-validates — and behind the same D4 guard: an isolated agent must
-      // not plant a command a person's later click would run. Applying stores config; it starts nothing.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (body.state === 'applied' && agentMayBeCaller(req)) return refuseAgentCaller(res);
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await applyActionsChange(found.block.card); }
-        catch (err) {
-          const field = err && err.field ? ` (${err.field})` : '';
-          result = { ok: false, error: `${err && err.message ? err.message : String(err)}${field}`, code: (err && err.code) || 'ERROR' };
-        }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'mcp') {
-      // MCP server card (docs/mcp-servers.md "Chat"): proposed → applied | failed | declined. The registry write happens
-      // HERE, behind the click, through the Settings routes' store calls (each re-validates under the registry lock),
-      // and behind the D4 guard: an isolated agent must not plant a command a person's later click would run.
-      // Applying saves a definition only; it adds the server to no set.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (body.state === 'applied' && agentMayBeCaller(req)) return refuseAgentCaller(res);
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      // The card's "applying" state: no registry write while the chat replies — the panel shows "Chat is still
-      // replying. Try again once the answer lands." and the card stays proposed.
-      if (askInFlight(id)) return res.status(409).json({ error: 'turn in flight' });
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await applyMcpChange(found.block.card); }
-        catch (err) { result = { ok: false, error: scrub(err && err.message ? err.message : String(err)), code: (err && err.code) || 'ERROR' }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'proxy') {
-      // Corporate proxy card (docs/network-proxy.md "From Chat"): proposed → applied | failed | declined. A settings
-      // card and the enable card both save through proxyHost.saveSettings (the PUT /api/proxy/settings path, with its
-      // UNTESTED gate): an untested upstream is tested first, a person's Apply records the pass. Both re-validate first.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      // D9: the proxy is changed as the user — an agent under isolation must not (refuseProxyAgent's rule).
-      if (body.state === 'applied' && agentMayBeCaller(req)) return res.status(403).json({ error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await applyProxyChange(found.block.card, { saveSettings: (p) => proxyHost.saveSettings(p), test: (p) => proxyHost.test(p, { record: true }) }); }
-        catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR' }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      // An open Settings › Runs tab repaints.
-      if (block.state === 'applied') emitChanged('settings-changed');
-      const turn = await startMetricsEventTurn(id, block);
-      return res.json({ block, turn });
-    }
-    if (found.block.card && found.block.card.type === 'environment') {
-      // Environment card (docs/environment-spec.md "From Chat"): proposed → applied | failed | declined. Apply goes
-      // through the code the project page's routes call (put / delete …/exec-env/spec, PATCH …/exec-env/config, POST
-      // …/exec-env/build), behind their guards: an isolated agent and a page served by another origin are refused (the
-      // spec decides what every later sandbox holds, a build spends the server's backend credit).
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (body.state === 'applied' && agentMayBeCaller(req)) return res.status(403).json({ error: 'Sandbox environments cannot be changed or built from inside the container while agent isolation is on. Open Worca through its published address.', code: 'EXEC_ENV_AGENT_BLOCKED' });
-      if (body.state === 'applied' && !terminalSameOrigin(req)) return res.status(403).json({ error: 'Sandbox environments can only be changed from pages served by this Worca.', code: 'EXEC_ENV_CROSS_ORIGIN' });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        return res.json({ block, turn: await startMetricsEventTurn(id, block) });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try {
-          result = await applyEnvironmentChange(found.block.card, { startBuild: ({ projectKey, backend }) => startEnvironmentBuild({ projectKey, backend, mock: mockEnabled(),
-            onState: (j) => broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) }) });
-        } catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR' }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      return res.json({ block, turn: await startMetricsEventTurn(id, block) });
-    }
     if (found.block.card && found.block.card.type === 'clone') {
       // Clone card (docs/deploy-railway.md "First project"): proposed → cloning → applied | failed, or declined.
       // The clone happens HERE, behind the click, as the same job the Projects view starts (startCloneJob);
       // a refusal known up front fails the card at once, otherwise the card follows the job to its end.
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
+      const badVerb = appliedOrDeclined(body);
+      if (badVerb) return res.status(badVerb.status).json(badVerb.body);
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (body.state === 'declined') {
         const block = flipCard(id, cardId, { state: 'declined' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
+        const turn = await startCardEventTurn(id, block);
         return res.json({ block, turn });
       }
       askCardBusy.add(cardId);
@@ -941,20 +765,21 @@ async function askCardHandler(req, res) {
         }
       } finally { askCardBusy.delete(cardId); }
       if (!block) return res.status(409).json({ error: 'card vanished' });
-      if (block.state === 'failed') return res.json({ block, turn: await startMetricsEventTurn(id, block) });
+      if (block.state === 'failed') return res.json({ block, turn: await startCardEventTurn(id, block) });
       followCloneCard(id, cardId, job);
       return res.json({ block });
     }
     if (found.block.card && found.block.card.type === 'project') {
       // Project card: proposed → applied | failed | declined. The folder / registry write happens HERE, behind the click
       // (Task 3's core); applied switches the chat to the new project through startScopeEventTurn (S40).
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
+      const badVerb = appliedOrDeclined(body);
+      if (badVerb) return res.status(badVerb.status).json(badVerb.body);
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (body.state === 'declined') {
         const block = flipCard(id, cardId, { state: 'declined' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
-        return res.json({ block, turn: await startMetricsEventTurn(id, block) });
+        return res.json({ block, turn: await startCardEventTurn(id, block) });
       }
       askCardBusy.add(cardId);
       let block; let result;
@@ -977,46 +802,10 @@ async function askCardHandler(req, res) {
         block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
       } finally { askCardBusy.delete(cardId); }
       if (!block) return res.status(409).json({ error: 'card vanished' });
-      if (block.state !== 'applied') return res.json({ block, turn: await startMetricsEventTurn(id, block) });
+      if (block.state !== 'applied') return res.json({ block, turn: await startCardEventTurn(id, block) });
       const turn = await startScopeEventTurn(id, { scope: result.scope,
         text: projectEventPrompt(deepStrings({ cardId, state: 'applied', card: block.card, result }, redactAskText)),
         notice: projectNoticeText({ state: 'applied', card: block.card, result }) });
-      return res.json({ block, turn });
-    }
-    if (found.block.card && ['metrics', 'policy', 'away'].includes(found.block.card.type)) {
-      // Metrics / policy card (docs/team-metrics.md, docs/team-policy.md "Chat"): proposed → applied | failed |
-      // declined. The change is the outward-facing part — a branch on origin, a commit to the team's policy, a
-      // marker on another repo, this machine's switch, the workspace's home — so it happens HERE, behind the
-      // click, never in the model's tool.
-      // An Away mode card writes this machine's stored settings (user) or one project's layer, like POST /api/settings / PATCH /api/config.
-      const type = found.block.card.type;
-      const apply = type === 'policy' ? applyPolicyChange : type === 'away' ? applyAwayChange : applyMetricsChange;
-      if (body.state !== 'applied' && body.state !== 'declined') return badRequest(res, 'state must be "applied" or "declined"');
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startMetricsEventTurn(id, block);
-        return res.json({ block, turn });
-      }
-      askCardBusy.add(cardId);
-      let block;
-      try {
-        let result;
-        try { result = await apply(found.block.card); }
-        catch (err) {
-          result = { ok: false, error: err && err.message ? err.message : String(err), code: (err && err.code) || 'ERROR', ...(err && err.hint ? { hint: err.hint } : {}), ...(err && err.stderr ? { stderr: redactHead(err.stderr, 2000) } : {}) };
-        }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
-      } finally { askCardBusy.delete(cardId); }
-      if (!block) return res.status(409).json({ error: 'card vanished' });
-      if (type === 'away' && block && block.state === 'applied') {
-        // What POST /api/settings / PATCH /api/config do after a write: refresh every surface and re-arm live runs.
-        emitChanged('settings-changed');
-        for (const e of runs.values()) { try { e.orch?.nightConfigChanged?.(); } catch { /* keep going */ } }
-      }
-      const turn = await startMetricsEventTurn(id, block);
       return res.json({ block, turn });
     }
     // 05-1 (C4): a run proposal (no card.type), or several runs in a row (05-5, C15), is declined and can be undone;

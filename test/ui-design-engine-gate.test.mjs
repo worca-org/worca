@@ -14,6 +14,7 @@ import { cssRules } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { makeDesign, startDesign, takeStart } from '../ui/public/design/library.mjs';
 import { openEngineGateDialog } from '../ui/public/design/engine-gate-dialog.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const made = [];
@@ -74,6 +75,11 @@ function rig(replies) {
   const tick = async () => { clock.tick(250); for (let i = 0; i < 4; i += 1) await flush(); };
   return { doc, win, tick, posts, run, gate: () => gate, keydown, dialog, buttons, press };
 }
+
+test('a new design whose answer never came: the result never says that nothing changed', async () => {
+  const fetch = async () => { throw new TypeError('Failed to fetch'); };
+  assert.deepEqual(await makeDesign({ doc: null, fetch, body: FIRST }), { ok: false, error: UNREACHABLE_DETAIL });
+});
 
 test('gated: one dialog names the engine and its reasons; Allow unguarded re-posts that engine with the consent, and the design is made', async () => {
   const r = rig([gated(), created('d_000000000009')]);

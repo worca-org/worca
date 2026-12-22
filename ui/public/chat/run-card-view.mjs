@@ -9,6 +9,7 @@
 // nothing on an equal paint), so the focus and the line's motion stay. Every text goes in through textContent.
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
+import { setText, setAttr, setHidden } from '../dom.mjs';
 import { paintRunLine } from '../run-line.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { MINUS, grouped } from './widget-pieces.mjs';
@@ -39,18 +40,6 @@ function make(doc, tag, cls, parent) {
   if (cls) n.className = cls;
   if (parent) parent.append(n);
   return n;
-}
-function setText(n, text) {
-  const t = String(text ?? '');
-  if (n.textContent !== t) n.textContent = t;
-}
-function setAttr(n, name, value) {
-  if (value == null) {
-    if (n.hasAttribute(name)) n.removeAttribute(name);
-  } else if (n.getAttribute(name) !== String(value)) n.setAttribute(name, String(value));
-}
-function setHidden(n, hidden) {
-  if (n.hidden !== !!hidden) n.hidden = !!hidden;
 }
 function setClass(n, cls, on) {
   if (n.classList.contains(cls) !== !!on) n.classList.toggle(cls, !!on);

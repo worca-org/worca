@@ -5,14 +5,13 @@
 // the metrics / policy homes are injected (workspace-deps.mjs binds the real ones), so the MCP child
 // validates for the model's self-correction and the parent turn re-validates authoritatively and
 // mints the card — the model-proposal.mjs split. Nothing here writes: applying the card goes
-// through ui/server.mjs's cards route, behind the user's click and the live-run guard.
+// through the cards route (ui/routes/chat/thread-cards.mjs), behind the user's click and the live-run guard.
+
+import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 export const WORKSPACE_CHANGE_KINDS = Object.freeze(['create', 'add_members', 'remove_member', 'rename']);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 const basename = (p) => String(p).split('/').filter(Boolean).pop() || String(p);
 const list = (names) => names.join(', ');
 const RESCAN_EFFECT = 'Once applied, worca starts a Workspace scan run of the new set: fresh graphify graphs per member, the map and a new description, saved when the run ends (follow it under Running)';
@@ -147,11 +146,11 @@ export function createWorkspaceChangeValidator(r) {
         return { ok: false, errors: [`a partial re-scan is not available: ${clip(impact.reason, 300)} Propose none or full.`] };
       }
       card.effects = card.effects.map((e) => (e === RESCAN_EFFECT ? REMOVE_RESCAN_EFFECT : e));
-      // The reason is shown ONCE, in the card's re-scan box (ask-panel buildWorkspaceCard) — never as an effects line.
+      // The reason is shown ONCE, in the card's re-scan box (ui/public/chat/change-cards.mjs) — never as an effects line.
       if (impact) card.recommendation = { level: impact.level, reason: clip(impact.reason, 400), partialAvailable: !!impact.partialAvailable };
       card.rescan = askedRescan ?? (impact ? impact.level : 'full');
       card.rescanAsked = askedRescan !== null;
-      // P5: a registered Folder project's Remove row shows its Folder chip, as the create / add rows do (byKey).
+      // A registered Folder project's Remove row shows its Folder chip, as the create / add rows do (byKey).
       const removedRow = projects.find((x) => x && x.path === path);
       const removed = { key, name: nameOfPath(path), path, ...(removedRow?.vcs === 'none' ? { vcs: 'none' } : {}) };
       card.removed = removed;
@@ -177,24 +176,21 @@ export function createWorkspaceChangeValidator(r) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
+/** The chat's workspace as the one a change is about when it names none; a create names its own members.
+ *  The tool (tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
+export function pin(input, pinnedScope) {
+  const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  return pinnedScope?.workspaceId && str(inp.kind) !== 'create' && !str(inp.workspaceId) ? { ...inp, workspaceId: pinnedScope.workspaceId } : inp;
+}
 
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a workspace card. */
-export function workspaceEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] workspace card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] workspace card ${cardId} failed: ${eventText(result?.error || 'unknown error', 300)}; "${summary}"`;
-  const follow = (Array.isArray(card.followUps) ? card.followUps : []).map((f) => FOLLOW_UP_TEXT[f]).filter(Boolean);
-  return `[worca event] workspace card ${cardId} applied; "${summary}"`
-    + `${result?.workspaceId ? `; workspace ${eventText(result.workspaceId, 80)}` : ''}`
-    + `${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`
-    + `${follow.length ? `; follow-ups to offer: ${follow.join(', ')}` : ''}`;
+export function workspaceEventPrompt(answer) {
+  const { card, result } = answer;
+  const follow = (Array.isArray(card?.followUps) ? card.followUps : []).map((f) => FOLLOW_UP_TEXT[f]).filter(Boolean);
+  return cardEventPrompt('workspace', answer, { summary: 200, error: 300, detail: 300,
+    beforeDetail: result?.workspaceId ? `; workspace ${eventText(result.workspaceId, 80)}` : '',
+    afterDetail: follow.length ? `; follow-ups to offer: ${follow.join(', ')}` : '' });
 }
 
 /** The user-row notice above the event turn. */
-export function workspaceNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const workspaceNoticeText = (answer) => cardNoticeText(answer, { summary: 160 });

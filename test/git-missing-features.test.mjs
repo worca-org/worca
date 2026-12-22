@@ -14,7 +14,8 @@ import { inventoryFromCache } from '../src/core/plugin-inventory.mjs';
 import { addMarketplace, syncMarketplace, refreshAllMarketplaces, seedBuiltinMarketplace } from '../src/core/marketplaces.mjs';
 import { stageImport } from '../src/core/skills-registry/import.mjs';
 import { runClone } from '../src/core/clone-project.mjs';
-import { projectMetricsStatus, enableTeamMetrics, _testing as metricsGit } from '../src/core/metrics/sync.mjs';
+import { projectMetricsStatus, enableTeamMetrics } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import { projectPolicyStatus, enableTeamPolicy, publishPolicy } from '../src/core/policy/sync.mjs';
 import { marketplaceSeedCandidates, seedPolicyMarketplaces } from '../src/core/policy/local.mjs';
 import { normalizePolicyDoc } from '../src/core/policy/registry.mjs';
@@ -25,7 +26,7 @@ useTempHome(after);
 // P6: GitHub sources are read over HTTPS without git — no row may reach the network.
 ghTesting.setFetch(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.github.com'), { code: 'ENOTFOUND' }) }); });
 after(() => ghTesting.reset());
-afterEach(() => { cap.reset(); metricsGit.reset(); });
+afterEach(() => { cap.reset(); teamGit.reset(); });
 const counting = () => { const calls = []; return { calls, fn: async (...a) => { calls.push(a); return { stdout: '' }; } }; };
 const URL_ = 'https://gitlab.com/acme/plugins';
 
@@ -67,7 +68,7 @@ test('U2a features while git is missing', async (t) => {
       assert.equal(n, 0); assert.equal(existsSync(dir), false);
     } },
     { name: 'team metrics / policy: status settles nothing (setup stays offered), enable and publish refuse', run: async () => {
-      const repo = gitDir('p0-team'); const g = counting(); metricsGit.setGit(g.fn);
+      const repo = gitDir('p0-team'); const g = counting(); teamGit.setGit(g.fn);
       const p = { key: 'p0team-00000001', name: 'p0team', path: repo, exists: true };
       const m = await projectMetricsStatus(p);
       assert.deepEqual([m.hasOrigin, m.noGit], [false, undefined]);   // P6: "no origin remote", read from .git/config
@@ -92,6 +93,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { worktreePath as metricsCheckout, ensureWorktree as ensureMetricsCheckout } from '../src/core/metrics/sync.mjs';
+import { worktreePath as policyCheckout, ensureWorktree as ensurePolicyCheckout } from '../src/core/policy/sync.mjs';
 import { readScope } from '../src/core/metrics/read.mjs';
 import { addProject, listProjects } from '../src/core/projects.mjs';
 import { writeTeamMetricsPrefs } from '../src/core/config.mjs';
@@ -123,6 +125,14 @@ test('the team-metrics checkout survives git going missing (the page keeps readi
     { name: 'ensureWorktree hands the checkout back unchecked', run: async () => {
       assert.equal(await ensureMetricsCheckout(slug, repo), dir);
       assert.ok(existsSync(dir));
+    } },
+    { name: 'the team-policy checkout is handed back the same way, its files in place', run: async () => {
+      const policyDir = policyCheckout(slug);
+      const doc = join(policyDir, '.worca-policy', 'policy.json');
+      mkdirSync(dirname(doc), { recursive: true });
+      writeFileSync(doc, '{}\n');
+      assert.equal(await ensurePolicyCheckout(slug, repo), policyDir);
+      assert.ok(existsSync(doc));
     } },
   ]);
 });

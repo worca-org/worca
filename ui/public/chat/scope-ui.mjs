@@ -1,13 +1,13 @@
 // ui/public/chat/scope-ui.mjs — Projects, any way P4b: the chat scope's shared pieces. Reading a chat's scope from its
 // context (as the server's `chatScopeOf` reads it, SEAMS S41), the scope menu's line icons (canvas ScopeMenu) and
 // P1b's one kind chip, re-exported so every chat module takes it from here (SEAMS S11). Pure: DOM only through `doc`.
+import { svg } from '../dom.mjs';
 import { KIND_LABELS } from '../run-kind.mjs';
 
 export { kindChip, projectKind } from '../run-kind.mjs';
 
 export const NO_PROJECT_LABEL = KIND_LABELS.none;
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const FOLDER = 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z';
 const TILE = { width: 7, height: 7, rx: 1 };
 
@@ -47,16 +47,7 @@ export function scopeKind(scope) {
 
 /** A decorative stroke icon for `kind` ('none' | 'unset' | 'project' | 'workspace' | 'add'; anything else draws 'none'). */
 export function scopeIcon(doc, kind, size = 14) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  const attrs = {
-    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.9',
-    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false',
-  };
-  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, String(v));
-  for (const [tag, childAttrs] of Object.hasOwn(ICONS, kind) ? ICONS[kind] : ICONS.none) {
-    const el = doc.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(childAttrs)) el.setAttribute(k, String(v));
-    svg.appendChild(el);
-  }
-  return svg;
+  return svg(doc, 'svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9,
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' },
+  (Object.hasOwn(ICONS, kind) ? ICONS[kind] : ICONS.none).map(([tag, map]) => svg(doc, tag, map)));
 }

@@ -15,6 +15,8 @@ import { stepAux, fmtAuxCalls, floorText } from '../../../src/shared/cost/breakd
 import { engineReportsCost, engineLabel, sessionSupport, SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
 import { sessionsOf, isMemberDispatch, SESSION_DEFAULT_LABEL } from '../../../src/shared/graph/sessions.mjs';
 import { loopSpans } from '../../../src/shared/graph/steps.mjs';
+import { fmtUsd as usdText, fmtDuration } from '../../../src/shared/format.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 /** The run-level warning a run that drained without binding End carries. */
 export const QUIESCENCE_WARNING = 'finished at quiescence: End not reached';
@@ -40,23 +42,11 @@ export { manifestPortsFn, manifestTemplate };
 
 // ── formatters ──────────────────────────────────────────────────────────────
 
-/** `4s` / `2m 10s` / `1h 1m` — integer seconds FIRST, then the same shape as
- *  app.js `fmtDuration`, so a card and the header never spell one duration two ways. */
-export function fmtDur(ms) {
-  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
+/** A step's time on a card: `0s` for none, where the run's header shows nothing. */
+export const fmtDur = (ms) => fmtDuration(ms, { empty: '0s' });
 
-/** `$0.42`, with a `<$0.01` floor so a real-but-tiny spend never reads as free. */
-export function fmtUsd(n) {
-  const v = Number(n);
-  if (!Number.isFinite(v)) return '$0.00';
-  if (v > 0 && v < 0.01) return '<$0.01';
-  return `$${v.toFixed(2)}`;
-}
+/** A step's cost on a card: `$0.00` for none, where the run's header shows nothing. */
+export const fmtUsd = (n) => usdText(n, { empty: '$0.00', round: 'fixed' });
 
 // ── manifest readers ────────────────────────────────────────────────────────
 
@@ -201,8 +191,7 @@ function foldScope(notices, stepper) {
 
 /** The scope line's summary: "3 steps touched 4 files outside the checkout". */
 export function scopeSummaryText(scope) {
-  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  return `${s(scope.steps, 'step')} touched ${s(scope.files, 'file')} outside the checkout`;
+  return `${plural(scope.steps, 'step')} touched ${plural(scope.files, 'file')} outside the checkout`;
 }
 
 // ── the reducer ─────────────────────────────────────────────────────────────
@@ -506,7 +495,6 @@ function decorateExecutions(decor, ctx) {
 // ── sessions (Task 56; 05 §6.1) ─────────────────────────────────────────────
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
-const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const times = (n) => (n === 1 ? 'once' : `${n} times`);
 /** `14:00`: a reset time as a local 24-hour clock ('' when unreadable). */
 function clock(iso) {
@@ -597,7 +585,7 @@ function decorateSessions(decor, ctx) {
     const back = gateHere || midCycle;                       // the run will come back to this session
     const allDone = st.every((x) => x === 'done' || x === 'skipped');
     const started = st.some((x) => x !== 'pending');
-    const stepsWord = shared ? count(members.length, 'step') : count(members.length, 'sub-agent');
+    const stepsWord = shared ? plural(members.length, 'step') : plural(members.length, 'sub-agent');
     let status;
     let tail;
     if (runStatus === 'interrupted' && started && (!allDone || back)) {   // the session part-done (or mid-loop) when the server stopped
@@ -621,7 +609,7 @@ function decorateSessions(decor, ctx) {
       // members (one is a cycle ahead of the other). The hosts stay open until the run ends.
       status = 'waiting'; tail = gateHere ? 'waiting for an answer' : 'waiting';
     } else if (allDone) {
-      status = 'done'; tail = `Done · ${shared ? count(st.filter((x) => x === 'done').length, 'step') : count(st.filter((x) => x === 'done').length, 'sub-agent')} · ${count(turns, 'turn')}`;
+      status = 'done'; tail = `Done · ${shared ? plural(st.filter((x) => x === 'done').length, 'step') : plural(st.filter((x) => x === 'done').length, 'sub-agent')} · ${plural(turns, 'turn')}`;
     } else if (st.every((x) => x === 'pending')) {
       status = 'pending'; tail = stepsWord;
     } else if (!decor.resolved) {
@@ -651,7 +639,7 @@ function decorateSessions(decor, ctx) {
       text,                                                 // hosts that show only the dot keep the words in the tooltip
       fallback ? `Separate ${engineText} sessions${why ? ` · ${why}` : ''}`
         : shared ? `One ${engineText} conversation` : `One ${engineText} session · main agent ${(summary && summary.hostModel) || 'default model'}`,
-      ran ? `${turns > 0 ? `${count(turns, 'turn')} · ` : ''}runs: ${perMember}` : '',
+      ran ? `${turns > 0 ? `${plural(turns, 'turn')} · ` : ''}runs: ${perMember}` : '',
       // One conversation has no main agent, so no hand-off to name (Task 66).
       [dur, cost ? `${cost}${overheadUsd != null && !sessionUnpriced && !shared ? ` incl. ${fmtUsd(overheadUsd)} hand-offs` : ''}` : ''].filter(Boolean).join(' · '),
       restarts > 0 ? `restarted fresh ${times(restarts)}` : '',

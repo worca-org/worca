@@ -2,24 +2,12 @@
 // returns detached DOM; its only listener is each card's notes disclosure. Remove lives in the card's ⋯ menu, never on it.
 import { relTime, renderNeedsGit } from '../plugins-view.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { kindTile, chip } from './kinds.mjs';
 import { shortDate, noteText } from './catalog.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
 
 function sep(doc) {
   const s = make(doc, 'span', null, '·');
@@ -74,7 +62,7 @@ export function renderNotes(doc, notes, id) {
 /** A disclosure button (chevron + label) over `body`, folded unless `open`; the click toggles `hidden` and
  *  `aria-expanded`. */
 export function renderDisclosure(doc, label, body, { open = false } = {}) {
-  const disc = button(doc, 'btn btn-sm btn-quiet mk-disc');
+  const disc = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'mk-disc' });
   disc.setAttribute('aria-expanded', String(open));
   body.hidden = !open;
   disc.setAttribute('aria-controls', body.id);
@@ -114,11 +102,11 @@ export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, 
     return b;
   };
   if (m.lastError && !m.needsGit) {
-    const retry = markBusy(button(doc, 'btn btn-sm mk-mkt-retry', 'Retry'));
+    const retry = markBusy(button(doc, 'Retry', { size: 'sm', cls: 'mk-mkt-retry' }));
     retry.setAttribute('aria-label', `Retry refresh of ${name}`);
     actions.append(retry);
   }
-  const browse = button(doc, 'btn btn-sm mk-mkt-browse', 'Browse');
+  const browse = button(doc, 'Browse', { size: 'sm', cls: 'mk-mkt-browse' });
   browse.append(make(doc, 'span', 'mk-count', String(n)));
   browse.dataset.id = id;
   browse.dataset.focusKey = `browse:${id}`;
@@ -127,12 +115,12 @@ export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, 
   actions.append(browse);
   if (m.needsGit) actions.append(renderNeedsGit(doc));
   else if (!m.lastError) {
-    const refresh = markBusy(button(doc, 'btn btn-sm btn-quiet btn-icon mk-mkt-refresh'));
+    const refresh = markBusy(button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-mkt-refresh' }));
     refresh.setAttribute('aria-label', `Refresh ${name}`);
     refresh.append(icon(doc, 'refresh', 16));
     actions.append(refresh);
   }
-  const more = button(doc, 'btn btn-sm btn-quiet btn-icon mk-mkt-more');
+  const more = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-mkt-more' });
   more.dataset.id = id;
   more.dataset.focusKey = `more:${id}`;
   more.setAttribute('aria-label', `More actions for ${name}`);

@@ -12,6 +12,7 @@ import {
 } from './memory-store.mjs';
 import { MEMORY_DEFRAG_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
 import { readRegularText } from './folder-copy.mjs';
 import { inRealFolder, notReal, openFolder, removeTreeEntry } from './real-folder.mjs';
 import { openCheckout } from './mount-folder.mjs';
@@ -223,18 +224,11 @@ export async function refreshMount({ root, mount, base = mount, dirs, onError, d
 
 // ── one writer per store root per process ────────────────────────────────────
 // A run's parallel executions (scheduler maxParallel, composite slices) and several
-// live runs hosted by one server process all sync into the same store. A promise
-// chain per root is enough for a single-user tool (no lock file); it keeps two
+// live runs hosted by one server process all sync into the same store. A queue
+// per root is enough for a single-user tool (no lock file); it keeps two
 // syncs from diffing against the same baseline and writing the same file twice.
-const storeQueues = new Map();   // root -> settled tail
-export function withStoreLock(root, fn) {
-  const tail = storeQueues.get(root) || Promise.resolve();
-  const run = tail.then(fn);
-  const settled = run.catch(() => {});
-  storeQueues.set(root, settled);
-  settled.then(() => { if (storeQueues.get(root) === settled) storeQueues.delete(root); });
-  return run;
-}
+const storeQueue = createKeyedQueue();
+export function withStoreLock(root, fn) { return storeQueue.run(root, fn); }
 
 const REJECTED_INVALID = 'rejected:invalid';
 /** `stored:<mountHash>:<storeHash>`: the store took the note and repaired it (frontmatter, name, stamps), while the

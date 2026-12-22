@@ -10,6 +10,8 @@ import { manifestTemplate, manifestPortsFn } from '../../src/shared/graph/manife
 import { sessionsOf } from '../../src/shared/graph/sessions.mjs';
 import { copyButton } from './copy-button.mjs';
 import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
+import { h as el } from './dom.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 export { sessionRowLine };
 
@@ -19,7 +21,6 @@ const cache = new Map();   // runId -> { at (last settled fetch), data, inflight
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;   // cents, as run-decor.mjs rounds the tray
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const tok = (n) => (!finite(n) ? '0' : n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`);
 const turnNo = (turnId) => String(turnId ?? '').split(':').pop() || '?';
 const MODE_TEXT = { subagents: 'Sub-agents', shared: 'One conversation', separate: 'Separate sessions' };
@@ -41,12 +42,6 @@ function historyWords(h) {
 /** A summary status that is not a close: the session was still working when its last record was written. */
 const WORKING = new Set(['busy', 'idle', 'cold', 'paused']);
 
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 /** `10:46`: a local 24-hour clock ('' when unreadable). */
 function hhmm(iso) {
   if (typeof iso !== 'string' || !iso) return '';            // new Date(null) is 1970, not "unknown"

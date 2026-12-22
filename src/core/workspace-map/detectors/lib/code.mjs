@@ -102,6 +102,55 @@ export function readLiteral(code, q, lang, prefix = '') {
   return null;
 }
 
+const BEFORE_REGEX = '(,=:[!&|?{;+';
+/** Whether a / after the character at `last` opens a regex: it can follow one of BEFORE_REGEX, => and return. A division
+ *  follows a value. */
+const opensRegex = (text, last) => last < 0 || BEFORE_REGEX.includes(text[last]) || (text[last] === '>' && text[last - 1] === '=')
+  || (text[last] === 'n' && /(?:^|[^\w$.])return$/.test(text.slice(Math.max(0, last - 6), last + 1)));
+/** The index after the first `close` from `j` on, or -1. Without `lines` it has to come before the line ends. In a
+ *  `verbatim` string (C#'s @"…") a backslash is a character and "" is a quote. */
+function pastClose(text, j, close, { lines, verbatim }) {
+  let set = false;   // inside a regex's [...], where a / closes nothing
+  for (let i = j; i < text.length; i += 1) {
+    const c = text[i];
+    if (verbatim ? c === '"' && text[i + 1] === '"' : c === '\\') i += 1;
+    else if (c === '\n' && !lines) return -1;
+    else if (close === '/' && (c === '[' || c === ']')) set = c === '[';
+    else if (!set && text.startsWith(close, i)) return i + close.length;
+  }
+  return -1;
+}
+
+/** Where the argument list whose text starts at `from` ends: the index of the bracket that closes it or, with `stopAtComma`, of
+ *  the first comma of its own; at most `max` characters on. A bracket or a comma in a string or a regex is text. A string ends
+ *  at its line's end at the latest, so a quote that opens none (a Rust lifetime) hides the brackets of one line only; a
+ *  template, a Python """…""" or a C# @"…" that closes within `max` is one string over all its lines. */
+export function spanToClose(code, from, { max, stopAtComma = false }) {
+  const text = code.slice(from, from + max);
+  let depth = 0;
+  let last = -1;   // where the last character before this one that is no blank stands
+  let far = true;  // off after one template, """, @" or regex that never closes: a search from each of them would not be linear
+  for (let j = 0; j < text.length; j += 1) {
+    const c = text[j];
+    if (c === '"' || c === "'" || c === '`' || (c === '/' && far && opensRegex(text, last))) {
+      const verbatim = c === '"' && (text[j - 1] === '@' || (text[j - 1] === '$' && text[j - 2] === '@'));
+      const triple = far && !verbatim && (c === '"' || c === "'") && text.startsWith(c.repeat(3), j);
+      const close = triple ? c.repeat(3) : c;
+      const lines = triple || (far && (c === '`' || verbatim));
+      let past = pastClose(text, j + close.length, close, { lines, verbatim });
+      if (past === -1) {
+        if (lines || c === '/') far = false;
+        past = c === '/' ? j + 1 : text.indexOf('\n', j);
+        if (past === -1) break;
+      }
+      j = past - 1;
+    } else if (c === '(' || c === '[' || c === '{') depth += 1;
+    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) return from + j; depth -= 1; } else if (stopAtComma && c === ',' && depth === 0) return from + j;
+    if (c.trim()) last = j;
+  }
+  return from + text.length;
+}
+
 /** The first argument at `pos` (just after '('): a string literal (optionally f/$/@/r-prefixed)
  *  or an expression up to the first depth-0 ',' or ')' (≤ 400 chars).
  *  → { kind: 'literal', value, start, template } | { kind: 'expr', text, start } | null */
@@ -118,14 +167,7 @@ export function argAt(code, pos, lang) {
     // "/users/" + id is a concatenation, not a literal: read the whole argument as an expression (PHP: '/users/' . $id).
     if (!(lang === 'php' ? /^\s*[+.]/ : /^\s*\+/).test(code.slice(l.end + 1, l.end + 40))) return { kind: 'literal', value: l.value, start: l.start, template: q === '`' || /[fF$]/.test(prefix) };
   }
-  let depth = 0;
-  let j = i;
-  for (; j < code.length && j - i < 400; j += 1) {
-    const c = code[j];
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth -= 1; } else if (c === ',' && depth === 0) break;
-  }
-  const text = code.slice(i, j).trim();
+  const text = code.slice(i, spanToClose(code, i, { max: 400, stopAtComma: true })).trim();
   return text ? { kind: 'expr', text, start: i } : null;
 }
 

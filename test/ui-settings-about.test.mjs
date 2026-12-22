@@ -12,6 +12,7 @@ import { JSDOM } from 'jsdom';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { paintAboutInto, paintVersionStatusInto, paintUpdateMarkerInto } from '../ui/public/about-links.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { lastToast } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -57,13 +58,14 @@ const uSource = { ...uEligible, canUpdate: false, reason: 'source', message: 'Ru
 const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
 /** The server. `version`: (url) => the GET /api/app/version answer, null for a refusal. `update`: the GET /api/app/update
  *  answer. `calls` gets { url, method, body } of every settings, version, update and health request. */
-const server = ({ version = () => null, update = uEligible, calls = [] } = {}) => (u, init) => {
+const server = ({ version = () => null, update = uEligible, lost = false, calls = [] } = {}) => (u, init) => {
   const method = init.method || 'GET';
   if (/\/api\/(app\/|health|settings)/.test(u)) calls.push({ url: u, method, body: init.body });
   if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
   if (u.includes('/api/app/update/versions')) return json({ current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
   if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled: [] });
   if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
+  if (u.includes('/api/app/update') && method === 'POST' && lost) return Promise.reject(new TypeError('Failed to fetch'));
   if (u.includes('/api/app/update') && method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
   if (u.includes('/api/app/update')) return json(update);
   if (u.includes('/api/app/version')) { const v = version(u); return v ? json(v) : json({ error: 'off' }, 503); }
@@ -382,6 +384,16 @@ test('source build → git pull hint, no Choose version', async () => {
   assert.equal($('#aboutUpdateChoose').hidden, true);
   assert.equal($('#aboutUpdateGo').hidden, true);
   assert.equal($('#aboutUpdateCmdRow').hidden, true);
+});
+
+test('an update whose answer is lost says that it may have started', async () => {
+  const { $, window, openSettings, tick } = await boot({ version: vOutdated, update: uEligible, lost: true });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  $('#updateConfirmGo').click();
+  await tick(); await tick(); await tick();
+  assert.match(lastToast(window.document).title, /Could not reach Worca\. The update may have started/);
 });
 
 test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async (t) => {

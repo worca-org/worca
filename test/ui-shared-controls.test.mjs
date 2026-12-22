@@ -256,10 +256,16 @@ test('one menu: the 7 role="menu" boxes in index.html are .menu and their menu i
     .filter((b) => !b.matches('.menu-item, .btn, .seg button, .theme-ic')).map((b) => b.className || b.textContent.trim().slice(0, 30)), []);
 });
 
-// An emitter is a class assignment (className =, classList.add, make(…), h(…)); the class string that names a menu
+// An emitter is a class assignment (className =, classList.add, make(…), h(…), button(…, { cls })); the class string that names a menu
 // family names .menu (a box) or .menu-item (a row) too. Selector strings start with "." and never count.
-const EMIT = /className\s*=|classList\.add\(|\bmake\(|\bh\(|createElement\(/;
+const EMIT = /className\s*=|classList\.add\(|\b(?:make|h|hx|el|button|btn|iconButton)\(|createElement\(|\b(?:cls|class)\s*:/;
 const FAMILY = /['"`]([^'"`\n.]*(?<![\w-])(nav-fly|ask-pop|btn-split-menu|wfv-menu|wfv-menu-item|ask-pop-item)(?![\w-])[^'"`\n]*)['"`]/;
+test('one menu: a class handed to the shared button() is an emitter too, also on a line of its own', () => {
+  for (const line of ["button(doc, 'Rename', { cls: 'wfv-menu-item' });", "  cls: 'wfv-menu-item', data: { act: 'rename' },",
+    "hx(doc, 'div', { class: 'nav-fly' })"]) assert.ok(EMIT.test(line) && FAMILY.test(line), line);
+  assert.equal(EMIT.test("openMenu({ doc, anchor, className: 'btn-split-menu' })"), false, 'openMenu adds .menu itself');
+});
+
 test('one menu: every JS emitter of a menu family adds .menu / .menu-item', () => {
   const bad = [];
   for (const f of JS) code(readFileSync(f, 'utf8')).split('\n').forEach((l, i) => {

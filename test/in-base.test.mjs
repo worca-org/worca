@@ -1,6 +1,7 @@
 // test/in-base.test.mjs — "Merged · in dev": a run branch whose head is already in its base, local refs only (D6).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -45,6 +46,25 @@ test('the remote-tracking base counts too (local dev behind origin/dev); no fetc
   g('update-ref', 'refs/remotes/origin/dev', g('rev-parse', 'worca-cc/open'));
   assert.deepEqual(await workInBase({ repoDir: repo, feature: 'worca-cc/open', source: 'dev', startSha: start }), { base: 'dev' });
   assert.ok(!calls.includes('fetch'));
+});
+
+test('a branch whose commit a partial clone does not hold is unknown: git never goes to the remote for it', async (t) => {
+  const dir = tmpDir('worca-cc-inbase-partial-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const p = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } }).stdout.trim();
+  p('init', '-q', '-b', 'dev'); p('config', 'user.email', 't@example.test'); p('config', 'user.name', 'Test Person');
+  p('commit', '-q', '--allow-empty', '-m', 'init');
+  const from = p('rev-parse', 'HEAD');
+  p('checkout', '-q', '-b', 'worca-cc/slice-1'); p('commit', '-q', '--allow-empty', '-m', 'one');
+  const gone = p('rev-parse', 'HEAD');
+  p('checkout', '-q', 'dev'); p('commit', '-q', '--allow-empty', '-m', 'dev goes on');
+  await rm(join(dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2)));
+  // The repository names both the remote to ask for the missing commit and the program that asks.
+  const marker = join(dir, 'ran');
+  for (const [k, v] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'],
+    ['remote.origin.url', 'ssh://git@example.test/x.git'], ['core.sshCommand', `touch '${marker}'; false`]]) p('config', k, v);
+  assert.equal(await workInBase({ repoDir: dir, feature: 'worca-cc/slice-1', source: 'dev', startSha: from }), null);
+  assert.equal(existsSync(marker), false, 'no program the repository names was run');
 });
 
 test('cached per (head, base): a second call runs no merge-base', async () => {

@@ -7,6 +7,8 @@
 // The server records each command for the audit log; the tool does not list them.
 import { createLineEditor } from './terminal-line.mjs';
 import { runQuery } from './tool-tabs.mjs';
+import { h } from './dom.mjs';
+import { jsonFetch } from './http.mjs';
 
 // xterm's 16 ANSI colours, each read from a --term-ansi-* token (terminal/terminal-pane.css), so both themes stay readable.
 const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
@@ -54,7 +56,7 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
     restartFor: null,            // Enter starts a new shell for this tab (its last one ended, or none started)
     why: null };
   const drawn = { context: '' };   // what the context line shows: unchanged → not rebuilt (an open select stays open)
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   // ── DOM: a terminal tab's body. The panel moves it into its own body whenever a terminal tab shows. ──
   const el = make('div', 'term-body');
@@ -73,12 +75,10 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
   screen.append(...probes.map(([, p]) => p), host);
   el.append(context, banners, screen);
 
+  // An answer that says nothing is null: a start, a close or a list with no answer must not read as done.
   async function api(method, url, body) {
-    const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
-    let j = null;
-    try { j = await r.json(); } catch { j = null; }
-    if (!r.ok) throw Object.assign(new Error((j && j.error) || `HTTP ${r.status}`), { status: r.status, code: j && j.code });
-    return j;
+    const out = await jsonFetch(method, url, body, { fetch });
+    return Object.keys(out).length ? out : null;
   }
   const showError = (e) => { st.note = e?.message || String(e); render(); return null; };
   // app.js's sendWs returns false while /ws is down (reconnecting): the pane says so instead of

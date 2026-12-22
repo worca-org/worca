@@ -6,19 +6,13 @@
 // security-sensitive Markdown path to audit; HTML is framed without the page's origin.
 import { createMarkdownRenderer } from '../ask-markdown.mjs';
 import { RAW_KINDS, BULK_ARTIFACT_THRESHOLD, viewerKindFor as kindForPath } from '../../../src/shared/artifact-kinds.mjs';
+export { escapeHtml } from '../../../src/shared/html.mjs';
 
 /** The burst size under the name the UI uses. The value lives in the shared artifact-kind table so the live log, the
  *  persisted log and the artifact list cannot disagree about what counts as a burst. */
 export const BULK_KIND_THRESHOLD = BULK_ARTIFACT_THRESHOLD;
 
 const C4_PATH = /\.(c4|likec4|c4\.json)$/i;
-
-/** Escape the five HTML metacharacters. Pure. */
-export function escapeHtml(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 
 /**
  * Pick a viewer for an artifact by kind + relPath. Pure.

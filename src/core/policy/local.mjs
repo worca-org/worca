@@ -24,10 +24,9 @@ import { loadCatalog } from '../mcp/catalog.mjs';
 import { teamRows, teamSkillRows } from '../mcp/team.mjs';
 import { hostContext, requiredSkillsOf } from '../mcp/registry.mjs';
 import { loadSkillCatalog } from '../skills-registry/catalog.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 
 export const WORCA_VERSION = createRequire(import.meta.url)('../../../package.json').version;
-
-const parseJson = (s, fallback) => { try { const v = JSON.parse(s); return v ?? fallback; } catch { return fallback; } };
 
 /**
  * { [policyKey]: { value, set } } — `set` is whether the DEVELOPER stored a value (the
@@ -68,7 +67,7 @@ export function localSnapshot(projectDir = null) {
     const active = row && typeof row.active_workflow_id === 'string' ? row.active_workflow_id.trim() : '';
     out['workflows.default'] = { value: active || null, set: !!active };
     out['run.humanInLoop'] = { value: !(row && row.human_in_loop === 0), set: !!row && row.human_in_loop === 0 };
-    const steps = row ? parseJson(row.steps, {}) : {};
+    const steps = row ? parseJsonOr(row.steps, {}, { accept: 'value' }) : {};
     out['models.steps'] = { value: steps && typeof steps === 'object' ? steps : {}, set: !!steps && Object.keys(steps).length > 0 };
     const tm = readTeamMetricsPrefs(key);
     out['metrics.record'] = { value: tm ? tm.record !== false : null, set: !!tm && tm.record === false };

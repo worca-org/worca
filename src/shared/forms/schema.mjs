@@ -3,6 +3,7 @@
 // `enumFrom` and `defaultFrom`. One validator for all three gates, server and browser.
 // Closed on purpose: it is what keeps the text projection and the form-def checks decidable.
 import { isValidPath, resolvePath } from './paths.mjs';
+import { isObj } from '../is.mjs';
 
 export const SCHEMA_TYPES = Object.freeze(['string', 'number', 'integer', 'boolean', 'array', 'object', 'file']);
 export const SCHEMA_FORMATS = Object.freeze(['date', 'date-time', 'email', 'uri']);
@@ -27,7 +28,6 @@ const FITS = Object.freeze({
 });
 const MAX_DEPTH = 3;   // object → array → object, then scalars
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const err = (path, code, message) => ({ path, code, message });
@@ -60,7 +60,7 @@ export function checkDialect(schema, { side }) {
   const errors = [];
   const bad = (path, message) => errors.push(err(path, 'dialect', message));
   (function walk(node, path, depth) {
-    if (!isObject(node)) { bad(path, 'schema must be an object'); return; }
+    if (!isObj(node)) { bad(path, 'schema must be an object'); return; }
     // lists nest too: object → array → object → a list of scalars is the deepest shape there is
     if (depth > MAX_DEPTH + 1) { bad(path, 'nesting is limited to object → array → object'); return; }
     const before = errors.length;
@@ -97,7 +97,7 @@ export function checkDialect(schema, { side }) {
       if (depth >= MAX_DEPTH) bad(path, 'nesting is limited to object → array → object');
       if (node.properties === undefined) {
         if (side !== 'data' || depth === 0) bad(path, 'an object needs "properties"');
-      } else if (!isObject(node.properties)) bad(path, '"properties" must be an object');
+      } else if (!isObj(node.properties)) bad(path, '"properties" must be an object');
       else for (const [k, v] of Object.entries(node.properties)) {
         // the one name an assignment cannot hold: `out[k] = v` would set a prototype instead
         if (k === '__proto__') bad(path, '"__proto__" cannot be a property name');
@@ -105,7 +105,7 @@ export function checkDialect(schema, { side }) {
       }
       if (node.required !== undefined) {
         if (!Array.isArray(node.required) || !node.required.every((r) => typeof r === 'string')) bad(path, '"required" is a list of property names');
-        else for (const r of node.required) if (!isObject(node.properties) || !Object.hasOwn(node.properties, r)) bad(path, `"required" names unknown property "${r}"`);
+        else for (const r of node.required) if (!isObj(node.properties) || !Object.hasOwn(node.properties, r)) bad(path, `"required" names unknown property "${r}"`);
       }
     }
     // A `default` prefills the web form even where auto mode never looks (a `when`-hidden field),
@@ -126,7 +126,7 @@ function check(schema, v, path, errors) {
   const push = (code, message) => errors.push(err(path, code, message));
   switch (schema.type) {
     case 'object': {
-      if (!isObject(v)) { push('type', 'Must be an object.'); return; }
+      if (!isObj(v)) { push('type', 'Must be an object.'); return; }
       if (!schema.properties) return;
       // own keys only: `constructor` and `toString` are inherited by every object, and are neither
       // a declared property nor a supplied value
@@ -184,7 +184,7 @@ export function validate(schema, value) {
 export function resolveAnswerSchema(answerSchema, data) {
   const out = clone(answerSchema);
   (function walk(node) {
-    if (!isObject(node)) return;
+    if (!isObj(node)) return;
     if (node.enumFrom !== undefined) {
       const found = resolvePath(node.enumFrom, { data });
       node.enum = (Array.isArray(found) ? found : [found]).filter(isScalar);
@@ -199,7 +199,7 @@ export function resolveAnswerSchema(answerSchema, data) {
       delete node.defaultFrom;
     }
     if (node.items) walk(node.items);
-    if (isObject(node.properties)) for (const v of Object.values(node.properties)) walk(v);
+    if (isObj(node.properties)) for (const v of Object.values(node.properties)) walk(v);
   })(out);
   return out;
 }

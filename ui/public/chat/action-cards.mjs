@@ -6,7 +6,8 @@
 //  - pull-request: a finished run's pull request offer (R9) — its button opens the Create PR dialog with the card's link.
 // The chrome is the Ask card's (.ask-card, .ask-mcard-*, .ask-card-not-now / -err); style.css
 // "Chat P2: Action cards" adds the rest. Emphasis is a background wash, never an edge line.
-import { CREATE_PR_LABEL, PR_CREATED, VIEW_PR_LABEL } from '../ship-words.mjs';
+import { CREATE_PR_LABEL, PR_CREATED, VIEW_PR_LABEL } from '../../../src/shared/ship-words.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { registerChatCard } from './extensions.mjs';
 import { buildChangesChatCard } from './changes-card.mjs';
@@ -20,18 +21,6 @@ export const RECEIPT_CHIPS = Object.freeze({
   'schedule-pause': 'Schedule paused', 'schedule-resume': 'Schedule resumed', direction: 'Direction sent',
 });
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null) n.textContent = String(text);
-  return n;
-}
-function makeButton(doc, cls, text, attr) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  if (attr) b.setAttribute(attr, '');
-  return b;
-}
 const errorOf = (err) => String((err && err.body && err.body.error) || (err && err.message) || err || 'Something went wrong');
 const announce = (ctx, text) => { if (ctx && typeof ctx.announce === 'function') ctx.announce(text); };
 const shortKey = (key) => String(key || '').replace(/-[0-9a-f]{8}$/, '');
@@ -93,7 +82,7 @@ export function buildReceiptCard(block, ctx) {
   root.appendChild(err);
   if (!reverted && card.revertible === true) {
     const actions = make(doc, 'div', 'ask-mcard-actions');
-    const revert = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now ask-rcard-revert', 'Revert', 'data-chat-revert');
+    const revert = button(doc, 'Revert', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now ask-rcard-revert', data: { chatRevert: '' } });
     revert.setAttribute('aria-label', `Revert ${name}`);
     if (result.code === 'CHANGED_SINCE') revert.disabled = true;
     revert.addEventListener('click', async () => {
@@ -151,8 +140,9 @@ export function buildRunStopCard(block, ctx) {
   if (block.state === 'proposed') {
     const actions = make(doc, 'div', 'ask-mcard-actions');
     // Like #stop-modal: the way out keeps a paused run paused.
-    const keep = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now', card.status === 'paused' ? 'Keep paused' : 'Keep running', 'data-chat-stop-keep');
-    const stop = makeButton(doc, 'btn btn-sm btn-danger', 'Stop run', 'data-chat-stop-confirm');
+    const keep = button(doc, card.status === 'paused' ? 'Keep paused' : 'Keep running', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now',
+      data: { chatStopKeep: '' } });
+    const stop = button(doc, 'Stop run', { size: 'sm', variant: 'danger', data: { chatStopConfirm: '' } });
     const busy = (on, label = 'Stop run') => { keep.disabled = on; stop.disabled = on; stop.textContent = label; };
     keep.addEventListener('click', async () => {
       busy(true); err.textContent = '';
@@ -273,8 +263,8 @@ export function buildPullRequestCard(block, ctx) {
   if (block.state === 'proposed') {
     const actions = make(doc, 'div', 'ask-mcard-actions');
     actions.dataset.needsGit = '';
-    const later = makeButton(doc, 'btn btn-sm btn-quiet ask-card-not-now', 'Not now', 'data-chat-pr-decline');
-    const create = makeButton(doc, 'btn btn-sm btn-primary', CREATE_PR_LABEL, 'data-chat-pr-create');
+    const later = button(doc, 'Not now', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now', data: { chatPrDecline: '' } });
+    const create = button(doc, CREATE_PR_LABEL, { size: 'sm', variant: 'primary', data: { chatPrCreate: '' } });
     create.prepend(icon(doc, 'pr-create', 14));      // PR controls (design system): the glyph leads
     const lock = (on) => { later.disabled = on; create.disabled = on; };
     later.addEventListener('click', async () => {

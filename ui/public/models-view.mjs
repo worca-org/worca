@@ -11,24 +11,19 @@ import { renderConnectionSection, collectConnection, applyConnectionMode, connec
 import { modelMark, markedSelect, paintMarkedSelect } from './models/brand-marks.mjs';
 import { displayName } from './models/catalogue-model.mjs';
 import { providerState } from './models/provider-state.mjs';
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { engineChoiceLabel, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES, engineReportsCost } from '../../src/shared/engine-switch.mjs';
 import { suggestModelHandle, HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS, connectionOf } from '../../src/shared/connections.mjs';
 import { SECRETISH_RE } from '../../src/shared/secret-names.mjs';
+import { isMaskedEcho } from '../../src/shared/is.mjs';
 
 /** Each model engine's effort list: Claude's, Codex's, Copilot's, Goose's and OpenCode's as given, Gemini CLI's and Qwen
  *  Code's their harness's (src/shared/connections.mjs); Cursor has no effort flag. */
 const effortLists = (efforts, codexEfforts, copilotEfforts = [], gooseEfforts = [], opencodeEfforts = []) => ({ claude: efforts, codex: codexEfforts, copilot: copilotEfforts,
   ...Object.fromEntries(SIGN_IN_ENGINE_NAMES.map((e) => [e, [...(HARNESS_EFFORTS[e] || [])]])), goose: gooseEfforts, opencode: opencodeEfforts });
 
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** The per-Mtok rate keys, in editor order, with their display labels. Mirrors
  *  settings.mjs COST_RATE_KEYS — the server is the validator, this is the form. */
@@ -122,9 +117,6 @@ const idPlaceholder = (engine) => (engine === 'goose' || engine === 'opencode' ?
 const PROVIDER_ENV_KEYS = Object.freeze(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL']);
 /** The two rows a custom endpoint is made of (FRM-2): its address and its key. */
 const ENDPOINT_ENV_KEYS = Object.freeze(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN']);
-/** A value GET /api/models masked, echoed back: the server's isMaskedEcho (ui/routes/models/models.mjs), which a copy's
- *  `copyFrom` fills from its source. */
-const isMaskedEcho = (v) => typeof v === 'string' && v.startsWith('••');
 
 /** Today's hints, which carry rules rather than formats: each is its field's ⓘ tip (L18). */
 const TIPS = Object.freeze({
@@ -191,7 +183,7 @@ function stepNames(doc) {
  * step 1; `provider`: a new provider form's choice; `takenIds`: every listed id, refused on add and copy; `copyFrom`: a
  * source id — the model drawn as on edit, collected as a new one with `id` and `label`.
  */
-export function renderModelEditor(model, efforts, { doc = globalThis.document, providers = null, copilotModels = [], codexEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], copilotEfforts = [], gooseEfforts = ['low', 'medium', 'high', 'max'], opencodeEfforts = ['minimal', 'low', 'medium', 'high', 'max'], where = '', steps = false, provider = '', takenIds = [], copyFrom = '', id = '', label = '' } = {}) {
+export function renderModelEditor(model, efforts, { doc = globalThis.document, providers = null, copilotModels = [], codexEfforts = HARNESS_EFFORTS.codex, copilotEfforts = [], gooseEfforts = HARNESS_EFFORTS.goose, opencodeEfforts = HARNESS_EFFORTS.opencode, where = '', steps = false, provider = '', takenIds = [], copyFrom = '', id = '', label = '' } = {}) {
   const copying = !!(model && copyFrom);
   const editing = !!model && !copying;
   const root = h(doc, 'section', 'card mv-editor');
@@ -359,10 +351,9 @@ export function renderModelEditor(model, efforts, { doc = globalThis.document, p
   root.appendChild(msg);
 
   const btns = h(doc, 'div', 'mv-editor-btns');
-  const button = (cls, text) => { const b = h(doc, 'button', cls, text); b.type = 'button'; return b; };
-  if (steps) btns.appendChild(button('btn mv-back', 'Back'));
-  if (editing) btns.appendChild(button('btn btn-quiet mv-rewhere', 'Change where it runs'));
-  btns.append(button('btn mv-cancel', 'Cancel'), button('btn btn-primary mv-save', editing ? 'Save' : 'Add model'));
+  if (steps) btns.appendChild(button(doc, 'Back', { cls: 'btn mv-back' }));
+  if (editing) btns.appendChild(button(doc, 'Change where it runs', { variant: 'quiet', cls: 'mv-rewhere' }));
+  btns.append(button(doc, 'Cancel', { cls: 'btn mv-cancel' }), button(doc, editing ? 'Save' : 'Add model', { variant: 'primary', cls: 'mv-save' }));
   root.appendChild(btns);
   // Save follows the id and the env rows as they are typed (delegated: app.js adds rows later).
   if (typeof root.addEventListener === 'function') {
@@ -633,6 +624,7 @@ export function collectModelEditor(rootEl) {
   // clear — like 'cli' for pricing, the form shows the truth.
   const { upstream } = collectConnection(rootEl);
   const sentEnv = engine !== 'claude' ? {} : env;
+  // What GET /api/models masked and the form sends back: the server fills it from the source of the copy.
   const masked = Object.values(sentEnv).some(isMaskedEcho) || isMaskedEcho(upstream && upstream.apiKey);
 
   const body = {

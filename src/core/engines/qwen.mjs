@@ -1,8 +1,8 @@
 // src/core/engines/qwen.mjs
 // The Qwen Code adapter: `qwen --output-format stream-json` argv, its Claude-shaped stream read through the Claude
 // normalizer (engines/claude-events.mjs; no cost: Qwen reports tokens only), error classes, the run-start preflight,
-// and the guardrail rules and MCP servers written to a system settings file outside the checkout. The spawn path is
-// the family runner (engines/gemini-family.mjs), shared with Gemini CLI, of which Qwen Code is a fork.
+// and the guardrail rules and MCP servers written to a system settings file outside the checkout. Qwen Code is a fork of
+// Gemini CLI and still has its tool names, settings shape and env names. The turn itself runs in engines/turn.mjs.
 //
 // Facts this module builds on, verified on @qwen-code/qwen-code 0.25.0 (test/fixtures/qwen/README.md):
 // - `qwen --output-format stream-json` with the prompt on stdin runs headless. The stream is Claude Code's shape:
@@ -41,19 +41,26 @@
 // - ~/.qwen/.env (and ~/.env) set any env name that is unset or empty, overriding settings: QWEN_CODE_MEMORY_TEAM=1
 //   there starts a memory agent with file tools, QWEN_CODE_SAFE_MODE=1 drops the core allowlist. The chat's env sets
 //   every such switch (QWEN_ASK_ENV) to a non-empty value, and the self-test runs with the user's real files.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join, resolve, isAbsolute } from 'node:path';
+import { readRegularTextSync } from '../regular-file.mjs';
+import { worcaHome } from '../projects.mjs';
+import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
+import { classifyEngineError } from '../recoverable-error.mjs';
 import { QWEN_CLI } from './cli-specs.mjs';
-import { join } from 'node:path';
+import { probeCli } from './exec-cli.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
 import { createClaudeNormalizer } from './claude-events.mjs';
-import {
-  claudeToolName, commandRuleBody, familyMcpServers, classifyFamilyError, familyPreflight, runFamilyProcess,
-  homeOf, readDotenv, settingsAuthType, foldSystemPrompt, NO_MCP_SERVER, FAMILY_ARGV_LIMIT, absolutePaths,
-  familyAskSupport, mergeSettings,
-} from './gemini-family.mjs';
+import { composeSpawnEnv, cleanRunEnv, writableRootsInWorcaHome, storeProjectDirs } from './spawn.mjs';
+import { runEngineTurn, storedSessionOf, readMcpServers, foldSystemPrompt, commandRuleBody, turnCapOf } from './turn.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
 import { QWEN_EFFORTS } from '../model-env.mjs';
 import { chatSelfTest, SELF_TEST_MODEL } from './chat-selftest.mjs';
+
+const str = (v) => (typeof v === 'string' ? v : '');
+const isPlain = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 /** Read at call time (not import time), so a test or a server child can point it at a fake after import. */
 export const qwenDefaultBin = () => process.env.WORCA_QWEN_BIN || 'qwen';
@@ -122,6 +129,50 @@ export const QWEN_SYSTEM_SETTINGS_PATHS = Object.freeze({
   darwin: '/Library/Application Support/QwenCode/settings.json', win32: 'C:\\ProgramData\\qwen-code\\settings.json', linux: '/etc/qwen-code/settings.json',
 });
 
+// ── tools ────────────────────────────────────────────────────────────────────
+
+/** Qwen Code's built-in tools in Claude's names (the run log, the UI and the cost rows read Claude's names). */
+const TOOL_NAMES = Object.freeze({
+  run_shell_command: 'Bash', read_file: 'Read', read_many_files: 'Read', write_file: 'Write', replace: 'Edit', edit: 'Edit',
+  grep_search: 'Grep', search_file_content: 'Grep', glob: 'Glob', list_directory: 'LS', web_fetch: 'WebFetch',
+  google_web_search: 'WebSearch', web_search: 'WebSearch', write_todos: 'TodoWrite', todo_write: 'TodoWrite',
+});
+
+/**
+ * A tool name in Claude's vocabulary. MCP tools become `mcp__<server>__<tool>`: Qwen Code names them so already. The
+ * older `mcp_<server>_<tool>` of the CLI it was forked from is read too: a server name may itself hold an underscore, so
+ * the longest server name worca attached wins, else the name splits at the first underscore.
+ * @param {string} name
+ * @param {string[]} [mcpNames] the servers worca attached
+ */
+function claudeToolName(name, mcpNames = []) {
+  const n = str(name);
+  if (n.startsWith('mcp__')) return n;
+  if (n.startsWith('mcp_')) {
+    const rest = n.slice(4);
+    const server = [...mcpNames].sort((a, b) => b.length - a.length).find((s) => rest.startsWith(`${s}_`) && rest.length > s.length + 1);
+    if (server) return `mcp__${server}__${rest.slice(server.length + 1)}`;
+    const cut = rest.indexOf('_');
+    if (cut > 0 && cut < rest.length - 1) return `mcp__${rest.slice(0, cut)}__${rest.slice(cut + 1)}`;
+    return n;
+  }
+  return TOOL_NAMES[n] || n;
+}
+
+/** The path arguments of the file tools. */
+const PATH_KEYS = Object.freeze(['file_path', 'dir_path', 'path', 'absolute_path']);
+/** A tool input with its relative path arguments made absolute against `cwd`: Qwen Code may pass cwd-relative paths,
+ *  and worca reads a tool row's path as absolute (Claude Code always passes one). No cwd: the input as given. */
+function absolutePaths(input, cwd) {
+  if (!cwd || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  let out = input;
+  for (const k of PATH_KEYS) {
+    const v = input[k];
+    if (typeof v === 'string' && v && !isAbsolute(v) && !v.startsWith('~')) out = { ...out, [k]: resolve(cwd, v) };
+  }
+  return out;
+}
+
 // ── permission rules ─────────────────────────────────────────────────────────
 
 /** The rule heads Qwen Code resolves to its own tools (its TOOL_NAME_ALIASES); MultiEdit is told as Edit. */
@@ -169,13 +220,62 @@ function machineSystemSettings(bin) {
   const path = (typeof process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH === 'string' && process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH.trim())
     || QWEN_SYSTEM_SETTINGS_PATHS[process.platform] || QWEN_SYSTEM_SETTINGS_PATHS.linux;
   let text;
-  try { text = readFileSync(path, 'utf8'); } catch (err) {
+  try { text = readRegularTextSync(path, { follow: true }); } catch (err) {
     if (err?.code === 'ENOENT') return null;
     throw new Error(`${bin}: cannot read Qwen Code's system settings ${path} (${err.code || err.message}); worca will not run Qwen Code without them`);
   }
   try { return JSON.parse(text); } catch {
     throw new Error(`${bin}: Qwen Code's system settings ${path} are not plain JSON; worca cannot add its guardrail rules and MCP servers without dropping them`);
   }
+}
+
+/** Settings objects merged left to right: objects deeply, anything else (arrays, null, scalars) replaced. */
+export function mergeSettings(...docs) {
+  const out = {};
+  for (const d of docs) {
+    if (!isPlain(d)) continue;
+    for (const [k, v] of Object.entries(d)) out[k] = isPlain(v) && isPlain(out[k]) ? mergeSettings(out[k], v) : isPlain(v) ? mergeSettings(v) : v;
+  }
+  return out;
+}
+
+// ── MCP ──────────────────────────────────────────────────────────────────────
+
+/** The `--allowed-mcp-server-names` value that names no server: worca attached none, so neither the user's own
+ *  servers (whose tools worca's guardrails never saw) nor the checkout's attach. */
+export const NO_MCP_SERVER = '__worca_no_mcp_server__';
+
+/**
+ * Claude Code --mcp-config servers in Qwen Code's settings shape: a stdio server keeps command/args/env/cwd; a remote
+ * one is `httpUrl` (streamable HTTP) or `url` (SSE), with its headers. `${VAR}` references stay references: the CLI
+ * fills them from its own env, where the run env puts their values, so no secret value is written to disk.
+ */
+function qwenMcpServers(servers) {
+  const out = {};
+  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
+    if (!srv || typeof srv !== 'object') continue;
+    if (typeof srv.command === 'string') {
+      out[name] = { command: srv.command, ...(Array.isArray(srv.args) ? { args: srv.args.map(String) } : {}),
+        ...(srv.env && typeof srv.env === 'object' ? { env: srv.env } : {}), ...(typeof srv.cwd === 'string' ? { cwd: srv.cwd } : {}) };
+    } else if (typeof srv.url === 'string') {
+      out[name] = { [srv.type === 'sse' ? 'url' : 'httpUrl']: srv.url, ...(srv.headers && typeof srv.headers === 'object' ? { headers: srv.headers } : {}) };
+    }
+  }
+  return out;
+}
+
+/** A chat's MCP servers with `${NAME}` references to the env names their child must get from the CLI's env (the
+ *  command bridge token, SSH_AUTH_SOCK, the web search key): it may hand its MCP children a filtered env, but it fills a
+ *  reference from its own. */
+export function withEnvRefs(servers, names) {
+  if (!servers || !names.length) return servers;
+  const out = {};
+  for (const [n, srv] of Object.entries(servers)) {
+    out[n] = srv && typeof srv === 'object' && typeof srv.command === 'string'
+      ? { ...srv, env: { ...Object.fromEntries(names.map((k) => [k, `\${${k}}`])), ...(isPlain(srv.env) ? srv.env : {}) } }
+      : srv;
+  }
+  return out;
 }
 
 // ── argv ─────────────────────────────────────────────────────────────────────
@@ -240,8 +340,45 @@ export function createQwenNormalizer({ mcpNames = [], cwd = null } = {}) {
 
 // ── errors and auth ──────────────────────────────────────────────────────────
 
-/** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
-export const classifyQwenError = classifyFamilyError;
+/** Qwen Code's own failure words for the shared classifier. */
+const QWEN_ERRORS = Object.freeze({
+  auth: /API_KEY_INVALID|API key not valid|UNAUTHENTICATED|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed|invalid api key|authentication (?:required|failed)|Please set an Auth method|No auth type is selected|must specify the (?:GEMINI|GOOGLE)_API_KEY/i,
+  usageLimit: /per_?day|per day|daily (?:limit|quota)|usage limit|reached your[^.]*\blimit\b/i,
+  rateLimit: /RESOURCE_EXHAUSTED/,
+});
+
+/** Qwen Code's errors: its own, and what the provider it is signed in to answers (Google's API among them).
+ *  @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
+export function classifyQwenError(err) {
+  if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
+  return classifyEngineError(String((err && err.message) || err || ''), QWEN_ERRORS);
+}
+
+/** The user's home as the CLI sees it (`env.HOME`, else the OS's). */
+const homeOf = (env) => (str(env?.HOME).trim() || homedir());
+
+/** The KEY=value lines of dotenv `files` (the first file that sets a key wins; quotes stripped). Never throws.
+ *  Qwen Code loads such files into its own env, so a sign-in may live there. */
+function readDotenv(files) {
+  const out = {};
+  for (const f of files) {
+    let text = '';
+    try { text = readRegularTextSync(f, { follow: true }); } catch { continue; }
+    for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/gm)) {
+      const v = m[2].replace(/^(['"])(.*)\1$/, '$2');
+      if (!(m[1] in out) && v) out[m[1]] = v;
+    }
+  }
+  return out;
+}
+
+/** A settings file's chosen sign-in (`security.auth.selectedType`, or the older top-level `selectedAuthType`). */
+function settingsAuthType(file) {
+  try {
+    const s = JSON.parse(readRegularTextSync(file, { follow: true }));
+    return str(s?.security?.auth?.selectedType) || str(s?.selectedAuthType) || null;
+  } catch { return null; }
+}
 
 /** Qwen Code's getAuthTypeFromEnv: the env alone signs in only when it names a whole provider. */
 function authTypeFromEnv(env) {
@@ -278,60 +415,124 @@ export function qwenEnvPrefixes(given = process.env) {
   return ['QWEN_', ...(QWEN_AUTH_PREFIXES[qwenAuthType(given)] || [])];
 }
 
-/** The run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}. */
-export function qwenPreflight({ bin = qwenDefaultBin(), timeoutMs = 10000, env = process.env } = {}) {
-  return familyPreflight({ bin, cli: QWEN_CLI, env, timeoutMs, label: 'Qwen Code (npm i -g @qwen-code/qwen-code)', binEnv: 'WORCA_QWEN_BIN',
-    signedIn: qwenSignedIn, signInHint: QWEN_SIGNED_OUT_HINT });
+/** The run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}. The binary must run
+ *  (`--version`) and a sign-in be configured: Qwen Code has no status command, so this reads its env and settings files,
+ *  never its credentials. */
+export async function qwenPreflight({ bin = qwenDefaultBin(), timeoutMs = 10000, env = process.env } = {}) {
+  const r = await probeCli(QWEN_CLI, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, ...env } });
+  if (r.refusal) return r;
+  if (r.code === null) return { warning: `could not run ${bin} --version (${r.message})` };
+  if (r.code) return { warning: `${bin} --version exited with code ${r.code}` };
+  return qwenSignedIn(env) ? {} : { refusal: `${bin} is not signed in; ${QWEN_SIGNED_OUT_HINT}`, cause: 'signin' };
 }
 
 // ── spawn ────────────────────────────────────────────────────────────────────
 
-const QWEN_SPEC = Object.freeze({
-  cli: QWEN_CLI,
-  name: 'qwen', label: 'Qwen Code', prefix: QWEN_SESSION_PREFIX,
-  // Qwen signs in through whichever provider it is set to: that provider's env names survive scrub too, no other's.
-  envPrefixes: qwenEnvPrefixes,
-  classify: classifyQwenError, resumeNotFoundRe: QWEN_RESUME_NOT_FOUND_RE,
-  createNormalizer: createQwenNormalizer,
-  askLockdown: QWEN_ASK_LOCKDOWN,
-  prepare({ bin, sys, prompt, model, effort, servers, permissionRules, includeDirs, scratchDir, ask, probe }) {
-    const plan = qwenRulePlan(permissionRules);
-    const mcpServers = servers ? familyMcpServers(servers) : {};
-    const env = { QWEN_CODE_SUPPRESS_YOLO_WARNING: '1', ...(ask ? QWEN_ASK_ENV : {}) };
-    const tier = QWEN_EFFORT_SET.has(effort) ? effort : null;
-    if (plan.deny.length || Object.keys(mcpServers).length || ask || tier) {
-      const file = join(scratchDir(), 'system-settings.json');
-      let doc = qwenSystemSettings({ base: machineSystemSettings(bin), mcpServers, deny: plan.deny });
-      // The spawn's effort: the system settings win over the user's own model.reasoningEffort.
-      if (tier) doc = mergeSettings(doc, { model: { reasoningEffort: tier } });
-      // A chat: worca's lockdown settings win over the machine's; the self-test signs in to its own endpoint.
-      if (ask) doc = mergeSettings(doc, QWEN_ASK_SETTINGS, probe ? { security: { auth: { selectedType: 'openai' } } } : {});
-      writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o644 });
-      env.QWEN_CODE_SYSTEM_SETTINGS_PATH = file;
-    }
-    if (probe) Object.assign(env, probe.env);
-    // The system prompt rides --append-system-prompt; one too long for a command line is folded into stdin instead.
-    const byFlag = !!sys && Buffer.byteLength(sys, 'utf8') <= FAMILY_ARGV_LIMIT;
-    const mcpNames = Object.keys(mcpServers);
-    return {
-      stdin: byFlag ? prompt : foldSystemPrompt(sys, prompt),
-      env,
-      argsFor: (sessionId, resume) => buildQwenArgs({ sessionId, resume, model, systemPrompt: byFlag ? sys : '', includeDirs, mcpNames, ask }),
-    };
-  },
-});
+/** One argv string's limit: Linux caps a single argument at 128 KiB (MAX_ARG_STRLEN); Windows a whole command line at 32 K. */
+const ARGV_LIMIT = process.platform === 'win32' ? 8000 : 100_000;
 
-/** Run one Qwen Code turn (engines/gemini-family.mjs runFamilyProcess). */
-export function runQwenProcess(opts = {}) {
-  return runFamilyProcess(QWEN_SPEC, { ...opts, bin: opts.bin || qwenDefaultBin() });
+/**
+ * Run one Qwen Code turn. Same contract as the Claude adapter: {text, exitCode}, or an Error with `errorClass`.
+ * - The session is named before the spawn (`--session-id`) and emitted at once, so a step paused at any point resumes it.
+ * - The folders worca hands the agent (addDirs, writableDirs) become workspace folders; none may sit in Worca's own home
+ *   outside the run store (writableRootsInWorcaHome), whose path rules Qwen Code holds only in part.
+ * - A read-only spawn refuses: Qwen Code has no read-only mode (its helper jobs run on Claude). A chat (askLockdown) has
+ *   the lockdown above instead: no file tool of its own, so its cwd may sit in Worca's home.
+ * - `probe` ({env}): the chat self-test's endpoint (engines/chat-selftest.mjs).
+ */
+export async function runQwenProcess({
+  cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent, signal, bin, resumeSessionId,
+  addDirs, writableDirs, sandbox, askLockdown, envScrub, envAllowlist, asAgent, mcpConfigPath, spawnEnv: runSpawnEnv,
+  redactValues, maxTurns, permissionRules, probe = null, tryGuard = null,
+} = {}) {
+  bin = bin || qwenDefaultBin();
+  const ask = !!askLockdown;
+  return runEngineTurn({
+    cli: QWEN_CLI, name: 'qwen', sessionOf: (id) => storedSessionOf(QWEN_SESSION_PREFIX, id), sessionKind: 'a Qwen Code session', namesSession: true,
+    classify: classifyQwenError,
+    refuse: () => {
+      if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: worca has no read-only mode for Qwen Code; a read-only job runs on Claude instead`);
+    },
+    // An unknown session is answered before any stream line, so one line rules it out.
+    gone: { re: QWEN_RESUME_NOT_FOUND_RE, gate: 'output' },
+    prepare: ({ emit, scratchDir }) => {
+      // A chat adds no folder: it reads only through worca's MCP tools.
+      const includeDirs = ask ? [] : [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
+      const inHome = ask ? [] : writableRootsInWorcaHome({ cwd, roots: includeDirs });
+      if (inHome.length) throw new Error(`${bin}: refusing to start Qwen Code; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; Qwen Code cannot hold the rules that protect them`);
+      // The agent's prompt names files in its project's store folder (plans, earlier steps' outputs) that Claude reads
+      // wherever they are; Qwen Code's file tools read only the workspace, so a folder in the store brings its project's.
+      for (const p of storeProjectDirs(includeDirs)) if (!includeDirs.includes(p)) includeDirs.push(p);
+
+      const runEnv = cleanRunEnv(runSpawnEnv) ?? undefined;
+      // A chat's MCP child gets what it needs from the CLI's env by reference (withEnvRefs).
+      const refNames = ask ? [...new Set([...Object.keys(runEnv || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])] : [];
+      const servers = ask ? withEnvRefs(readMcpServers(mcpConfigPath, bin), refNames) : readMcpServers(mcpConfigPath, bin);
+      const mcpServers = servers ? qwenMcpServers(servers) : {};
+      const guardOn = hostGuardEnabled();
+      const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
+
+      const { deny } = qwenRulePlan(permissionRules);
+      const overlay = { QWEN_CODE_SUPPRESS_YOLO_WARNING: '1', ...(ask ? QWEN_ASK_ENV : {}) };
+      const tier = QWEN_EFFORT_SET.has(effort) ? effort : null;
+      let staged = null;
+      if (deny.length || Object.keys(mcpServers).length || ask || tier) {
+        staged = scratchDir();
+        const file = join(staged, 'system-settings.json');
+        let doc = qwenSystemSettings({ base: machineSystemSettings(bin), mcpServers, deny });
+        // The spawn's effort: the system settings win over the user's own model.reasoningEffort.
+        if (tier) doc = mergeSettings(doc, { model: { reasoningEffort: tier } });
+        // A chat: worca's lockdown settings win over the machine's; the self-test signs in to its own endpoint.
+        if (ask) doc = mergeSettings(doc, QWEN_ASK_SETTINGS, probe ? { security: { auth: { selectedType: 'openai' } } } : {});
+        writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o644 });
+        overlay.QWEN_CODE_SYSTEM_SETTINGS_PATH = file;
+      }
+      if (probe) Object.assign(overlay, probe.env);
+      // Qwen signs in through whichever provider it is set to: that provider's env names survive scrub, no other's. The run
+      // env carries the MCP servers' ${VAR} values, and a workflow test's try its outward guard (stand-ins first on PATH,
+      // git with no sign-in).
+      const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: qwenEnvPrefixes(process.env), runEnv,
+        overlay, hostPid: guardOn ? process.pid : null, ...(tryGuard ? { tryGuard } : {}) });
+      // The system prompt rides --append-system-prompt; one too long for a command line is folded into stdin instead.
+      const byFlag = !!sys && Buffer.byteLength(sys, 'utf8') <= ARGV_LIMIT;
+      return {
+        file: bin, cwd, env, asAgent, stdin: byFlag ? String(prompt ?? '') : foldSystemPrompt(sys, prompt), cap: turnCapOf(maxTurns),
+        stagedDir: asAgent ? staged : null,
+        attempt: (session) => {
+          const id = session || randomUUID();
+          emit({ type: 'session', sessionId: QWEN_SESSION_PREFIX + id });
+          return {
+            args: buildQwenArgs({ sessionId: id, resume: !!session, model, systemPrompt: byFlag ? sys : '', includeDirs, mcpNames: Object.keys(mcpServers), ask }),
+            normalizer: createQwenNormalizer({ mcpNames: Object.keys(servers || {}), cwd }),
+          };
+        },
+      };
+    },
+  }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
 // ── chat ─────────────────────────────────────────────────────────────────────
 
+/** `a` is at least `b` (dotted numbers; a pre-release tag ignored). */
+export function versionAtLeast(a, b) {
+  const n = (v) => String(v).replace(/^[^0-9]*/, '').split(/[.-]/).slice(0, 3).map((x) => Number.parseInt(x, 10) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return true;
+}
+
 /** Can this qwen be locked down for a chat? Every flag in QWEN_ASK_FLAGS, and the version the lockdown was verified on.
  *  Never rejects: {refusal} or {}. */
-export function qwenAskSupport({ bin = qwenDefaultBin(), timeoutMs = 15000 } = {}) {
-  return familyAskSupport({ bin, cli: QWEN_CLI, timeoutMs, flags: QWEN_ASK_FLAGS, minVersion: QWEN_ASK_MIN_VERSION, label: 'Qwen Code', install: 'npm i -g @qwen-code/qwen-code', binEnv: 'WORCA_QWEN_BIN' });
+export async function qwenAskSupport({ bin = qwenDefaultBin(), timeoutMs = 15000 } = {}) {
+  const run = (flag) => probeCli(QWEN_CLI, bin, [flag], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+  const v = await run('--version');
+  if (v.refusal) return { refusal: v.refusal };
+  if (v.code === null) return { refusal: `could not ask ${bin} its version (${v.message})` };
+  const version = v.stdout.trim().split('\n')[0];
+  if (!versionAtLeast(version, QWEN_ASK_MIN_VERSION)) return { refusal: `this ${bin} is ${version || 'of an unknown version'}; a chat needs Qwen Code ${QWEN_ASK_MIN_VERSION} or newer; update it (npm i -g @qwen-code/qwen-code)` };
+  const { stdout: help = '' } = await run('--help');
+  const missing = QWEN_ASK_FLAGS.filter((f) => !new RegExp(`(^|\\s)${f.replace(/-/g, '\\-')}(\\s|=|$)`, 'm').test(help));
+  return missing.length ? { refusal: `this ${bin} has no ${missing.join(', ')} to lock a chat down; update Qwen Code to ${QWEN_ASK_MIN_VERSION} or newer` } : {};
 }
 
 /** The user config files a Qwen Code chat reads (a change re-runs the self-test). */

@@ -599,7 +599,8 @@ const depthOf = (byId, n) => (n.parent && byId[n.parent] ? 1 + depthOf(byId, byI
 
 // ───────────────────────────────────────── SVG ─────────────────────────────────────────
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// Its own escaper, the same rule as src/shared/html.mjs: the docs site and the architecture viewer ship this file alone.
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const badgesOf = (n, m) => { const t = n.instance ? (n.ownTechnology || '') : (m.deployment[n.id] ? n.technology : ''); return t ? t.split(' · ').map((s) => s.trim()).filter(Boolean) : []; };
 
 function renderSVG(view, lay, m, pal, opts = {}) {

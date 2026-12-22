@@ -778,6 +778,8 @@ const RESULT_HOOKS = [
     'screenshot_tab', 'onShowFiles', { tabId: 'tab_a1' }],
   ['onProxyProposal fires on the propose_network_proxy_change result', 'propose_network_proxy_change', 'onProxyProposal', { upstream: 'proxy2.acme.test:3128' }],
   ['onProxyFlagProposal fires on the propose_corporate_proxy_on result', 'propose_corporate_proxy_on', 'onProxyFlagProposal', { note: 'office' }],
+  ['onModelProposal fires on the propose_model_change result', 'propose_model_change', 'onModelProposal', { kind: 'add', id: 'gpt-5.5' }],
+  ['onActionsProposal fires on the propose_actions_change result', 'propose_actions_change', 'onActionsProposal', { kind: 'project', projectKey: 'p-00000001' }],
   ['onMcpProposal fires on the propose_mcp_change result', 'propose_mcp_change', 'onMcpProposal', { kind: 'add', name: 'github', type: 'stdio', command: 'npx' }],
 ];
 

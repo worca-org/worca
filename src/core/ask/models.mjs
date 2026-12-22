@@ -15,7 +15,7 @@ import { resolveSetting } from '../settings-cascade.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { chatDescriptor, chatEngineNotInstalled as realNotInstalled } from '../engines/chat.mjs';
 import { engineSetupDocs } from '../../shared/engine-setup.mjs';
-import { harnessesOf, runsOn, effortsOn } from '../../shared/connections.mjs';
+import { harnessesOf, runsOn, effortsOn, PROVIDER_LABELS } from '../../shared/connections.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { ROLE_DEFAULT_HARNESSES } from '../role-defaults.mjs';
 
@@ -55,8 +55,6 @@ function realIsOpenRouterModel(id) {
     return !!e && isOpenRouterEntry(e.upstream, providerConfig('openai'));
   } catch { return false; }
 }
-/** The Models › Providers row each bridged provider is set up on. */
-const PROVIDER_ROW = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
 
 /**
  * @param {{
@@ -222,7 +220,7 @@ export function createAskModels({
         if (m.bridgedHost) entry.bridgedHost = m.bridgedHost;
         if (m.needsSignIn) {
           entry.needsSignIn = true;
-          const row = isOpenRouterModel(m.id) ? 'OpenRouter' : PROVIDER_ROW[m.bridged] || m.bridged;
+          const row = isOpenRouterModel(m.id) ? 'OpenRouter' : PROVIDER_LABELS[m.bridged] || m.bridged;   // the Models › Providers row it is set up on
           entry.signInMessage = m.signInReason === 'no_key' ? `No API key for ${row}: Models › Providers › ${row}.`
             : `Not signed in to ${row}: Models › Providers › ${row}.`;
         }

@@ -13,6 +13,7 @@
 // frame of a member's run, found through a member → sequence index rebuilt from every answer; a member the tab holds
 // reads its live run's state. No state in module scope.
 import { snapshotFromState } from '../ask-run-card.mjs';
+import { createRunReads } from './run-source.mjs';
 import { runFactsOf, stepFactsOf, fileFactsOf, groupFactsOf } from '../../../src/shared/chat-widgets/facts.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 
@@ -20,17 +21,18 @@ const FILE_FRAMES = new Set(['artifact', 'artifact-gone', 'done']);
 const MEMBER_FRAMES = new Set(['done', 'error']);
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
 const sequenceUrl = (id) => `/api/run-sequences/${encodeURIComponent(id)}`;
-const runUrl = (id) => `/api/ask/runs/${encodeURIComponent(id)}`;
 const filesUrl = (id) => `/api/runs/${encodeURIComponent(id)}/artifacts`;
 
 /**
- * @param {{ runStore?: { get(runId), byPipeline(pid), subscribe(fn) }|null, fetch: Function, now?: () => number,
- *   onChange: () => void, debounceMs?: number, rehydrateMs?: number }} deps
+ * @param {{ runStore?: { get(runId), byPipeline(pid), subscribe(fn) }|null, fetch: Function, reads?: object|null,
+ *   now?: () => number, onChange: () => void, debounceMs?: number, rehydrateMs?: number }} deps `reads` the panel's
+ *   shared run reads (run-source.mjs createRunReads); its own over `fetch` without them
  * @returns {{ facts(kind: string, id: string): any, want(targets: Array<{ kind: string, id: string }>): void,
  *   refOf(runId: string): object|null, again(): void, destroy(): void }}
  */
-export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now(), onChange, debounceMs = 400,
+export function createWidgetFacts({ runStore = null, fetch, reads = null, now = () => Date.now(), onChange, debounceMs = 400,
   rehydrateMs = 30000 }) {
+  const reader = (reads || createRunReads({ fetch, now, rereadMs: rehydrateMs })).reader();
   let destroyed = false;
   let wanted = new Map();        // `${kind}:${id}` → { kind, id }
   const rest = new Map();        // run id → { snap: undefined|null|object, runId, inflight, readFor, failedAt, fails, timer, retry }
@@ -74,21 +76,15 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
 
   // ---- a run over REST (GET /api/ask/runs/:id) ----
 
-  async function readRun(id, e) {
+  /** `how`: createRunReads' three ways. Only the 30 s read of a run that goes on may take another reader's answer. */
+  async function readRun(id, e, how = 'fresh') {
     e.inflight = true;
     const forStatus = e.want;
-    let res;
-    let body = null;
-    try {
-      res = await fetch(runUrl(id));
-      if (res.ok) body = await res.json();
-    } catch {
-      res = null;
-    }
+    const { status, body } = await reader[how](id);
     if (destroyed || rest.get(id) !== e) return;
     e.inflight = false;
-    const snap = res && res.ok && body ? snapshotFromState(body.state, { now: now(), extras: body.extras || null }) : null;
-    if (res && res.status === 404) {
+    const snap = body ? snapshotFromState(body.state, { now: now(), extras: body.extras || null }) : null;
+    if (status === 404) {
       e.snap = null;
       succeeded(e);
     } else if (!snap) {
@@ -104,7 +100,7 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
         clearTimeout(e.timer);
         e.timer = setTimeout(() => {
           e.timer = null;
-          if (!destroyed && rest.get(e.id) === e && wantsRun(e.id) && !e.inflight) readRun(e.id, e);
+          if (!destroyed && rest.get(e.id) === e && wantsRun(e.id) && !e.inflight) readRun(e.id, e, 'due');
         }, rehydrateMs);
       }
     }
@@ -122,7 +118,7 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     const stale = e.snap === undefined || (forStatus && e.snap !== null && e.readFor !== forStatus);
     if (stale && e.failedAt == null) {   // after a failure the retry reads (or again())
       e.want = forStatus;
-      readRun(id, e);
+      readRun(id, e, forStatus ? 'fresh' : 'first');
     }
     return e;
   }

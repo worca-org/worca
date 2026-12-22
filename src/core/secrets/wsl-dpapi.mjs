@@ -61,18 +61,18 @@ export function runWithInput(file, args, { input = '', timeoutMs = RUN_TIMEOUT_M
     }
     const timer = setTimeout(kill, timeoutMs);
     signal?.addEventListener('abort', kill, { once: true });
-    child.stdout.on('data', (b) => {
+    child.stdout?.on('data', (b) => {
       if (size >= STDOUT_CAP) return;
       const part = b.subarray(0, STDOUT_CAP - size);
       size += part.length;
       chunks.push(part);
     });
-    child.stderr.on('data', () => {});
-    child.stdin.on('error', () => {});
+    child.stderr?.on('data', () => {});
+    child.stdin?.on('error', () => {});
     child.on('error', () => finish({ code: null, stdout: '' }));
     child.on('close', (code) => finish({ code, stdout: Buffer.concat(chunks).toString('utf8') }));
     if (signal?.aborted) { kill(); return; }
-    child.stdin.end(input);
+    child.stdin?.end(input);
   });
 }
 

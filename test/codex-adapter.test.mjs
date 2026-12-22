@@ -274,11 +274,23 @@ test('runCodexProcess: resume reads the stored cumulative usage and charges the 
   assert.deepEqual(JSON.parse(readFileSync(join(dir, '00000000-0000-4000-8000-000000000001.json'), 'utf8')).input, 56809, 'the new cumulative usage is stored');
 });
 
-test('runCodexProcess: turn.failed rejects with the codex message even on exit 0', POSIX, async () => {
+test('runCodexProcess: a fresh turn stores its thread\'s usage for the next resume', POSIX, async () => {
   const dir = tmp();
-  const f = fakeCodex(dir, { fixture: new URL('turn-failed.jsonl', FIX).pathname, code: 0 });
-  const err = await runCodexProcess({ cwd: dir, bin: f.bin, prompt: 'P', onEvent: () => {}, usageDir: dir }).then(() => null, (e) => e);
-  assert.match(err.message, /not supported when using Codex with a ChatGPT account/);
+  const f = fakeCodex(dir, { fixture: new URL('exec-command.jsonl', FIX).pathname });
+  const events = [];
+  await runCodexProcess({ cwd: dir, bin: f.bin, prompt: 'P', onEvent: (e) => events.push(e), usageDir: dir });
+  const { sessionId } = events.find((e) => e.type === 'session');
+  const stored = JSON.parse(readFileSync(join(dir, `${codexThreadOf(sessionId)}.json`), 'utf8'));
+  assert.equal(stored.output, events.find((e) => e.type === 'result').usage.output_tokens);
+});
+
+test('runCodexProcess: turn.failed rejects with the codex message even on exit 0, and says it once on exit 1', POSIX, async () => {
+  for (const code of [0, 1]) {
+    const dir = tmp();
+    const f = fakeCodex(dir, { fixture: new URL('turn-failed.jsonl', FIX).pathname, code });
+    const err = await runCodexProcess({ cwd: dir, bin: f.bin, prompt: 'P', onEvent: () => {}, usageDir: dir }).then(() => null, (e) => e);
+    assert.equal(err.message.split('not supported when using Codex with a ChatGPT account').length, 2, err.message);
+  }
 });
 
 test('runCodexProcess: a non-zero exit with only stderr surfaces stderr and its class', POSIX, async () => {

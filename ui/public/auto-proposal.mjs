@@ -8,19 +8,23 @@ import { mountStaticGraph } from './graph/view.mjs';
 import { mountProposalGraph } from './graph/proposal-host.mjs';
 import { manifestPortsFn, manifestTemplate, manifestAgents } from './graph/run-decor.mjs';
 import { FLOW_SCALE } from './graph/model.mjs';
+import { fmtUsd } from '../../src/shared/format.mjs';
+import { h, svg } from './dom.mjs';
 
 export const AUTO_PROPOSAL_ORDER_CARD = Object.freeze(['name', 'reason', 'signals', 'fp', 'graph', 'loops', 'match', 'warnings', 'meta']);
 export const AUTO_PROPOSAL_ORDER_QPANEL = Object.freeze(['reason', 'signals', 'fp', 'name', 'graph', 'loops', 'match', 'warnings', 'meta']);
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICO = {
   pencil: '<path d="M4 20h4l10.5-10.5a2 2 0 0 0-4-4L4 16v4z"/><path d="M13 7l4 4"/>',
   check: '<path d="M5 13l4 4L19 7"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
 };
-function h(doc, tag, cls, text) { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-function icon(doc, inner, cls) { const s = doc.createElementNS(SVG_NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls); s.innerHTML = inner; return s; }
-const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+/** The stylesheet strokes these: no width, fill or stroke of their own. */
+function icon(doc, inner, cls) {
+  const s = svg(doc, 'svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: cls || null });
+  s.innerHTML = inner;
+  return s;
+}
 
 /** Loop lines from the manifest: every loop wire with a budget, ONE hop through an `or` valve (A20). */
 export function proposalLoops(manifest) {
@@ -175,7 +179,7 @@ export function renderAutoProposal(proposal, {
   const agents = Object.keys(p.nodes || {}).length;
   const cost = costUsd == null ? p.costUsd : costUsd;
   const r = rounds == null ? p.round : rounds;
-  parts.meta = h(doc, 'div', 'ask-wfcard-meta', `classifier ≈ ${fmtUsd(cost)} · ${agents} agent${agents === 1 ? '' : 's'} · ${loops.length} loop${loops.length === 1 ? '' : 's'}${r > 1 ? ` · ${r} rounds` : ''}`);
+  parts.meta = h(doc, 'div', 'ask-wfcard-meta', `classifier ≈ ${fmtUsd(cost, { empty: '$0.00', round: 'fixed' })} · ${agents} agent${agents === 1 ? '' : 's'} · ${loops.length} loop${loops.length === 1 ? '' : 's'}${r > 1 ? ` · ${r} rounds` : ''}`);
 
   for (const key of order) if (parts[key]) el.appendChild(parts[key]);
 

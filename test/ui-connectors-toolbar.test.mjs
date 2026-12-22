@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createMcpView } from '../ui/public/mcp-view.mjs';
+import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -188,6 +189,12 @@ test('a deep link clears the servers filters, so the routed row is on the page',
   click(chip(host, 'no-set'));
   await ctl.show('servers/plugin%3Aacme%2Fsentry');
   assert.ok(host.querySelector('.cx-row[data-server="plugin:acme/sentry"]'));
+});
+
+test('a list that could not be read because Worca is gone says so once', async () => {
+  const { host, ctl } = mount({ over: { 'GET /api/mcp/servers': { ok: false, status: 0, data: { error: UNREACHABLE_READ } } } });
+  await ctl.show('servers');
+  assert.match(host.querySelector('.empty-line.is-err').textContent, /Could not load serversWorca's server could not be reached\. Nothing changed\.Try again$/);
 });
 
 test('a load error says what, why and that nothing changed, with Try again', async () => {

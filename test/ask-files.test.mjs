@@ -224,7 +224,7 @@ test('isInside: the case-FOLD is platform-injected — win32/darwin fold, linux 
   assert.equal(isInside(P('', 'Work', 'Tree'), P('', 'work', 'tree', 'a.png'), { fold: false }), false);
   assert.equal(isInside(P('', 'work', 'tree'), P('', 'work', 'tree'), { fold: false }), true, 'the root itself is inside');
   assert.equal(isInside(P('', 'work', 'tree'), P('', 'work', 'treehouse', 'a.png'), { fold: false }), false, 'a sibling that merely shares the prefix is NOT inside');
-  assert.equal(isInside(P('', 'work', 'tree'), P('', 'work', 'tree', '..', 'a.png'), { fold: false }), true, 'callers pass REALPATHS; this never normalizes');
+  assert.equal(isInside(P('', 'work', 'tree'), P('', 'work', 'tree', '..', 'a.png'), { fold: false }), false, 'a `..` leads out');
 });
 
 test('snapshotAskFiles: an exact-case root contains its file on every platform', async () => {

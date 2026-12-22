@@ -11,7 +11,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
 import { memoryRoot, projectScope, GLOBAL_SCOPE, writeMemory, readMemory, removeMemory, listSnapshots, setMemoryExtra } from '../src/core/memory-store.mjs';
-import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import {
   queueTeamChanges, flushTeamMemory, refreshTeamLayer, teamMemoryStatus, teamMemorySettingChanged, teamMemoryRoot, deleteTeamNote,
   readTeamSnapshot, contentHash,
@@ -26,7 +26,7 @@ const homeB = tmpDir('worca-home-b-');
 useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL
 useTempHome(after);
 after(() => { rmSync(root, { recursive: true, force: true }); rmSync(homeB, { recursive: true, force: true }); });
-afterEach(() => { _testing.reset(); metricsTesting.reset(); });
+afterEach(() => { _testing.reset(); teamGit.reset(); });
 
 const NOW = '2026-10-16T10:00:00.000Z';
 const noSleep = { sleep: async () => {} };
@@ -182,7 +182,7 @@ test('an opted-out project never runs git; switching on uploads nothing that exi
   const dirC = cloneAs(root, 'machineA', bareC, 'billing');
   const keyC = (await addProject({ name: 'billing', path: dirC })).find((p) => p.name === 'billing').key;
   const calls = [];
-  metricsTesting.setGit(async (cwd, args, opts) => { calls.push(cwd); return metricsTesting.defaultGit(cwd, args, opts); });
+  teamGit.setGit(async (cwd, args, opts) => { calls.push(cwd); return teamGit.defaultGit(cwd, args, opts); });
   await writeMemory(memoryRoot(), projectScope(keyC), 'old-note', note('Existed before', 'Written while off.'), { source: 'user', now: NOW });
   assert.deepEqual(await queueTeamChanges(keyC, ['old-note']), { queued: [], blocked: [], skipped: 'disabled' });
   assert.equal((await flushTeamMemory(keyC, noSleep)).skipped, 'disabled');
@@ -321,12 +321,12 @@ test('offline: a failed fetch is not retried by every caller within the fetch TT
     assert.equal(failed.fetched, false, 'explicit: tried, failed, the last snapshot serves');
     assert.ok(failed.error, 'and the caller is told why (the run log, `worca memory team on`)');
     let fetches = 0;
-    metricsTesting.setGit(async (cwd, args, opts) => { if (args[0] === 'fetch') fetches++; return metricsTesting.defaultGit(cwd, args, opts); });
+    teamGit.setGit(async (cwd, args, opts) => { if (args[0] === 'fetch') fetches++; return teamGit.defaultGit(cwd, args, opts); });
     await Promise.all([refreshTeamLayer(keyA), refreshTeamLayer(keyA), refreshTeamLayer(keyA)]);
     assert.equal(fetches, 0, 'within the TTL after a failed fetch, nobody fetches again');
   } finally {
     git(dirA, 'remote', 'set-url', 'origin', url);
-    metricsTesting.reset();
+    teamGit.reset();
   }
   assert.equal((await refreshTeamLayer(keyA, { maxAgeMs: 0 })).fetched, true, 'online again: an explicit refresh fetches');
 });

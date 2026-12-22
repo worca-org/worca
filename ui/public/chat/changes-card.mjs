@@ -1,6 +1,8 @@
 // ui/public/chat/changes-card.mjs — the "Changes to …" proposal card (type 'changes'). Chrome: .ask-mcard.
 // Plan 08 (C5, 08-3): moved from ui/public/shape/changes-card.mjs, which keeps the feature's wording and wraps
 // buildChangesChatCard with it.
+import { h as make } from '../dom.mjs';
+
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');
 const APPLIED = {
   round: (r) => `Round ${r.round} started · ${r.pr ? `push it to update PR #${r.pr}` : "it reports into the run's card"}`,
@@ -10,7 +12,7 @@ const APPLIED = {
 };
 
 export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
-  const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const l = card.landing;
   if (state === 'declined') { const s = h('div', 'ask-card-stub ask-actcard-stub', `Not now: ${l.title}`); s.dataset.changesCard = 'declined'; return s; }
   const root = h('div', `ask-card ask-mcard ask-changescard is-${state}`);

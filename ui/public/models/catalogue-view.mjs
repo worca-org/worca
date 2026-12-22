@@ -2,23 +2,11 @@
 // side panel (PAN-1…PAN-6) from catalogue-model.mjs's view models. Pure DOM: `doc` is injected, nothing is fetched
 // and no listener is bound. app.js finds every control by its class and data-* and owns the events, the menus and
 // the copy button's click.
+import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { copyButton } from '../copy-button.mjs';
 import { markTile, VENDOR_MARKS } from './brand-marks.mjs';
-
-const el = (doc, tag, cls, text) => {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
-
-const button = (doc, cls, text) => {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-};
 
 /** The filter chips in toolbar order; "Just imported" only while the page knows what was imported. */
 const FILTERS = Object.freeze([['all', 'All'], ['used', 'In use'], ['setup', 'Needs setup'], ['imported', 'Just imported']]);
@@ -44,7 +32,7 @@ function toolbar(doc, vm, { query, filter, source }) {
   const counts = vm.chips || {};
   for (const [key, word] of FILTERS) {
     if (key === 'imported' && counts.imported == null) continue;
-    const chip = button(doc, 'filter-chip', word);
+    const chip = button(doc, word, { cls: 'filter-chip' });
     chip.dataset.filter = key;
     chip.setAttribute('aria-pressed', String(filter === key));
     chip.append(el(doc, 'span', 'n', String(counts[key] ?? 0)));
@@ -69,7 +57,7 @@ function subHead(doc, engine, s) {
   head.append(el(doc, 'span', 'mdl-sub-name', s.name), el(doc, 'span', 'badge', String(s.count)));
   if (s.state) head.append(stateWord(doc, s.state));
   if (s.fixRow && s.state) {
-    const fix = button(doc, 'btn btn-sm mdl-fix', s.state.fix);
+    const fix = button(doc, s.state.fix, { size: 'sm', cls: 'mdl-fix' });
     fix.dataset.row = s.fixRow;
     head.append(fix);
   }
@@ -85,7 +73,7 @@ function subHead(doc, engine, s) {
 
 /** button.row-btn.mdl-row.mdl-cols: model (mark, name, chip), used by, status, chevron. */
 function modelRow(doc, r) {
-  const row = button(doc, 'row-btn mdl-row mdl-cols');
+  const row = button(doc, null, { cls: 'row-btn mdl-row mdl-cols' });
   row.dataset.id = r.id;
   if (r.used) row.classList.add('mdl-used');
   if (r.selected) row.classList.add('mdl-sel');
@@ -104,7 +92,7 @@ function harnessGroup(doc, g) {
   sect.dataset.engine = g.engine;
   sect.setAttribute('aria-label', g.name);
   const head = el(doc, 'div', 'mdl-grp-head');
-  const toggle = button(doc, 'row-btn mdl-grp-toggle');
+  const toggle = button(doc, null, { cls: 'row-btn mdl-grp-toggle' });
   toggle.setAttribute('aria-expanded', String(!!g.open));
   const caret = el(doc, 'span', 'mdl-grp-caret');
   caret.append(icon(doc, 'chevron', 16));
@@ -115,7 +103,7 @@ function harnessGroup(doc, g) {
   if (g.isDefault) toggle.append(el(doc, 'span', 'badge slate', 'Default'));
   if (g.beta) toggle.append(el(doc, 'span', 'badge blue', 'Beta'));
   if (g.state) toggle.append(stateWord(doc, g.state));
-  const more = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-grp-more');
+  const more = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-grp-more' });
   more.setAttribute('aria-label', `More for ${g.name}`);
   more.append(icon(doc, 'more', 16));
   head.append(toggle, more);
@@ -144,7 +132,7 @@ function harnessGroup(doc, g) {
  *     section.mdl-grp[data-engine] per group:
  *       div.mdl-grp-head: button.row-btn.mdl-grp-toggle[aria-expanded] (chevron icon, harness markTile lg, span.mdl-grp-title,
  *         span.badge for nBuilt (> 0), customText, hiddenText; span.badge.slate "Default"; span.badge.blue "Beta";
- *         span.mdl-st.<tone> when state), button.btn.btn-quiet.btn-sm.btn-icon.mdl-grp-more[aria-label="More for <name>"] (icon more)
+ *         span.mdl-st.<tone> when state), button.btn.btn-sm.btn-quiet.btn-icon.mdl-grp-more[aria-label="More for <name>"] (icon more)
  *       div.mdl-grp-body only when open: div.mdl-note with emptyText when set, then per sub: div.mdl-sub-h[data-sub] (name, span.badge count, span.mdl-st.<tone>
  *         when state, button.btn.btn-sm.mdl-fix[data-row] with state.fix when fixRow; on the built-in sub the switch
  *         row: makeSwitch label "Hide built-in models", ariaLabel hide.ariaLabel, checked hide.on, inputClass
@@ -168,7 +156,7 @@ export function renderCatalogue(vm, { doc = globalThis.document, query = '', fil
   root.append(scroll);
   if (v.noMatch) {
     const none = el(doc, 'div', 'mdl-nomatch');
-    none.append(el(doc, 'span', 'mdl-nomatch-text', 'No model matches'), button(doc, 'btn btn-sm mdl-show-all', 'Show all'));
+    none.append(el(doc, 'span', 'mdl-nomatch-text', 'No model matches'), button(doc, 'Show all', { size: 'sm', cls: 'mdl-show-all' }));
     root.append(none);
   }
   return root;
@@ -178,7 +166,7 @@ export function renderCatalogue(vm, { doc = globalThis.document, query = '', fil
 function actionRow(doc, a) {
   const row = el(doc, 'div', 'mdl-acts');
   if (a.test && a.test.shown) {
-    const test = button(doc, 'btn btn-sm mdl-act', 'Test');
+    const test = button(doc, 'Test', { size: 'sm', cls: 'mdl-act' });
     test.dataset.act = 'test';
     if (a.test.disabled) {
       test.disabled = true;
@@ -190,12 +178,12 @@ function actionRow(doc, a) {
   }
   for (const [key, word] of [['edit', 'Edit'], ['duplicate', 'Duplicate'], ['copy', 'Edit a copy'], ['promote', 'Promote to global']]) {
     if (!a[key]) continue;
-    const b = button(doc, 'btn btn-sm mdl-act', word);
+    const b = button(doc, word, { size: 'sm', cls: 'mdl-act' });
     b.dataset.act = key;
     row.append(b);
   }
   if (a.del) {
-    const more = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-act-more');
+    const more = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-act-more' });
     more.setAttribute('aria-label', 'More');
     more.append(icon(doc, 'more', 16));
     row.append(more);
@@ -234,7 +222,7 @@ export function renderModelPanel(panel, { doc = globalThis.document } = {}) {
   const titles = el(doc, 'div', 'mdl-side-titles');
   titles.append(el(doc, 'h2', 'mdl-side-title', panel.name));
   if (panel.state) titles.append(stateWord(doc, panel.state));
-  const close = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-side-close');
+  const close = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-side-close' });
   close.setAttribute('aria-label', 'Close');
   close.append(icon(doc, 'x', 16));
   head.append(mark(doc, panel.mark, 'lg'), titles, close);
@@ -267,7 +255,7 @@ export function renderModelPanel(panel, { doc = globalThis.document } = {}) {
   if (panel.uses && panel.uses.length) {
     const list = el(doc, 'div', 'mdl-uses');
     for (const u of panel.uses) {
-      const b = button(doc, 'row-btn mdl-use');
+      const b = button(doc, null, { cls: 'row-btn mdl-use' });
       b.dataset.engine = u.engine;
       b.dataset.kind = u.kind;
       b.append(el(doc, 'span', 'mdl-use-label', u.label), el(doc, 'span', 'mdl-use-kind', u.kindText));

@@ -8,6 +8,7 @@
 
 import { LIMITS, MAP_VERSION } from './limits.mjs';
 import { redactSecrets } from './redact.mjs';
+import { isObj } from '../is.mjs';
 
 export const KINDS = Object.freeze(['http', 'grpc', 'graphql', 'topic', 'pkg', 'db', 'service', 'other']);
 export const KIND_LABELS = Object.freeze({ http: 'REST API', grpc: 'gRPC', graphql: 'GraphQL',
@@ -35,7 +36,6 @@ export function confidenceRank(c) {
   return i < 0 ? 99 : i;
 }
 
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
 const nonEmpty = (v) => isStr(v) && v.trim().length > 0;
 const keySet = (keys) => (keys == null ? null : new Set(keys instanceof Set ? keys : Array.isArray(keys) ? keys : []));

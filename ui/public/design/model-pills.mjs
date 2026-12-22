@@ -11,12 +11,15 @@ import { icon } from '../icons.mjs';
 import { modelGroups } from '../../../src/shared/connections.mjs';
 import { ROLE_LABELS } from '../../../src/shared/model-roles.mjs';
 import { DESIGN_AGENT_LABELS } from '../../../src/shared/design-names.mjs';
+import { splitModels as splitFamilies } from '../models/model-family.mjs';
+import { checkMark } from '../ask/composer-parts.mjs';
+import { h } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 export const PILL_ROLES = Object.freeze(['lead', 'builder']);
 /** The model role each agent falls back to (shared/model-roles.mjs SLOT_ROLES designLead / designBuilder). */
 const ROLE_OF = Object.freeze({ lead: 'deep', builder: 'everyday' });
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' && v ? v : null);
 
 /** A `{model, effort?}` pick with a model, else null. */
@@ -88,35 +91,8 @@ export function pillView(role, pick, opts) {
   return { agent, model, effort: shownEffort, title: `${agent} · ${model}${shownEffort ? ` · ${shownEffort}` : ''} (${from})`, isDefault: !pick };
 }
 
-/** The family a model belongs to, so the main pane lists one of each (ask-panel.mjs familyKey). */
-function familyKey(m) {
-  if ((m.engine || 'claude') === 'copilot' && m.id.startsWith('copilot/')) {
-    return `copilot:${(m.id.slice('copilot/'.length).match(/^[a-z]+(?:-[a-z]+)*/) || ['other'])[0]}`;
-  }
-  const fam = (m.id.match(/^claude-(opus|fable|sonnet|haiku)-/) || [])[1];
-  if (fam) return `claude:${fam}`;
-  const codexFam = (m.engine || 'claude') === 'codex' && (m.id.match(/^gpt-[\d.]+-([a-z][a-z0-9-]*)$/) || [])[1];
-  if (codexFam) return `codex:${codexFam}`;
-  if (m.custom === 'plugin' && m.plugin) return `plugin:${m.plugin}`;
-  return 'other';
-}
-
-/** The main pane's models and More models' (ask-panel.mjs splitCatalog): the first of each family up front, the
- *  person's own models always, and `current` (the pick) up front so its ✓ shows. */
-export function splitModels(models, current) {
-  const primary = [];
-  const rest = [];
-  const seen = new Set();
-  for (const m of models || []) {
-    if (m.hidden && m.id !== current) continue;
-    if (m.needsSignIn && m.id !== current) continue;
-    if (m.custom === 'global') { primary.push(m); continue; }
-    const fam = familyKey(m);
-    if (seen.has(fam) && m.id !== current) rest.push(m);
-    else { seen.add(fam); primary.push(m); }
-  }
-  return { primary, rest };
-}
+/** The main pane's models and More models': the Chat picker's split, with `current` (the pick) up front. */
+export const splitModels = (models, current) => splitFamilies(models, { current });
 
 /**
  * Two pickers, `Lead` and `Builders`, in one `span.dz-models`.
@@ -134,12 +110,7 @@ export function splitModels(models, current) {
  *   engine: () => string|null, reset: () => void, destroy: () => void}}
  */
 export function createModelPills({ doc, win = doc.defaultView || globalThis, fetch: fetchFn, url, mode = 'down', parent = null, save = null, onChange = () => {}, seed = null }) {
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const el = make('span', 'dz-models');
   el.setAttribute('role', 'group');
   el.setAttribute('aria-label', 'Models');
@@ -186,11 +157,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     }
   }
 
-  function checkMark() {
-    const c = make('span', 'ask-model-check');
-    c.append(icon(doc, 'check', 12));
-    return c;
-  }
   /** A row of the menu, as ask-panel.mjs menuItem. */
   function menuItem(cls, onPick) {
     const b = make('button', `menu-item ask-pop-item ${cls}`.trim());
@@ -228,7 +194,7 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
         void choose(role, { model: m.id, ...(coerceEffort(m.id, curEffort, opts) ? { effort: coerceEffort(m.id, curEffort, opts) } : {}) });
       });
       item.append(make('span', 'ask-model-name', str(m.label) || m.id));
-      if (own && own.model === m.id) item.append(checkMark());
+      if (own && own.model === m.id) item.append(checkMark(doc));
       return item;
     };
     const byConnection = (models) => {
@@ -247,7 +213,7 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
           void choose(role, { model: current, effort: e });
         });
         item.append(make('span', 'ask-model-name', e));
-        if (e === curEffort) item.append(checkMark());
+        if (e === curEffort) item.append(checkMark(doc));
         rows.push(item);
       }
     } else if (pane === 'more') {
@@ -262,7 +228,7 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
       });
       def.title = `From ${sourceText(role, d.source, opts.label)}`;
       def.append(make('span', 'ask-model-name', 'Default'), make('span', 'ask-pop-row-value', shortModel(d.model, opts.models) || `${opts.label}'s default`));
-      if (!own) def.append(checkMark());
+      if (!own) def.append(checkMark(doc));
       rows.push(def);
       byConnection(split.primary);
       if (!opts.models.length) rows.push(make('div', 'ask-pop-empty', `No ${opts.label} model in the catalog`));

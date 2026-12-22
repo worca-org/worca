@@ -15,6 +15,7 @@
 import { appConfigured, loadAppConfig, mintInstallationToken } from './github-app.mjs';
 import { currentBillTo } from './billing.mjs';
 import { personGithubToken } from './broker-client.mjs';
+import { withGitConfig } from './git-guard.mjs';
 
 /** Every variable that carries a GitHub credential. Never reaches an agent. */
 export const GITHUB_CREDENTIAL_KEYS = Object.freeze([
@@ -32,16 +33,18 @@ export function stripGithubCredentials(env) {
   return out;
 }
 
-/** { mode: 'none'|'single'|'split'|'app', read, write }: tokens by role (null when none, and
- *  always in App mode, where githubEnv mints one per call). Split mode falls back to the
- *  single token for a role it leaves unset. App mode wins over both. */
+/** The token rule every code host shares: { mode: 'none'|'single'|'split', read, write } from its one token for
+ *  everything and its tokens by role (null when unset). Split mode falls back to the single token for a role it leaves
+ *  unset. */
+export function tokenMode(single, read, write) {
+  return { mode: read || write ? 'split' : single ? 'single' : 'none', read: read || single, write: write || single };
+}
+
+/** tokenMode for GitHub, plus mode 'app', which wins over both: its tokens are null, githubEnv mints one per call. */
 export function readGithubCredentials(env = process.env) {
   if (appConfigured(env)) return { mode: 'app', read: null, write: null };
   const single = val(env.GH_TOKEN) || val(env.GITHUB_TOKEN) || null;
-  const r = val(env.WORCA_GH_READ_TOKEN) || null;
-  const w = val(env.WORCA_GH_WRITE_TOKEN) || null;
-  const mode = r || w ? 'split' : single ? 'single' : 'none';
-  return { mode, read: r || single, write: w || single };
+  return tokenMode(single, val(env.WORCA_GH_READ_TOKEN) || null, val(env.WORCA_GH_WRITE_TOKEN) || null);
 }
 
 // The helper git runs for github.com: it answers `get` with the token worca put in
@@ -165,14 +168,5 @@ async function personReadEnv(base, person, now) {
 function withToken(base, token) {
   const env = stripGithubCredentials(base);
   if (!token) return env;
-  const n = Number.parseInt(env.GIT_CONFIG_COUNT, 10);
-  const i = Number.isInteger(n) && n > 0 ? n : 0;
-  env[`GIT_CONFIG_KEY_${i}`] = HELPER_KEY;
-  env[`GIT_CONFIG_VALUE_${i}`] = '';
-  env[`GIT_CONFIG_KEY_${i + 1}`] = HELPER_KEY;
-  env[`GIT_CONFIG_VALUE_${i + 1}`] = GIT_CREDENTIAL_HELPER;
-  env.GIT_CONFIG_COUNT = String(i + 2);
-  env.WORCA_GIT_TOKEN = token;
-  env.GH_TOKEN = token;
-  return env;
+  return { ...withGitConfig(env, [[HELPER_KEY, ''], [HELPER_KEY, GIT_CREDENTIAL_HELPER]]), WORCA_GIT_TOKEN: token, GH_TOKEN: token };
 }

@@ -4,6 +4,7 @@
 // output and the run page's line (run-line.mjs), so a step here is a step there. No state, never throws.
 import { runLine } from './run-line.mjs';
 import { ordinal } from './run-progress.mjs';
+import { isObj } from './is.mjs';
 
 /** The forms the ring draws. Needs you and Failed keep the status dot's "?" and "!", and so does a look the ring has no
  *  form for (a finished run its PR raises, a PR nobody read): runRing answers null for those. */
@@ -17,7 +18,6 @@ const BEGUN = new Set(['running', 'asking', 'paused', 'stopped', 'failed']);
 const FINISHED = new Set(['ready', 'in-review', 'merged']);
 
 const clamp01 = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const lineOf = (run, model) => runLine({ run, model });
 
 /**

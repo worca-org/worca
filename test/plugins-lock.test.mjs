@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   pluginsRoot, pluginDir, pluginsLockFile,
-  readPluginsLock, writePluginsLock,
+  readPluginsLock, writePluginsLock, enabledPlugins,
 } from '../src/core/plugins-lock.mjs';
 
 useTempHome(after);
@@ -45,4 +45,16 @@ test('writePluginsLock is temp+rename atomic: no .tmp litter, valid JSON on disk
   assert.ok(files.includes('plugins.lock.json'));
   assert.deepEqual(JSON.parse(readFileSync(pluginsLockFile(), 'utf8')), { a: { enabled: false } });
   assert.equal(existsSync(pluginsLockFile()), true);
+});
+
+test('enabledPlugins: the names that are not switched off, sorted, in a list of the caller\'s own', () => {
+  writePluginsLock({ zeta: { enabled: true }, off: { enabled: false }, alpha: {}, empty: null });
+  assert.deepEqual(enabledPlugins(), ['alpha', 'zeta']);
+  assert.deepEqual(enabledPlugins({ blank: true }), ['alpha', 'empty', 'zeta'], 'an entry that holds nothing, for the readers that count it');
+  enabledPlugins().pop();
+  assert.deepEqual(enabledPlugins(), ['alpha', 'zeta']);
+  writePluginsLock({ alpha: { enabled: false } });
+  assert.deepEqual(enabledPlugins(), [], 'read again after every write');
+  writeFileSync(pluginsLockFile(), '{oops');
+  assert.deepEqual(enabledPlugins(), []);
 });

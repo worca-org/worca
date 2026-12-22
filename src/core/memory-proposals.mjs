@@ -6,12 +6,13 @@
 //
 // Layout: `<store>/.proposals/<runId>.json` = { runId, items: [Proposal] }. One item per note per run: a later step's
 // change to the same note replaces the earlier one. Pure over injected paths (the store root and the run's dirs).
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { GLOBAL_SCOPE, listMemoryDir, projectScope, readMemory, removeMemory, scopeKey, writeMemory, isValidMemoryName } from './memory-store.mjs';
 import { baselineKey, syncHash, withStoreLock } from './memory-sync.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { readJsonFile } from './json-file.mjs';
 import { openFolder } from './real-folder.mjs';
 import { readRegularText } from './regular-file.mjs';
 
@@ -22,18 +23,14 @@ const runFile = (root, runId) => join(proposalsDir(root), `${runId}.json`);
 const proposalId = (runId, scope, name) => createHash('sha1').update(`${runId}\0${scope}\0${name}`).digest('hex').slice(0, 16);
 
 async function readRun(root, runId) {
-  try {
-    const j = JSON.parse(await readFile(runFile(root, runId), 'utf8'));
-    return j && Array.isArray(j.items) ? j : { runId, items: [] };
-  } catch { return { runId, items: [] }; }
+  const j = await readJsonFile(runFile(root, runId), null);
+  return j && Array.isArray(j.items) ? j : { runId, items: [] };
 }
 async function writeRun(root, doc) {
   const file = runFile(root, doc.runId);
   if (!doc.items.length) { await unlink(file).catch(() => {}); return; }
   await mkdir(proposalsDir(root), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
-  await rename(tmp, file);
+  await writeFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
 }
 
 /**

@@ -1,12 +1,6 @@
 // Deterministic, project-scoped model and renderer for changed-file navigation.
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function svgNode(doc, tag, attrs = {}) {
-  const node = doc.createElementNS(SVG_NS, tag);
-  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
-  return node;
-}
+import { svg as svgNode } from './dom.mjs';
 
 function treeIcon(doc, kind) {
   const svg = svgNode(doc, 'svg', {

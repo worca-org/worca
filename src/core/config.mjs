@@ -19,6 +19,7 @@ import { EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModel
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
 import { engineLabel, MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { normaliseTags } from '../shared/run-tags.mjs';
+import { isObj } from '../shared/is.mjs';
 import { cleanPick, pickEngine } from '../shared/graph/role-slots.mjs';
 import { ROLE_KEY_RE } from '../shared/graph/role-review-step.mjs';
 import { connectionOf, harnessesOf, runsOn, harnessesLabel, effortsOn, pickEffortsOn } from '../shared/connections.mjs';
@@ -32,11 +33,13 @@ import { listPluginModels, allPluginModels, flattenPluginModelEnv } from './plug
 import { brokerEnabled } from './broker-client.mjs';
 // Team policy defaults (team-policy design §6, §8): read from the discovery CACHE only (a leaf module).
 import { policyCatalogModels, teamDefault, cachedFieldsFor } from './policy/cache.mjs';
+import { CLAUDE_BUILTINS } from '../shared/builtin-models.mjs';
 import { PREDEFINED_LIST_PRICES, CODEX_PRICES, codexCachedRate } from './list-prices.mjs';
 import { CODEX_BUILTIN_MODELS, codexBuiltinModels, codexModelLabel } from './codex-catalog.mjs';
 import { validateNightPatch } from './night/config.mjs';
 import { normalizeProjectActions, EMPTY_PROJECT_ACTIONS } from './actions/model.mjs';
 import { setCascadeModelOwnerReader, stepSlotLayers } from './settings-cascade.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelLabelReader, setRoleCatalogReader, stepRolePick } from './model-roles.mjs';
 
 /**
@@ -52,68 +55,16 @@ export function agentSteps() {
 /** Live key set (recomputed per call so runtime-added user agents validate). */
 const stepKeys = () => new Set(agentSteps().map((s) => s.key));
 
-/** All effort levels the UI can offer (ordering is not a ranking). Canonical
- *  home is model-env.mjs (so settings.mjs can validate catalog entries without
- *  importing the core graph); re-exported here for import-compat. */
+/** Claude Code's effort levels (ordering is not a ranking), from model-env.mjs, which settings.mjs can read without
+ *  importing the core graph; re-exported here for import-compat. */
 export { EFFORTS };
 
 /**
- * Built-in models. `efforts` is the subset of EFFORTS each model supports.
- * `xhigh` is listed only on models that support it; medium/high/max are broad.
- *
- * IMPORTANT: these ids are the aliases the installed `claude` CLI is expected to
- * accept. Verify them against your CLI (see "How success is verified"). The
- * canonical dated id for Haiku 4.5 is `claude-haiku-4-5-20251001`; the bare
- * alias `claude-haiku-4-5` is used here and must be confirmed to resolve. Any id
- * that does not resolve can be replaced here or added as a custom model.
- *
- * The `[1m]` suffix selects the 1M-token long-context variant. Opus 4.6–4.8 and
- * Sonnet 4.6 1M ids were verified to resolve via `claude --model`; Haiku 4.5 1M
- * is intentionally omitted — the CLI rejects it ("long context beta is not yet
- * available for this subscription"). Fable 5.1 needs no `[1m]` suffix: its context
- * window is 1M by default (verified to resolve via `claude --model`, CLI 2.1.257).
- * It replaced Fable 5 (`claude-fable-5`) on 2026-09-01; db.mjs V26 moves every
- * stored pin on the retired id to the successor, so nothing keeps it here. Opus 5.5
- * (`claude-opus-5-5`) and Sonnet 5 (`claude-sonnet-5`) are likewise 1M-only and
- * carry no `[1m]` twin. Opus 5.5 replaced Opus 5 (`claude-opus-5`) on 2026-09-22
- * (verified to resolve via `claude --model`, CLI 2.1.280); db.mjs V35 moved the
- * stored pins the same way. Opus 5 came back beside it on 2026-09-23 so both can
- * be picked; V35 is shipped and stays, so pins it already moved stay on Opus 5.5.
- * Sonnet 5.5 (`claude-sonnet-5-5`, 1M-only, no `[1m]` twin) joined beside Sonnet 5
- * on 2026-09-28 (verified to resolve via `claude --model`, CLI 2.1.284); nothing
- * is renamed, and the Sonnet 5 defaults (Auto classifier, defrag, scan) stay put.
- * Haiku 5.5 (`claude-haiku-5-5`, 1M-only, no `[1m]` twin, all five efforts) joined
- * beside Haiku 4.5 on 2026-10-07 (verified to resolve via `claude --model`, CLI
- * 2.1.293 — 2.1.292 serves it but warns "unrecognized_model" and caps the window
- * at 200k); nothing is renamed, and the Haiku 4.5 defaults (title model, broker
- * probe) stay put.
- * Mythos 5.2 (`claude-mythos-5-2`) and Mythos 5.1 (`claude-mythos-5-1`) joined
- * after Fable 5.1 on 2026-11-28: the same surface and prices as Fable 5.2 and 5.1,
- * 1M-only with no `[1m]` twin (CLI 2.1.332's model table: window 1e6, native_1m);
- * Fable 5.2 is 1M-only the same way.
- * Anthropic serves them only to verified organizations, so a run on one fails at
- * its first turn on any other account; no default points at them.
+ * Claude's built-in models, in picker order: the rows of src/shared/builtin-models.mjs, which says what each id is and
+ * where its facts come from. Exactly { id, label, efforts }: composeCatalog and GET /api/models spread an entry as it
+ * is, so a row's price and window stay out.
  */
-export const PREDEFINED_MODELS = [
-  { id: 'claude-opus-5-5',        label: 'Opus 5.5',        efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-5',          label: 'Opus 5',          efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-fable-5-2',       label: 'Fable 5.2',       efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-fable-5-1',       label: 'Fable 5.1 (1M)',  efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-mythos-5-2',      label: 'Mythos 5.2',      efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-mythos-5-1',      label: 'Mythos 5.1',      efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-4-8',        label: 'Opus 4.8',        efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-4-8[1m]',    label: 'Opus 4.8 (1M)',   efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-4-7',        label: 'Opus 4.7',        efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-4-7[1m]',    label: 'Opus 4.7 (1M)',   efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-opus-4-6',        label: 'Opus 4.6',        efforts: ['medium', 'high', 'max'] },
-  { id: 'claude-opus-4-6[1m]',    label: 'Opus 4.6 (1M)',   efforts: ['medium', 'high', 'max'] },
-  { id: 'claude-sonnet-5-5',      label: 'Sonnet 5.5',      efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-sonnet-5',        label: 'Sonnet 5',        efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-sonnet-4-6',      label: 'Sonnet 4.6',      efforts: ['medium', 'high', 'max'] },
-  { id: 'claude-sonnet-4-6[1m]',  label: 'Sonnet 4.6 (1M)', efforts: ['medium', 'high', 'max'] },
-  { id: 'claude-haiku-5-5',       label: 'Haiku 5.5',       efforts: ['medium', 'high', 'xhigh', 'max'] },
-  { id: 'claude-haiku-4-5',       label: 'Haiku 4.5',       efforts: ['medium', 'high'] },
-];
+export const PREDEFINED_MODELS = CLAUDE_BUILTINS.map(({ id, label, efforts }) => ({ id, label, efforts }));
 
 export { codexModelLabel, CODEX_BUILTIN_MODELS, codexBuiltinModels };
 // The models `copilot --model` takes (`copilot help config`, GitHub Copilot CLI 1.0.100), as Copilot sign-in rows.
@@ -172,15 +123,7 @@ function sanitizeCustom(list) {
 }
 
 /** Fail-safe JSON parse: returns `fallback` on any error / non-matching shape. */
-function parseJson(text, fallback) {
-  if (typeof text !== 'string' || !text) return fallback;
-  try {
-    const v = JSON.parse(text);
-    return v && typeof v === 'object' ? v : fallback;
-  } catch {
-    return fallback;
-  }
-}
+const parseJson = (text, fallback) => parseJsonOr(text, fallback, { accept: 'object' });
 
 /**
  * Read the project_config row for a projectKey, or null when absent. Synchronous.
@@ -591,9 +534,7 @@ export function resolveModelCost(modelId, cliCostUsd, usage, costCfg = undefined
 }
 
 // ── display-only list prices ──────────────────────────────────────────────────
-// USD per MILLION tokens for the built-in ids, from Anthropic's published
-// pricing (platform.claude.com/docs/en/pricing — snapshot 2026-06-24; Opus 5.5
-// added 2026-09-22, Sonnet 5.5 2026-09-28, Haiku 5.5 2026-10-07). DISPLAY
+// USD per MILLION tokens for the built-in ids (list-prices.mjs). DISPLAY
 // APPROXIMATION ONLY: it feeds the chat footer's live "≈" estimate while a turn
 // streams (ask/events.mjs `estimatedCostUsd`). The CLI's result.total_cost_usd,
 // re-priced by resolveModelCost, stays the ONLY figure any message row, thread
@@ -603,12 +544,8 @@ export function resolveModelCost(modelId, cliCostUsd, usage, costCfg = undefined
 // prices a turn cut before its result as an estimate (C9).
 // Ids missing here get no estimate (null), which is the pre-existing behaviour;
 // `[1m]` twins and dated ids resolve to their base row (the long-context premium
-// is not modelled). cacheWrite = 1.25× input (5-minute TTL), cacheWrite1h = 2×
-// input, cacheRead = 0.1× input except Fable 5.1 (0.025×) and Opus 5.5 (0.05×). Refresh by hand when
-// Anthropic moves a price. PREDEFINED_MODELS itself stays untouched — its entry
-// shape is pinned (test/config-models-global.test.mjs, "the built-in catalog" test). The table itself lives
-// in the zero-import leaf list-prices.mjs (the credential broker prices budgets from
-// it too) and is re-exported here for existing importers.
+// is not modelled). The credential broker prices budgets from the same table;
+// it is re-exported here for existing importers.
 // A second display-only reader: the "≥$x" LOWER BOUND (floorUsd) of a run's AI call cut off before its result.
 export { PREDEFINED_LIST_PRICES };
 
@@ -1557,13 +1494,42 @@ export async function setActiveWorkflow(projectDir, workflowId) {
   });
 }
 
+// ── One key of project_config.extra ─────────────────────────────────────────
+// The project's preferences below each own one top-level key of the free-form `extra` JSON column. A write
+// changes that key only, in one transaction: two writers of two keys can race without losing either.
+
+/** What a project has stored under one `extra` key, unchecked; undefined when nothing is. */
+function readExtraKey(key, name) {
+  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
+  return (row ? parseJson(row.extra, {}) : {})[name];
+}
+
+/** Read-modify-write ONE extra key in a single transaction: `mutate(current)` returns the new value, undefined
+ *  deletes the key. `mutate` must not call another config writer (tx is not re-entrant). Returns the new value. */
+function mutateExtraKey(key, name, mutate) {
+  let next;
+  tx(() => {
+    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
+    const extra = row ? parseJson(row.extra, {}) : {};
+    next = mutate(extra[name]);
+    if (next === undefined) delete extra[name]; else extra[name] = next;
+    prepare(`
+      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
+      VALUES (?, '{}', '[]', NULL, ?)
+      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
+    `).run(key, JSON.stringify(extra));
+  });
+  return next;
+}
+const writeExtraKey = (key, name, value) => mutateExtraKey(key, name, () => value);
+/** A stored value as something to spread: a text would spread into its letters. */
+const fieldsOf = (v) => (typeof v === 'object' ? v : {});
+/** Shallow-merge `patch` into the stored object; returns the merged object. */
+const mergeExtraKey = (key, name, patch) => mutateExtraKey(key, name, (cur) => ({ ...fieldsOf(cur), ...patch }));
+
 // ── PR remote preferences (project_config.extra.prRemotes) ──────────────────
 // The History "Ship it?" dialog remembers which remote the branch was pushed to
-// and which repo the PR was opened in. Stored inside the free-form `extra` JSON
-// column — the FIRST runtime writer of that column: a read-modify-write of this
-// ONE key inside a tx, leaving every other top-level key of `extra` byte-identical
-// (test/config-db.test.mjs pins that for the sibling writers, which upsert only
-// their own columns and never touch `extra` on conflict).
+// and which repo the PR was opened in.
 const PR_REMOTES_KEY = 'prRemotes';
 
 function sanitizeRemoteName(v) {
@@ -1588,23 +1554,12 @@ export function readPrRemotePrefs(projectDir) {
 
 /** Remember the dialog's choice. Only `extra.prRemotes` changes; every other column/key is preserved. */
 export async function setPrRemotePrefs(projectDir, { pushRemote, baseRemote } = {}) {
-  const key = projectKey(projectDir);
-  const next = { pushRemote: sanitizeRemoteName(pushRemote), baseRemote: sanitizeRemoteName(baseRemote) };
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    extra[PR_REMOTES_KEY] = next;
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
+  writeExtraKey(projectKey(projectDir), PR_REMOTES_KEY,
+    { pushRemote: sanitizeRemoteName(pushRemote), baseRemote: sanitizeRemoteName(baseRemote) });
 }
 
 // ── Team-metrics preferences (project_config.extra.teamMetrics) ────────────
 // The discovery cache + local enable state for the team-metrics feature (§4.6).
-// Same read-modify-write pattern as prRemotes above, one key of the same `extra` blob.
 export const TEAM_METRICS_KEY = 'teamMetrics';
 
 /**
@@ -1623,30 +1578,13 @@ function assertProjectKey(key) {
 
 /** @returns {object|null} the cached team-metrics state for a project key */
 export function readTeamMetricsPrefs(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const extra = row ? parseJson(row.extra, {}) : {};
-  const v = extra[TEAM_METRICS_KEY];
-  return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  const v = readExtraKey(assertProjectKey(key), TEAM_METRICS_KEY);
+  return isObj(v) ? v : null;
 }
 
 /** Shallow-merge `patch` into extra.teamMetrics; returns the merged object. */
 export function writeTeamMetricsPrefs(key, patch) {
-  assertProjectKey(key);
-  let next = null;
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    const cur = extra[TEAM_METRICS_KEY] && typeof extra[TEAM_METRICS_KEY] === 'object' ? extra[TEAM_METRICS_KEY] : {};
-    next = { ...cur, ...patch };
-    extra[TEAM_METRICS_KEY] = next;
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
-  return next;
+  return mergeExtraKey(assertProjectKey(key), TEAM_METRICS_KEY, patch);
 }
 
 // ── Typed team repository (project_config.extra.teamRepo, P6) ─────
@@ -1655,27 +1593,13 @@ const TEAM_REPO_KEY = 'teamRepo';
 
 /** @returns {string|null} the typed team repository of a project key */
 export function readTeamRepo(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const extra = row ? parseJson(row.extra, {}) : {};
-  const v = extra[TEAM_REPO_KEY];
+  const v = readExtraKey(assertProjectKey(key), TEAM_REPO_KEY);
   return typeof v === 'string' && v ? v : null;
 }
 
 /** Store (string) or forget (null) the typed team repository of a project key. */
 export function writeTeamRepo(key, repo) {
-  assertProjectKey(key);
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    if (repo == null) delete extra[TEAM_REPO_KEY];
-    else extra[TEAM_REPO_KEY] = String(repo);
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
+  writeExtraKey(assertProjectKey(key), TEAM_REPO_KEY, repo == null ? undefined : String(repo));
 }
 
 // ── Project actions (project_config.extra.actions / extra.actionsMeta) ─────
@@ -1686,10 +1610,8 @@ const ACTIONS_META_KEY = 'actionsMeta';
 
 /** A project's setup + actions (issue #529). Invalid stored data reads as empty. */
 export function readProjectActions(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const extra = row ? parseJson(row.extra, {}) : {};
-  try { return normalizeProjectActions(extra[ACTIONS_KEY] || {}); } catch { return { ...EMPTY_PROJECT_ACTIONS, actions: [] }; }
+  const stored = readExtraKey(assertProjectKey(key), ACTIONS_KEY);
+  try { return normalizeProjectActions(stored || {}); } catch { return { ...EMPTY_PROJECT_ACTIONS, actions: [] }; }
 }
 
 /** Validate then store; throws ActionConfigError (400) before any write. */
@@ -1701,34 +1623,13 @@ export function writeProjectActions(key, raw) {
 }
 
 export function readActionsMeta(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const v = row ? parseJson(row.extra, {})[ACTIONS_META_KEY] : null;
+  const v = readExtraKey(assertProjectKey(key), ACTIONS_META_KEY);
   return v && typeof v === 'object' ? v : {};
 }
 
 export function writeActionsMeta(key, patch) {
-  assertProjectKey(key);
-  writeExtraKey(key, ACTIONS_META_KEY, { ...readActionsMeta(key), ...patch });
+  mergeExtraKey(assertProjectKey(key), ACTIONS_META_KEY, patch);
 }
-
-/** Read-modify-write ONE extra key in a single transaction: `mutate(current)` returns the new value. */
-function mutateExtraKey(key, name, mutate) {
-  let next;
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    next = mutate(extra[name]);
-    extra[name] = next;
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
-  return next;
-}
-function writeExtraKey(key, name, value) { mutateExtraKey(key, name, () => value); }
 
 // ── Execution environment (project_config.extra.execEnvProject) ─────────────
 // The project's execution-environment record (src/core/exec-env/project-env.mjs; plans/e2b-execution-design.md §18):
@@ -1737,20 +1638,17 @@ function writeExtraKey(key, name, value) { mutateExtraKey(key, name, () => value
 const EXEC_ENV_KEY = 'execEnvProject';
 const emptyExecEnv = () => ({ config: {}, spec: null, builds: {} });
 function execEnvOf(v) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return emptyExecEnv();
-  const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  if (!isObj(v)) return emptyExecEnv();
+  const obj = (x) => (isObj(x) ? x : {});
   return { config: obj(v.config), spec: v.spec && typeof v.spec === 'object' ? v.spec : null, builds: obj(v.builds) };
 }
 export function readProjectExecEnv(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  return execEnvOf((row ? parseJson(row.extra, {}) : {})[EXEC_ENV_KEY]);
+  return execEnvOf(readExtraKey(assertProjectKey(key), EXEC_ENV_KEY));
 }
-/** Read-modify-write in ONE transaction: a template Save, a spec change and a finished build can race.
- *  `mutate(record)` edits the record in place; it must never call another config writer (tx is not re-entrant). */
+/** One transaction, for a template Save, a spec change and a finished build can race. `mutate(record)` edits the
+ *  record in place and, like every mutateExtraKey callback, calls no other config writer. */
 export function updateProjectExecEnv(key, mutate) {
-  assertProjectKey(key);
-  return mutateExtraKey(key, EXEC_ENV_KEY, (cur) => { const next = execEnvOf(cur); mutate(next); return next; });
+  return mutateExtraKey(assertProjectKey(key), EXEC_ENV_KEY, (cur) => { const next = execEnvOf(cur); mutate(next); return next; });
 }
 
 // ── Team-policy preferences (project_config.extra.teamPolicy) ──────────────
@@ -1761,30 +1659,13 @@ export const TEAM_POLICY_KEY = 'teamPolicy';
 
 /** @returns {object|null} the cached team-policy state for a project key */
 export function readTeamPolicyPrefs(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const extra = row ? parseJson(row.extra, {}) : {};
-  const v = extra[TEAM_POLICY_KEY];
-  return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  const v = readExtraKey(assertProjectKey(key), TEAM_POLICY_KEY);
+  return isObj(v) ? v : null;
 }
 
 /** Shallow-merge `patch` into extra.teamPolicy; returns the merged object. */
 export function writeTeamPolicyPrefs(key, patch) {
-  assertProjectKey(key);
-  let next = null;
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    const cur = extra[TEAM_POLICY_KEY] && typeof extra[TEAM_POLICY_KEY] === 'object' ? extra[TEAM_POLICY_KEY] : {};
-    next = { ...cur, ...patch };
-    extra[TEAM_POLICY_KEY] = next;
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
-  return next;
+  return mergeExtraKey(assertProjectKey(key), TEAM_POLICY_KEY, patch);
 }
 
 // ── Night mode project layer (project_config.extra.nightMode) ────────────────
@@ -1794,10 +1675,8 @@ export const NIGHT_MODE_KEY = 'nightMode';
 
 /** @returns {object|null} the project's night mode layer (only fields it set) */
 export function readNightModePrefs(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const v = row ? parseJson(row.extra, {})[NIGHT_MODE_KEY] : null;
-  return v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length ? v : null;
+  const v = readExtraKey(assertProjectKey(key), NIGHT_MODE_KEY);
+  return isObj(v) && Object.keys(v).length ? v : null;
 }
 
 /** Merge a validated patch (`__unset: [...]` removes fields; `null` clears the block). */
@@ -1805,23 +1684,12 @@ export function writeNightModePrefs(key, patch) {
   assertProjectKey(key);
   const { __unset = [], ...rest } = patch || {};
   const clean = patch === null ? null : validateNightPatch(rest, { level: 'project' });
-  let next = null;
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    if (clean === null) delete extra[NIGHT_MODE_KEY];
-    else {
-      next = { ...(extra[NIGHT_MODE_KEY] || {}), ...clean };
-      for (const k of Array.isArray(__unset) ? __unset : []) delete next[k];
-      if (Object.keys(next).length) extra[NIGHT_MODE_KEY] = next; else { delete extra[NIGHT_MODE_KEY]; next = null; }
-    }
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
-  return next;
+  return mutateExtraKey(key, NIGHT_MODE_KEY, (cur) => {
+    if (clean === null) return undefined;
+    const next = { ...cur, ...clean };
+    for (const k of Array.isArray(__unset) ? __unset : []) delete next[k];
+    return Object.keys(next).length ? next : undefined;
+  }) ?? null;
 }
 
 // ── Sync before run (#527): per-project override of settings.json `sync` ─────
@@ -1829,31 +1697,17 @@ export const SYNC_PREFS_KEY = 'sync';
 
 /** @returns {object|null} the project's sync override (partial), or null */
 export function readSyncPrefs(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const extra = row ? parseJson(row.extra, {}) : {};
-  const v = extra[SYNC_PREFS_KEY];
-  return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  const v = readExtraKey(assertProjectKey(key), SYNC_PREFS_KEY);
+  return isObj(v) ? v : null;
 }
 
 /** Merge `patch` into extra.sync; a null value deletes that key (back to the instance default). */
 export function writeSyncPrefs(key, patch) {
-  assertProjectKey(key);
-  let next = null;
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    const cur = extra[SYNC_PREFS_KEY] && typeof extra[SYNC_PREFS_KEY] === 'object' ? extra[SYNC_PREFS_KEY] : {};
-    next = { ...cur };
+  return mutateExtraKey(assertProjectKey(key), SYNC_PREFS_KEY, (cur) => {
+    const next = { ...fieldsOf(cur) };
     for (const [k, v] of Object.entries(patch || {})) { if (v === null) delete next[k]; else next[k] = v; }
-    if (Object.keys(next).length) extra[SYNC_PREFS_KEY] = next; else { delete extra[SYNC_PREFS_KEY]; next = null; }
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
-  return next;
+    return Object.keys(next).length ? next : undefined;
+  }) ?? null;
 }
 
 // ── Run tags (#718): per-project default tags ────────────────────────────────
@@ -1861,25 +1715,13 @@ export const RUN_TAGS_KEY = 'runTags';
 
 /** The project's default run tags (#718): a New run form prefill — applied by the server only as an enforced-tags pre-fill source. */
 export function readProjectDefaultTags(key) {
-  assertProjectKey(key);
-  const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-  const list = (row ? parseJson(row.extra, {}) : {})[RUN_TAGS_KEY]?.defaults;
+  const list = readExtraKey(assertProjectKey(key), RUN_TAGS_KEY)?.defaults;
   return Array.isArray(list) ? normaliseTags(list).tags : [];
 }
 
 /** Replace the defaults with an already-normalised list; [] removes the key. */
 export function writeProjectDefaultTags(key, tags) {
-  assertProjectKey(key);
-  tx(() => {
-    const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
-    const extra = row ? parseJson(row.extra, {}) : {};
-    if (tags.length) extra[RUN_TAGS_KEY] = { defaults: tags }; else delete extra[RUN_TAGS_KEY];
-    prepare(`
-      INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-      VALUES (?, '{}', '[]', NULL, ?)
-      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra
-    `).run(key, JSON.stringify(extra));
-  });
+  writeExtraKey(assertProjectKey(key), RUN_TAGS_KEY, tags.length ? { defaults: tags } : undefined);
   return tags;
 }
 

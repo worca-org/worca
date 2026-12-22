@@ -49,6 +49,24 @@ export function hx(doc, tag, props, ...kids) {
   return appendKids(node, kids);
 }
 
+/**
+ * A `<button type="button">`. `size` ('sm', 'lg') and `variant` ('primary', 'quiet', 'danger') make it the library's button:
+ * `btn`, the size, the variant, then `cls`. With neither, `cls` is the whole class, for a row, chip or tab with its own
+ * look. `icon` is a ready node and goes first; `label` is the aria-label; `data` goes onto the dataset. The caller sets
+ * `disabled` and the aria states on the node.
+ */
+export function button(doc, text, { variant, size, cls, icon, title, label, data, onClick } = {}) {
+  const look = size || variant ? ['btn', size && `btn-${size}`, variant && `btn-${variant}`, cls].filter(Boolean).join(' ') : cls;
+  const b = h(doc, 'button', look, text);
+  b.type = 'button';
+  if (icon) b.prepend(icon);
+  if (title) b.title = title;
+  if (label) b.setAttribute('aria-label', label);
+  for (const [k, v] of Object.entries(data || {})) if (v != null) b.dataset[k] = v;
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** An SVG element under the same attribute and kid rule. `class` is an attribute here: an SVG className is read-only. */

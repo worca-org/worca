@@ -17,6 +17,8 @@ import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { sessionSupport } from '../../../src/shared/engine-switch.mjs';
 import { carriesFiles } from '../attach-files.mjs';
 import { flagOn } from '../flags.mjs';
+import { button, h as make } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
 
 export const DND_TYPE = 'application/x-worca';
 export const FLOW_CARDS = Object.freeze([
@@ -54,8 +56,8 @@ const ICONS = {
  *   engines?(onLoad) → rows|null (the model picker's readiness, never fetched here), addModel?(engine)}
  */
 export function createWorkflowsShell({ doc, els, composer, actions }) {
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const icon = (name) => { const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.8'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[name]; return s; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
+  const icon = (name) => { const s = strokeSvg(doc, [], { stroke: 1.8 }); s.innerHTML = ICONS[name]; return s; };
   const act = (name, ...args) => { const fn = actions && actions[name]; return typeof fn === 'function' ? fn(...args) : undefined; };
   const offs = [];
   const on = (el, type, fn, opts) => { if (!el) return; el.addEventListener(type, fn, opts); offs.push(() => el.removeEventListener(type, fn, opts)); };
@@ -170,14 +172,10 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     for (const [k, v] of Object.entries(patch)) { if (v == null) delete n.config[k]; else n.config[k] = v; }
   });
   const btn = (key, text, { pressed = null, disabled = false, title = '', iconName = '', menu = false } = {}) => {
-    const b = h('button', `wfv-tbb btn btn-quiet btn-sm${iconName && !text ? ' btn-icon wfv-tbi' : ''}`);
-    b.type = 'button';
-    b.dataset.tb = key;
-    if (iconName) b.appendChild(icon(iconName));
-    if (text) b.appendChild(doc.createTextNode(text));
+    const b = button(doc, text || null, { size: 'sm', variant: 'quiet', cls: iconName && !text ? 'btn-icon wfv-tbb wfv-tbi' : 'wfv-tbb',
+      icon: iconName && icon(iconName), title, label: title, data: { tb: key } });
     if (pressed != null) b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
     if (disabled) b.setAttribute('aria-disabled', 'true');
-    if (title) { b.title = title; b.setAttribute('aria-label', title); }
     if (menu) { b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); b.appendChild(icon('chev')); }
     return b;
   };

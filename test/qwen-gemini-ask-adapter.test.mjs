@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   runQwenProcess, buildQwenArgs, qwenAskSupport, QWEN_ASK_LOCKDOWN, QWEN_BUILTIN_TOOLS, QWEN_NO_CORE_TOOL, QWEN_ASK_ENV, qwenChat,
+  versionAtLeast, mergeSettings, withEnvRefs,
 } from '../src/core/engines/qwen.mjs';
 import { runGeminiProcess } from '../src/core/engines/gemini.mjs';
-import { versionAtLeast, mergeSettings, withEnvRefs } from '../src/core/engines/gemini-family.mjs';
 import { fakeQwen, fakeGemini } from './helpers/fake-gemini-family.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

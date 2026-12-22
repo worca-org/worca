@@ -46,6 +46,8 @@ import {
 import { changeOrder } from '../shared/workspace-map/order.mjs';
 import { renderWorkspaceDescription } from '../shared/workspace-map/render.mjs';
 import { mapSummary } from '../shared/workspace-map/summary.mjs';
+import { parseJsonOr } from './json-file.mjs';
+import { andList } from '../shared/text.mjs';
 
 /** Object-shaped error carrying a machine code (mirrors pipeline-delete.mjs). */
 function err(message, code) { return Object.assign(new Error(message), { code }); }
@@ -290,15 +292,9 @@ export function isWorkspaceMap(map) {
     && Array.isArray(map.members) && Array.isArray(map.edges);
 }
 
-/** JSON.parse that answers null for NULL, '' and garbage (a hand-edited DB never breaks a read). */
-function parseJsonColumn(text) {
-  if (typeof text !== 'string' || !text) return null;
-  try { return JSON.parse(text); } catch { return null; }
-}
-
 /** map_json -> { map, synthesis } | null. */
 function parseMapDoc(text) {
-  const doc = parseJsonColumn(text);
+  const doc = parseJsonOr(text, null);
   if (!doc || typeof doc !== 'object' || !isWorkspaceMap(doc.map)) return null;
   const synthesis = doc.synthesis && typeof doc.synthesis === 'object' && !Array.isArray(doc.synthesis) ? doc.synthesis : null;
   return { map: doc.map, synthesis };
@@ -306,7 +302,7 @@ function parseMapDoc(text) {
 
 /** map_overrides_json -> a valid overrides doc (invalid items dropped; NULL / garbage -> empty). */
 function parseOverrides(text) {
-  const doc = parseJsonColumn(text);
+  const doc = parseJsonOr(text, null);
   return doc ? checkOverrides(doc).value : emptyOverrides();
 }
 
@@ -375,7 +371,7 @@ function rowToEntry(r) {
     overrides: parseOverrides(r.map_overrides_json),
     descriptionOrigin: DESCRIPTION_ORIGINS.has(r.description_origin) ? r.description_origin : null,
     stacks: parseStacks(r.actions_json),
-    scanModels: parseJsonColumn(r.scan_models_json),
+    scanModels: parseJsonOr(r.scan_models_json, null),
     createdAt: typeof r.created_at === 'string' ? r.created_at : '',
     updatedAt: typeof r.updated_at === 'string' ? r.updated_at : '',
   };
@@ -838,7 +834,6 @@ export function resynthBlocker(map, keys) {
 const RESCAN_RANK = { none: 0, partial: 1, full: 2 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const countOf = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const andList = (xs) => (xs.length <= 2 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A whole-word, case-insensitive mention ("api" is not in "rapid"; "svc-x" is one word). */
 const mentions = (text, word) => !!word && typeof text === 'string'

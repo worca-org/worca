@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  renderRuntimeStep, renderWorkspace, renderInterfacePanel, collectScriptDraft, EDITOR_LANGUAGE, IFACE_HINTS,
+  renderRuntimeStep, renderTile, renderWorkspace, renderInterfacePanel, collectScriptDraft, EDITOR_LANGUAGE, IFACE_HINTS,
 } from '../ui/public/script-wizard.mjs';
 import { iconSvgOf } from '../src/shared/graph/script-icons.mjs';
 import { inferInterface, mergeInterface } from '../src/shared/graph/script-infer.mjs';
@@ -28,6 +28,17 @@ const USER_META = {
 const USER = { meta: USER_META, source: SCRIPT_EXAMPLES.node.source, sourceWin32: '', sourcePath: '/home/u/.worca-cc/scripts/diffGate.mjs',
   sourceTruncated: false, cases: [], userCases: [], casesWritable: true };
 const rowsFor = (data) => mergeInterface({ inferred: inferInterface(data.source, data.meta.runtime), saved: data.meta });
+
+test('the tile draws the picked icon of the set, a safe one of the person, and the plain glyph for the rest', () => {
+  const shown = (icon) => renderTile({ doc, icon }).querySelector('.tile > svg');
+  for (const [icon, name, holds] of [[iconSvgOf('funnel'), 'funnel', 'path'], ['<circle cx="12" cy="12" r="4"/>', 'custom', 'circle'], ['', 'glyph', '*']]) {
+    const svg = shown(icon);
+    assert.equal(svg.dataset.iconName, name);
+    assert.ok(svg.querySelector(holds), `${name} has its drawing`);
+    assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('stroke-width')], ['22', '1.8']);
+  }
+  assert.equal(shown('<circle cx="12" cy="12" r="4" onload="x()"/><script>1</script>').querySelector('script, [onload]'), null);
+});
 
 test('read-only: every control disabled, no Save, no Load example, no runtime change, the path and Copy', () => {
   const data = { ...USER, meta: { ...USER_META, origin: 'builtin' } };

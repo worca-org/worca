@@ -6,6 +6,7 @@
 // refuses RUN_EVENT_PARENT_REFUSED's four on top (turn.mjs _onChatAction). Its limits are capped by capTurnLimits.
 import { PLAN_INDEX_FILE } from '../plan-index.mjs';
 import { redactAskText } from './redact.mjs';
+import { plainTags } from './card-event-text.mjs';
 import { endSentence, reviewReasonText } from '../../shared/reviewer-stop-words.mjs';
 
 export const RUN_EVENT_LIMITS = Object.freeze({ toolCalls: 12, budgetUsd: 0.5, perRunPerHour: 6, perChatPerHour: 20 });
@@ -94,7 +95,7 @@ const UNLISTED_KINDS = new Set(['result', 'prompt']);
 /** One line: whitespace runs become one space, and a value can never open a block of its own. Every value here is stored
  *  text (a title, an error, a question), so it is redacted like a tool's answer, before any clip can cut a token in two. */
 function flat(v) {
-  return redactAskText(v).replace(/\s+/g, ' ').trim().replace(/\[worca (context|event)\]/gi, (_, w) => `(worca ${w.toLowerCase()})`);
+  return plainTags(redactAskText(v).replace(/\s+/g, ' ').trim());
 }
 
 function clip(s, n) {

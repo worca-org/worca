@@ -72,6 +72,20 @@ test('the target\'s real click hands over (after the control\'s own handler) and
 
 test('Skip and Esc dismiss exactly once; Next (only with onNext) advances without dismissing', async () => {
   await checkRows([
+    { name: 'an Esc that a pop-up above took is not the guide\'s', run: async () => {
+      const { window, doc } = page();
+      let dismissed = 0;
+      const spot = createGuideSpot({ doc, win: window, target: '#go', text: 't', onDismiss: () => dismissed++, onTargetClick() {} });
+      await frames(window);
+      const esc = () => new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      window.addEventListener('keydown', (e) => e.preventDefault(), { capture: true, once: true });
+      doc.dispatchEvent(esc());
+      assert.equal(dismissed, 0);
+      assert.ok(doc.querySelector('.guide-layer'));
+      doc.dispatchEvent(esc());
+      assert.equal(dismissed, 1);
+      spot.destroy();
+    } },
     { name: 'Skip and Esc each dismiss exactly once; a second exit is a no-op', run: async () => {
       for (const exit of ['skip', 'esc']) {
         const { window, doc } = page();

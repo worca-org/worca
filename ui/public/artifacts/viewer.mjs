@@ -10,17 +10,19 @@ import { loadPreview, headOf, errorText, NO_PREVIEW } from './stage.mjs';
 
 export { errorText } from './stage.mjs';
 import { copyButton, copyFromButton } from '../copy-button.mjs';
+import { button, h as make } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
+import { focusables, trapTabKey } from '../modal-guard.mjs';
 
 const GLYPH = {
-  prev: '<path d="M15 6l-6 6 6 6"/>',
-  next: '<path d="M9 6l6 6-6 6"/>',
-  download: '<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>',
-  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
-  exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
-  close: '<path d="M6 6l12 12M18 6L6 18"/>',
-  file: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/>',
+  prev: 'M15 6l-6 6 6 6',
+  next: 'M9 6l6 6-6 6',
+  download: 'M12 4v11M7 10l5 5 5-5M5 19h14',
+  full: 'expand',
+  exit: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+  close: 'M6 6l12 12M18 6L6 18',
+  file: ['M7 3.5h7l4 4v13H7z', 'M14 3.5v4h4'],
 };
-const FOCUSABLE = 'button, a[href], select, input, textarea, iframe, embed, audio[controls], video[controls], [tabindex]:not([tabindex="-1"])';
 /** What close() may hand the focus to when the opener is gone. */
 const PAGE_STOPS = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 /** Dialogs that can stack over the popup (the confirm, the Stop warning, a native <dialog>): they own the keys and the focus. */
@@ -115,23 +117,9 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
   if (!prior && active) for (const n of ancestors.slice(0, 4)) twinRank.set(n, stopsIn(n).filter((x) => twinOf(x) === openerTwin).indexOf(active));
   if (prior) prior.close({ restore: false });
 
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const svg = (body) => {
-    const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
-    s.innerHTML = body;                                     // repo-shipped glyphs only
-    return s;
-  };
-  const iconBtn = (cls, label, glyph) => {
-    const b = h('button', `btn btn-quiet btn-icon apv-ib ${cls}`);
-    b.type = 'button';
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    b.appendChild(svg(glyph));
-    return b;
-  };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
+  const svg = (glyph) => strokeSvg(doc, glyph);
+  const iconBtn = (cls, label, glyph) => button(doc, null, { variant: 'quiet', cls: `btn-icon apv-ib ${cls}`, icon: svg(glyph), title: label, label });
 
   const titleId = `apv-title-${++seq}`;
   // `viewer-modal` (never `.hidden` while open): every "a dialog is up, it owns Escape" check in the app — the mobile
@@ -153,10 +141,8 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
   const prevBtn = iconBtn('apv-prev', 'Previous file', GLYPH.prev);
   const pos = h('span', 'apv-pos mono');
   const nextBtn = iconBtn('apv-next', 'Next file', GLYPH.next);
-  const dlBtn = h('button', 'btn apv-dl');
-  dlBtn.type = 'button';
-  dlBtn.setAttribute('aria-label', 'Download');
-  dlBtn.append(svg(GLYPH.download), h('span', null, 'Download'));
+  const dlBtn = button(doc, null, { cls: 'btn apv-dl', icon: svg(GLYPH.download), label: 'Download' });
+  dlBtn.append(h('span', null, 'Download'));
   // Copy: the file's text, shown only once a text preview has rendered (a raw preview, the info view and a failed load
   // have no text to copy). The one copy button (copy-button.mjs) as a labelled action beside Download.
   const copyBtn = copyButton(doc, { name: 'Copy', action: true, cls: 'apv-copy' });
@@ -333,23 +319,9 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
     fullBtn.replaceChildren(svg(on ? GLYPH.exit : GLYPH.full));
   }
 
-  /** The Tab stops inside the card, in order (the wrap-around stop is not one of them) — into open shadow roots too: the
-   *  c4 viewer keeps its stage, View select, Zoom and Download JPEG in one. */
-  const tabStopsIn = (r) => [...r.querySelectorAll('*')].flatMap((n) => [...(n.matches(FOCUSABLE) ? [n] : []), ...(n.shadowRoot ? tabStopsIn(n.shadowRoot) : [])]);
-  const stops = () => tabStopsIn(card).filter((n) => n !== wrap && !n.disabled && !n.closest('[hidden]'));
-  /** The focused element itself, inside any shadow root, and whether it sits in the card. */
-  const deepActive = () => { let a = doc.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
-  const inCard = (n) => { for (let x = n; x; x = x.getRootNode().host) if (card.contains(x)) return true; return false; };
-
-  function trap(e) {
-    const f = stops();
-    if (!f.length) { e.preventDefault(); card.focus(); return; }
-    const first = f[0];
-    const last = f[f.length - 1];
-    const at = deepActive();
-    if (!inCard(at) || at === card) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; }
-    if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
-  }
+  /** The card's Tab stops: the wrap-around stop is not one of them, and open shadow roots count (the c4 viewer keeps its
+   *  stage, View select, Zoom and Download JPEG in one). */
+  const STOPS = { shadow: true, exclude: wrap };
 
   const onKey = (e) => {
     if (closed) return;
@@ -372,7 +344,7 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
       if (to >= 0 && to < items.length) show(to);
       return;
     }
-    if (e.key === 'Tab') trap(e);
+    trapTabKey(card, e, STOPS);
   };
   // A rewrite of the address inside the place the popup was opened from (a chat getting its id on first send, a tab
   // hop, a Back to the run's glance) keeps the file open; leaving that view or its run (a Back to another run's page)
@@ -439,7 +411,7 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
   dlBtn.addEventListener('click', (e) => { if (!(e.detail > 1)) download(); });
   fullBtn.addEventListener('click', () => setFull(!root.classList.contains('is-full')));
   closeBtn.addEventListener('click', () => close());
-  wrap.addEventListener('focus', () => { (stops()[0] || card).focus(); });
+  wrap.addEventListener('focus', () => { (focusables(card, STOPS)[0] || card).focus(); });
   // The backdrop: the overlay itself, never the card; the second press of a double click (the first opened us) is not a dismissal.
   // The press must land on the overlay too (modal-guard.mjs's rule): a text selection dragged out of the preview ends
   // with a click on the overlay, and that is not one.

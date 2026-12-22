@@ -5,8 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { renderEngineSection, renderAskEngineSection, enginePatchToSettingsBody, ENGINE_EFFORTS, utilityId } from '../ui/public/engine-settings-view.mjs';
-import { EFFORTS, CODEX_EFFORTS } from '../src/core/model-env.mjs';
+import { renderEngineSection, renderAskEngineSection, enginePatchToSettingsBody, utilityId } from '../ui/public/engine-settings-view.mjs';
 
 const CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
@@ -14,9 +13,7 @@ const CATALOG = [
 ];
 const STEPS = [{ key: 'planner', label: 'Plan' }, { key: 'reviewer', label: 'Review' }];
 
-test('the efforts the UI offers are the engines\' own', () => {
-  assert.deepEqual(ENGINE_EFFORTS.claude, EFFORTS);
-  assert.deepEqual(ENGINE_EFFORTS.codex, CODEX_EFFORTS);
+test('a helper job that starts a run of its own is named beside the utility jobs, not under them', () => {
   assert.equal(utilityId('codex', 'title'), 'models.codex.utility.title');
   assert.equal(utilityId('codex', 'workspaceScan'), 'models.codex.workspaceScan');
 });

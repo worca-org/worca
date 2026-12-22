@@ -1,7 +1,7 @@
 // src/core/engines/goose.mjs
 // The Goose CLI adapter (github.com/aaif-goose/goose): `goose run --output-format stream-json` argv, the stream
 // normalized into worca's event vocabulary, the cost and tokens goose reports, error classes, the run-start preflight,
-// MCP servers as `--with-extension` wrappers, and the spawn path on the shared supervisor (engines/spawn.mjs). worca
+// MCP servers as `--with-extension` wrappers, and the spawn path on the shared turn runner (engines/turn.mjs). worca
 // writes nothing into the run checkout.
 //
 // Facts this module builds on, checked against goose 1.54.0 (test/fixtures/goose/README.md has the captures):
@@ -48,19 +48,17 @@
 // - A provider that is itself an agent CLI (claude-acp, codex-acp, cursor-agent, gemini-cli, …) runs that CLI's own
 //   tools, out of goose's reach: a chat never runs on one.
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
+import { cliRefusal, installHint, probeCli } from './exec-cli.mjs';
 import { GOOSE_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
-import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
-import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit } from './spawn.mjs';
-import { sessionGoneEvent } from './session-errors.mjs';
-import { createRedactor } from '../redact.mjs';
-import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
+import { CAPABILITY_KEYS, mcpProblems } from './capabilities.mjs';
+import { composeSpawnEnv, cleanRunEnv, carryRunScratch } from './spawn.mjs';
+import { runEngineTurn, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
+import { classifyEngineError } from '../recoverable-error.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
 import { expandMcpRefs } from './codex.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
@@ -88,7 +86,7 @@ const newSessionName = () => `worca-${process.pid}-${Date.now().toString(36)}-${
 const GOOSE_FALSE = new Set(['allowedTools', 'subagents', 'hookTelemetry', 'skills', 'permissionRules', 'subagentSystemPrompt', 'turnBudget']);
 export const gooseCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !GOOSE_FALSE.has(k)])));
 
-/** GOOSE_THINKING_EFFORT values worca offers (model-env.mjs, the zero-import leaf settings validate against). */
+/** GOOSE_THINKING_EFFORT values worca offers (model-env.mjs, the leaf settings validate against). */
 export { GOOSE_EFFORTS } from '../model-env.mjs';
 
 /** Chat on Goose (see the chat notes above): `--no-profile`, no built-in extension, a home of its own, worca's extension
@@ -122,15 +120,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The servers of an --mcp-config document that goose cannot attach, each with its reason (capabilities.mjs
  *  describeUnattachableMcp): `remote` (worca attaches stdio servers only: goose's streamable-http flag takes no
  *  headers), `name` (outside MCP_NAME_RE: the wrapper's file name is the server's name) or `incomplete`. */
-export function gooseMcpProblems(servers) {
-  const out = [];
-  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
-    const stdio = !!srv && typeof srv.command === 'string';
-    const reason = stdio ? (MCP_NAME_RE.test(name) ? null : 'name') : srv && typeof srv.url === 'string' ? 'remote' : 'incomplete';
-    if (reason) out.push({ name, reason });
-  }
-  return out;
-}
+export const gooseMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse', nameRe: MCP_NAME_RE });
 
 /** A string as one POSIX shell word. */
 export const shWord = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
@@ -367,15 +357,11 @@ export const GOOSE_SIGNED_OUT_HINT = 'run `goose configure`, or set the provider
 
 /** The run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}. Only the binary is
  *  checked: goose keeps provider keys in its config, its keyring or the env, and none of them is readable cheaply. */
-export function goosePreflight({ bin = gooseDefaultBin(), timeoutMs = 10000 } = {}) {
-  return new Promise((resolve) => {
-    execCli(GOOSE_CLI, bin, ['--version'], { timeout: timeoutMs }, (err) => {
-      if (!err) { resolve({}); return; }
-      resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code)) || typeof err.code === 'number'
-        ? { refusal: cliRefusal({ bin, err, install: 'install the Goose CLI (brew install block-goose-cli), or point WORCA_GOOSE_BIN at it' }), cause: cliCause(err) }
-        : { warning: `could not check ${bin} (${err.message})` });
-    });
-  });
+export async function goosePreflight({ bin = gooseDefaultBin(), timeoutMs = 10000 } = {}) {
+  const r = await probeCli(GOOSE_CLI, bin, ['--version'], { timeout: timeoutMs });
+  if (r.refusal) return r;
+  if (r.code) return { refusal: cliRefusal({ bin, err: r, install: installHint(GOOSE_CLI) }), cause: 'cli' };
+  return r.code === null ? { warning: `could not check ${bin} (${r.message})` } : {};
 }
 
 // ── spawn ────────────────────────────────────────────────────────────────────
@@ -390,175 +376,124 @@ export const GOOSE_RESUME_NOT_FOUND_RE = /No session found with name/i;
  * agent's tool calls, counted as codex counts them.
  */
 export async function runGooseProcess({
-  cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent = () => {}, signal,
+  cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent, signal,
   bin = gooseDefaultBin(), resumeSessionId, sandbox, askLockdown, envScrub, envAllowlist, asAgent,
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, scratchBase = null, platform = process.platform, probe = null,
   chatHome = null, tryGuard = null,
 } = {}) {
-  if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
   const ask = !!askLockdown;
-  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: Goose has no verified read-only mode; a read-only job runs on Claude instead`);
-  if (ask && platform === 'win32') throw new Error(`${bin}: a chat on Goose is not verified on Windows`);
-  if (ask && gooseChatModelProblem(model)) throw new Error(`${bin}: ${model} cannot run a chat on Goose: ${gooseChatModelProblem(model)}`);
-  const secrets = Array.isArray(redactValues) ? redactValues : [];
-  const redactor = secrets.length ? createRedactor(secrets) : null;
-  if (redactor) { const emit = onEvent; onEvent = (e) => emit(redactor.deep(e)); }
-  const redacted = (err) => {
-    if (redactor && err && typeof err.message === 'string') err.message = redactor.text(err.message);
-    if (redactor && err && typeof err.stack === 'string') err.stack = redactor.text(err.stack);
-    return err;
-  };
+  const failureOf = (final) => (final.error && final.error !== NO_COMPLETE ? final.error : '');
+  let sessionName = null;   // the last process's own
+  return runEngineTurn({
+    cli: GOOSE_CLI, name: 'goose', sessionOf: gooseSessionOf, sessionKind: 'a Goose session', classify: classifyGooseError,
+    refuse: () => {
+      if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: Goose has no verified read-only mode; a read-only job runs on Claude instead`);
+      if (ask && platform === 'win32') throw new Error(`${bin}: a chat on Goose is not verified on Windows`);
+      if (ask && gooseChatModelProblem(model)) throw new Error(`${bin}: ${model} cannot run a chat on Goose: ${gooseChatModelProblem(model)}`);
+    },
+    gone: { re: GOOSE_RESUME_NOT_FOUND_RE, keep: 24 },
+    // A process that failed before its `complete` line has a cause of its own: the missing line is not it.
+    errorDetail: failureOf,
+    mergeError: (err, final) => (failureOf(final) ? `${bin}: ${final.error}: ${err.message}` : null),
+    afterAttempt: ({ ok, normalizer, take }) => { if (ok) for (const e of normalizer.end()) take(e); },
+    prepare: ({ emit, defer }) => {
+      // A relayed chat runs goose as the person's agent user (agent-user.mjs), which cannot write worca's home: its chat home
+      // is a worca folder in that user's own home (as a relayed chat on another engine reads that user's own config), which
+      // goose creates itself. Otherwise it is worca's (gooseChatHome).
+      const agentId = ask && asAgent ? agentIdentityFor(currentOwner()) : null;
+      const home = chatHome || (agentId ? gooseAgentChatHome(agentId.home) : gooseChatHome());
+      const realHome = agentId ? agentId.home : (process.env.HOME || homedir());
 
-  let session = gooseSessionOf(resumeSessionId);
-  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Goose session; starting a fresh one` });
+      const guardOn = hostGuardEnabled();
+      // A chat keeps its model's provider env too (its key in worca's environment): it has no shell to read it.
+      const envOpts = { envScrub, envAllowlist, prefixes: ['GOOSE_', ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
 
-  // A relayed chat runs goose as the person's agent user (agent-user.mjs), which cannot write worca's home: its chat home
-  // is a worca folder in that user's own home (as a relayed chat on another engine reads that user's own config), which
-  // goose creates itself. Otherwise it is worca's (gooseChatHome).
-  const agentId = ask && asAgent ? agentIdentityFor(currentOwner()) : null;
-  const home = chatHome || (agentId ? gooseAgentChatHome(agentId.home) : gooseChatHome());
-  const realHome = agentId ? agentId.home : (process.env.HOME || homedir());
-
-  const guardOn = hostGuardEnabled();
-  // A chat keeps its model's provider env too (its key in worca's environment): it has no shell to read it.
-  const envOpts = { envScrub, envAllowlist, prefixes: ['GOOSE_', ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
-
-  // MCP: each stdio server becomes a wrapper script (on Windows: its command line as it is, gooseMcpDirect). goose stores
-  // a session's extensions and starts them again on resume, so the wrappers live in a folder named after the session
-  // (written again on resume), removed after the spawn. The run gate refuses a run whose servers goose cannot attach; a
-  // helper job's are skipped and said so.
-  const base = scratchBase || join(worcaHome(), 'tmp', 'goose');
-  const made = [];
-  const cleanup = () => { for (const d of made) { try { rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } } };
-  let scripts = {};
-  let direct = [];
-  let mcpEnv = {};
-  if (mcpConfigPath) {
-    let doc;
-    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
-    const all = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
-    const problems = gooseMcpProblems(all);
-    const skip = new Set(problems.map((p) => p.name));
-    if (skip.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on goose; ${problems.map((p) => `${p.name} (${p.reason})`).join(', ')}` });
-    // A chat: the child of each server gets the real HOME back (the chat runs goose in a home of its own) and the spawn
-    // env (the command bridge token, SSH_AUTH_SOCK, the web search key) by reference.
-    const refNames = ask ? [...new Set([...Object.keys(cleanRunEnv(runSpawnEnv) || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])] : [];
-    const forAsk = (srv) => (ask && srv && typeof srv.command === 'string'
-      ? { ...srv, env: { ...Object.fromEntries(refNames.map((k) => [k, `\${${k}}`])), HOME: realHome, ...(srv.env && typeof srv.env === 'object' ? srv.env : {}) } } : srv);
-    const kept = Object.fromEntries(Object.entries(all).filter(([n]) => !skip.has(n)).map(([n, srv]) => [n, scopeLauncherEnv(forAsk(srv))]));
-    if (Object.keys(kept).length) {
-      // `${VAR}` references expand from this spawn's env plus the run's spawn env, as Claude Code would expand them.
-      const from = { ...composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env, ...(ask ? Object.fromEntries((envAllowlist || []).filter((k) => typeof process.env[k] === 'string').map((k) => [k, process.env[k]])) : {}) };
-      const expanded = expandMcpRefs(kept, from);
-      if (platform === 'win32') ({ extensions: direct, env: mcpEnv } = gooseMcpDirect(expanded));
-      else ({ scripts, env: mcpEnv } = gooseMcpWrappers(expanded));
-    }
-  }
-  const mcpNames = Object.keys(scripts);
-  /** The session's wrapper folder, written; its `--with-extension` values. */
-  const writeWrappers = (sessionName) => {
-    if (!mcpNames.length) return { dir: null, extensions: direct };
-    const dir = join(base, sessionName);
-    try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      made.push(dir);
-      return { dir, extensions: mcpNames.map((name) => { const file = join(dir, name); writeFileSync(file, scripts[name], { mode: 0o700 }); return shWord(file); }) };
-    } catch (err) {
-      throw new Error(`${bin}: cannot prepare the MCP wrappers: ${err.message}`);
-    }
-  };
-
-  let sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
-  let stdin = String(prompt ?? '');
-  // A system prompt too large for one argv value is folded into stdin behind a delimiter.
-  if (sys && Buffer.byteLength(sys, 'utf8') > GOOSE_ARGV_LIMIT) { stdin = `=== SYSTEM ===\n${sys}\n=== END SYSTEM ===\n\n${stdin}`; sys = ''; }
-
-  // GOOSE_ vars survive scrub; a provider key does only when allowlisted. The MCP servers' env values ride the run env.
-  // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
-  const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(mcpEnv).length ? { runEnv: mcpEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  // Headless: approve / smart_approve would wait for a TTY. PWD follows the cwd (an inherited one names worca's folder).
-  Object.assign(env, { PWD: cwd, GOOSE_MODE: 'auto' });
-  if (ask) {
-    // The chat's own home: none of the user's plugins, hooks, skills or hints (see the chat notes above).
-    if (!agentId) for (const d of ['.config', '.local/share', '.local/state', '.cache']) mkdirSync(join(home, d), { recursive: true, mode: 0o700 });
-    Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
-      XDG_STATE_HOME: join(home, '.local', 'state'), XDG_CACHE_HOME: join(home, '.cache') });
-  }
-  if (probe) Object.assign(env, probe.env);
-  if (effort) env.GOOSE_THINKING_EFFORT = String(effort);
-  // The run env stays out of this child's env, but the run's scratch folders and the git ceiling of a run without a
-  // project must reach it.
-  carryRunScratch(env, runSpawnEnv);
-
-  const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
-  const turnCap = () => Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true });
-  const attempt = async (resumeName) => {
-    const sessionName = resumeName || newSessionName();
-    const { dir, extensions } = writeWrappers(sessionName);
-    const normalizer = createGooseNormalizer({ model: model || null, sessionName, mcpServers: mcpNames });
-    const capCtrl = new AbortController();
-    let toolCalls = 0; let capped = false; let sawSession = false;
-    const spawnSignal = cap ? (signal ? AbortSignal.any([signal, capCtrl.signal]) : capCtrl.signal) : signal;
-    const emit = (e) => {
-      safeEmit(onEvent, e);
-      if (cap && !capped && e.type === 'tool' && (toolCalls += e.calls.length) > cap) { capped = true; capCtrl.abort(); }
-      // Pause/Resume: the runner's own session event (no `init`) is the one the harness stamps on the step.
-      if (e.type === 'session') { sawSession = true; safeEmit(onEvent, { type: 'session', sessionId: e.sessionId }); }
-    };
-    const args = buildGooseArgs({ model, systemPrompt: sys, sessionName, resume: !!resumeName, extensions, ask });
-    const res = await superviseSpawn({
-      cli: GOOSE_CLI,
-      file: bin, args, displayBin: bin, cwd, env, stdin, signal: spawnSignal, asAgent, stagedDir: asAgent ? dir : null, onEvent,
-      ...(ask && agentId ? { agentHome: () => home } : {}),
-      cleanup: () => {},
-      stdoutErrorDetail: () => { const e = normalizer.finish().error; return e && e !== NO_COMPLETE ? e : ''; },
-      classify: (m) => classifyGooseError(m),
-      redactText: redactor ? (t) => redactor.text(t) : null,
-      spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
-      onDone: (code) => ({ code }),
-      onStdoutLine: (line) => { for (const e of normalizer.push(line)) emit(e); },
-    }).catch((err) => {
-      if (capped && !signal?.aborted) throw turnCap();
-      const f = normalizer.finish();
-      if (f.error && f.error !== NO_COMPLETE && err?.name !== 'AbortError') {
-        err.message = `${bin}: ${f.error}: ${err.message}`;
-        err.errorClass = strongestClass(err.errorClass ?? null, classifyGooseError(f.error));
+      // MCP: each stdio server becomes a wrapper script (on Windows: its command line as it is, gooseMcpDirect). goose stores
+      // a session's extensions and starts them again on resume, so the wrappers live in a folder named after the session
+      // (written again on resume), removed after the spawn. The run gate refuses a run whose servers goose cannot attach; a
+      // helper job's are skipped and said so.
+      const base = scratchBase || join(worcaHome(), 'tmp', 'goose');
+      let scripts = {};
+      let direct = [];
+      let mcpEnv = {};
+      if (mcpConfigPath) {
+        const doc = readMcpConfig(mcpConfigPath, bin);
+        const all = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
+        const problems = gooseMcpProblems(all);
+        const skip = new Set(problems.map((p) => p.name));
+        if (skip.size) emit({ type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on goose; ${problems.map((p) => `${p.name} (${p.reason})`).join(', ')}` });
+        // A chat: the child of each server gets the real HOME back (the chat runs goose in a home of its own) and the spawn
+        // env (the command bridge token, SSH_AUTH_SOCK, the web search key) by reference.
+        const refNames = ask ? [...new Set([...Object.keys(cleanRunEnv(runSpawnEnv) || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])] : [];
+        const forAsk = (srv) => (ask && srv && typeof srv.command === 'string'
+          ? { ...srv, env: { ...Object.fromEntries(refNames.map((k) => [k, `\${${k}}`])), HOME: realHome, ...(srv.env && typeof srv.env === 'object' ? srv.env : {}) } } : srv);
+        const kept = Object.fromEntries(Object.entries(all).filter(([n]) => !skip.has(n)).map(([n, srv]) => [n, scopeLauncherEnv(forAsk(srv))]));
+        if (Object.keys(kept).length) {
+          // `${VAR}` references expand from this spawn's env plus the run's spawn env, as Claude Code would expand them.
+          const from = { ...composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env, ...(ask ? Object.fromEntries((envAllowlist || []).filter((k) => typeof process.env[k] === 'string').map((k) => [k, process.env[k]])) : {}) };
+          const expanded = expandMcpRefs(kept, from);
+          if (platform === 'win32') ({ extensions: direct, env: mcpEnv } = gooseMcpDirect(expanded));
+          else ({ scripts, env: mcpEnv } = gooseMcpWrappers(expanded));
+        }
       }
-      err.sawSession = sawSession;
-      throw err;
-    });
-    for (const e of normalizer.end()) emit(e);
-    const final = normalizer.finish();
-    if (capped && !signal?.aborted) throw turnCap();
-    if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyGooseError(final.error), sawSession });
-    if (final.turnLimit) throw Object.assign(new Error(`${bin}: goose stopped at its own turn limit before finishing (GOOSE_MAX_TURNS); raise it, or split the task`), { sawSession });
-    return { final, sessionName, exitCode: res.code };
-  };
+      const mcpNames = Object.keys(scripts);
+      /** The session's wrapper folder, written; its `--with-extension` values. */
+      const writeWrappers = () => {
+        if (!mcpNames.length) return { dir: null, extensions: direct };
+        const dir = join(base, sessionName);
+        try {
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          defer(() => rmSync(dir, { recursive: true, force: true }));
+          return { dir, extensions: mcpNames.map((name) => { const file = join(dir, name); writeFileSync(file, scripts[name], { mode: 0o700 }); return shWord(file); }) };
+        } catch (err) {
+          throw new Error(`${bin}: cannot prepare the MCP wrappers: ${err.message}`);
+        }
+      };
 
-  try {
-    let out;
-    try {
-      out = await attempt(session);
-    } catch (err) {
-      // A resumed session goose no longer knows (before any event): one fresh attempt, said out loud.
-      // A chat's is the turn's to handle (ask/turn.mjs resumeNotFound: it retries from history).
-      if (ask || !session || err?.sawSession || err?.name === 'AbortError' || !GOOSE_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, sessionGoneEvent('goose', session, { keep: 24 }));
-      session = null;
-      out = await attempt(null);
-    }
-    const { final } = out;
-    const text = redactor ? redactor.text(final.text) : final.text;
-    // `inputIncludesCache`: goose's input_tokens already holds the cache read and write (checked on Gemini and on
-    // claude-code, goose 1.55), so input + cache would count it twice. Run telemetry reads it; nothing else does.
-    safeEmit(onEvent, { type: 'result', text, isError: false, sessionId: GOOSE_SESSION_PREFIX + out.sessionName,
-      ...(final.usage ? { usage: final.usage, inputIncludesCache: true } : {}), ...(final.costUsd != null ? { costUsd: final.costUsd } : {}) });
-    return { text, exitCode: out.exitCode };
-  } catch (err) {
-    throw redacted(err);
-  } finally {
-    cleanup();
-  }
+      let sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
+      let stdin = String(prompt ?? '');
+      // A system prompt too large for one argv value is folded into stdin.
+      if (sys && Buffer.byteLength(sys, 'utf8') > GOOSE_ARGV_LIMIT) { stdin = foldSystemPrompt(sys, stdin); sys = ''; }
+
+      // GOOSE_ vars survive scrub; a provider key does only when allowlisted. The MCP servers' env values ride the run env,
+      // and a workflow test's try brings its outward guard (stand-ins first on PATH, git with no sign-in).
+      const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(mcpEnv).length ? { runEnv: mcpEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
+      // Headless: approve / smart_approve would wait for a TTY. PWD follows the cwd (an inherited one names worca's folder).
+      Object.assign(env, { PWD: cwd, GOOSE_MODE: 'auto' });
+      if (ask) {
+        // The chat's own home: none of the user's plugins, hooks, skills or hints (see the chat notes above).
+        if (!agentId) for (const d of ['.config', '.local/share', '.local/state', '.cache']) mkdirSync(join(home, d), { recursive: true, mode: 0o700 });
+        Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+          XDG_STATE_HOME: join(home, '.local', 'state'), XDG_CACHE_HOME: join(home, '.cache') });
+      }
+      if (probe) Object.assign(env, probe.env);
+      if (effort) env.GOOSE_THINKING_EFFORT = String(effort);
+      // The run env stays out of this child's env, but the run's scratch folders and the git ceiling of a run without a
+      // project must reach it.
+      carryRunScratch(env, runSpawnEnv);
+
+      return {
+        file: bin, cwd, env, stdin, asAgent, cap: turnCapOf(maxTurns),
+        ...(ask && agentId ? { spawn: { agentHome: () => home } } : {}),
+        attempt: (session) => {
+          sessionName = session || newSessionName();
+          const { dir, extensions } = writeWrappers();
+          return {
+            args: buildGooseArgs({ model, systemPrompt: sys, sessionName, resume: !!session, extensions, ask }),
+            normalizer: createGooseNormalizer({ model: model || null, sessionName, mcpServers: mcpNames }),
+            stagedDir: asAgent ? dir : null,
+          };
+        },
+      };
+    },
+    finish: ({ final, text, emit }) => {
+      if (final.turnLimit) throw new Error(`${bin}: goose stopped at its own turn limit before finishing (GOOSE_MAX_TURNS); raise it, or split the task`);
+      // `inputIncludesCache`: goose's input_tokens already holds the cache read and write (checked on Gemini and on
+      // claude-code, goose 1.55), so input + cache would count it twice. Run telemetry reads it; nothing else does.
+      emit({ type: 'result', text, isError: false, sessionId: GOOSE_SESSION_PREFIX + sessionName,
+        ...(final.usage ? { usage: final.usage, inputIncludesCache: true } : {}), ...(final.costUsd != null ? { costUsd: final.costUsd } : {}) });
+    },
+  }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
 // ── chat ─────────────────────────────────────────────────────────────────────
@@ -567,18 +502,17 @@ export async function runGooseProcess({
 export const GOOSE_ASK_MIN_VERSION = '1.56.0';
 
 /** Can this goose be locked down for a chat? At least GOOSE_ASK_MIN_VERSION, with `--no-profile`. Never rejects. */
-export function gooseAskSupport({ bin = gooseDefaultBin(), timeoutMs = 15000 } = {}) {
-  const run = (args) => new Promise((resolve) => { execCli(GOOSE_CLI, bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => resolve({ err, out: String(stdout || '') })); });
-  return (async () => {
-    const v = await run(['--version']);
-    if (v.err) return { refusal: /^(ENOENT|EACCES|EINVAL)$/.test(String(v.err.code)) ? cliRefusal({ bin, err: v.err, install: 'install the Goose CLI, or point WORCA_GOOSE_BIN at it' }) : `could not ask ${bin} its version (${v.err.message})` };
-    const n = (/(\d+)\.(\d+)\.(\d+)/.exec(v.out) || []).slice(1).map(Number);
-    const min = GOOSE_ASK_MIN_VERSION.split('.').map(Number);
-    const older = n.length !== 3 || n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
-    if (older) return { refusal: `this ${bin} is ${v.out.trim() || 'of an unknown version'}; a chat needs goose ${GOOSE_ASK_MIN_VERSION} or newer; update it` };
-    const h = await run(['run', '--help']);
-    return /--no-profile/.test(h.out) ? {} : { refusal: `this ${bin} has no --no-profile to lock a chat down; update goose to ${GOOSE_ASK_MIN_VERSION} or newer` };
-  })();
+export async function gooseAskSupport({ bin = gooseDefaultBin(), timeoutMs = 15000 } = {}) {
+  const run = (args) => probeCli(GOOSE_CLI, bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+  const v = await run(['--version']);
+  if (v.refusal) return { refusal: v.refusal };
+  if (v.code !== 0) return { refusal: `could not ask ${bin} its version (${v.message})` };
+  const n = (/(\d+)\.(\d+)\.(\d+)/.exec(v.stdout) || []).slice(1).map(Number);
+  const min = GOOSE_ASK_MIN_VERSION.split('.').map(Number);
+  const older = n.length !== 3 || n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
+  if (older) return { refusal: `this ${bin} is ${v.stdout.trim() || 'of an unknown version'}; a chat needs goose ${GOOSE_ASK_MIN_VERSION} or newer; update it` };
+  const { stdout: help = '' } = await run(['run', '--help']);
+  return /--no-profile/.test(help) ? {} : { refusal: `this ${bin} has no --no-profile to lock a chat down; update goose to ${GOOSE_ASK_MIN_VERSION} or newer` };
 }
 
 /** The chat self-test on this goose (engines/chat-selftest.mjs): its OpenAI provider at a local endpoint. The chat runs

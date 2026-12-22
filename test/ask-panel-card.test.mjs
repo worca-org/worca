@@ -702,6 +702,7 @@ test('typed cards (model, clone, web, workspace, actions): fields render as text
 
 // ── Ask Worca's composer cards: drafted agents / scripts and the graph card (ask-composer-cards.mjs) ──
 import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const DRAFT_META = { metaVersion: 2, key: 'releaseNotes', displayName: 'Release Notes', description: 'Writes release notes.', color: 'blue', runnerType: 'producer',
   domain: 'general', order: 99, inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'notes', type: 'md', filename: 'notes.md' }] };
@@ -722,6 +723,7 @@ function composerApi(recorder) {
     if (m && method === 'POST') {
       const body = JSON.parse(opts.body);
       recorder.cardPosts = [...(recorder.cardPosts || []), [m[1], body]];
+      if (recorder.cardLost) throw new TypeError('Failed to fetch');
       if (recorder.cardFails > 0) { recorder.cardFails -= 1; return { ok: false, status: 500, json: async () => ({ error: 'down' }) }; }
       // The server's D10 rule: the body must confirm exactly the commands it re-derives (scriptNodesConfirmed).
       const rows = (list) => (Array.isArray(list) ? list : []).flatMap((n) => Object.entries((n && n.params) || {}).map(([id, v]) => JSON.stringify([n.nodeId, id, v]))).sort().join('\n');
@@ -933,6 +935,10 @@ test('Ask graph card: Open in Workflows saves its drafts first; a failed or miss
   await ticks(ctx, 6);
   assert.equal(errOf('card_0000c019').hidden, false);
   assert.equal(errOf('card_0000c019').textContent, 'Not saved: down');
+  r.cardLost = true;
+  clickText(cardEl('card_0000c019'), 'Save as workflow');
+  await ticks(ctx, 6);
+  assert.equal(errOf('card_0000c019').textContent, `It may not have been saved: ${UNREACHABLE_DETAIL}`, 'no answer: nobody knows');
 });
 
 test('Ask graph card: the Workflows rendering — build_workflow\'s x/y verbatim, description footers once the library loads, and its Expand is Open in Workflows (a saved card opens its row)', async () => {
@@ -1137,6 +1143,15 @@ test('Ask draft cards (D12): a newer draft landing later replaces the shown card
   assert.deepEqual(r.cardPosts, [['card_0000c039', { state: 'saved', card: { savedKey: 'lintIt' } }]], 'only the newest card is recorded');
 });
 
+test('Ask draft card: a Save whose record got no answer says that the server could not be reached, and no more', async () => {
+  const ctx = await openComposerCards([{ kind: 'card', id: 'card_0000c043', state: 'proposed', card: AGENT_DRAFT }], { cardLost: true },
+    { saveAgentDraft: async (d) => ({ ok: true, key: d.key }) });
+  clickText(ctx.doc.querySelector('.ask-ccard [aria-label="New agent"]'), 'Save agent');
+  await ticks(ctx);
+  assert.equal(ctx.doc.querySelector('.ask-ccard[data-card-id="card_0000c043"] p.wfc-err[role="status"]').textContent,
+    "Saved, but the card was not updated: Worca's server could not be reached");
+});
+
 test('Ask draft card: a Save whose record failed shows the card unsaved (Save records it again) and the sweep retries it at the TTL', async () => {
   const clock = { t: 1_000_000 };
   const r = { clock, cardFails: 1 };
@@ -1187,7 +1202,7 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   const done = ctx.doc.querySelector('[data-ask-projectcard="applied"]');
   assert.equal(done.querySelector('.ask-mcard-title').textContent, 'Project created');
   assert.equal(done.querySelector('.ask-mcard-summary').textContent, 'Create landing-page', 'the board: the summary stays, after a check');
-  assert.ok(done.querySelector('.ask-mcard-summary svg'), 'the applied check (WF_ICO.check)');
+  assert.ok(done.querySelector('.ask-mcard-summary svg'), 'the applied check');
   assert.equal(done.querySelector('.ask-mcard-detail').textContent, 'Registered as landing-page at ~/.worca-cc/projects/landing-page');
   assert.equal(done.querySelector('[data-ask-project-apply]'), null);
   const addCard = { type: 'project', kind: 'add', summary: 'Add docs', name: 'docs', path: '/x/docs', displayPath: '/x/docs', vcs: 'git', change: { kind: 'add', name: 'docs', path: '/x/docs', useGit: true } };

@@ -10,8 +10,7 @@
 // with the server even after SIGKILL. A missing tool or a failed spawn logs ONE warning and never
 // affects a run. Spawn is injected so tests need no real OS tool.
 import { spawn as nodeSpawn } from 'node:child_process';
-
-const WORKING = new Set(['created', 'starting', 'running', 'pausing']);
+import { LIVE_SET } from '../shared/run-status.mjs';
 
 /**
  * A run is working when it is a pipeline entry (not an action, script bench or agentgen entry)
@@ -25,7 +24,7 @@ export function countWorking(entries) {
     const kind = e.kind || 'run';
     if (kind !== 'run' && kind !== 'workspace-run') continue;
     if (e.pendingQuestion) continue;
-    if (WORKING.has(String(e.status || '').toLowerCase())) n += 1;
+    if (LIVE_SET.has(String(e.status || '').toLowerCase())) n += 1;
   }
   return n;
 }

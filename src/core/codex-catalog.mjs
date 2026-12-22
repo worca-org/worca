@@ -1,10 +1,11 @@
 // src/core/codex-catalog.mjs — Codex built-in model discovery from Codex CLI's local models_cache.json,
 // with CODEX_PRICES as the deterministic static fallback.
-// Zero-core-cycle leaf: imports only node built-ins, list-prices.mjs, model-env.mjs and role-defaults.mjs (itself a
-// leaf) so config.mjs, settings.mjs, engines/codex.mjs and UI routes can all share one live view without circular imports.
+// Zero-core-cycle leaf: imports only node built-ins, the shared model rows, list-prices.mjs, model-env.mjs and
+// role-defaults.mjs (itself a leaf) so config.mjs, settings.mjs, engines/codex.mjs and UI routes can all share one live view without circular imports.
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { CODEX_BUILTINS } from '../shared/builtin-models.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL } from './list-prices.mjs';
 import { CODEX_EFFORTS, CODEX_DEFAULT_EFFORTS } from './model-env.mjs';
 import { deriveCodexRoleDefaults } from './role-defaults.mjs';
@@ -32,21 +33,10 @@ export function codexModelLabel(id) {
   return `GPT-${version}${rest.length ? ` ${rest.map(word).join(' ')}` : ''}`;
 }
 
-// Each built-in's efforts as codex-cli 0.177.1's models_cache.json listed them (2026-12-12, levels outside CODEX_EFFORTS
-// left out). A built-in not listed here takes CODEX_DEFAULT_EFFORTS: its support is unknown.
-const CODEX_BUILTIN_EFFORTS = Object.freeze({
-  'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6.2-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6.1-terra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6.1-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
-  'gpt-5.6-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-5.6-terra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  'gpt-5.6-luna': ['low', 'medium', 'high', 'xhigh', 'max'],
-});
+// Each built-in's efforts, where its row states them. The others stay out, never as an empty list, which would read as
+// "takes none": their support is unknown, so they take CODEX_DEFAULT_EFFORTS.
+const CODEX_BUILTIN_EFFORTS = Object.freeze(Object.fromEntries(
+  CODEX_BUILTINS.filter((m) => m.efforts).map((m) => [m.id, m.efforts])));
 
 /** Deterministic static Codex built-ins derived from CODEX_PRICES (fallback when models_cache.json is absent). */
 export const CODEX_BUILTIN_MODELS = Object.freeze(Object.keys(CODEX_PRICES).map((id) => Object.freeze({

@@ -6,14 +6,15 @@
 // count and the time are the card's beside the chat (run-card-view.mjs); who works now is the chat's agents line
 // (agents-line.mjs). Used by the run proposal card's started line, the sequence card and the two drawers of a
 // `progress` block (buildRunLineCard: the registered builder and the panel's built-in one). The row owns no timer: its
-// owner calls update() (the panel's one-second run tick, a card's 30 s re-read) and the run store's frames repaint it
-// at once.
+// owner calls update() (the panel's one-second run tick) and the run store's frames repaint it at once.
 import { registerChatCard } from './extensions.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { PROGRESS_CARD_TYPE, TERMINAL_RUN_STATUS } from '../ask-run-card.mjs';
 import { modelInput } from './run-model-input.mjs';
-import { createRunSource, progressIdent, runRefOf, adoptLink } from './run-source.mjs';
+import { createRunSource, progressIdent, runRefOf, adoptLink, RUN_REREAD_MS } from './run-source.mjs';
 import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { h } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 /** A sequence state's dot: the run state whose look it takes (as the sequence card's line always had). */
 const SEQ_DOT = Object.freeze({ working: 'working', 'needs-you': 'needs-you', waiting: 'working', stopped: 'stopped', canceled: 'stopped', done: 'ready' });
@@ -44,7 +45,6 @@ const UNKNOWN_END = Object.freeze({ word: 'Finished', tone: 'quiet' });
 /** A finished run's dot: the bare check of the group page's rail (status-dot.mjs `icon`), green on the anchor. */
 const DONE_DOT = Object.freeze({ dot: 'check', pulse: false, symbol: null, icon: 'check' });
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
 
 /**
@@ -66,17 +66,18 @@ export function stopShows(s, status = '') {
  * @param {{doc:Document, win?:Window|null, ctx?:object, controls?:object|null, store?:object|null,
  *   ident:{runId?:string|null, pipelineId?:string|null, sequenceId?:string|null, projectKey?:string|null,
  *   workspaceId?:string|null, title?:string}, link?:object|null, title?:string, asked?:'started'|'tracking',
- *   poll?:boolean, now?:() => number, onPaint?:() => void}} opts `ctx` is the cards' ctx (fetch, runStore, openRun,
- *   readSequence); `link` the chat's run link (its pipeline id and status), folded in before the first read; `asked`
- *   what the person asked for here (a run started, or a run tracked); `poll` makes update() keep a run this tab gets
- *   no frames for current (the panel's tick); `onPaint` runs after every paint
+ *   poll?:boolean, untilFinished?:boolean, now?:() => number}} opts `ctx` is the cards' ctx (fetch, runReads, runStore,
+ *   openRun, readSequence); `link` the chat's run link (its pipeline id and status), folded in before the first read; `asked`
+ *   what the person asked for here (a run started, or a run tracked); `poll` makes update({ tick }) keep a run this tab
+ *   gets no frames for current (the panel's tick); `untilFinished` (the two proposal cards) makes it read the run, or
+ *   the sequence, again 30 s after its last read settled, until that is finished: a failed run goes on
  * @returns {{el:HTMLElement, update:(o?:{link?:object|null, block?:object, title?:string, reread?:boolean,
- *   tick?:boolean}) => void, focusables:() => HTMLElement[], answered:() => boolean, finished:() => boolean,
+ *   tick?:boolean}) => void, focusables:() => HTMLElement[], finished:() => boolean,
  *   ref:() => object, ident:object, destroy:() => void}}
  */
 // `win` is part of the row's contract (C18) for a host that hands its window; the row owns no timer, so it reads none.
 export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, store = undefined, ident, link: firstLink = null,
-  title = '', asked = 'started', poll = false, now = () => Date.now(), onPaint = null }) {
+  title = '', asked = 'started', poll = false, untilFinished = false, now = () => Date.now() }) {
   void win;
   const c = ctx || {};
   const runStore = store !== undefined ? store : (c.runStore || null);
@@ -91,16 +92,11 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
   let view = null;            // a sequence's view, once read
   let seqReading = false;
   let seqAgain = false;
-  let seqAnswered = false;    // a read of the sequence came back (with a view or not)
+  let seqDueAt = 0;           // the next due read of the sequence: RUN_REREAD_MS after the last one settled
   let member = null;          // { run, src } — a sequence's member at work, as a run source
   const said = seq ? SEQ_WORD : ASKED_WORD[asked] || ASKED_WORD.started;
 
-  const make = (tag, cls, text) => {
-    const e = doc.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const el = make('p', 'rpc-line rpc-anchor');
   el.dataset.line = 'started';
   const mark = make('span', 'status-dot');
@@ -125,7 +121,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
   el.replaceChildren(mark, word, titleEl, end, stop, act);
 
   if (!seq) adoptLink(id, link);
-  const source = seq ? null : createRunSource({ store: runStore, fetch: c.fetch, ident: id, now, onChange: () => paint() });
+  const source = seq ? null : createRunSource({ store: runStore, fetch: c.fetch, reads: c.runReads, ident: id, now, onChange: () => paint() });
 
   // ---- a run ----
   function ownRun(runId) {
@@ -210,8 +206,8 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     let v = null;
     try { v = await c.readSequence(sid); } catch { v = null; }
     seqReading = false;
+    seqDueAt = now() + RUN_REREAD_MS;
     if (dead) return;
-    seqAnswered = true;
     if (isObj(v) && (!v.id || v.id === sid)) view = v;
     paint();
     if (seqAgain) { seqAgain = false; readSequence(); }
@@ -223,7 +219,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     if (member) member.src.destroy();
     member = null;
     if (!run) return null;
-    const src = createRunSource({ store: runStore, fetch: c.fetch, ident: { runId: null, pipelineId: run }, now, onChange: () => paint() });
+    const src = createRunSource({ store: runStore, fetch: c.fetch, reads: c.runReads, ident: { runId: null, pipelineId: run }, now, onChange: () => paint() });
     member = { run, src };
     if (!src.snap()) src.read();
     return src;
@@ -282,7 +278,21 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     if (dead) return;
     if (seq) paintSequence(); else paintRun();
     stamp();
-    if (typeof onPaint === 'function') onPaint();
+  }
+  function finished() {
+    return seq ? !!(view && SEQ_FINAL.has(str(view.state))) : !!(lastModel && isFinishedState(lastModel.state));
+  }
+  /** The due read of an `untilFinished` row: one at a time, and none for a run this tab has live. */
+  function readDue() {
+    if (finished()) return;
+    if (seq) {
+      if (seqReading || now() < seqDueAt) return;
+      readSequence();
+      if (member && !member.src.snap() && !member.src.reading) member.src.read('due');
+      return;
+    }
+    const s = source.snap();
+    if (source.due && !(s && s.source === 'live')) source.read('due');
   }
 
   // ---- presses ----
@@ -335,29 +345,27 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     ident: id,
     /** Repaint: a new link (the first `state` reveals the pipeline id; a resume moves the live id), a new block (a
      *  failed start's error), the clock. `reread` reads the run (or the sequence) again unless the tab has it live;
-     *  `tick` keeps a run the tab gets no frames for current, for a row made with `poll`. */
+     *  `tick` keeps a run the tab gets no frames for current, for a row made with `poll` or `untilFinished`. */
     update({ link: nextLink, block: nextBlock, title: nextTitle, reread = false, tick = false } = {}) {
       if (dead) return;
       if (nextLink !== undefined) { link = isObj(nextLink) ? nextLink : null; if (!seq) adoptLink(id, link); }
       if (nextBlock !== undefined) block = isObj(nextBlock) ? nextBlock : null;
       if (typeof nextTitle === 'string') name = nextTitle;
-      if (seq) {
+      if (tick && untilFinished) readDue();
+      else if (seq) {
         if (reread) readSequence();
-        if (reread && member && !member.src.snap()) member.src.read();
+        if (reread && member && !member.src.snap()) member.src.read('fresh');
       } else if (reread) {
         // A read already out answers this one too (the chat's load meets the build's read): one read, not two.
         const s = source.snap();
-        if (!(s && s.source === 'live') && !source.reading) source.read();
+        if (!(s && s.source === 'live') && !source.reading) source.read('fresh');
       } else if (tick && poll) source.tick(true);
       paint();
     },
     /** The row's buttons, in order, for a card that moves the focus between its controls. */
     focusables: () => [stop, act].filter((b) => !b.hidden),
-    /** True once a read of the sequence came back (a run's line knows its run from the store, or reads it): a sequence
-     *  card starts its 30 s re-read after the first answer. */
-    answered: () => (seq ? seqAnswered : true),
-    /** True once the run (or the sequence) is finished: its owner stops its re-reads. */
-    finished: () => (seq ? !!(view && SEQ_FINAL.has(str(view.state))) : !!(lastModel && isFinishedState(lastModel.state))),
+    /** True once the run (or the sequence) is finished: an `untilFinished` row reads it no more. */
+    finished,
     ref,
     destroy() {
       if (dead) return;

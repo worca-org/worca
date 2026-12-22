@@ -14,6 +14,7 @@ import { roleReviewOf, roleReviewIssues } from './role-review-step.mjs';
 import { lintShell } from '../shell-lint.mjs';
 import { MODEL_ENGINE_NAMES } from '../engine-switch.mjs';
 import { paramValueError, effectiveScriptParams, mockErrors, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, pythonMissingSentence, wirableParams, WIRABLE_PARAM_TYPES } from './script-meta.mjs';
+import { isObj } from '../is.mjs';
 
 const ARITY_SET = new Set(['and', 'or', 'combine']);
 const IN_PORT_RE = /^in\d+$/;
@@ -48,7 +49,6 @@ export function nodeLimitError(value) {
   return 'Enter minutes above 0, or leave it empty for no limit.';
 }
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;   // the same set canvas-ops' isStr refuses
 
 /**
@@ -60,7 +60,7 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;   // the same set
  * @returns {{ok:boolean, errors:Array, warnings:Array}}  Issue = {code, message, nodeId?, wireId?, portId?}
  */
 export function validateGraph(tpl, portsFn, opts = {}) {
-  const limits = { ...LIMITS, ...(isObject(opts?.limits) ? opts.limits : {}) };
+  const limits = { ...LIMITS, ...(isObj(opts?.limits) ? opts.limits : {}) };
   // The ceilings are enforced HERE, before anything walks the graph. buildContext
   // resolves every node's ports and runs classifyLoops -> condensationTopo, which
   // is O(n^2): on the raw uncapped input a multi-megabyte body blocked the single
@@ -102,8 +102,8 @@ function limitIssue(template, limits) {
 
 /** Resolve every node's ports ONCE and derive the views the rules read. */
 function buildContext(template, portsFn, limits) {
-  const nodes = (Array.isArray(template?.nodes) ? template.nodes : []).filter(isObject);
-  const wires = (Array.isArray(template?.wires) ? template.wires : []).filter(isObject);
+  const nodes = (Array.isArray(template?.nodes) ? template.nodes : []).filter(isObj);
+  const wires = (Array.isArray(template?.wires) ? template.wires : []).filter(isObj);
   const nodeById = new Map();
   // STRING ids only. Index a node under the key `undefined` and a wire with a
   // missing `from`/`to` passes every `nodeById.has(w?.from?.node)` guard, so the
@@ -169,7 +169,7 @@ function sourceTypeOf(ctx, sourceNode, outPort) {
  *  and routes to errors/warnings by `level`. */
 export const RULES = [
   { code: 'V1', level: 'E', check({ template, limits }, add) {
-    if (!isObject(template)) { add('template must be an object'); return; }
+    if (!isObj(template)) { add('template must be an object'); return; }
     if (template.version !== 2) add(`template version must be 2 (got ${JSON.stringify(template.version)})`);
     if (!Array.isArray(template.nodes) || template.nodes.length === 0) add('template must declare a non-empty nodes array');
     if (!Array.isArray(template.wires)) add('template must declare a wires array');
@@ -178,10 +178,10 @@ export const RULES = [
     // consumer that does not filter (Ask's shapeWorkflow, the layout, the
     // thumbnail). V1 owns the shape, so this is the one place it can be named.
     (Array.isArray(template.nodes) ? template.nodes : []).forEach((entry, i) => {
-      if (!isObject(entry)) add(`nodes[${i}] must be an object (got ${JSON.stringify(entry)})`);
+      if (!isObj(entry)) add(`nodes[${i}] must be an object (got ${JSON.stringify(entry)})`);
     });
     (Array.isArray(template.wires) ? template.wires : []).forEach((entry, i) => {
-      if (!isObject(entry)) add(`wires[${i}] must be an object (got ${JSON.stringify(entry)})`);
+      if (!isObj(entry)) add(`wires[${i}] must be an object (got ${JSON.stringify(entry)})`);
     });
     // Unreachable through validateGraph (its pre-pass short-circuits an overflow
     // before any context exists), but the rule keeps OWNING the ceiling so a
@@ -480,9 +480,9 @@ export const RULES = [
       }
     }
     // The sparse session settings map: unknown keys are preserved and ignored, like node config (spec §4).
-    const map = isObject(template?.sessions) ? template.sessions : {};
+    const map = isObj(template?.sessions) ? template.sessions : {};
     for (const s of sessions) {
-      const raw = Object.hasOwn(map, s.sid) && isObject(map[s.sid]) ? map[s.sid] : {};
+      const raw = Object.hasOwn(map, s.sid) && isObj(map[s.sid]) ? map[s.sid] : {};
       for (const key of Object.keys(raw)) {
         if (SESSION_SETTING_KEYS.includes(key)) continue;
         add(`session '${s.sid}' has unknown setting '${key}'; preserved and ignored`, { nodeId: s.members[0], sessionId: s.sid });
@@ -563,11 +563,11 @@ export const RULES = [
       const p = portsFor(n.id);
       if (!p.known) continue;                                            // V4 owns it
       const meta = p.meta || {};
-      const cfg = isObject(n.config) ? n.config : {};
+      const cfg = isObj(n.config) ? n.config : {};
       const declared = Array.isArray(meta.params) ? meta.params : [];
       const byId = new Map(declared.map((d) => [d.id, d]));
-      if (cfg.params !== undefined && !isObject(cfg.params)) add(`script node '${n.id}' config.params must be an object`, { nodeId: n.id });
-      const values = isObject(cfg.params) ? cfg.params : {};
+      if (cfg.params !== undefined && !isObj(cfg.params)) add(`script node '${n.id}' config.params must be an object`, { nodeId: n.id });
+      const values = isObj(cfg.params) ? cfg.params : {};
       for (const [id, value] of Object.entries(values)) {
         const d = byId.get(id);
         if (!d) {
@@ -613,7 +613,7 @@ export const RULES = [
   // workflow's `approve` (the removed plan approval stop) is a known key, accepted and ignored (S25).
   { code: 'V23', level: 'E', check({ nodes }, add) {
     for (const n of nodes) {
-      if (n.kind !== 'agent' || !isObject(n.config)) continue;
+      if (n.kind !== 'agent' || !isObj(n.config)) continue;
       const { maxQuestions, promptHints } = n.config;
       if (maxQuestions !== undefined && !(Number.isInteger(maxQuestions) && maxQuestions >= 1 && maxQuestions <= 8)) {
         add(`node '${n.id}' config.maxQuestions must be an integer from 1 to 8`, { nodeId: n.id });
@@ -650,7 +650,7 @@ export const RULES = [
   // V25 is card-level, so its sessionId is always null. ──
   { code: 'V25', level: 'E', check({ nodes }, add) {
     for (const n of nodes) {
-      const v = isObject(n.config) ? n.config.session : undefined;
+      const v = isObj(n.config) ? n.config.session : undefined;
       if (v === undefined || v === null) continue;                       // not in a session (a chat op's null removes it)
       if (typeof v !== 'string' || !SESSION_ID_RE.test(v)) {
         add(`node '${n.id}' config.session must be an id like 's_k3f9a2b1' (got ${JSON.stringify(v)})`, { nodeId: n.id, sessionId: null });
@@ -729,9 +729,9 @@ export const RULES = [
 
   // Setting values, read RAW (sessionsOf fills defaults, which would hide a bad value). null or absent = the default.
   { code: 'V30', level: 'E', check({ template, sessions }, add) {
-    const map = isObject(template?.sessions) ? template.sessions : {};
+    const map = isObj(template?.sessions) ? template.sessions : {};
     for (const s of sessions) {
-      const raw = Object.hasOwn(map, s.sid) && isObject(map[s.sid]) ? map[s.sid] : null;
+      const raw = Object.hasOwn(map, s.sid) && isObj(map[s.sid]) ? map[s.sid] : null;
       if (!raw) continue;
       const at = { nodeId: s.members[0], sessionId: s.sid };
       const set = (k) => raw[k] !== undefined && raw[k] !== null;
@@ -756,7 +756,7 @@ export const RULES = [
   // Extra optional inputs (ports.mjs extraInputsOf): at most 4 md inputs, none clashing with the agent's own.
   { code: 'V32', level: 'E', check({ nodes, portsFn }, add) {
     for (const n of nodes) {
-      if (n.kind !== 'agent' || !isObject(n.config) || n.config.extraInputs === undefined) continue;
+      if (n.kind !== 'agent' || !isObj(n.config) || n.config.extraInputs === undefined) continue;
       const list = n.config.extraInputs;
       const at = { nodeId: n.id };
       if (!Array.isArray(list)) { add(`node '${n.id}' config.extraInputs must be a list of { id, type: 'md' }`, at); continue; }
@@ -764,7 +764,7 @@ export const RULES = [
       const own = new Set(portsOf(portsFn, { ...n, config: { ...n.config, extraInputs: undefined } }).inputs.map((p) => p?.id));
       const seen = new Set();
       list.forEach((e, i) => {
-        if (!isObject(e) || typeof e.id !== 'string' || !PORT_ID_RE.test(e.id)) { add(`node '${n.id}' config.extraInputs[${i}] must be { id, type: 'md' }`, at); return; }
+        if (!isObj(e) || typeof e.id !== 'string' || !PORT_ID_RE.test(e.id)) { add(`node '${n.id}' config.extraInputs[${i}] must be { id, type: 'md' }`, at); return; }
         if (e.type !== 'md') add(`node '${n.id}' config.extraInputs '${e.id}' must be of type md`, at);
         else if (own.has(e.id)) add(`node '${n.id}' config.extraInputs '${e.id}' clashes with an input of this agent`, at);
         else if (seen.has(e.id)) add(`node '${n.id}' config.extraInputs '${e.id}' is declared twice`, at);
@@ -789,7 +789,7 @@ export const RULES = [
       const meta = p.meta || {};
       const commands = (Array.isArray(meta.params) ? meta.params : []).filter((d) => d && d.type === 'command');
       if (!commands.length) continue;
-      const values = effectiveScriptParams(meta, isObject(n.config) ? n.config : {});
+      const values = effectiveScriptParams(meta, isObj(n.config) ? n.config : {});
       let count = 0;
       for (const d of commands) if (typeof values[d.id] === 'string') count += countOf(values[d.id]);
       const issue = shellWarningIssue(n.id, count);
@@ -801,7 +801,7 @@ export const RULES = [
   // model runs there (workflow-share.mjs nodeDefaultsError).
   { code: 'V34', level: 'E', check({ nodes }, add) {
     for (const n of nodes) {
-      if (n.kind !== 'agent' || !isObject(n.config) || n.config.engine === undefined) continue;
+      if (n.kind !== 'agent' || !isObj(n.config) || n.config.engine === undefined) continue;
       if (!MODEL_ENGINE_NAMES.includes(n.config.engine)) add(`node '${n.id}' config.engine must be one of ${MODEL_ENGINE_NAMES.join(', ')}`, { nodeId: n.id });
       else if (!(typeof n.config.model === 'string' && n.config.model.trim())) add(`node '${n.id}' config.engine needs config.model beside it`, { nodeId: n.id });
     }

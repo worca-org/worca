@@ -6,8 +6,8 @@ import { icon } from './icons.mjs';
 import { labelRow, openPickerShell } from './label-picker.mjs';
 import { keyHue, chooseValue, parseTagQuery } from '../../src/shared/tag-groups.mjs';
 import { parseTag } from '../../src/shared/run-tags.mjs';
+import { h as el } from './dom.mjs';
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const dotFor = (doc, key) => { const d = el(doc, 'span', `label-dot hue-${keyHue(key)}`); d.setAttribute('aria-hidden', 'true'); return d; };
 
 function head(doc, g, open, current, { onToggle }) {

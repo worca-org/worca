@@ -2,10 +2,9 @@
 // named whose value differs from the default of the moment, in Worca's own words. Worked out when the card is
 // painted; at most three show. Pure.
 import { namedOf } from './run-card-body.mjs';
+import { clip, plural } from './text.mjs';
 
 const PR_WORDS = Object.freeze({ none: 'No PR', draft: 'Draft PR', ready: 'PR ready for review' });
-const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** A card start never runs Permissive it did not pick (cardGuardrails): a Permissive default reads as Normal. */
 const guardrailsDefault = (id) => (id === 'permissive' ? 'normal' : id);
@@ -33,7 +32,7 @@ export function proposalChips(card, defaults = {}, labels = {}) {
   if (named.has('models') && card.nodes && typeof card.nodes === 'object') {
     const picks = Object.entries(card.nodes).filter(([, p]) => p && typeof p.model === 'string' && p.model);
     if (picks.length) {
-      out.push({ key: 'models', icon: 'model', label: count(picks.length, 'custom model', 'custom models'),
+      out.push({ key: 'models', icon: 'model', label: plural(picks.length, 'custom model', 'custom models'),
         title: picks.map(([id, p]) => `${word(labels.agent, id)}: ${p.model}`).join(' · ') });
     }
   }
@@ -47,11 +46,11 @@ export function proposalChips(card, defaults = {}, labels = {}) {
   const plan = card.plan && typeof card.plan === 'object' ? card.plan : null;
   if (plan && Array.isArray(plan.files)) files.push(...plan.files.filter((f) => typeof f === 'string' && f));
   if (files.length) {
-    out.push({ key: 'attachments', icon: 'attach', label: count(files.length, 'file', 'files'), title: files.join(', ') });
+    out.push({ key: 'attachments', icon: 'attach', label: plural(files.length, 'file', 'files'), title: files.join(', ') });
   }
   const tags = Array.isArray(card.tags) ? card.tags.filter((t) => typeof t === 'string') : [];
   if (named.has('tags') && tags.length) {
-    out.push({ key: 'tags', icon: 'tag', label: count(tags.length, 'tag', 'tags'), title: tags.join(', ') });
+    out.push({ key: 'tags', icon: 'tag', label: plural(tags.length, 'tag', 'tags'), title: tags.join(', ') });
   }
   if (named.has('preset') && card.preset && typeof card.preset === 'object') {
     const name = String(card.preset.name || card.preset.id || '');

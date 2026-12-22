@@ -384,7 +384,7 @@ model {
 
       pr = module 'Pull requests' {
         description 'Pushes the run branch and opens the PR with the GitHub CLI or an Azure DevOps token. Driven by the server\'s Ship-it flow, not by the harness.'
-        technology 'src/core/git-info.mjs, forge.mjs, pr/azure.mjs, pr-description.mjs, github-credentials.mjs, github-app.mjs'
+        technology 'src/core/git-info.mjs, forge.mjs, pr/, pr-description.mjs, github-credentials.mjs, github-app.mjs'
       }
 
       hosted = module 'Hosted access' {

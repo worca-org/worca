@@ -15,6 +15,7 @@ import { PluginOpError, _resetWithheldProxyNotice } from '../src/core/plugin-shi
 import { checkRows } from './helpers/rows.mjs';
 import { startProxyNet, setProxyEnv, assertProxyRouting, NO_PROXY_HOST } from './helpers/proxy-net.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
+import { childWithoutStreams } from './helpers/no-descriptors.mjs';
 import {
   createChannelHost, discoverChannels,
   setMockChannelBehavior, mockSentMessages, clearMockSentMessages,
@@ -492,6 +493,22 @@ const MSG = { title: null, body: [], severity: 'info' }; // minimal valid Normal
 
 // Worker frames go in via p.stdout.write(line) — the host wraps it in readline.
 const frameLine = (obj) => JSON.stringify(obj) + '\n';
+
+test('out of file handles: the worker is started again later, and --check answers with the error', async () => {
+  await installFixture();
+  const spawned = [];
+  const host = createChannelHost({ logger: () => {}, _backoffMs: [10, 10, 10, 10],
+    _spawn: () => { const p = spawned.length ? makeFakeProc() : childWithoutStreams(); spawned.push(p); return p; } });
+  host.start();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([host.status()[0].state, host.status()[0].detail], ['disconnected', 'spawn EMFILE']);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(spawned.length, 2, 'started again');
+  endWorkers(spawned.slice(1));
+  await host.stop();
+  const checker = createChannelHost({ logger: () => {}, _spawn: childWithoutStreams });
+  await assert.rejects(checker.checkChannel(NAME, 'main'), /validateConfig child failed: spawn EMFILE/);
+});
 
 test('ready frame: flips a fresh worker to connected, but not one that reported "disconnected"', async () => {
   await checkRows([

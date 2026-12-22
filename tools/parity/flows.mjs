@@ -1,7 +1,7 @@
 // tools/parity/flows.mjs — #919 slice 2: the main pages and flows, driven with playwright-core and the system Chrome.
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import { doneStatusWord } from '../../ui/public/ship-words.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { finishRun, SEED_PROMPT } from './seed.mjs';
 
 // The usual install paths; the proofs look Chrome up through findChrome (assets/deck-preview/chrome.mjs).

@@ -3,16 +3,10 @@
 // Idempotent painters over a host element: the skeleton is built once per mode, so the
 // fill elements survive every repaint and their widths transition (P2 "glides").
 import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
+import { h as el } from './dom.mjs';
 
 const MARKS = ['plan', 'build', 'review', 'ready'];
 const STATE_WORD = { done: 'done', current: 'now', waiting: 'waiting', skipped: 'not in this workflow' };
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** The bar for one run. `prog` is runProgress's result, or null to hide it. `pulse`: the working fill's edge pulses. */
 export function paintProgressBar(host, prog, { pulse = false } = {}) {

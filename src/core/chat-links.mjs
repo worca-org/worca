@@ -14,6 +14,7 @@ import { runGitCapture, ASK_GIT_ENV } from './worktree.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { credentialReason } from './ask/show-files.mjs';
+import { mapLimit } from './async-util.mjs';
 import { normalizeLinkPath, LINE_MAX } from '../shared/file-refs.mjs';
 
 export const CHAT_LINK_LIMITS = Object.freeze({
@@ -51,14 +52,7 @@ const countLines = (buf) => {
 };
 const isBinary = (buf) => buf.subarray(0, TOOL_FOLDER_LIMITS.sniffBytes).includes(0);
 
-/** `items` through `fn`, at most `limit` at a time, results in order. */
-export async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const lane = async () => { while (next < items.length) { const i = next; next += 1; out[i] = await fn(items[i], i); } };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
-  return out;
-}
+export { mapLimit };
 
 /** The first `max` bytes of a blob (`git cat-file blob <sha>`, stopped once enough came). Never throws a raw error.
  *  A raw spawn (listed in test/git-raw-spawn-lint.test.mjs) because runGitCapture decodes stdout as text and a binary
@@ -82,7 +76,7 @@ async function readBlobHead(repoDir, sha, max, timeoutMs) {
       if (err) reject(err); else resolve(Buffer.concat(chunks, n));
     };
     const timer = setTimeout(() => { child.kill(); finish(gone()); }, timeoutMs);
-    child.stdout.on('data', (c) => {
+    child.stdout?.on('data', (c) => {
       const room = max - n;
       if (room <= 0) return;
       const b = c.subarray(0, room);

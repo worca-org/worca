@@ -11,8 +11,8 @@ import { git, makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.m
 import { addProject, listProjects } from '../src/core/projects.mjs';
 import { createWorkspace, readWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { POLICY_BRANCH, POLICY_FILE, publishPolicy, resolveProjectPolicy, policyEvents, _testing } from '../src/core/policy/sync.mjs';
-import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
+import { POLICY_BRANCH, POLICY_FILE, publishPolicy, resolveProjectPolicy, policyEvents } from '../src/core/policy/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import { validatePolicyChange, applyPolicyChange, defaultPolicyDeps } from '../src/core/ask/policy-deps.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -21,7 +21,7 @@ const root = tmpDir('worca-ask-policy-deps-');
 useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { _testing.reset(); metricsTesting.reset(); policyEvents.removeAllListeners('changed'); });
+afterEach(() => { teamGit.reset(); policyEvents.removeAllListeners('changed'); });
 
 const policyOn = (bare) => JSON.parse(git(bare, 'show', `${POLICY_BRANCH}:${POLICY_FILE}`));
 const commits = (bare) => Number(git(bare, 'rev-list', '--count', POLICY_BRANCH));

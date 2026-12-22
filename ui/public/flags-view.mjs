@@ -6,8 +6,7 @@
 // (app.js#mcpApi bound to /api/flags); `confirm(opts)` resolves a boolean (app.js#confirmModal).
 import { STAGE_LABEL, applyFlags, currentFlags, onFlagChange } from './flags.mjs';
 import { flagByKey } from '../../src/shared/flags/registry.mjs';
-
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
 /** The rows' markup. `flags` is GET /api/flags' `flags`. */
 export function flagRowsHtml(flags) {

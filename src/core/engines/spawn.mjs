@@ -8,7 +8,7 @@ import { resolveCliCommand, explainUnspawnableCli, GENERIC_CLI } from '../cli-re
 import { createInterface } from 'node:readline';
 import { realpathSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname, basename } from 'node:path';
+import { join, resolve, dirname, basename, relative, sep, isAbsolute } from 'node:path';
 import { strongestClass } from '../recoverable-error.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
 import { agentSpawn, killAgentGroup, shareWithAgent } from '../agent-user.mjs';
@@ -249,11 +249,9 @@ export function signalTree(child, sig, { group = true, platform = process.platfo
  * @param {((text:string) => string)|null} [o.redactText] the adapter's secret redactor: applied to each
  *   buffered stderr line and to the exit detail before the tail cut, which could leave a piece of a secret
  *   that no value matches
- * @param {(line:string) => void} [o.onStderrLine] each raw stderr line, before it is classified or streamed (an
- *   adapter that must stop the child on a line, e.g. Gemini CLI reporting that it ignored worca's policy file)
  * @param {(line:string) => boolean} [o.isBenignStderr] the engine's known-benign stderr notices:
  *   still streamed, but never classified and never the exit detail while other evidence exists
- * @param {(err:Error, prefix:string) => Error} o.spawnError
+ * @param {(err:Error, prefix:string) => Error} [o.spawnError] the error of a process that cannot start (default: startFailure)
  * @param {(code:number) => any} o.onDone
  * @param {object|null} [o.execEnv]               a remote execution environment (src/core/exec-env/): when set,
  *   the command runs in its sandbox through a child-like handle (no host pid, stdin as a file); null on local runs
@@ -268,9 +266,12 @@ function noteResolved(r) {
   console.warn('[worca] ' + r.note);
 }
 
+/** A process that cannot start: the CLI is not there or cannot run (network class: another try may find it). */
+const startFailure = (err, prefix) => Object.assign(new Error(`${prefix}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null });
+
 export function superviseSpawn(o) {
   const { file, args, cli = GENERIC_CLI, displayBin, cwd, env, stdin, signal, asAgent, stagedDir, agentHome = null, cleanup, onEvent,
-    onStdoutLine, onStderrLine = null, stdoutErrorDetail, classify, isBenignStderr = () => false, redactText = null, spawnError, onDone, execEnv = null } = o;
+    onStdoutLine, stdoutErrorDetail, classify, isBenignStderr = () => false, redactText = null, spawnError = startFailure, onDone, execEnv = null } = o;
   const remote = execEnv?.remote ? execEnv : null;
   return new Promise((resolveP, rejectP) => {
     let childEnv = env;
@@ -314,6 +315,10 @@ export function superviseSpawn(o) {
     } catch (err) {
       cleanup();
       rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`));
+      return;
+    }
+    if (!child.stdout) {   // out of file handles (EMFILE): no streams, and only an 'error' on the next tick
+      child.on('error', (err) => { cleanup(); rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`)); });
       return;
     }
     if (stdin != null && child.stdin) {   // a remote child takes stdin as a file
@@ -391,7 +396,6 @@ export function superviseSpawn(o) {
     // `stream:'err'` tags the origin channel; the orchestrator decides the level.
     const rlErr = createInterface({ input: child.stderr });
     rlErr.on('line', (line) => {
-      if (onStderrLine) onStderrLine(line);
       // Classify BEFORE buffering: the class must see every line ever printed —
       // an early 401 or session-limit notice followed by hundreds of KB of MCP
       // chatter would otherwise scroll past both the trim and the tail cap.
@@ -492,4 +496,21 @@ export function writableRootsInWorcaHome({ cwd, roots = [], home = worcaHome() }
   }
   if (typeof cwd === 'string' && cwd && isWithin(h, realPathOf(cwd))) bad.unshift(cwd);   // the cwd is writable too
   return bad;
+}
+
+/** The store project/workspace folders (`<worca home>/store/<project>` or `<worca home>/store/workspaces/<workspace>`) that hold any of `dirs`. */
+export function storeProjectDirs(dirs, home = worcaHome()) {
+  const store = resolve(home, 'store');
+  const out = [];
+  for (const d of dirs) {
+    if (!d) continue;
+    const rel = relative(store, resolve(d));
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+    const parts = rel.split(sep);
+    const p = parts[0] === 'workspaces'
+      ? (parts[1] ? join(store, 'workspaces', parts[1]) : null)
+      : join(store, parts[0]);
+    if (p && !out.includes(p)) out.push(p);
+  }
+  return out;
 }

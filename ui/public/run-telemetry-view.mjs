@@ -5,17 +5,18 @@
 // is cached per run and refetched at most every LIVE_TTL_MS; paint fills the slots it finds.
 import { flagOn, chip } from './flags.mjs';
 import { ctxLevel, ctxTrigger, fmtWindow, kTok } from './ask-meter.mjs';
+import { fmtUsd } from '../../src/shared/format.mjs';
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
+import { plural } from '../../src/shared/text.mjs';
+import { h, svg as svgEl } from './dom.mjs';
 
 const LIVE_TTL_MS = 5000;
 const MISSING_TTL_MS = 30_000;   // a live run that recorded nothing (flag off when it started): ask rarely
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 320, H = 64, PAD = 3;
 const HEADROOM = 1.15;   // the y-axis tops out a little above the peak, not at the window
 
 const CACHE_MAX = 20;   // runs kept; the least recently painted one goes first
 const cache = new Map();   // runId -> { at (last settled fetch), data, inflight }, oldest use first
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function telemetryOn(doc) { return flagOn('runTelemetry', doc); }
 
@@ -39,8 +40,6 @@ export function fmtBytes(v) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** The figures of one step, as display strings (pure; tested). */
 export function stepFigures(st) {
   if (!st) return [];
@@ -54,7 +53,7 @@ export function stepFigures(st) {
     out.push({ text: `session input ${kTok(st.sessionInput)}`,
       title: 'This engine reports usage only at the end of a session: the input of every call added up, not a context size.' });
   }
-  const totals = [st.wallMs ? `wall ${fmtMs(st.wallMs)}` : '', Number.isFinite(st.costUsd) && st.costUsd > 0 ? `$${st.costUsd.toFixed(2)}` : ''].filter(Boolean);
+  const totals = [st.wallMs ? `wall ${fmtMs(st.wallMs)}` : '', Number.isFinite(st.costUsd) && st.costUsd > 0 ? fmtUsd(st.costUsd, { round: 'fixed' }) : ''].filter(Boolean);
   if (totals.length) out.push({ text: totals.join(' · '), title: 'Wall: the time the step ran, paused stretches left out. Cost: what the engine reported for the step, sub-agents included.' });
   if (st.perCall) out.push({ text: plural(st.calls, 'call') });
   if (st.sessions > 1) out.push({ text: plural(st.sessions, 'session'), title: 'Retries, resumes and question rounds each run a session.' });
@@ -82,12 +81,6 @@ export function harnessFigures(h) {
   return out;
 }
 
-function el(doc, tag, attrs = {}, ns = null) {
-  const n = ns ? doc.createElementNS(ns, tag) : doc.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
-
 /** The context-over-time chart: the series scaled to its own peak (×1.15), sub-agent calls as dots, and the window
  *  (dashed) and the compaction start (dotted) only where they fall inside that scale. Its caption names the start,
  *  the peak and when, and the duration; the window says when it is off the scale. */
@@ -101,12 +94,12 @@ export function contextChart(doc, st) {
   const yMax = Math.max(1, ...pts.map((p) => p[1]), ...sub.map((p) => p[1])) * HEADROOM;
   const x = (v) => PAD + (v / xMax) * (W - 2 * PAD);
   const y = (v) => H - PAD - (v / yMax) * (H - 2 * PAD);
-  const box = el(doc, 'figure', { class: 'tel-chart-box' });
+  const box = h(doc, 'figure', 'tel-chart-box');
   const label = `Context over time: start ${kTok(pts[0][1])}, peak ${kTok(peakPt[1])} at ${fmtMs(peakPt[0]) || '0s'}, `
     + `last ${kTok(pts[pts.length - 1][1])} after ${fmtMs(pts[pts.length - 1][0]) || '0s'}${st.window ? ` (window ${fmtWindow(st.window)})` : ''}`;
-  const svg = el(doc, 'svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'tel-chart', role: 'img', 'aria-label': label }, SVG_NS);
-  svg.appendChild(el(doc, 'title', {}, SVG_NS)).textContent = label;
-  const line = (y0, cls) => svg.appendChild(el(doc, 'line', { x1: PAD, x2: W - PAD, y1: y0, y2: y0, class: cls }, SVG_NS));
+  const svg = svgEl(doc, 'svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'tel-chart', role: 'img', 'aria-label': label });
+  svg.appendChild(svgEl(doc, 'title', null, label));
+  const line = (y0, cls) => svg.appendChild(svgEl(doc, 'line', { x1: PAD, x2: W - PAD, y1: y0, y2: y0, class: cls }));
   const inRange = (v) => v > 0 && v <= yMax;
   if (inRange(st.window)) line(y(st.window), 'tel-win');
   // Two reference lines a few pixels apart read as one smudge: the compaction line only when it stands apart.
@@ -114,16 +107,16 @@ export function contextChart(doc, st) {
   for (const c of st.compactions || []) {
     if (c.sub) continue;
     const cx = x(Math.min(xMax, Math.max(0, c.at)));
-    svg.appendChild(el(doc, 'line', { x1: cx, x2: cx, y1: PAD, y2: H - PAD, class: 'tel-compact' }, SVG_NS));
+    svg.appendChild(svgEl(doc, 'line', { x1: cx, x2: cx, y1: PAD, y2: H - PAD, class: 'tel-compact' }));
   }
   // Zero-length segments with round caps: dots that keep their shape when the chart stretches.
-  if (sub.length) svg.appendChild(el(doc, 'path', { d: sub.map((p) => `M${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}l0,0`).join(''), class: 'tel-sub' }, SVG_NS));
+  if (sub.length) svg.appendChild(svgEl(doc, 'path', { d: sub.map((p) => `M${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}l0,0`).join(''), class: 'tel-sub' }));
   let d = '';
   pts.forEach((p, i) => { d += `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`; });
-  svg.appendChild(el(doc, 'path', { d, class: 'tel-line' }, SVG_NS));
+  svg.appendChild(svgEl(doc, 'path', { d, class: 'tel-line' }));
   box.appendChild(svg);
-  const cap = el(doc, 'figcaption', { class: 'tel-cap mono' });
-  const part = (text, cls = '') => { const s = el(doc, 'span', cls ? { class: cls } : {}); s.textContent = text; cap.appendChild(s); };
+  const cap = h(doc, 'figcaption', 'tel-cap mono');
+  const part = (text, cls) => cap.appendChild(h(doc, 'span', cls, text));
   part(`start ${kTok(pts[0][1])}`);
   part(`peak ${kTok(peakPt[1])} at ${fmtMs(peakPt[0]) || '0s'}`, 'tel-cap-peak');
   if (sub.length) part(`sub-agents ${kTok(Math.max(...sub.map((p) => p[1])))} max`, 'tel-cap-sub');

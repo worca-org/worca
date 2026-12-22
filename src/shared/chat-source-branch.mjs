@@ -1,7 +1,10 @@
 // src/shared/chat-source-branch.mjs
 // "Chat runs: source branch": which branch a chat-proposed run card starts from when the chat names none.
 // The modes, labels, default and every hint and refusal sentence, shared by the core (settings, the gate,
-// the proposal check) and the browser (the run card, the Add project dialog, the project Settings). Pure: no imports, no I/O.
+// the proposal check) and the browser (the run card, the Add project dialog, the project Settings). Pure: no I/O.
+
+/** A branch name the Fixed branch setting accepts. */
+export { isSafeBranchName as isFixedBranchName } from './branch-name.mjs';
 
 export const CHAT_SOURCE_BRANCH_ID = 'chat.sourceBranch';
 export const CHAT_SOURCE_BRANCH_SETTING = 'Chat runs: source branch';
@@ -38,16 +41,6 @@ export function currentBranchLabel(name) {
 /** The `fixed` option and sub-line: names the branch the project setting fixes. */
 export function fixedBranchLabel(name) {
   return name ? `${CHAT_SOURCE_BRANCH_LABELS.fixed}: ${name}` : CHAT_SOURCE_BRANCH_LABELS.fixed;
-}
-
-/** A branch name the Fixed branch setting accepts: the rules of git-sync.mjs `isSafeBranchName` (a parity test pins them),
- *  repeated here because the browser and the settings cascade can only import this folder. */
-export function isFixedBranchName(s) {
-  if (typeof s !== 'string' || !s || s.length > 255) return false;
-  if (!/^[A-Za-z0-9._/-]+$/.test(s) || /^[0-9a-f]{40}$/i.test(s)) return false;
-  if (s.startsWith('-') || s.startsWith('/') || s.endsWith('/') || s.endsWith('.') || s.endsWith('.lock')) return false;
-  if (s.includes('..') || s.includes('//')) return false;
-  return s.split('/').every((c) => c && !c.startsWith('.') && !c.endsWith('.lock'));
 }
 
 const WHERE = `Set in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;

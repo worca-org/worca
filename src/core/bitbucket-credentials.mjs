@@ -3,8 +3,9 @@
 // azure-credentials.mjs. Two kinds from the deployment's env, scoped per call; never reaches an agent:
 //   an Atlassian API token: WORCA_BB_EMAIL + the token. REST: Basic email:token; git user x-bitbucket-api-token-auth.
 //   a repository / project / workspace access token (no email). REST: Bearer; git user x-token-auth.
-import { stripGithubCredentials } from './github-credentials.mjs';
+import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
+import { withGitConfig } from './git-guard.mjs';
 
 /** Every variable worca reads (or sets for one git call) as its own Bitbucket credential. Never reaches an agent. */
 export const BITBUCKET_CREDENTIAL_KEYS = Object.freeze([
@@ -20,17 +21,15 @@ export function stripBitbucketCredentials(env) {
 }
 
 /**
- * { mode: 'none'|'single'|'split', read, write, email, kind } — the same role rules as readAzureCredentials.
+ * { mode: 'none'|'single'|'split', read, write, email, kind }: tokenMode's rule, plus who signs in.
  * kind: 'api-token' when WORCA_BB_EMAIL is set (every token is then an Atlassian API token), 'access-token' otherwise,
  * null without a token.
  */
 export function readBitbucketCredentials(env = process.env) {
   const single = val(env.WORCA_BB_TOKEN) || null;
-  const r = val(env.WORCA_BB_READ_TOKEN) || null;
-  const w = val(env.WORCA_BB_WRITE_TOKEN) || null;
-  const mode = r || w ? 'split' : single ? 'single' : 'none';
+  const tokens = tokenMode(single, val(env.WORCA_BB_READ_TOKEN) || null, val(env.WORCA_BB_WRITE_TOKEN) || null);
   const email = val(env.WORCA_BB_EMAIL) || null;
-  return { mode, read: r || single, write: w || single, email, kind: mode === 'none' ? null : email ? 'api-token' : 'access-token' };
+  return { ...tokens, email, kind: tokens.mode === 'none' ? null : email ? 'api-token' : 'access-token' };
 }
 
 /** The git user name Bitbucket expects beside each kind of token. */
@@ -45,14 +44,11 @@ export const BB_HELPER_KEY = 'credential.https://bitbucket.org.helper';
 export function withBitbucketToken(base, token, kind = 'access-token') {
   const env = stripBitbucketCredentials(base);
   if (!token) return env;
-  const n = Number.parseInt(env.GIT_CONFIG_COUNT, 10);
-  let i = Number.isInteger(n) && n > 0 ? n : 0;
-  env[`GIT_CONFIG_KEY_${i}`] = BB_HELPER_KEY; env[`GIT_CONFIG_VALUE_${i}`] = ''; i++;
-  env[`GIT_CONFIG_KEY_${i}`] = BB_HELPER_KEY; env[`GIT_CONFIG_VALUE_${i}`] = BB_GIT_CREDENTIAL_HELPER; i++;
-  env.GIT_CONFIG_COUNT = String(i);
-  env.WORCA_BB_GIT_TOKEN = token;
-  env.WORCA_BB_GIT_USER = BB_GIT_USER[kind] || BB_GIT_USER['access-token'];
-  return env;
+  return {
+    ...withGitConfig(env, [[BB_HELPER_KEY, ''], [BB_HELPER_KEY, BB_GIT_CREDENTIAL_HELPER]]),
+    WORCA_BB_GIT_TOKEN: token,
+    WORCA_BB_GIT_USER: BB_GIT_USER[kind] || BB_GIT_USER['access-token'],
+  };
 }
 
 /** The env for one git call that needs `role` on bitbucket.org: every host credential stripped, the role's token as helper. */

@@ -8,7 +8,7 @@ import { markTile } from '../models/brand-marks.mjs';
 import { icon } from '../icons.mjs';
 import { ROLE_HARNESSES } from '../../../src/shared/model-roles.mjs';
 import { harnessCards, harnessName, runHarness } from './answers.mjs';
-import { el as make, button as makeButton, commandBox } from './ui.mjs';
+import { el as make, button as makeButton, checkAgain, commandBox } from './ui.mjs';
 
 const FIX_LINE = 'Run the command in a terminal, then check again.';
 const MISSING_TITLE = 'Not on this machine';
@@ -98,7 +98,7 @@ export function paintHarness(ctx) {
   // Check again: the machine check once more (the shell's recheck replaces S.detect and repaints); a failure says why.
   const strip = (line, value) => {
     const s = el('div', 'sg-strip');
-    const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b); });
+    const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b, 'harnessCheckLine'); });
     b.dataset.value = value; b.disabled = !!S.claudeChecking;
     s.append(el('span', 'sg-strip-line', line), b);
     return s;
@@ -148,15 +148,6 @@ export function paintHarness(ctx) {
   }
   if (S.harnessCheckLine) out.append(el('p', 'hint err sg-check-line', S.harnessCheckLine));
   return out;
-}
-
-/** Check again, from How to fix or Not on this machine: in place, like Welcome's (a repaint would replace the button). */
-async function checkAgain(ctx, b) {
-  if (ctx.S.claudeChecking) return;
-  ctx.set({ harnessCheckLine: '' }, { repaint: false });
-  b.closest('.sg-body')?.querySelector('.sg-check-line')?.remove();
-  const ok = await ctx.flows.recheck({ button: b });
-  if (!ok) ctx.set({ harnessCheckLine: ctx.S.claudeChecked });
 }
 
 /** The run harness as Roles' title shows it: its mark and name, with Change while another harness is picked. */

@@ -6,6 +6,7 @@ import { paintStatusDot } from './status-dot.mjs';
 import { paintProgressBar, paintChainBar } from './run-progress-bar.mjs';
 import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
 import { icon } from './icons.mjs';
+import { h as textEl } from './dom.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for
 const GROUP_ENDED = new Set(['ready', 'in-review', 'merged']);
@@ -25,7 +26,6 @@ const isGroup = (m) => !!(m && m.count && Array.isArray(m.members));
 export function groupBarShows(m) {
   return isGroup(m) && !GROUP_ENDED.has(m.state) && !!m.progress && m.progress.total >= 2;
 }
-const textEl = (doc, tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; e.textContent = text; return e; };
 
 const SEP = ' · ';
 /** D2: the visible status text. The word leads only when the line does not already state it (the model marks a

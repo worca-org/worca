@@ -14,6 +14,25 @@ const MCP_REASON_ORDER = ['remote', 'name', 'incomplete'];
 const mcpReasonText = (reason, engine) => (reason === 'remote' ? `remote, and ${engine} attaches stdio servers only`
   : reason === 'name' ? `a name ${engine} cannot use (${MCP_NAME_RULE})` : 'no command and no url');
 
+/**
+ * The servers of an --mcp-config document an engine cannot attach, each with its reason, in the document's order:
+ * `incomplete` (no command and no url), `remote` or `name`.
+ * @param {object} servers
+ * @param {{remote: 'refuse'|'refuse-sse'|'allow', nameRe?: RegExp}} policy  `remote`: whether the engine attaches a url
+ *   server ('refuse-sse': all but the legacy SSE ones); `nameRe`: the names it can use (none given: any)
+ */
+export function mcpProblems(servers, { remote, nameRe = null }) {
+  const out = [];
+  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
+    const stdio = typeof srv?.command === 'string';
+    const reason = !stdio && typeof srv?.url !== 'string' ? 'incomplete'
+      : !stdio && (remote === 'refuse' || (remote === 'refuse-sse' && srv.type === 'sse')) ? 'remote'
+        : nameRe && !nameRe.test(name) ? 'name' : null;
+    if (reason) out.push({ name, reason });
+  }
+  return out;
+}
+
 /** `{name, reason}` entries from an adapter's `unattachableMcp`, grouped by reason in words:
  *  `remote, and codex attaches stdio servers only: web; a name codex cannot use (…): bad.name`. */
 export function describeUnattachableMcp(engine, problems) {

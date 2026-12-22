@@ -89,6 +89,7 @@ const state = {
 // mountGroupPage on a #group/… reload, and a `const` declared below that call would still be in its TDZ.
 const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', resolving: false, paintQueued: false };
 
+import { button, h, setHidden, setText, svg } from './dom.mjs';
 import { icon, runIcon, setRunButton, RUN_ICON } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
@@ -106,7 +107,8 @@ import { logLineVisible, logFacets, compileLogFilter } from './log-filter.mjs';
 import { alreadyApplied, noteBoot } from './ws-seq.mjs';
 import { createAlerts, mountAlertsCard } from './alerts.mjs';
 import { createConnection, paintConnectionBanner } from './connection-state.mjs';
-import { actionError, httpError } from './action-errors.mjs';
+import { actionError, bareReason } from './action-errors.mjs';
+import { jsonFetch, jsonResult, safeJson, refusalText } from './http.mjs';
 import { createLogDrawer } from './log-drawer.mjs';
 import { mountRunsResize } from './runs-resize.mjs';
 import { decorFromState, applyDecor, isGraphManifest, ledgerRows } from './graph/run-decor.mjs';
@@ -118,6 +120,9 @@ import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, proj
 import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBar, runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD } from './folder-changes.mjs';
 import { runProgress } from '../../src/shared/run-progress.mjs';
 import { runElapsedMs, runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
+import { ENDED, ENDED_SET, LIVE_SET, TERMINAL_SET } from '../../src/shared/run-status.mjs';
+import { fmtUsd, fmtUsd4, fmtDuration } from '../../src/shared/format.mjs';
+import { escapeHtml } from '../../src/shared/html.mjs';
 import { runLine, lineSteps } from '../../src/shared/run-line.mjs';
 import { helperLabelOf } from '../../src/shared/run-card.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
@@ -125,7 +130,7 @@ import { renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, set
 import { engineSetup } from '../../src/shared/engine-setup.mjs';
 import { DEFAULT_HOME_PINS, isPinned, pinWorkflow, unpinWorkflow } from '../../src/shared/home-pins.mjs';
 import { outcomeNote } from './run-outcome.mjs';
-import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
+import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
@@ -265,7 +270,8 @@ import { ASK_LIMITS } from '../../src/shared/forms/catalog.mjs';
 import { WORKSPACE_MAX_PROJECTS, workspaceSizeLevel } from '../../src/shared/workspace-size.mjs';
 import { engineLabel, usageLimitSwitches, engineSwitchNote, engineReportsCost, runCostKnown, runCostLabel, engineList, ENGINE_NAMES, MODEL_ENGINE_NAMES, isBetaEngine, SIGN_IN_ENGINE_NAMES, SESSION_SUBAGENTS_VERIFIED, engineChoiceLabel, pinsSubagentModel } from '../../src/shared/engine-switch.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
-import { runsOn, effortsOn, pickEffortsOn, harnessesLabel, connectionKey, modelGroups, PROVIDER_LABELS, connectionOf } from '../../src/shared/connections.mjs';
+import { runsOn, effortsOn, pickEffortsOn, harnessesLabel, connectionKey, modelGroups, PROVIDER_LABELS, HARNESS_EFFORTS, connectionOf } from '../../src/shared/connections.mjs';
+import { isMaskedEcho } from '../../src/shared/is.mjs';
 import {
   guardrailSummary, renderGuardrailList, renderGuardrailEditor, collectGuardrailEditor,
   renderStartStep, collectStartStep, renderGuardrailReferences409, isReadOnlyGuardrailSet,
@@ -2694,37 +2700,10 @@ function onQuestionResolved(r, msg) {
   r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
 }
 
-// Minimal HTML escape for text interpolated into node innerHTML.
-function escapeHtml(s) {
-  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
-
-// en-US grouping ($10,456.12), the same shape Team metrics prints (TM_FMT.usd).
-const USD_2DP = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const USD_4DP = new Intl.NumberFormat('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-
-// Format a USD amount. null/NaN -> '' (caller decides the default). A positive
-// sub-cent value -> '<$0.01' so genuine spend is never hidden as a flat $0.00.
-// 0 -> '$0.00' (a truthful mock zero, never blanked).
 /** " · N requests" when any step went through the model bridge, else ''. Pure. */
 function bridgeRequestsSuffix(steps) {
   const n = (Array.isArray(steps) ? steps : []).reduce((sum, s) => sum + (Number.isFinite(s?.bridgeCalls) ? s.bridgeCalls : 0), 0);
   return n > 0 ? ` · ${n} request${n === 1 ? '' : 's'}` : '';
-}
-
-function fmtUsd(n) {
-  const v = Number(n);
-  if (!Number.isFinite(v)) return '';
-  if (v > 0 && v < 0.01) return '<$0.01';
-  return '$' + USD_2DP.format(v);
-}
-
-// Exact tenth-of-a-cent dollar string for tooltips (the backend tracks 4 dp,
-// the visible chip is rounded to 2). '' for non-finite input.
-function fmtUsd4(n) {
-  const v = Number(n);
-  return Number.isFinite(v) ? '$' + USD_4DP.format(v) : '';
 }
 
 // Tooltip text for any cost figure: marks it as Claude Code's client-side
@@ -2734,20 +2713,6 @@ function estTitle(n) {
   return exact
     ? `Estimated cost ${exact}: Claude Code client-side estimate (total_cost_usd), not authoritative billing`
     : '';
-}
-
-// Format a duration in ms as a compact human string. Twin of fmtUsd: non-finite
-// or negative -> ''. <60s -> 'Ns'; <1h -> 'Mm Ss'; else 'Hh Mm'. Math.round
-// is half-up (500ms -> '1s').
-function fmtDuration(ms) {
-  const v = Number(ms);
-  if (!Number.isFinite(v) || v < 0) return '';
-  const s = Math.round(v / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  const h = Math.floor(m / 60);
-  return `${h}h ${m % 60}m`;
 }
 
 // Live ms for one step: finalized activeMs plus the running tail when live.
@@ -3428,7 +3393,7 @@ const gvApi = {
     setTimeout(() => void wfvVersions.refresh(), 0);
     return { ok: true, workflow: (d && d.workflow) || d };
   },
-  ...workflowVersionsApi({ fetch: (...a) => fetch(...a), safeJson }),   // versionsRead, versions, saveVersion, useVersion, restoreRevision
+  ...workflowVersionsApi({ fetch: (...a) => fetch(...a) }),   // versionsRead, versions, saveVersion, useVersion, restoreRevision
   // {ok, error} — the refusal string comes from the JSON body, because every
   // delete this API can refuse (the built-in, a 404, a 409) says WHY there and
   // the user has to read it (MAJ-17).
@@ -3613,7 +3578,7 @@ function wfvSetLibraryOpen(open) {
 // Workflow versions and tests (plans/workflow-tests-plan.md, part2): the Versions and Tests pages' controllers.
 const wfvVersions = createWorkflowVersions({ doc: document, win: window, composer: () => gvComposer, api: gvApi,
   confirmModal, tests: () => wfvTests });
-const wfvTests = createWorkflowTests({ doc: document, win: window, fetch: (...a) => fetch(...a), safeJson, composer: () => gvComposer,
+const wfvTests = createWorkflowTests({ doc: document, win: window, fetch: (...a) => fetch(...a), composer: () => gvComposer,
   api: gvApi, versions: () => wfvVersions, currentView, confirmModal, openNewPipeline, hdMarkdown,
   mock: () => serverMock.on, runPageShows: (pid) => !!histDetailState && histDetailState.id === pid });
 
@@ -3694,11 +3659,11 @@ function wfvChatActions() {
     },
     saveScriptDraft: async (d) => {
       const r = await scriptsApi.create({ meta: { ...(d.meta || {}), key: d.key }, source: d.source || '', sourceWin32: d.sourceWin32 || null });
-      if (!r.ok) return { ok: false, error: (r.data && r.data.error) || `HTTP ${r.status}` };
+      if (!r.ok) return { ok: false, status: r.status, error: (r.data && r.data.error) || `HTTP ${r.status}` };
       const key = (r.data.meta && r.data.meta.key) || d.key;
       if (Array.isArray(d.cases) && d.cases.length) {
         const c = await scriptsApi.writeCases(key, d.cases);
-        if (!c.ok) notify({ tone: 'warn', title: `Saved "${key}". Its test cases were not saved.`, detail: (c.data && c.data.error) || '' });
+        if (!c.ok) notify({ tone: 'warn', title: `Saved "${key}". Its test cases ${c.status === 0 ? 'may not be' : 'were not'} saved.`, detail: bareReason(c.data && c.data.error) });
       }
       notify({ tone: 'ok', title: `Saved "${key}".` });
       await gvLoadAgents();                        // the Library row exists before it is shown
@@ -5278,25 +5243,23 @@ if (el.guardrailsSelect) {
   });
 }
 
-async function saveStep(role, model, effort, fanOut, askQuestions, subagentModel, engine) {
+const logConfigFailure = ({ status, data }) => appendLog({ source: 'ui', level: 'error',
+  text: `${status ? 'config' : 'config error'}: ${refusalText(status, data)}`, ts: Date.now() });
+/** One write to the picked project's saved run config; the config the server answers with becomes the page's. Without a
+ *  project there is nothing to write. `onRefuse` runs when the server says no, not when it could not be reached. */
+async function writeRunConfig(method, patch, { onRefuse = null } = {}) {
   const projectDir = selectedProjectPath();
   if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectDir, step: role, model, effort, fanOut, askQuestions, subagentModel, engine }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) {
-      appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
-      await renderWorkflowConfig(state.workflowId); // revert UI to the last persisted state
-      return;
-    }
-    state.config = data.config || state.config;
-  } catch (e) {
-    appendLog({ source: 'ui', level: 'error', text: `config error: ${e.message}`, ts: Date.now() });
-  }
+  const r = await jsonResult(method, '/api/config', { projectDir, ...patch });
+  if (!r.ok) {
+    logConfigFailure(r);
+    if (r.status && onRefuse) await onRefuse();
+  } else if (r.data.config) state.config = r.data.config;
+}
+
+async function saveStep(role, model, effort, fanOut, askQuestions, subagentModel, engine) {
+  await writeRunConfig('POST', { step: role, model, effort, fanOut, askQuestions, subagentModel, engine },
+    { onRefuse: () => renderWorkflowConfig(state.workflowId) });   // the rows go back to what is stored
 }
 
 // What a row's controls CURRENTLY show. The visible state is the truth: reading
@@ -5373,46 +5336,14 @@ async function saveAgentRow(row, next, body) {
 // Persist one node's model/effort to the per-project run-config for the active
 // workflow (CONV-2): PATCH /api/config { projectDir, workflowId, nodes:{ [nodeId]:{model,effort} } }.
 async function saveNode(workflowId, nodeId, model, effort, fanOut, askQuestions, subagentModel, engine) {
-  const projectDir = selectedProjectPath();
-  if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectDir, workflowId, nodes: { [nodeId]: { model, effort, fanOut, askQuestions, subagentModel, engine } } }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) {
-      appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
-      return;
-    }
-    if (data.config) state.config = data.config;
-  } catch (e) {
-    appendLog({ source: 'ui', level: 'error', text: `config error: ${e.message}`, ts: Date.now() });
-  }
+  await writeRunConfig('PATCH', { workflowId, nodes: { [nodeId]: { model, effort, fanOut, askQuestions, subagentModel, engine } } });
 }
 
 // Persist one feedback loop's cycle count (CONV-2): PATCH /api/config
 // { projectDir, workflowId, feedbacks:{ [fbId]:{maxCycles} } }.
 async function saveFeedback(workflowId, fbId, maxCycles) {
   if (activeSetup()) return;   // a v1 workflow's loop budgets cannot be held in a preset (its inputs are disabled)
-  const projectDir = selectedProjectPath();
-  if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectDir, workflowId, feedbacks: { [fbId]: { maxCycles } } }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) {
-      appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
-      return;
-    }
-    if (data.config) state.config = data.config;
-  } catch (e) {
-    appendLog({ source: 'ui', level: 'error', text: `config error: ${e.message}`, ts: Date.now() });
-  }
+  await writeRunConfig('PATCH', { workflowId, feedbacks: { [fbId]: { maxCycles } } });
 }
 
 // Persist one loop wire's cycle budget: PATCH /api/config
@@ -5420,19 +5351,7 @@ async function saveFeedback(workflowId, fbId, maxCycles) {
 // posts `feedbacks:{…}` and stays until the v1 engine dies in P8.
 async function saveWire(workflowId, wireId, maxCycles) {
   if (holdInPreset((s) => { s.overlay = s.overlay || {}; s.overlay.wires = { ...(s.overlay.wires || {}), [wireId]: { maxCycles } }; })) return;
-  const projectDir = selectedProjectPath();
-  if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectDir, workflowId, wires: { [wireId]: { maxCycles } } }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) { appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() }); return; }
-    if (data.config) state.config = data.config;
-  } catch (e) {
-    appendLog({ source: 'ui', level: 'error', text: `config error: ${e.message}`, ts: Date.now() });
-  }
+  await writeRunConfig('PATCH', { workflowId, wires: { [wireId]: { maxCycles } } });
 }
 
 // Persist the active workflow selection (CONV-2): PATCH /api/config { projectDir, activeWorkflowId }.
@@ -5440,18 +5359,13 @@ async function saveActiveWorkflow(workflowId) {
   if (holdInPreset((s) => { s.workflowId = workflowId; delete s.overlay; })) return;   // node ids belong to the old workflow
   const projectDir = selectedProjectPath();
   if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectDir, activeWorkflowId: workflowId }),
-    });
-    const data = await safeJson(res);
-    if (res.ok && data.config) state.config = data.config;
-    scheduleOnboardingRefresh();   // a picked workflow ticks "Explore the built-in workflows"
-  } catch (e) {
-    notify({ tone: 'err', title: 'Could not select the workflow', detail: e.message, key: 'select-workflow' });
+  const { ok, status, data } = await jsonResult('PATCH', '/api/config', { projectDir, activeWorkflowId: workflowId });
+  if (status === 0) {
+    notify({ tone: 'err', title: 'Could not select the workflow', detail: refusalText(0), key: 'select-workflow' });
+    return;
   }
+  if (ok && data.config) state.config = data.config;
+  scheduleOnboardingRefresh();   // a picked workflow ticks "Explore the built-in workflows"
 }
 
 // Persist the Auto "Human in the loop" switch: PATCH /api/config { projectDir, humanInLoop }.
@@ -5462,15 +5376,12 @@ async function saveHumanInLoop(on) {
   if (state.runTarget === 'workspace') { state.wsHumanInLoop = !!on; return; }   // D-W1: no PATCH
   const projectDir = selectedProjectPath();
   if (!projectDir) return;
-  try {
-    const res = await fetch('/api/config', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectDir, humanInLoop: !!on }) });
-    const data = await safeJson(res);
-    if (!res.ok) appendLog({ source: 'ui', level: 'error', text: `human in the loop: ${data.error || res.status}`, ts: Date.now() });
-    else if (data.config) state.config = data.config;
-  } catch (e) {
+  const { ok, status, data } = await jsonResult('PATCH', '/api/config', { projectDir, humanInLoop: !!on });
+  if (status === 0) {
     if (el.humanInLoop) el.humanInLoop.checked = !on;   // the switch shows what is stored
-    notify({ tone: 'err', title: 'Could not change human-in-the-loop', detail: e.message, key: 'human-in-loop' });
-  }
+    notify({ tone: 'err', title: 'Could not change human-in-the-loop', detail: refusalText(0), key: 'human-in-loop' });
+  } else if (!ok) appendLog({ source: 'ui', level: 'error', text: `human in the loop: ${refusalText(status, data)}`, ts: Date.now() });
+  else if (data.config) state.config = data.config;
 }
 if (el.humanInLoop) el.humanInLoop.addEventListener('change', () => saveHumanInLoop(el.humanInLoop.checked));
 
@@ -5559,21 +5470,10 @@ if (el.agentsReset) {
     const projectDir = selectedProjectPath();
     if (!projectDir) return;
     const workflowId = state.workflowId || 'wf_default';
-    try {
-      const res = await fetch(
-        `/api/config/workflow?projectDir=${encodeURIComponent(projectDir)}&workflowId=${encodeURIComponent(workflowId)}`,
-        { method: 'DELETE' },
-      );
-      const data = await safeJson(res);
-      if (!res.ok) {
-        appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
-        return;
-      }
-      if (data.config) state.config = data.config;
-      await renderWorkflowConfig(workflowId);
-    } catch (err) {
-      appendLog({ source: 'ui', level: 'error', text: `config error: ${err.message}`, ts: Date.now() });
-    }
+    const r = await jsonResult('DELETE', `/api/config/workflow?projectDir=${encodeURIComponent(projectDir)}&workflowId=${encodeURIComponent(workflowId)}`);
+    if (!r.ok) { logConfigFailure(r); return; }
+    if (r.data.config) state.config = r.data.config;
+    await renderWorkflowConfig(workflowId);
   });
 }
 
@@ -6316,46 +6216,18 @@ function onQuestion(r, msg) {
 // The `?` glyph used in the panel head. Built fresh each call (a node can only
 // live in one place in the DOM).
 function questionIcon() {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('width', '17');
-  svg.setAttribute('height', '17');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
   // The question bubble every question surface shares (the Q&A / Clarify tab icon too):
   // a speech bubble so the mark reads at 15-17px, with the question mark inside it.
-  const bubble = document.createElementNS(NS, 'path');
-  bubble.setAttribute('d', 'M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z');
-  bubble.setAttribute('stroke-linejoin', 'round');
-  bubble.setAttribute('stroke-width', '1.8');
-  const path = document.createElementNS(NS, 'path');
-  path.setAttribute('d', 'M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6');
-  path.setAttribute('stroke-linecap', 'round');
-  const circle = document.createElementNS(NS, 'circle');
-  circle.setAttribute('cx', '12');
-  circle.setAttribute('cy', '14.9');
-  circle.setAttribute('r', '.5');
-  circle.setAttribute('fill', 'currentColor');
-  circle.setAttribute('stroke-width', '1.4');
-  svg.append(bubble, path, circle);
-  return svg;
+  return svg(document, 'svg', { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 },
+    svg(document, 'path', { d: 'M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z', 'stroke-linejoin': 'round', 'stroke-width': '1.8' }),
+    svg(document, 'path', { d: 'M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6', 'stroke-linecap': 'round' }),
+    svg(document, 'circle', { cx: 12, cy: '14.9', r: '.5', fill: 'currentColor', 'stroke-width': '1.4' }));
 }
 
 // The 14px play triangle both primary panel buttons carry (clarify Submit,
 // workflow Accept & run). Built fresh each call, like questionIcon().
 function playIcon() {
-  const NS = 'http://www.w3.org/2000/svg';
-  const play = document.createElementNS(NS, 'svg');
-  play.setAttribute('width', '14');
-  play.setAttribute('height', '14');
-  play.setAttribute('viewBox', '0 0 24 24');
-  play.setAttribute('fill', 'currentColor');
-  const tri = document.createElementNS(NS, 'path');
-  tri.setAttribute('d', 'M6 4l14 8-14 8V4Z');
-  play.appendChild(tri);
-  return play;
+  return svg(document, 'svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'currentColor' }, svg(document, 'path', { d: 'M6 4l14 8-14 8V4Z' }));
 }
 
 // Filter a clarify question's options down to the real ones (the contract pads
@@ -6674,7 +6546,7 @@ function renderWorkflowBody(r, panel, pq) {
   const looks = [w.taskKind, w.size, ...(w.signals || []).filter((x) => !/^fingerprint:/i.test(x) && !/cards? read$/i.test(x))].filter(Boolean);
   if (looks.length) fact('Classified as', looks.join(' \u00b7 '));
   fact('Saved as', handle.parts.match);
-  fact('Classifier cost', `\u2248 $${(Number(costUsd) || 0).toFixed(2)}${w.round > 1 ? ` \u00b7 ${w.round} rounds` : ''}`);
+  fact('Classifier cost', `\u2248 ${fmtUsd(costUsd, { empty: '$0.00', round: 'fixed' })}${w.round > 1 ? ` \u00b7 ${w.round} rounds` : ''}`);
   const table = buildTunablesTable(w, wf, handle);
   const discs = [
     tagLevel(disclose('Customize agents', [table], { open: agentCount > 1 }), 'expert'),   // accept-as-proposed is the simple path
@@ -6689,7 +6561,7 @@ function renderWorkflowBody(r, panel, pq) {
   ta.setAttribute('aria-label', 'Revision request');
   body.appendChild(ta);
   const foot = document.createElement('div'); foot.className = 'qpanel-foot';
-  const mk = (cls, text) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; return b; };
+  const mk = (cls, text) => button(document, text, { cls });
   const cancel = mk('btn btn-danger wf-cancel', 'Cancel run');
   const revise = tagLevel(mk('btn wf-revise', 'Revise'), 'advanced');
   const send = mk('btn wf-send', 'Send'); send.hidden = true;
@@ -6756,7 +6628,7 @@ function openWorkflowPopup(w, wf, handle, opener) {
   });
   view.render(manifestTemplate(m), {});
   const nav = document.createElement('div'); nav.className = 'gv-nav';
-  const btn = (label, glyph, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-icon gv-nav-btn'; b.setAttribute('aria-label', label); b.title = label; b.textContent = glyph; b.addEventListener('click', fn); nav.appendChild(b); };
+  const btn = (label, glyph, onClick) => nav.append(button(document, glyph, { cls: 'btn btn-icon gv-nav-btn', title: label, label, onClick }));
   const zoom = (mult) => view.zoomAbout(view.getTransform().z * mult, canvas.clientWidth / 2, canvas.clientHeight / 2);
   // Centre the graph and let it grow to fill the popup (the shared fit never magnifies past 1x; here the point is a large view).
   const fit = () => {
@@ -7104,8 +6976,7 @@ async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
 // are done|error|stopped; the remaining synonyms are accepted defensively. Used
 // by liveRuns (to exclude finished runs) and postAnswer (to refuse a late POST).
 function isTerminalStatus(status) {
-  const s = String(status || '').toLowerCase();
-  return s === 'done' || s === 'error' || s === 'stopped' || s === 'aborted' || s === 'failed' || s === 'complete' || s === 'completed' || s === 'interrupted';
+  return TERMINAL_SET.has(String(status || '').toLowerCase());
 }
 
 // Every mounted .qpanel for a run: the run page's, when it is open on this run (the list card
@@ -9788,11 +9659,12 @@ async function openWsHomeSheet(workspaceId) {
     closePluginModal();
     openTmEnableDialog(proj.key, { mode: 'here', onDone: () => openWsHomeSheet(workspaceId) });
   });
+  const { busy, run } = oneWrite();
   pluginModal('Metrics home', body, [
-    ['Clear home', 'btn btn-sm', async () => { await patchWsHome(workspaceId, null); }],
-    ['Cancel', 'btn btn-sm', () => closePluginModal()],
-    ['Save', 'btn btn-primary btn-sm', async () => { await patchWsHome(workspaceId, chosen); }],
-  ]);
+    ['Clear home', 'btn btn-sm', run(() => patchWsHome(workspaceId, null))],
+    ['Cancel', 'btn btn-sm', cancelPluginModal],
+    ['Save', 'btn btn-primary btn-sm', run(() => patchWsHome(workspaceId, chosen))],
+  ], { busy });
 }
 async function patchWsHome(id, metricsProject) {
   const r = await fetch(`/api/workspaces/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ metricsProject }) }).catch(() => null);
@@ -10716,18 +10588,19 @@ function openWsAddMembers(id) {
   }
   // Cancel (or the header's Close) is the way out; the one action adds the picks, or — with nothing to pick —
   // leads to the Projects page and opens its Add project dialog (New, a folder or a clone).
-  const actions = candidates.length ? [['Cancel', 'btn btn-sm', () => closePluginModal()], ['Add', 'btn btn-primary btn-sm', async () => {
+  const { busy, run } = oneWrite();
+  const actions = candidates.length ? [['Cancel', 'btn btn-sm', cancelPluginModal], ['Add', 'btn btn-primary btn-sm', run(async () => {
     if (!chosen.size) return;
     const r = await postWsMembers(id, { add: [...chosen] });
     if (r.ok) { closePluginModal(); return; }
     body.querySelector('.wd-add-err')?.remove();
     body.appendChild(Object.assign(document.createElement('small'), { className: 'hint err wd-add-err', textContent: r.error }));
-  }]] : [['Add project', 'btn btn-primary btn-sm', () => {
+  })]] : [['Add project', 'btn btn-primary btn-sm', () => {
     closePluginModal();
     location.hash = 'projects';
     void addProjectFlow();
   }]];
-  pluginModal('Add projects', body, actions);
+  pluginModal('Add projects', body, actions, { busy });
   const addBtn = [...el.pluginModalActions.querySelectorAll('button')].find((b) => b.textContent === 'Add');
   if (addBtn) addBtn.disabled = true;
   body.addEventListener('change', (e) => {
@@ -10985,7 +10858,6 @@ if (el.wsHowtoBtn) el.wsHowtoBtn.addEventListener('click', () => openWsGuide('le
 // ---- Workspace scan models (D15–D18): the scan agent (a catalog model + effort) and its project
 // agents (a sub-agent alias + effort). One painter for Create workspace and Settings › General.
 const SCAN_AGENT_ALIASES = ['sonnet', 'opus', 'fable'];
-const SCAN_EFFORTS = ['medium', 'high', 'xhigh', 'max'];
 const SCAN_MODELS_FALLBACK = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
 const WIZ_MODEL_IDS = { engine: 'wiz-scan-engine', scanModel: 'wiz-scan-model', scanEffort: 'wiz-scan-effort', agentModel: 'wiz-agent-model', agentEffort: 'wiz-agent-effort', note: 'wiz-scan-note' };
 const WS_SCAN_SETTINGS_IDS = { engine: 'wsScanEngine', scanModel: 'wsScanModel', scanEffort: 'wsScanEffort', agentModel: 'wsAgentModel', agentEffort: 'wsAgentEffort', note: 'wsScanModelsNote' };
@@ -11060,7 +10932,7 @@ function paintScanModelPickers(ids, pick, catalog, { engine = 'claude', data = {
   for (const v of SCAN_AGENT_ALIASES) { const o = option(v, subagentAliasLabel(v)); const t = subagentAliasTitle(v); if (t) o.title = t; am.appendChild(o); }
   am.value = pick.agentModel || SCAN_MODELS_FALLBACK.agentModel;
   ae.innerHTML = '';
-  for (const e of SCAN_EFFORTS) ae.appendChild(option(e, e));
+  for (const e of HARNESS_EFFORTS.claude) ae.appendChild(option(e, e));
   ae.value = pick.agentEffort || SCAN_MODELS_FALLBACK.agentEffort;
   const agents = pinsSubagentModel(engine);
   for (const id of [ids.agentModel, ids.agentEffort]) { const f = document.getElementById(id)?.closest('.field'); if (f) f.hidden = !agents; }
@@ -11105,10 +10977,11 @@ const SCAN_MODEL_MODAL_IDS = {
   note: 'sm-scan-note',
 };
 const SCAN_MODEL_CLEARED = { __clear: true };
+const scanModelGuard = el.scanModelModal ? guardModal(el.scanModelModal, { kind: 'form' }) : null;
 
 /**
  * The choose-a-scan-model window (#scan-model-modal). Resolves to the 4-field pick on Save,
- * SCAN_MODEL_CLEARED on "Clear saved model" (when offered), null on Cancel/backdrop/Escape.
+ * SCAN_MODEL_CLEARED on "Clear saved model" (when offered), null on Cancel or Escape.
  * @param {{title?:string, message?:string, pick?:object|null, okLabel?:string, canClear?:boolean}} opts
  *   pick: where the selects start — a workspace's saved pick, or Settings › Runs › Workspaces
  *   (else the deployment default). A scan model that left the catalog is never offered (the
@@ -11147,6 +11020,7 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
       const res = paintScanModelPickers(SCAN_MODEL_MODAL_IDS, start, catalog, { engine: shown, data });
       painted = true;
       okState(res.listEmpty);
+      scanModelGuard.markClean();   // the loaded pick is where a change starts
     };
     el.scanModelTitle.textContent = title;
     el.scanModelMessage.textContent = message;
@@ -11171,8 +11045,6 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
       el.scanModelOk.removeEventListener('click', onOk);
       el.scanModelCancel.removeEventListener('click', onCancel);
       el.scanModelClear.removeEventListener('click', onClear);
-      m.removeEventListener('click', onBackdrop);
-      document.removeEventListener('keydown', onKey);
       resolve(value);
     };
     const onOk = () => {
@@ -11181,13 +11053,10 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
     };
     const onCancel = () => done(null);
     const onClear = () => done(SCAN_MODEL_CLEARED);
-    const onBackdrop = (e) => { if (e.target === m) done(null); };
-    const onKey = (e) => { if (e.key === 'Escape') done(null); };
     el.scanModelOk.addEventListener('click', onOk);
     el.scanModelCancel.addEventListener('click', onCancel);
     el.scanModelClear.addEventListener('click', onClear);
-    m.addEventListener('click', onBackdrop);
-    document.addEventListener('keydown', onKey);
+    scanModelGuard.opened({ close: onCancel });
     el.scanModelOk.focus();
   });
 }
@@ -11741,20 +11610,21 @@ if (el.wizImportPaste) el.wizImportPaste.addEventListener('keydown', (e) => {
   void addWizardPastedPaths();
 });
 
+/** The key a page's own Escape leaves alone: any other key, and an Escape that is somebody else's. The chat panel closes its
+ *  popover with it; in the terminal it is the shell's (vim, less); beside the page (`#ask-side`) it is the chat's, and in a
+ *  row's Ask for changes the field's; an open pop-up gets it through modal-guard, and the guide has its own. The pages listen
+ *  in the capture phase, so this reads whether a pop-up is up BEFORE modal-guard closes it. An open menu, `defaultPrevented`
+ *  and what the page itself holds open stay with each listener. */
+function pageEscapeYields(e) {
+  return e.key !== 'Escape' || !!askPanel?.ownsKey(e) || !!e.target?.closest?.('.term-pane, #ask-side, .ask-changes')
+    || dialogOpen(document) || !!document.querySelector('.guide-layer');
+}
+
 // A11y: Escape in the wizard view triggers #wiz-close (which navigates away; the showView leave-guard
-// resets the wizard). A layer above the wizard owns its own Escape: an Escape another handler already took,
-// the Ask dock, the terminal, a guarded pop-up (modal-guard: the folder browser, the Claude setup dialog) and
-// any other open dialog or guide (the mobile-nav handler's selector). Capture phase like the detail arms: it
-// reads whether a pop-up is up BEFORE modal-guard closes it.
+// resets the wizard).
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
-  if (currentView() !== 'workspace-create') return;
-  if (askPanel?.ownsKey(e)) return;
-  if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
-  if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
+  if (e.defaultPrevented || currentView() !== 'workspace-create' || pageEscapeYields(e)) return;
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;   // an open menu or picker (in <body>: the side column's Chats list too) closes first
-  if (dialogOpen(document)) return;                                    // a pop-up owns Escape
-  if (document.querySelector('.viewer-modal:not(.hidden), .guide-layer')) return; // a dialog or the guide owns Escape
   if (el.wizClose) el.wizClose.click();
 }, true);
 
@@ -12056,9 +11926,8 @@ const BASENAME_BAD = (f) => /[\\/]/.test(f) || f.includes('..');
 const formHost = (root) => root.querySelector('.agent-form') || root;
 
 /** Paint a hint slot: the text, hidden when there is none. Module-level because the
- *  Forms section repaints from more than one function (refreshAgentForm keeps its own
- *  local copy of the same two lines). */
-const fmSetText = (el, text) => { el.textContent = text; el.hidden = !text; };
+ *  forms section and the port rows repaint from more than one function. */
+const fmSetText = (el, text) => { setText(el, text); setHidden(el, !text); };
 /** dataset JSON never throws the form down: a hand-mangled attribute degrades to {}. */
 const readExtra = (el) => { try { return el.dataset.extra ? JSON.parse(el.dataset.extra) : {}; } catch { return {}; } };
 
@@ -12109,22 +11978,11 @@ function fmNote(cls) {
   return el;
 }
 function fmMini(cls, text, title) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = `${cls} btn btn-sm`;
-  b.textContent = text;
-  if (title) b.title = title;
-  return b;
+  return button(document, text, { size: 'sm', cls, title });
 }
 // An icon-only port-row button (move up, move down, remove): its title is its name.
 function fmIconMini(cls, name, title) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = `${cls} btn btn-sm btn-quiet btn-icon`;
-  b.title = title;
-  b.setAttribute('aria-label', title);
-  b.append(icon(document, name, 14));
-  return b;
+  return button(document, null, { variant: 'quiet', size: 'sm', cls: `btn-icon ${cls}`, icon: icon(document, name, 14), title, label: title });
 }
 
 /** One port row. `side` is 'in' | 'out'; the two sides carry different fields. */
@@ -12435,7 +12293,6 @@ function buildPortsSection(side, ports) {
  * !asksQuestions ⇒ locked/default:false) and through `hidden`.
  */
 function refreshAgentForm(host) {
-  const setText = (el, text) => { el.textContent = text; el.hidden = !text; };
   const runner = host.querySelector('.agent-f-runner').value;
   const verdict = host.querySelector('.agent-f-verdict').value.trim();
   const agentMsgs = [];
@@ -12501,8 +12358,8 @@ function refreshAgentForm(host) {
           if (bad.length) msgs.push(`${label}.${id}: filename "${fn}" uses unknown token(s) ${bad.map((t) => `{${t}}`).join(', ')}`);
         }
       }
-      setText(row.querySelector('.pf-hint-row'), msgs.join(' · '));
-      setText(row.querySelector('.pf-note-row'), notes.join(' · '));
+      fmSetText(row.querySelector('.pf-hint-row'), msgs.join(' · '));
+      fmSetText(row.querySelector('.pf-note-row'), notes.join(' · '));
     }
     if (side === 'out') {
       if (!rows.length) sideMsgs.push('at least one output port is required');
@@ -12510,9 +12367,9 @@ function refreshAgentForm(host) {
         agentMsgs.push('runnerType "clarifier" requires at least one json output port');
       }
     }
-    setText(sec.querySelector('.pf-hint-side'), sideMsgs.join(' · '));
+    fmSetText(sec.querySelector('.pf-hint-side'), sideMsgs.join(' · '));
   }
-  setText(host.querySelector('.pf-hint-agent'), agentMsgs.join(' · '));
+  fmSetText(host.querySelector('.pf-hint-agent'), agentMsgs.join(' · '));
   // The two questions sub-flags are meaningless (and normalizeMeta force-clears
   // them) when the agent cannot ask; mirror that.
   const asks = host.querySelector('.agent-f-questions');
@@ -13831,7 +13688,7 @@ function paintReadinessMenu(key, rec) {
 // Every string from the report is server data: textContent only.
 function buildReadinessMenu(key, report) {
   const m = readinessMenuModel(report, { engineLabel });
-  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const el = (tag, cls, text) => h(document, tag, cls, text);
   const frag = document.createDocumentFragment();
 
   const head = el('div', 'rp-head');
@@ -15019,7 +14876,7 @@ function modalShell({
     const onKey = (e) => {
       // Escape is modal-guard's. Enter submits a filled-in prompt, the way the native one did — but never
       // while the "Discard changes?" question is up over it, wherever the focus is.
-      if (e.key === 'Enter' && fields && !el.confirmOk.disabled && !document.querySelector('dialog.discard-modal[open]')) { e.preventDefault(); done(true); }
+      if (e.key === 'Enter' && fields && !el.confirmOk.disabled && confirmGuard.isTop()) { e.preventDefault(); done(true); }
     };
 
     el.confirmOk.addEventListener('click', onOk);
@@ -16752,12 +16609,7 @@ async function changeTicket(t) {
   const res = await openScheduleSheet({
     runTitle: t.title || '', defaults: schedulesView.defaults,
     initial: chained ? { after: t.after, afterPolicy: t.after.policy } : { scheduledFor: t.runAt, ifMissed: t.ifMissed, graceMin: t.graceMin },
-    candidates: async () => {
-      const r = await fetch(`/api/schedules/after-candidates?${t.workspaceId ? `workspaceId=${encodeURIComponent(t.workspaceId)}` : `projectDir=${encodeURIComponent(t.projectDir || '')}`}`);
-      const out = await r.json().catch(() => ({}));
-      if (!r.ok) throw httpError(r, out);
-      return out;
-    },
+    candidates: () => jsonFetch('GET', `/api/schedules/after-candidates?${t.workspaceId ? `workspaceId=${encodeURIComponent(t.workspaceId)}` : `projectDir=${encodeURIComponent(t.projectDir || '')}`}`),
   });
   if (res) await patchSchedule(t.id, res);
 }
@@ -18615,20 +18467,28 @@ function buildAutoModelOptions(sel, stored, catalog, stale = false, defaultLabel
   sel.value = stored;
 }
 
+/** A Test button's whole press: Testing… → `done` on the button, then `ok(data)`, or `fail(why, { answered, status,
+ *  data })` with what went wrong in words. A test that ran and failed is still an answer (`answered`, `data.ok` false).
+ *  A press while one is out does nothing. */
+async function testFlow(btn, url, body, { done = 'Works', ok, fail }) {
+  const r = await withButton(btn, async () => {
+    const { ok: answered, status, data } = await jsonResult('POST', url, body);
+    return { ok: answered && !!data.ok, answered, status, data };
+  }, { busy: 'Testing…', done });
+  if (r.skipped) return;
+  if (r.ok) ok(r.data);
+  else fail(r.data.message || refusalText(r.status, r.data, 'GET'), r);   // a test stores nothing: it can simply run again
+}
 /** A slot row's Test: the Models view's Test (POST /api/models/:id/test), one tiny prompt through the id's catalog
  *  routing. The reply or the failure is a toast; the button shows busy → done. */
 async function testModelRow(id, btn) {
   if (!id) return;
-  const r = await withButton(btn, async () => {
-    try {
-      const res = await fetch(`/api/models/${encodeURIComponent(id)}/test`, { method: 'POST' });
-      const data = (await safeJson(res)) || {};
-      if (!res.ok) return { ok: false, error: data.error || `The server answered ${res.status}.` };
-      return data.ok ? { ok: true, text: data.text } : { ok: false, error: data.hint || data.message || 'The model did not reply.' };
-    } catch (e) { return { ok: false, error: `Worca did not answer (${e.message}).` }; }
-  }, { busy: 'Testing…', done: 'Works' });
-  if (r.skipped) return;
-  notify(r.ok ? { tone: 'ok', title: `${id} replied`, detail: r.text } : { tone: 'err', title: `${id} did not answer`, detail: r.error });
+  await testFlow(btn, `/api/models/${encodeURIComponent(id)}/test`, null, {
+    ok: (data) => notify({ tone: 'ok', title: `${id} replied`, detail: data.text }),
+    // A model that was asked and gave no reply is an answer of the server: its hint says more than the message.
+    fail: (why, { answered, data }) => notify({ tone: 'err', title: `${id} did not answer`,
+      detail: answered ? data.hint || data.message || 'The model did not reply.' : why }),
+  });
 }
 
 // ---- Settings › Runs › Workspaces: the models every scan starts with (D17). Create workspace
@@ -18749,6 +18609,15 @@ function pluginModal(title, bodyEl, actions = [], guard = {}) {
   el.pluginModal.classList.remove('hidden');
   pluginGuard?.opened(guard);
 }
+/** Is `node` in the body #plugin-modal shows now? A closed modal keeps its last body, so "still in the page" is not enough. */
+const pluginModalShows = (node) => !!node && !el.pluginModal.classList.contains('hidden') && el.pluginModalBody.contains(node);
+/** A dialog's own Cancel where a write can be out: like the header Close, it waits while the guard is `busy`. */
+const cancelPluginModal = () => pluginGuard?.cancel();
+/** One write at a time from a dialog. Its `busy` goes to pluginModal: nothing closes the dialog, or asks over it, before the answer. */
+function oneWrite() {
+  let out = false;
+  return { busy: () => out, run: (fn) => async () => { if (out) return; out = true; try { await fn(); } finally { out = false; } } };
+}
 function closePluginModal() { el.pluginModal.classList.add('hidden'); pluginDismissHooks.clear(); document.dispatchEvent(new window.CustomEvent('mk-layer-closed', { detail: { layer: 'plugin-modal' } })); }
 
 // Team metrics "Enable" dialog. Reuses the generic slot modal above; the body re-renders
@@ -18820,25 +18689,21 @@ async function openTmEnableDialog(projectKeyStr, { mode = 'here', change = false
     return done(true);
   };
   // The submit is not a withButton(), so the shell's default busy() cannot see it: while the POST is out,
-  // Escape and the header Close wait for its answer (it lands in this dialog).
+  // Escape, the header Close and Cancel wait for its answer (it lands in this dialog).
   pluginModal('Set up team metrics', holder, [
-    ['Cancel', 'btn btn-sm', () => closePluginModal()],
+    ['Cancel', 'btn btn-sm', cancelPluginModal],
     ['Create and enable', 'btn btn-primary btn-sm tm-enable-submit', submit],
   ], { busy: () => submitting });
   if (view.needsGit) document.querySelector('#plugin-modal .tm-enable-submit').disabled = true;
 }
 
-// JSON fetch helper: { ok, status, data } — body omitted when undefined.
-async function pluginApi(method, url, body) {
-  try {
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { ok: res.ok, status: res.status, data: await safeJson(res) };
-  } catch (e) { return { ok: false, status: 0, data: { error: `Worca did not answer (${e.message}).` } }; }
+/** `{ ok, status, data }` for the views that show `data.error`: with no answer it holds why, so no view prints "HTTP 0".
+ *  `asks`: a POST that stores nothing (a test, a check, a preview), so a lost one leaves nothing to look up. */
+async function viewApi(method, url, body, { asks = false } = {}) {
+  const r = await jsonResult(method, url, body);
+  return r.status === 0 ? { ...r, data: { error: refusalText(0, null, asks ? 'GET' : method) } } : r;
 }
+function pluginApi(method, url, body, opts) { return viewApi(method, url, body, opts); }
 
 // A source off GitHub on a machine without git (P6): the action's own dialog says `Needs git` (header Close only).
 const isGitMissing = (r) => !!(r && !r.ok && r.status === 409 && r.data && r.data.code === 'GIT_MISSING');
@@ -18934,8 +18799,14 @@ function openInstallConsent(entry, { onInstalled = null } = {}) {
 // One PUT per source form, each with ITS OWN sourceId — merging every form
 // into a single sourceId-less PUT would 400 for multi-source plugins (the
 // server only infers sourceId when the plugin has exactly one source).
+// Stops at the first refusal, and once the dialog is closed: the forms not written yet stay as they were. A closed
+// dialog has no error line either, so what became of the save is then a toast and the caller has nothing left to say.
 async function savePluginConfigForms(name, body) {
-  for (const f of body.querySelectorAll('.pl-config-form')) {
+  const forms = [...body.querySelectorAll('.pl-config-form')];
+  let written = 0;
+  let refused = null;
+  for (const f of forms) {
+    if (!pluginModalShows(body)) break;
     // `profile` is absent for a single-profile source, so this PUT is identical
     // to the pre-profiles one there. Channel forms carry channelId instead of
     // sourceId; the model-secrets form routes through { target: 'modelSecrets' }.
@@ -18944,9 +18815,20 @@ async function savePluginConfigForms(name, body) {
       ? { target: 'modelSecrets', values: collected.values }
       : collected;
     const r = await pluginApi('PUT', `/api/plugins/${encodeURIComponent(name)}/config`, payload);
-    if (!r.ok) return r.data.error || 'save failed';
+    if (!r.ok) { refused = r; break; }
+    written += 1;
   }
-  return null;
+  const saved = written === forms.length;
+  const error = refused ? refused.data.error || 'save failed' : '';
+  const closed = !pluginModalShows(body);
+  if (closed && saved) setPluginsMsg('Settings saved.', 'ok');
+  else if (closed) {
+    const part = written ? `${written} of ${forms.length} groups ${written === 1 ? 'was' : 'were'} saved` : '';
+    const became = part ? 'were saved in part' : refused.status === 0 ? 'may not have been saved' : 'were not saved';
+    const detail = !part ? error : refused ? `${part}. ${error}` : `${part} before the dialog closed.`;
+    notify({ tone: refused ? 'err' : 'warn', title: `Settings of ${name} ${became}`, detail });
+  }
+  return { saved, error, closed };
 }
 
 // Creating a profile is its own call: the roster entry has to exist before the
@@ -18976,7 +18858,7 @@ async function addPluginProfile(name, sourceId) {
     error = r.data.error || 'could not create the profile';
   }
   loadTaskSources();               // the New Pipeline profile bar lists this roster
-  openPluginSettings(name, answers.id);
+  await openPluginSettings(name, answers.id);
 }
 
 // showErr: the Settings modal's error line — a failure is reported where the
@@ -18996,7 +18878,7 @@ async function deletePluginProfile(name, sourceId, profile, showErr) {
   // Deleting also drops the bindings that named it, so the pane may fall back
   // to the gate — refresh it rather than leaving a profile that no longer exists.
   loadTaskSources();
-  openPluginSettings(name);
+  await openPluginSettings(name);
 }
 
 // Connect: save the form, then poll validateConfig until it settles. Polling
@@ -19012,13 +18894,13 @@ async function connectPluginSource(name, sourceId, slot, profile) {
   // slot shows (each has already re-launched validateConfig).
   const run = (Number(slot.dataset.connectRun) || 0) + 1;
   slot.dataset.connectRun = String(run);
-  const owns = () => slot.isConnected && slot.dataset.connectRun === String(run);
+  const owns = () => pluginModalShows(slot) && slot.dataset.connectRun === String(run);
   const started = Date.now();
   for (;;) {
     // The modal can be dismissed mid-poll (or the loop superseded by a newer
     // Connect); stop rather than render into a detached or stolen node.
     if (!owns()) return;
-    const { ok, data } = await pluginApi('POST', '/api/sources/call', { plugin: name, sourceId, op: 'validateConfig', profile });
+    const { ok, data } = await pluginApi('POST', '/api/sources/call', { plugin: name, sourceId, op: 'validateConfig', profile }, { asks: true });
     if (!owns()) return; // superseded while the call was in flight
     const result = ok && data.ok ? data.result : { ok: false, ...(data || {}) };
     slot.replaceChildren(renderConnectResult(result));
@@ -19123,8 +19005,10 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
       openPluginSettings(name, wanted);
     });
   });
+  // Adding or removing a profile opens this pane again on the answer, so nothing closes it before that.
+  const { busy, run } = oneWrite();
   body.querySelectorAll('.pl-profile-add').forEach((btn) => {
-    btn.addEventListener('click', () => addPluginProfile(name, btn.dataset.sourceId));
+    btn.addEventListener('click', run(() => addPluginProfile(name, btn.dataset.sourceId)));
   });
   // A failed Save / profile removal lands here, next to the actions, and the
   // modal stays open so the offending value can be fixed without reopening it.
@@ -19137,7 +19021,7 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
     if (msg) errLine.scrollIntoView({ block: 'nearest' });
   };
   body.querySelectorAll('.pl-profile-del').forEach((btn) => {
-    btn.addEventListener('click', () => deletePluginProfile(name, btn.dataset.sourceId, sourceById(btn.dataset.sourceId).profile, showErr));
+    btn.addEventListener('click', run(() => deletePluginProfile(name, btn.dataset.sourceId, sourceById(btn.dataset.sourceId).profile, showErr)));
   });
   body.appendChild(errLine);
   const slot = document.createElement('div');
@@ -19145,18 +19029,24 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
   body.appendChild(slot);
   // A multi-profile source with an empty roster has nothing to connect WITH.
   const connectable = sources.filter((s) => !s.multiProfile || s.profile);
+  // Save and Connect write one form after another: closing the dialog stops them, so Escape is Cancel while they are out.
+  // Connect's wait for a sign-in writes nothing: an edit made then is asked about. A second press meanwhile does nothing.
+  let out = false;
+  const saveForms = async () => { out = true; try { return await savePluginConfigForms(name, body); } finally { out = false; } };
   pluginModal(`Settings: ${name}`, body, [
-    ['Cancel', 'btn btn-sm', closePluginModal],
+    ['Cancel', 'btn btn-sm', cancelPluginModal],
     // Connect only exists for task sources (validateConfig is a task-source
     // op): a channels-only chat plugin would get a button whose every outcome
     // misleads — "Add a profile first." for a plugin that CANNOT have
     // profiles — so it gets no button at all.
     ...(sources.length ? [['Connect', 'btn btn-sm', async () => {
+      if (out) return;
       if (!connectable.length) {
         return slot.replaceChildren(renderConnectResult({ ok: false, errors: [{ message: 'Add a profile first.' }] }));
       }
-      const failed = await savePluginConfigForms(name, body);
-      if (failed) return slot.replaceChildren(renderConnectResult({ ok: false, errors: [{ message: failed }] }));
+      const { saved, error, closed } = await saveForms();
+      if (closed) return;
+      if (!saved) return slot.replaceChildren(renderConnectResult({ ok: false, errors: [{ message: error }] }));
       // One result block PER SOURCE, kept side by side: a later source's
       // success must never paint over an earlier source's failure.
       slot.replaceChildren();
@@ -19180,13 +19070,15 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
       }
     }]] : []),
     ['Save', 'btn btn-primary btn-sm', async () => {
+      if (out) return;
       showErr('');
-      const failed = await savePluginConfigForms(name, body);
-      if (failed) return showErr(failed);
+      const { saved, error, closed } = await saveForms();
+      if (closed) return;
+      if (!saved) return showErr(error);
       closePluginModal();
       setPluginsMsg('Settings saved.', 'ok');
     }],
-  ]);
+  ], { busy, stops: () => out });
 }
 
 if (el.pluginModalClose) el.pluginModalClose.addEventListener('click', () => pluginGuard?.cancel());
@@ -19197,7 +19089,7 @@ if (el.pluginModalClose) el.pluginModalClose.addEventListener('click', () => plu
 const grvState = { sets: [], editing: null, saved: null, wizard: null };
 // The wizard's dirty test (Step 1 has no editor: never dirty) and sentence, for the pop-up rules.
 const grvWizardDirty = () => { const root = el.pluginModalBody.querySelector('.grv-editor'); return !!root && grvDirty(root); };
-const GRV_GUARD = { isDirty: grvWizardDirty, discardMessage: 'This guardrail set has unsaved changes.' };
+const GRV_GUARD = { isDirty: grvWizardDirty, discardMessage: 'This guardrail set has unsaved changes.', busy: () => !!grvState.wizard?.saving };
 const grvClone = (o) => JSON.parse(JSON.stringify(o));
 const emptyGuardrails = () => ({ honorProjectSettings: true, envScrub: false, envAllowlist: [], protectedPaths: [], deny: [] });
 
@@ -19281,20 +19173,24 @@ async function grvSave(rootEl) {
   grvState.editing.name = cur.name;
   const isCreate = mode === 'create';
   const url = isCreate ? '/api/guardrails' : `/api/guardrails/${encodeURIComponent(grvState.editing.id)}`;
+  const { wizard } = grvState;
+  wizard.saving = true;   // until the answer the wizard takes no press and no way out
   try {
     const res = await fetch(url, {
       method: isCreate ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: cur.name, settings: cur.settings }),
     });
     const data = await safeJson(res);
-    if (!grvState.wizard) return; // user discarded/closed while the request was in flight
+    if (grvState.wizard !== wizard) return; // left by the address bar while the request was in flight
     if (!res.ok) {
       const msg = (data.errors ? data.errors.join('; ') : data.error) || `HTTP ${res.status}`;
       return grvRenderEditor(cur.settings, { dirty: true, msg, msgErr: true });
     }
     grvExitWizard();
   } catch (e) {
-    grvRenderEditor(cur.settings, { dirty: true, msg: e.message, msgErr: true });
+    if (grvState.wizard === wizard) grvRenderEditor(cur.settings, { dirty: true, msg: e.message, msgErr: true });
+  } finally {
+    wizard.saving = false;
   }
 }
 
@@ -19306,14 +19202,7 @@ let memoryTabCtl = null;
 
 function memoryApiBase(scopeKey) { return scopeKey === 'global' ? '/api/memory/global' : `/api/memory/${scopeKey}`; }
 /** A body-less request sends no content-type — the request shapes stay identical to every other fetch here. */
-async function memoryApi(method, url, body) {
-  const init = { method };
-  if (body !== undefined) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(body); }
-  try {
-    const res = await fetch(url, init);
-    return { ok: res.ok, status: res.status, data: await safeJson(res) };
-  } catch (e) { return { ok: false, status: 0, data: { error: `Worca did not answer (${e.message}).` } }; }
-}
+function memoryApi(method, url, body) { return viewApi(method, url, body); }
 // Instant feedback only: isValidMemoryName on the server is the authority (it also knows the Win32
 // reserved stems), and both spell the rule with the SAME string.
 const MEMORY_NAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -19602,7 +19491,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
   // Destroyed, or no longer its page's (the page closed or another one opened): it opens no dialog and acts on no click.
   const gone = () => dead || (!!current && current() !== self);
   // #plugin-modal shows THIS dialog — not just any: once ours is closed, another feature may hold the modal.
-  const holds = (body) => !!body && !el.pluginModal.classList.contains('hidden') && el.pluginModalBody.contains(body);
+  const holds = pluginModalShows;
   const ours = (body) => !gone() && holds(body);
   // A dialog's refusal sits in its pinned foot, above the actions: `.dlg-body` is the only scroller, and an alert under
   // a long review would be out of sight (docs/design-system.md › Modals). null clears it.
@@ -19733,7 +19622,11 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
   async function settleDialog(body, r, { refused, reopen }) {
     const open = ours(body);
     if (!r.ok && open && r.status === 409 && r.data && r.data.code === 'STALE') { await reopen(); return false; }
-    if (!r.ok) { if (open) footAlert({ title: refused, detail: fail(r) }); else notify({ tone: 'err', title: refused, detail: fail(r) }); return false; }
+    if (!r.ok) {
+      const said = { title: r.status ? refused : 'It may not have been saved', detail: fail(r) };   // no answer: nobody knows
+      if (open) footAlert(said); else notify({ tone: 'err', ...said });
+      return false;
+    }
     if (open) closePluginModal();
     return true;
   }
@@ -19843,16 +19736,7 @@ async function loadMemoryTab(sub = '') {
 // the registry list; a scripts-changed frame drops it.
 let scriptsCtl = null;
 
-async function scriptsCall(method, url, body) {
-  const init = { method };
-  if (body !== undefined) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(body); }
-  try {
-    const res = await fetch(url, init);
-    return { ok: res.ok, status: res.status, data: await safeJson(res) };
-  } catch (e) {
-    return { ok: false, status: 0, data: { error: e.message } };
-  }
-}
+function scriptsCall(method, url, body) { return viewApi(method, url, body); }
 const scriptUrl = (key, tail = '') => `/api/scripts/${encodeURIComponent(key)}${tail}`;
 
 // ── Actions (issue #529) ────────────────────────────────────────────────────
@@ -19862,16 +19746,7 @@ const actionControllers = new Set();        // live createActionsController() ob
 const actionsModelCache = new Map();        // runId -> last run model, read by the Overview and Ship It strips
 const histActionEntries = new WeakMap();    // .hist-card -> its history entry (p.checkout), for in-place badge repaints
 
-async function actionsCall(method, url, body) {
-  const init = { method };
-  if (body !== undefined) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(body); }
-  try {
-    const res = await fetch(url, init);
-    return { ok: res.ok, status: res.status, data: await safeJson(res) };
-  } catch (e) {
-    return { ok: false, status: 0, data: { error: e.message } };
-  }
-}
+function actionsCall(method, url, body) { return viewApi(method, url, body); }
 const actionsRunUrl = (runId, tail, scopeQuery) => `/api/runs/${encodeURIComponent(runId)}${tail}?${scopeQuery}`;
 
 /** The run page's scope query: the same projectKey / workspaceId keys runActionQuery builds for History. */
@@ -20938,7 +20813,7 @@ function prefillModelEditor(editor, pre) {
   // travels, but a MASKED key echo must not — create mode stores literally.
   if (pre.upstream) {
     const { apiKey, ...rest } = pre.upstream;
-    setModelUpstream(editor, apiKey && !apiKey.startsWith('••') ? pre.upstream : rest);
+    setModelUpstream(editor, apiKey && !isMaskedEcho(apiKey) ? pre.upstream : rest);
   }
   const wrap = editor.querySelector('.mv-env');
   if (!wrap) return;
@@ -21724,17 +21599,10 @@ async function testSpeechFlow(btn) {
   const typed = (collectSpeechRow(providerRoot()) || {})[kind] || {};
   const what = kind === 'stt' ? 'Speech-to-text' : 'Text-to-speech';
   setProviderMsg('speech', '');
-  const r = await withButton(btn, async () => {
-    try {
-      const res = await fetch('/api/providers/speech/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, ...typed }) });
-      const data = (await safeJson(res)) || {};
-      if (data.ok) return { ok: true, detail: data.detail };
-      return { ok: false, error: data.message || data.error || `The server answered ${res.status}.` };
-    } catch (e) { return { ok: false, error: `Worca did not answer (${e.message}).` }; }
-  }, { busy: 'Testing…', done: 'Works' });
-  if (r.skipped) return;
-  if (r.ok) notify({ tone: 'ok', key: `speech-test-${kind}`, title: `${what} works`, detail: r.detail ? `${r.detail}.` : '' });
-  else setProviderMsg('speech', r.error, true, `${what} test failed`);
+  await testFlow(btn, '/api/providers/speech/test', { kind, ...typed }, {
+    ok: (data) => notify({ tone: 'ok', key: `speech-test-${kind}`, title: `${what} works`, detail: data.detail ? `${data.detail}.` : '' }),
+    fail: (why) => setProviderMsg('speech', why, true, `${what} test failed`),
+  });
 }
 
 /** The Image generation row's Test picture: makes one picture from what is on screen, like testSpeechFlow.
@@ -21742,16 +21610,10 @@ async function testSpeechFlow(btn) {
 async function testImagesFlow(btn) {
   const typed = collectImagesRow(providerRoot()) || {};
   setProviderMsg('images', '');
-  const r = await withButton(btn, async () => {
-    try {
-      const res = await fetch('/api/images/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(typed) });
-      const data = (await safeJson(res)) || {};
-      if (data.ok) return data;
-      return { ok: false, message: data.message || data.error || `The server answered ${res.status}.` };
-    } catch (e) { return { ok: false, message: `worca did not answer (${e.message}).` }; }
-  }, { busy: 'Testing…', done: 'Works' });
-  if (r.skipped) return;
-  showImagesTest(providerRoot(), r);
+  await testFlow(btn, '/api/images/test', typed, {
+    ok: (data) => showImagesTest(providerRoot(), data),
+    fail: (why) => showImagesTest(providerRoot(), { ok: false, message: why }),
+  });
 }
 
 /** The Sound row's Test: lists the voices the key reaches. An unchanged key is not sent, so the saved one is tested.
@@ -21759,20 +21621,17 @@ async function testImagesFlow(btn) {
 async function testSoundFlow(btn) {
   const typed = collectSoundRow(providerRoot()) || {};
   setProviderMsg('sound', '');
-  const r = await withButton(btn, async () => {
-    try {
-      const res = await fetch('/api/providers/sound/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(typed) });
-      const data = (await safeJson(res)) || {};
-      if (data.ok) return data;
-      return { ok: false, message: data.message || data.error || `The server answered ${res.status}.` };
-    } catch (e) { return { ok: false, message: `worca did not answer (${e.message}).` }; }
-  }, { busy: 'Testing…', done: 'Works' });
-  if (r.skipped) return;
-  const line = providerRoot()?.querySelector('.mv-pv-row[data-provider="sound"] .mv-so-result');
-  if (!line) return;
-  line.hidden = false;
-  line.className = r.ok ? 'hint mv-so-result' : 'hint err mv-so-result';
-  line.textContent = r.ok ? `Key works · ${r.voices} voices` : (r.message || '');
+  const say = (cls, text) => {
+    const line = providerRoot()?.querySelector('.mv-pv-row[data-provider="sound"] .mv-so-result');
+    if (!line) return;
+    line.hidden = false;
+    line.className = cls;
+    line.textContent = text;
+  };
+  await testFlow(btn, '/api/providers/sound/test', typed, {
+    ok: (data) => say('hint mv-so-result', `Key works · ${data.voices} voices`),
+    fail: (why) => say('hint err mv-so-result', why),
+  });
 }
 
 async function testProviderFlow(btn) {
@@ -21783,29 +21642,22 @@ async function testProviderFlow(btn) {
   // The OpenRouter row is not an upstream provider, so the shared labels do not name it.
   const label = name === 'openrouter' ? 'OpenRouter' : PROVIDER_LABELS[name] || name;
   setProviderMsg(name, '');
+  const where = () => typed.baseUrl || (mvState.providers && mvState.providers[name] && mvState.providers[name].baseUrl) || '';
   // #555: the button shows Testing… → Connected, the toast says what answered; a failure is the card's alert.
-  const r = await withButton(btn, async () => {
-    try {
-      const res = await fetch(`/api/providers/${encodeURIComponent(name)}/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}), ...(typed.apiKey !== undefined ? { apiKey: typed.apiKey } : {}) }),
-      });
-      const data = (await safeJson(res)) || {};
-      const where = typed.baseUrl || (mvState.providers && mvState.providers[name] && mvState.providers[name].baseUrl) || '';
-      if (data.ok) {
+  await testFlow(btn, `/api/providers/${encodeURIComponent(name)}/test`,
+    { ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}), ...(typed.apiKey !== undefined ? { apiKey: typed.apiKey } : {}) }, {
+      done: 'Connected',
+      ok: (data) => {
         const models = data.models != null ? ` with ${data.models} model${data.models === 1 ? '' : 's'}` : '';
         // `detail` is what the endpoint says about the key itself — OpenRouter's credit, free-model
         // allowance and rate limit (provider-ops formatOpenRouterKeyInfo); never the key.
-        const detail = `${where || label} answered${models}.${data.detail ? ` Key: ${data.detail}.` : ''}${hasUnsavedProviderEdits(name, typed) ? ' Press Save to keep these settings.' : ''}`;
-        return { ok: true, detail };
-      }
-      const why = data.message || data.error || `The server answered ${res.status}.`;
-      return { ok: false, error: `${where ? `${where}: ` : ''}${why}${providerFixHint(why, name)}` };
-    } catch (e) { return { ok: false, error: `Worca did not answer (${e.message}).` }; }
-  }, { busy: 'Testing…', done: 'Connected' });
-  if (r.skipped) return;
-  if (r.ok) notify({ tone: 'ok', key: `provider-test-${name}`, title: `${label} connected`, detail: r.detail });
-  else setProviderMsg(name, r.error, true, `${label}: connection failed`);
+        const detail = `${where() || label} answered${models}.${data.detail ? ` Key: ${data.detail}.` : ''}${hasUnsavedProviderEdits(name, typed) ? ' Press Save to keep these settings.' : ''}`;
+        notify({ tone: 'ok', key: `provider-test-${name}`, title: `${label} connected`, detail });
+      },
+      // Worca itself not answering says nothing about the endpoint or the key: no address, no hint.
+      fail: (why, { status }) => setProviderMsg(name, status ? `${where() ? `${where()}: ` : ''}${why}${providerFixHint(why, name)}` : why,
+        true, `${label}: connection failed`),
+    });
 }
 
 /** Whether the row carries edits the user has not saved — the test used them, the runs will not. */
@@ -22841,18 +22693,13 @@ function onModelsConnChange(ev) {
 el.modelsList?.addEventListener('input', onModelsToolbar);
 el.modelPanelHost?.addEventListener('click', onModelPanelClick);
 // SH-5: Escape closes the Catalogue's side panel, last: an open menu stops its own Escape first (this is the bubble
-// phase), an open dialog owns it, and so do Ask beside the page, the terminal and the guide.
+// phase).
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  if (e.defaultPrevented || pageEscapeYields(e)) return;
   if (currentModelsTab() !== 'catalogue' || !mvState.cat.open || !el.modelPanelHost?.querySelector('.mdl-side')) return;
-  if (dialogOpen(document)) return;                                    // a pop-up owns Escape
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;   // an open menu or picker closes first
   // Escape typed in a text field (the search) is the field's: the browser clears it (a switch or a button is no field).
   if (e.target?.matches?.('input:not([type=checkbox]):not([type=radio]), textarea, select')) return;
-  if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: the chat's Escape
-  if (askPanel?.ownsKey(e)) return;
-  if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
-  if (document.querySelector('.guide-layer')) return;                // the guide owns Escape
   e.preventDefault();
   closeModelPanel({ focusRow: true });
 });
@@ -23054,7 +22901,7 @@ if (el.guardrailsList) {
 // open wizard so other #plugin-modal consumers are untouched.
 if (el.pluginModalBody) {
   el.pluginModalBody.addEventListener('click', (e) => {
-    if (!grvState.wizard) return;
+    if (!grvState.wizard || grvState.wizard.saving) return;
     const t = e.target;
     if (t.closest('.grv-cancel')) { grvExitWizard(); return; }
     if (t.closest('.grv-next')) {
@@ -23127,7 +22974,7 @@ if (el.pluginModalBody) {
     if (disc) disc.disabled = !dirty;
   });
   el.pluginModalBody.addEventListener('keydown', (e) => {
-    if (!grvState.wizard) return;
+    if (!grvState.wizard || grvState.wizard.saving) return;
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const root = e.target.closest && e.target.closest('.grv-editor');
     if (!root) return;
@@ -23837,9 +23684,9 @@ async function openPolicyEnableDialog(projectKeyStr, { mode = 'here', change = f
     if (j?.action === 'created' && view.mode === 'here') location.hash = `team-policy/project:${s.key}`;
     return done(true);
   };
-  // As with team metrics: Escape and the header Close wait for the POST's answer (not a withButton()).
+  // As with team metrics: every way out waits for the POST's answer (not a withButton()).
   pluginModal('Set up team policy', holder, [
-    ['Cancel', 'btn btn-sm', () => closePluginModal()],
+    ['Cancel', 'btn btn-sm', cancelPluginModal],
     [view.mode === 'follow' ? 'Create and follow' : 'Create and enable', 'btn btn-primary btn-sm tp-enable-submit', submit],
   ], { busy: () => submitting });
   if (view.needsGit) document.querySelector('#plugin-modal .tp-enable-submit').disabled = true;
@@ -23915,11 +23762,12 @@ async function openWsPolicyHomeSheet(workspaceId) {
     tpCache.at = 0;
     await paintWsPolicyLines(true);
   };
+  const { busy, run } = oneWrite();
   pluginModal('Choose policy home', holder, [
-    ['Cancel', 'btn btn-sm', () => closePluginModal()],
-    ['Clear home', 'btn btn-sm', () => patch(null)],
-    ['Use this home', 'btn btn-primary btn-sm', () => { const picked = holder.querySelector('input[name="tp-home"]:checked'); if (picked) patch(picked.value); }],
-  ]);
+    ['Cancel', 'btn btn-sm', cancelPluginModal],
+    ['Clear home', 'btn btn-sm', run(() => patch(null))],
+    ['Use this home', 'btn btn-primary btn-sm', run(async () => { const picked = holder.querySelector('input[name="tp-home"]:checked'); if (picked) await patch(picked.value); })],
+  ], { busy });
 }
 
 // The Team policy page (boards 4–5): read mode by default, the editor behind "Edit policy".
@@ -24571,7 +24419,7 @@ async function handlePolicyPluginClick(e) {
 // The update preview for one required plugin (commits, diffstat, manifest changes), confirmed by a
 // click. Returns true when the preview opened, so a chain can wait for it to close.
 async function updateRequiredPlugin(name) {
-  const { ok, status, data } = await pluginApi('POST', `/api/plugins/${encodeURIComponent(name)}/update`, {});
+  const { ok, status, data } = await pluginApi('POST', `/api/plugins/${encodeURIComponent(name)}/update`, {}, { asks: true });
   if (isGitMissing({ ok, status, data })) { needsGitModal(`Update ${name}`); return true; }   // a dialog is up: a chain waits for it
   if (!ok) { setPluginsMsg(data.error || 'update preview failed', 'err'); return false; }
   const body = renderUpdatePreview(data);
@@ -24791,10 +24639,8 @@ function setTmChipBusy(on) {
  */
 /** POST a team-metrics action; null on success, else what went wrong. */
 async function tmPost(url, body) {
-  try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    return r.ok ? null : ((await safeJson(r))?.error || `The server answered ${r.status}.`);
-  } catch (e) { return e.message || 'network error'; }
+  const { ok, status, data } = await jsonResult('POST', url, body);
+  return ok ? null : refusalText(status, data);
 }
 async function loadTeamMetricsView({ refresh = false } = {}) {
   const body = document.getElementById('tm-body');
@@ -25582,7 +25428,7 @@ function histEmpty(text) {
 function isDeletableEntry(p) {
   if (!p || p.live) return false;
   const s = String(p.status || '').toLowerCase();
-  return !['running', 'starting', 'created', 'pausing'].includes(s);
+  return !LIVE_SET.has(s);
 }
 
 function runActionQuery(projectDir, p) {
@@ -27996,7 +27842,8 @@ function openShipItWsModal(record, data, { link = null, onClose = null } = {}) {
   // A form, like the single-repo dialog: a backdrop click never closes it; Escape asks once a pick or a
   // base branch changed (what the remotes fetch fills in is not a change). Cancel closes at once — and
   // mid-batch it stops before the next repo, as before.
-  const guard = guardModal(modal, { kind: 'form', close: done });
+  let shipping = false;                                // the batch is out: closing stops it, so Escape is Cancel too
+  const guard = guardModal(modal, { kind: 'form', close: done, stops: () => shipping });
   guard.opened();
   // s4 (D4): one switch for every PR in the batch: on only when every listed repository's project has the setting on.
   Promise.all(rows.map((r) => shipItWatchDefault(r.member.memberKey))).then((ons) => {
@@ -28016,6 +27863,7 @@ function openShipItWsModal(record, data, { link = null, onClose = null } = {}) {
     setCtaContent(okBtn, 'pr-create', CREATING_PR);
     cardAlert(card, null);
     for (const r of rows) { r.busy = true; setShipItRowDisabled(r, true); }
+    shipping = true;
     const opened = [];
     const failedRows = [];
     for (const r of batch) {
@@ -28041,6 +27889,7 @@ function openShipItWsModal(record, data, { link = null, onClose = null } = {}) {
         r.failed = true;
         failedRows.push(r);
         if (!closed) setShipItRowStatus(r, `${CREATE_PR_FAILED}: ${e2.message}`, 'err');
+        else notify(actionError(`create PR for ${r.member.name || r.member.memberKey}`, e2, { next: 'Fix the cause and create the PR again.' }));
       }
     }
     // Deliberately NOT guarded on `closed`: a cancel mid-batch stops further POSTs, but
@@ -28048,6 +27897,7 @@ function openShipItWsModal(record, data, { link = null, onClose = null } = {}) {
     // crosslink route is idempotent and best-effort; its note is simply not shown).
     const note = opened.length ? await crossLinkWsPrs(record) : '';
     if (opened.length) { syncWsPrs(record); paintWsMergePills(record, opened); }
+    shipping = false;
     if (closed) return;                                // cancelled mid-batch: model synced, modal untouched
     for (const r of rows) { r.busy = false; setShipItRowDisabled(r, r.done); }
     openedHere = openedHere || opened.length > 0;
@@ -28714,7 +28564,6 @@ function hdWsRepoItem(m) {
 // GET /api/runs/:id/publish answers each repo's state from refs only: 'none' (no branch here),
 // 'unpublished', 'published', 'moved' (local commits not on the remote: the action reads Push changes)
 // or 'diverged' (the remote has commits too: a push would be refused, so no action for it).
-const PUBLISH_FINISHED = new Set(['done', 'stopped', 'error']);
 let publishPaintGen = 0;
 
 const publishScope = (record) => (record.projectKey ? { projectKey: record.projectKey } : { projectDir: record.projectDir || '' });
@@ -28743,7 +28592,7 @@ async function paintHdPublish(screen, record, data) {
   const none = () => { btn.hidden = true; note.hidden = true; toCard([]); };
   if (!(gitOn() && isGitRun(hdRunOf(record, data)))) return none();
   const status = String((data && data.state && data.state.status) || record.status || '').toLowerCase();
-  if (!PUBLISH_FINISHED.has(status) || !record.id) return none();
+  if (!ENDED_SET.has(status) || !record.id) return none();
   // Merged back into its source: the run's branch is gone and Push ships the work (paintHdPush).
   if ((record.sameAsSource && record.mergeBack?.merged === true) || data?.state?.branch?.mergeBack?.merged === true) return none();
   let members = [];
@@ -28845,8 +28694,9 @@ function openPublishModal(screen, record, data, members) {
     q('.publish-cancel').removeEventListener('click', onCancel);
   };
   // A form: a backdrop click never closes it; Escape asks once a pick or a remote changed. Cancel closes at
-  // once (mid-batch it stops before the next branch).
-  const guard = guardModal(modal, { kind: 'form', close: done });
+  // once (mid-batch it stops before the next branch, and so does Escape).
+  let pushing = false;
+  const guard = guardModal(modal, { kind: 'form', close: done, stops: () => pushing });
   guard.opened();
   const onCancel = () => guard.cancel();
 
@@ -28856,6 +28706,7 @@ function openPublishModal(screen, record, data, members) {
     if (!batch.length) return;
     okBtn.disabled = true;
     cardAlert(card, null);
+    pushing = true;
     let failed = 0;
     for (const r of batch) {
       if (closed) break;
@@ -28875,8 +28726,10 @@ function openPublishModal(screen, record, data, members) {
       } catch (e) {
         failed += 1;
         r.statusEl.textContent = `Could not push: ${e.message}`;
+        if (closed) notify(actionError(`push ${ws ? r.m.name || r.m.memberKey : r.m.branch}`, e, { next: 'Fix the cause and publish again.' }));
       }
     }
+    pushing = false;
     paintHdPublish(screen, record, data);
     if (closed) return;
     if (!failed) { done(); return; }
@@ -29093,7 +28946,7 @@ function paintHdHeaderMeta(screen, record, data) {
   }
   // readRunLedger returns {state:'not-enabled'}, but older payloads / fixtures may omit the field.
   const tm = (data && data.teamMetrics) || { state: 'not-enabled' };
-  const terminal = ['done', 'error', 'stopped'].includes(st.status);
+  const terminal = ENDED_SET.has(st.status);
   if (terminal) {
     const TM_TEXT = {
       recorded: ['recorded to team metrics', 'st-ok'],
@@ -29539,10 +29392,10 @@ async function archiveRunFlow({ btn, rec: r, run, screen, onGone }) {
 
 // Base conflicts (#620): one line per branch from the loaded detail (data.state), Re-check / Update branch /
 // Resolve in a pipeline / Resolve in a terminal. Idempotent (re-run by refreshHdFromRow); handlers are properties.
-const BASE_FINISHED = new Set(['done', 'stopped', 'error']);
+
 // The Actions row offers "Try it on this machine" only when Check out would be accepted: finished, a branch of its own, no kept work.
 function hdCanTry(record, st, retained, provisional) {
-  return hasOwnBranch(record) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
+  return hasOwnBranch(record) && ENDED_SET.has(st && st.status) && !retained && !provisional;
 }
 
 /** [{ key, name, rec, published, resolving, fixing, prOpen }] from the detail state; a row-level summary newer than the
@@ -29577,7 +29430,7 @@ function paintHdBase(screen, record, data) {
   if (!gitOn()) { box.hidden = true; return; }
   if (hdBaseMsgsFor !== record.id) { hdBaseMsgs.clear(); hdBaseMsgsFor = record.id; }
   const status = String((data && data.state && data.state.status) || record.status || '').toLowerCase();
-  const members = BASE_FINISHED.has(status) && record.id && gitOn() && isGitRun(hdRunOf(record, data)) ? hdBaseMembers(record, data) : [];
+  const members = ENDED_SET.has(status) && record.id && gitOn() && isGitRun(hdRunOf(record, data)) ? hdBaseMembers(record, data) : [];
   // Only branches that need something show a line: up to date and not-yet-checked stay quiet (the
   // check runs on open), unless an action's result or a pending resolution has something to say.
   const shown = members.filter((m) => hdBaseNeedsLine(m));
@@ -29642,15 +29495,18 @@ function hdBaseItem(screen, record, data, m) {
   const li = document.createElement('li');
   li.className = 'hd-base-member';
   if (m.key) li.dataset.memberKey = m.key;
-  const el = (tag, cls, text) => { const x = document.createElement(tag); x.className = cls; if (text) x.textContent = text; return x; };
+  const el = (tag, cls, text) => h(document, tag, cls, text);
   if (m.name) li.append(el('span', 'hd-base-name mono', m.name));
   const pill = el('span', `hd-base-pill tone-${md.tone}`, md.label);
   if (md.when) pill.title = md.when;
   li.append(pill);
   // The house small ghost button, compact as in other inline rows; advanced-level like Publish branch
   // (index.html), while the status line shows at every level. Gated like static markup: dataset.minLevel.
-  const btn = (cls, text, show, fn) => { const b = el('button', `${cls} btn btn-sm`, text); b.type = 'button'; b.hidden = !show;
-    b.dataset.minLevel = 'advanced'; b.onclick = () => fn(b); return b; };
+  const btn = (cls, text, show, fn) => {
+    const b = button(document, text, { size: 'sm', cls, data: { minLevel: 'advanced' }, onClick: () => fn(b) });
+    b.hidden = !show;
+    return b;
+  };
   // The check runs on open, so Re-check is only offered where it does something more: after a failed
   // check, and to finish a resolution (it settles and pushes; the automatic check does not).
   const recheck = md.status === 'error' || m.resolving;
@@ -30670,29 +30526,16 @@ function hdRowFor(body, comment) {
   return body.querySelector(`.hd-dl-row[${attr}="${cssEscape(String(comment.line))}"]`);
 }
 
-const HD_CMT_SVG_NS = 'http://www.w3.org/2000/svg';
-
 /** The three 14px stroke icons of the component: circle-minus / circle-plus for the
  *  replies toggle, a speech bubble for Reply. currentColor, so they follow the button. */
 function hdCmtIcon(doc, kind) {
-  const svg = doc.createElementNS(HD_CMT_SVG_NS, 'svg');
-  for (const [k, v] of [['viewBox', '0 0 16 16'], ['width', '14'], ['height', '14'], ['fill', 'none'],
-    ['stroke', 'currentColor'], ['stroke-width', '1.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'],
-    ['aria-hidden', 'true']]) svg.setAttribute(k, v);
   const paths = kind === 'reply'
     ? ['M3 3.75h10a1.25 1.25 0 0 1 1.25 1.25v5.5A1.25 1.25 0 0 1 13 11.75H7.5L4.5 14v-2.25H3A1.25 1.25 0 0 1 1.75 10.5V5A1.25 1.25 0 0 1 3 3.75Z', 'M5 7h6M5 9.25h4']
     : ['M5.5 8h5', ...(kind === 'plus' ? ['M8 5.5v5'] : [])];
-  if (kind !== 'reply') {
-    const c = doc.createElementNS(HD_CMT_SVG_NS, 'circle');
-    c.setAttribute('cx', '8'); c.setAttribute('cy', '8'); c.setAttribute('r', '6.25');
-    svg.appendChild(c);
-  }
-  for (const d of paths) {
-    const p = doc.createElementNS(HD_CMT_SVG_NS, 'path');
-    p.setAttribute('d', d);
-    svg.appendChild(p);
-  }
-  return svg;
+  return svg(doc, 'svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5',
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+  kind === 'reply' ? null : svg(doc, 'circle', { cx: 8, cy: 8, r: '6.25' }),
+  paths.map((d) => svg(doc, 'path', { d })));
 }
 
 /** "Hide replies (2)" / "Show replies (2)" with the matching icon (D16). */
@@ -30797,15 +30640,8 @@ function hdCommentCard(doc, comment, ctx, { detached = false, reply = false, las
 
   const foot = doc.createElement('div');
   foot.className = 'hd-cmt-foot';
-  const act = (cls, text, fn, icon = null) => {
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = `hd-cmt-btn ${cls}`;
-    if (icon) b.appendChild(hdCmtIcon(doc, icon));
-    if (text) b.appendChild(doc.createTextNode(text));
-    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
-    return b;
-  };
+  const act = (cls, text, fn, glyph = null) => button(doc, text, { cls: `hd-cmt-btn ${cls}`, icon: glyph && hdCmtIcon(doc, glyph),
+    onClick: (e) => { e.stopPropagation(); fn(); } });
   const actions = doc.createElement('div');
   actions.className = 'hd-cmt-actions';
   // A thread root that carries a parentId is a STRAY — groupCommentThreads promotes
@@ -30877,11 +30713,8 @@ function hdCommentComposer(doc, anchor, ctx, onClose, { mode = 'comment', root =
   tabs.className = 'hd-cmt-tabs tabs';
   tabs.setAttribute('role', 'tablist');
   const tab = (text) => {
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = 'hd-cmt-tab tab';
+    const b = button(doc, text, { cls: 'hd-cmt-tab tab' });
     b.setAttribute('role', 'tab');
-    b.textContent = text;
     return b;
   };
   const tabText = tab('Text');
@@ -32125,7 +31958,7 @@ function memoryCard(rows) {
 
 function paintMemoryCard(card, rows) {
   card.querySelector(':scope > .rov-card-head > .rov-count').textContent = memoryHeadText(rows);
-  const text = (cls, value) => { const n = document.createElement('span'); n.className = cls; n.textContent = value; return n; };
+  const text = (cls, value) => h(document, 'span', cls, value);
   card.querySelector(':scope > .rmem-list').replaceChildren(...rows.map((r) => {
     const li = document.createElement('li');
     const row = document.createElement(r.href ? 'a' : 'div');
@@ -33668,6 +33501,7 @@ function rdStateCopy(r, stepName) {
     return `Paused before ${step}: it would run on ${label}, a premium model nobody chose. Continue on it, or switch model.`;
   }
   if (r.pauseReason === 'drain') return 'Paused while worca was stopping. Resume continues from here. The worktree and progress are kept.';
+  if (r.pauseReason === 'terminated') return 'Paused when worca was stopped. Resume continues from here. The worktree and progress are kept.';
   if (r.pauseReason === 'time_limit') {
     const why = r.pauseDetail ? `: ${r.pauseDetail}` : '';
     return `Paused at a node time limit${why}. Resume re-runs the step. The worktree and progress are kept.`;
@@ -34130,20 +33964,12 @@ function rdHandOffOpen() {
   rdHandOffToSaved(runs.get(runId), mode, tab);
 }
 
-// Escape on the History detail screen navigates back to the list — but never
-// while an overlay modal is open (those own Escape).
+// Escape on the History detail screen navigates back to the list.
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  if (askPanel?.ownsKey(e)) return;
-  if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
-  if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
-  if (e.target?.closest?.('.ask-changes')) return;                   // the row's Ask for changes field: its Escape is the field's
-  // Any pop-up on screen owns Escape — modal-guard.mjs hands it to the one on top — and the detail screen
-  // stays. Capture phase, so this reads the state BEFORE the guard closes that pop-up.
-  if (dialogOpen(document)) return;
+  if (pageEscapeYields(e)) return;
   if (currentView() !== 'history') return;
   if (!el.histShell || !el.histShell.classList.contains('detail-open')) return;
-  if (!overlayUp() && runsListOwnsEscape()) return;   // the Runs list's selection or menu owns Escape (D21)
+  if (runsListOwnsEscape()) return;   // the Runs list's selection or menu owns Escape (D21)
   if (e.target?.closest?.('.wf-log-drawer')) return;                 // the step log drawer owns its Escape (closes itself)
   // An open diff-comment composer owns Escape: it cancels the draft (the textarea's
   // own keydown does that) instead of sending the whole detail screen back to the
@@ -34155,19 +33981,12 @@ document.addEventListener('keydown', (e) => {
   if (runsLayout() === 'slide') location.hash = 'runs';
 }, true);
 
-// Escape on the Running detail screen navigates back to the list — but never
-// while an overlay modal is open (those own Escape). Capture-phase, for the same
-// reason the History arm above is: the guard must read each modal's PRE-close state.
+// Escape on the Running detail screen navigates back to the list.
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  if (askPanel?.ownsKey(e)) return;
-  if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
-  if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
-  if (e.target?.closest?.('.ask-changes')) return;                   // the row's Ask for changes field: its Escape is the field's
-  if (dialogOpen(document)) return;                                    // a pop-up owns Escape (modal-guard.mjs)
+  if (pageEscapeYields(e)) return;
   if (currentView() !== 'running') return;
   if (!el.runShell || !el.runShell.classList.contains('detail-open')) return;
-  if (!overlayUp() && runsListOwnsEscape()) return;   // the Runs list's selection or menu owns Escape (D21)
+  if (runsListOwnsEscape()) return;   // the Runs list's selection or menu owns Escape (D21)
   if (e.target?.closest?.('.wf-log-drawer')) return;                 // the step log drawer owns its Escape (closes itself)
   // The header cost's breakdown owns Escape while it is open (same reason as History's ⋯ menu).
   if (closeCostPop({ focusTrigger: true })) return;
@@ -34175,16 +33994,10 @@ document.addEventListener('keydown', (e) => {
   if (runsLayout() === 'slide') location.hash = 'runs';
 }, true);
 
-// Escape on a project page navigates back to the list — never while an overlay modal is open,
-// and never from inside the Memory editor (Escape there is the textarea's). Capture phase, like
-// the two arms above.
+// Escape on a project page navigates back to the list — never from inside the Memory editor (Escape there is the textarea's).
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  if (askPanel?.ownsKey(e)) return;
-  if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
-  if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
+  if (pageEscapeYields(e)) return;
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;   // an open menu or picker (in <body>: the side column's Chats list too) closes first
-  if (dialogOpen(document)) return;                                    // a pop-up owns Escape (modal-guard.mjs)
   if (currentView() !== 'projects') return;
   if (!el.projShell || !el.projShell.classList.contains('detail-open')) return;
   if (e.target && typeof e.target.closest === 'function' && e.target.closest('.mem-editor')) return;
@@ -34514,13 +34327,6 @@ document.addEventListener('click', (e) => {
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
-async function safeJson(res) {
-  try {
-    return await res.json();
-  } catch {
-    return {};
-  }
-}
 
 function fmtDate(v) {
   if (!v) return '';
@@ -34874,8 +34680,7 @@ function focusQuestionOf(btn, ref = {}) {
 }
 async function scheduleCall(method, url, ok, what) {
   try {
-    const res = await fetch(url, { method });
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw httpError(res, j); }
+    await jsonFetch(method, url);
     announce(ok);
   } catch (e) { notify(actionError(what, e)); }
 }
@@ -35991,8 +35796,6 @@ function openRunArtifactPopup(ctx, artifact, list = null) {
   return viewer.ready.then(() => viewer);
 }
 
-/** Run states a direction is never read in (src/core/directions.mjs DIRECTIONS_CLOSED). */
-const PINPOINT_CLOSED = new Set(['done', 'error', 'stopped']);
 /** Pinpoint (#669) on a markdown artifact in the popup: the selection actions, and — while the run can still take a
  *  direction — the tray that sends Disagree / Note / Use this back as one. */
 function pinpointArtifact(ctx, base, { artifact, stage, body, root }) {
@@ -36005,7 +35808,7 @@ function pinpointArtifact(ctx, base, { artifact, stage, body, root }) {
   const live = () => {
     const r = artifactRunFor(ctx);
     const status = String((r && r.status) || '').toLowerCase();
-    return !!status && !PINPOINT_CLOSED.has(status);
+    return !!status && !ENDED_SET.has(status);
   };
   return decorateArtifact({
     pinpoint, doc: document, win: window, stage, body, root, file, key: pinpointTrayKey(pid, rel),
@@ -37437,12 +37240,7 @@ function paintRunsChip(model) {
 document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [], tags: [] }));
 
 // ── Run labels (slice 1): the Label filter, the selection bar's Label action ──
-async function sendJson(method, url, body) {
-  const r = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const out = await r.json().catch(() => ({}));
-  if (!r.ok) throw httpError(r, out);
-  return out;
-}
+function sendJson(method, url, body) { return jsonFetch(method, url, body); }
 /** A label change the server confirmed, patched into this tab at once (pipelines-changed reloads History too). */
 function applyLabelsLocally(list) {
   const by = new Map(list.map((x) => [x.id, x.labels]));
@@ -37611,14 +37409,9 @@ function runsListOwnsEscape() {
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return true;
   return runsUi.sel.size > 0 || runsUi.selecting;
 }
-function overlayUp() {
-  return [el.confirmModal, el.viewerCard, el.pluginModal, el.reportModal, document.getElementById('stop-modal'), document.getElementById('shipit-modal')]
-    .some((m) => m && !m.classList.contains('hidden')) || !!document.querySelector('.keys-modal, .chat-group-modal');
-}
 document.addEventListener('keydown', (e) => {
   // openMenu (workflows/menu.mjs) and the group picker stop their Escape at the menu, so it never gets here.
-  if (e.key !== 'Escape' || e.defaultPrevented || overlayUp() || document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;
-  if (e.target?.closest?.('#ask-side')) return;   // Ask worca beside the page: an Escape typed in the side column is the chat's
+  if (e.defaultPrevented || pageEscapeYields(e) || document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;
   if (!runsUi.sel.size && !runsUi.selecting) return;
   e.preventDefault();
   runsUi.sel.clear();
@@ -37633,7 +37426,7 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (listKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey,
     targetIsRow: false, inField: !!t.closest?.(LIST_FIELD) }) !== 'help') return;
-  if (overlayUp() || document.querySelector('.wfv-menu, .group-picker, .label-picker, .keys-modal')) return;
+  if (dialogOpen(document) || document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;
   e.preventDefault();
   runsSheet(document.activeElement);
 });
@@ -37669,12 +37462,7 @@ function paintRunsBar() {
     if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be tagged yet'; else labelBtn.removeAttribute('title');
   }
 }
-async function postBulk(body) {
-  const r = await fetch('/api/runs/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const out = await r.json().catch(() => ({}));
-  if (!r.ok) throw httpError(r, out);
-  return out;
-}
+function postBulk(body) { return jsonFetch('POST', '/api/runs/bulk', body); }
 /** What the pipelines-changed frame does: the History feed, and the Archived feed once it was loaded. */
 function reloadRunsHistory() {
   loadHistoryView({ force: true });
@@ -37728,7 +37516,7 @@ async function runBulkAction(action, targets = selectedTargets()) {
     // D19: its toast offers Undo (restore), for TOAST_AUTO_MS.
     const undo = action === 'archive' && out.done.length ? { label: 'Undo', run: () => postBulk({ action: 'restore', targets: out.done.map((d) => ({ pipelineId: d.id })), groups: [] })
       .then(() => reloadRunsHistory())
-      // The archive did happen, so "Nothing was changed" would be false: the Undo names its own next step.
+      // The archive did happen: the Undo names its own next step.
       .catch((e) => notify(actionError('undo the archive', e, { next: 'The runs stay archived; restore them from Show = Archived.' }))) } : null;
     notify({ tone: n ? 'ok' : 'warn', title: `${verb} ${runsWord(n)}`, detail: skipped, action: undo });
     // The archived / deleted runs' parked live cards leave at once, ahead of the server's pipelines-changed frame.
@@ -37814,13 +37602,11 @@ function openGroupMoreMenu(anchor, row) {
 // Add to group (the shared picker, group-add.mjs, decisions 5 and 6): the picker, New group's dialog, the toast with Undo
 // and the focus on the moved run.
 const runsGroupApi = async (method, url, body, signal) => {
-  try {
-    const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal });
-    const out = await res.json().catch(() => ({}));
-    return res.ok ? out : { error: out.error || 'The server did not answer.', status: res.status };
-  } catch (err) { return err && err.name === 'AbortError' ? { aborted: true } : { error: 'The server is not reachable.', status: 0 }; }
+  const { ok, status, data, aborted } = await jsonResult(method, url, body, { signal, aborted: true });
+  if (aborted) return { aborted };
+  return ok ? data : { error: refusalText(status, data, method), status };
 };
-/** A refusal runsGroupApi answered, as the Error actionError words (httpError needs a Response). */
+/** A refusal runsGroupApi answered, as the Error actionError words. */
 const httpErrorOf = (out) => Object.assign(new Error(out?.error || 'That did not work.'), { status: out?.status });
 const runsBulkGroupBtn = () => document.querySelector('#runs-bulk [data-bulk="group"]');
 /** An opener worth focusing: still in the page and not inside a hidden bar (after an add the bar hides with the selection). */
@@ -37882,9 +37668,7 @@ async function undoRunsAdd(token, before) {
 const removeRunFromGroup = (r) => groupCall(`/api/run-groups/members/${encodeURIComponent(r.pipelineId)}`, 'DELETE', null, 'Removed from the group', 'remove the run from the group');
 async function groupCall(url, method, body, ok, what) {
   try {
-    const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw httpError(res, out);
+    await jsonFetch(method, url, body);
     notify({ tone: 'ok', title: ok });
     await loadRunGroups();
   } catch (e) {
@@ -38236,7 +38020,7 @@ function bounceUnknownRun(runId) {
 // Deliberately NOT isTerminalStatus, whose set also contains 'interrupted',
 // 'aborted', 'failed', 'complete' and 'completed'; `interrupted` is a resumable
 // park that still offers Pause/Stop. NOT exported on `window.__np` (C10: it is a `const`).
-const RD_TERMINAL = ['done', 'stopped', 'error'];
+const RD_TERMINAL = ENDED;
 
 // The Running param is `<runId>` (the glance) or `<runId>/details[/<tab>]`. The
 // runId is a server UUID and never contains '/', so the first segment is the id.
@@ -38845,7 +38629,7 @@ function answerLabelOf(root) {
  *  can be neither archived nor reported), and Archive for an interrupted run. Archive does not wait for the History row (rdArchiveRecord); the gate reads
  *  what the Actions row reads (paintRdResult): a local copy, or kept work. */
 function paintRdMenuCarriers(screen, r) {
-  const finished = BASE_FINISHED.has(String(r.status || ''));
+  const finished = ENDED_SET.has(String(r.status || ''));
   const rec = r.pipelineId ? rdHistoryRecord(r) : null;
   const report = screen.querySelector('.rd-report');
   if (report) report.hidden = !(finished && r.pipelineId);
@@ -39654,7 +39438,7 @@ function baseLineOf(record, data) {
   const st = (data && data.state) || {};
   if (!gitOn() || record.target === 'workspace' || st.target === 'workspace') return null;
   const status = String(st.status || record.status || '').toLowerCase();
-  if (!BASE_FINISHED.has(status) || !record.id || !isGitRun(hdRunOf(record, data))) return null;
+  if (!ENDED_SET.has(status) || !record.id || !isGitRun(hdRunOf(record, data))) return null;
   const m = hdBaseMembers(record, data)[0];
   if (!m || !hdBaseNeedsLine(m)) return null;
   const md = baseCheckModel(m.rec);
@@ -40452,7 +40236,7 @@ function renderRdPrStatus(host, scope, s) {
   const sig = JSON.stringify([s.checks, s.status, s.watch, s.resolveError, chip && [chip.id, chip.word, chip.icon]]);
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
-  const span = (cls, text) => { const el = document.createElement('span'); el.className = cls; el.textContent = text; return el; };
+  const span = (cls, text) => h(document, 'span', cls, text);
   const c = s.checks;
   const wst = s.watch;
   // The headline: GitHub's merge verdict (GET /api/pr/checks `status`: Ready to merge, Merge
@@ -41437,13 +41221,13 @@ function paintEngineSetupStatus() {
     else if (c.auth === 'signed-out') box.textContent = `Found ${bin}, installed but not signed in yet. Run claude in a terminal, type /login, then check again.`;
     else box.textContent = c.hint || `"${bin}" is not on the PATH of the Worca server. Install it, then check again (restart the UI if PATH changed).`;
     // Signed out: the folder the CLI read. A server with another HOME reads another sign-in than the terminal.
-    if (!ok && c.auth === 'signed-out' && c.configDirectory) box.append(lineEl('ob-setup-where', claudeCheckedWhere(c.configDirectory)));
+    if (!ok && c.auth === 'signed-out' && c.configDirectory) box.append(h(document, 'span', 'ob-setup-where', claudeCheckedWhere(c.configDirectory)));
   } else {
     const line = setupStatusLine(setupDlg.engine, setupDlg.status);
     box.className = `ob-setup-status${line.ok === null ? '' : line.ok ? ' ok' : ' err'}`;
     box.textContent = line.text;
   }
-  if (setupDlg.checked) box.append(lineEl('ob-setup-checked', setupDlg.checked));
+  if (setupDlg.checked) box.append(h(document, 'span', 'ob-setup-checked', setupDlg.checked));
 }
 /** Open the setup dialog on `engine` (a chat engine; anything else opens nothing). */
 function openEngineSetup(engine = 'claude') {
@@ -41464,7 +41248,6 @@ function openEngineSetup(engine = 'claude') {
   // The page's answer may predate an install or a sign-in (or a transient signed-out probe): ask again on open.
   void recheckEngineSetup({ manual: false });
 }
-function lineEl(cls, text) { const n = document.createElement('span'); n.className = cls; n.textContent = text; return n; }
 /** GET /api/engines/<engine>/setup into setupDlg.status (`recheck`: Check again, past the readiness cache). */
 async function loadEngineSetup(engine, { recheck = false } = {}) {
   let data;
@@ -42847,15 +42630,7 @@ async function showConnectors(param) {
 
 // The Connectors page (mcp-view.mjs): one controller, made on first entry; its sub-route
 // ('', 'sets/<id>', 'servers', 'skills') rides behind #connectors/.
-async function mcpApi(method, path, body) {
-  try {
-    const res = await fetch(path, body === undefined ? { method }
-      : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return { ok: res.ok, status: res.status, data: await safeJson(res) };
-  } catch (err) {   // offline, or the server restarting: an answer the views show, never a rejection under `void`
-    return { ok: false, status: 0, data: { error: err?.message || 'network error' } };
-  }
-}
+function mcpApi(method, path, body, opts) { return viewApi(method, path, body, opts); }
 let mcpViewCtl = null;
 let connectorLayers = null;
 function mcpTab() {
@@ -43892,7 +43667,7 @@ async function runPresetCheck() {
   // A rerun that holds none of the earlier run's picks (none recorded, or a preset replaced them): only the target is judged.
   if (isRerun && p.unrecorded) target.targetOnly = true;
   // A rerun checks its own setup against the form's target (the earlier run's id, not a preset's).
-  const r = await mcpApi('POST', isRerun ? `/api/pipelines/${encodeURIComponent(p.runId)}/rerun/check` : `/api/presets/${encodeURIComponent(p.id)}/check`, target);
+  const r = await mcpApi('POST', isRerun ? `/api/pipelines/${encodeURIComponent(p.runId)}/rerun/check` : `/api/presets/${encodeURIComponent(p.id)}/check`, target, { asks: true });
   if (checkedHold() !== p) return;   // another pick (or No preset) since
   if (!r.ok || !Array.isArray(r.data?.broken)) {
     setFormMsg(`Could not check the ${p === state.rerun ? 'earlier run' : 'preset'}: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err');

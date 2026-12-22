@@ -77,6 +77,8 @@ function childTransport(child, stderr, { ReadBuffer, serializeMessage }) {
   const buf = new ReadBuffer();
   const t = {
     async start() {
+      // Out of file handles: a child with no streams. Its 'error' comes next, and `stderr` holds the reason by then.
+      if (!child.stdout) await new Promise((_, reject) => { child.once('error', () => reject(new Error('the server could not start'))); });
       child.stdout.on('data', (chunk) => {
         try { buf.append(chunk); } catch (err) {
           stderr.add(`\n${err.message}\n`);
@@ -179,7 +181,7 @@ export async function probe(entry, { platform = process.platform, env = process.
     throw new Error(last ? `${why}: ${last}` : why);
   } finally {
     clearTimeout(timer);
-    if (child) kill(child, { platform, agent });
+    if (child?.pid) kill(child, { platform, agent });   // none: it never started
     await client.close().catch(() => {});
   }
 }

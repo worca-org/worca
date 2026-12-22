@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { paintGroupShip, groupShipChoice, resetGroupShip, PER_RUN_NOTE, CHECKING_COMBINE, ONE_GROUP_NOTE, ONE_RUN_GROUP, ONE_LOOSE_REASON } from '../ui/public/ship-group-dialog.mjs';
 import * as DIALOG from '../ui/public/ship-group-dialog.mjs';
-import * as WORDS from '../ui/public/ship-words.mjs';
+import * as WORDS from '../src/shared/ship-words.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);

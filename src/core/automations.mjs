@@ -25,8 +25,11 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { parseEnvFlags } from '../shared/flags/resolve.mjs';
+import { LIVE_SET } from '../shared/run-status.mjs';
+import { fmtUsd } from '../shared/format.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { outerBraces } from './protocol.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
 
 export const AUTOMATION_MARKER = '<!-- worca:automation -->';
@@ -78,7 +81,6 @@ const ROUND_RE = /~r(\d+)$/;
 export const baseSubject = (subject) => String(subject || '').replace(ROUND_RE, '');
 /** A subject's round: 0 for the first look at an item, n for the n-th round a comment started. */
 export const roundOf = (subject) => Number(ROUND_RE.exec(String(subject || ''))?.[1] || 0);
-const json = (v, fallback) => { try { return v == null ? fallback : JSON.parse(v); } catch { return fallback; } };
 /** The code host of a rule's repository: an Azure DevOps one is stored as `dev.azure.com/<org>/<project>/<repo>`
  *  (its remote slug), a GitHub one as `owner/name`. */
 export const forgeOfRepo = (repo) => (/^dev\.azure\.com\//i.test(String(repo || '')) ? 'azure' : 'github');
@@ -96,8 +98,8 @@ function ruleOf(r) {
   return {
     id: r.id, scope: r.scope === 'workspace' ? 'workspace' : 'project', workspaceId: r.workspace_id || null,
     projectKey: r.project_key, projectDir: r.project_dir, repo: r.repo, event: r.event, action: r.action,
-    workflowId: r.workflow_id || null, filter: json(r.filter, {}), limits: { ...limitsFor(r.scope), ...json(r.limits, {}) },
-    options: normalizeOptions(json(r.options, {})),
+    workflowId: r.workflow_id || null, filter: parseJsonOr(r.filter, {}), limits: { ...limitsFor(r.scope), ...parseJsonOr(r.limits, {}) },
+    options: normalizeOptions(parseJsonOr(r.options, {})),
     guardrailsId: r.guardrails_id || DEFAULT_GUARDRAILS, origin: r.origin, enabled: !!r.enabled, enabledAt: r.enabled_at,
     createdBy: r.created_by || null, createdAt: r.created_at, updatedAt: r.updated_at,
   };
@@ -417,7 +419,7 @@ function eventOf(r) {
     id: r.id, ruleId: r.rule_id, projectKey: r.project_key, repo: r.repo, subject: r.subject, kind: r.kind, number: r.number,
     url: r.url, title: r.title, author: r.author, headSha: r.head_sha || null, action: r.action, phase: r.phase || null,
     via: r.via, status: r.status, reason: r.reason || null, runId: r.run_id || null, pipelineId: r.pipeline_id || null,
-    prUrl: r.pr_url || null, prs: json(r.prs, null), posted: !!r.posted, startedAt: r.started_at || null, approvedBy: r.approved_by || null, costUsd: r.cost_usd ?? null,
+    prUrl: r.pr_url || null, prs: parseJsonOr(r.prs, null), posted: !!r.posted, startedAt: r.started_at || null, approvedBy: r.approved_by || null, costUsd: r.cost_usd ?? null,
     dueAt: r.due_at || null, activityAt: r.activity_at || null, followUp: !!r.follow_up, round: roundOf(r.subject),
     commentAttempts: r.comment_attempts || 0, commentRetryAt: r.comment_retry_at || null, commentStopped: r.comment_stopped || null,
     createdAt: r.created_at, updatedAt: r.updated_at,
@@ -1835,9 +1837,9 @@ export function createAutomationEngine(deps = {}) {
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
-      if (cost > rule.limits.maxCostUsd && ['running', 'starting', 'paused', 'created', 'pausing'].includes(status)) {
+      if (cost > rule.limits.maxCostUsd && (LIVE_SET.has(status) || status === 'paused')) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
-        return fail(event, rule, 'cost-cap', `$${cost.toFixed(2)} of $${rule.limits.maxCostUsd}`);
+        return fail(event, rule, 'cost-cap', `${fmtUsd(cost)} of $${rule.limits.maxCostUsd}`);
       }
       return event;
     }

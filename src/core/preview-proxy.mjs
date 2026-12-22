@@ -10,6 +10,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { snippetSource } from '../shared/element-snippet.mjs';
+import { sendBody, KEEP_OPEN } from './egress-proxy.mjs';
 
 export const PREVIEW_LIMITS = Object.freeze({
   tokenTtlMs: 12 * 60 * 60 * 1000,   // a tab mints a fresh one on every mount and reload
@@ -520,16 +521,17 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
       return res.end();
     }
     const at = await hostFor(p.port);
+    if (res.destroyed) return undefined;   // the tab went while the port was probed
     if (!at) return sendPreviewNote(res, 502, 'NOT_LISTENING', NOTE_TEXT.NOT_LISTENING);
     if (at.worca) return sendPreviewNote(res, 409, 'WORCA_INSTANCE', NOTE_TEXT.WORCA_INSTANCE);
     const up = http.request({ host: at.host, port: p.port, method: req.method, path: p.rest, agent: false,
-      headers: upstreamRequestHeaders(req.headers, { port: p.port, prefix, drop: drop(), origins: pageOrigins(req) }) });
+      headers: { ...upstreamRequestHeaders(req.headers, { port: p.port, prefix, drop: drop(), origins: pageOrigins(req) }), ...KEEP_OPEN } });
     up.on('response', (ur) => respond(req, res, ur, p, prefix, opaque));
     up.on('error', () => { hosts.delete(p.port); if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', NOTE_TEXT.UPSTREAM); else res.destroy(); });
     // A 101 to a plain request: Node emits neither 'response' nor 'error', so the page would wait for good.
     up.on('upgrade', (_ur, s) => { s.destroy(); if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', NOTE_TEXT.UPSTREAM); });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    req.pipe(up);
+    sendBody(req, up);
   }
 
   function respond(req, res, ur, p, prefix, opaque) {

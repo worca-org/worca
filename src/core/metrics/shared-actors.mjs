@@ -11,9 +11,10 @@ import { getDb } from '../db.mjs';
 import { teamOverHttps } from '../git-free/team-repo.mjs';
 import { sharedPersonKey, SHARED_ACTOR_RE, SHARED_ACTOR_SUFFIX } from './record.mjs';
 import {
-  METRICS_BRANCH, METRICS_DIR, REMOTE_REF, resolveProjectSink, flushProject, listOutbox, withSlugLock, ensureWorktree,
-  commitToTeamBranch, identityArgs, pushHint, fetchTeamBranch, runGit,
+  METRICS_BRANCH, METRICS_DIR, REMOTE_REF, PROTECTION_HINT, resolveProjectSink, flushProject, listOutbox, withSlugLock, ensureWorktree,
+  commitToTeamBranch, identityArgs,
 } from './sync.mjs';
+import { runTeamGit, fetchTeamBranch, pushHint } from '../team-branch.mjs';
 import { MAX_RECORD_FILE_BYTES } from './read.mjs';
 
 const norm = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
@@ -133,7 +134,7 @@ async function rewriteFiles(dir, known, { stage }) {
     await rename(tmp, p);
     touched.push(p.slice(dir.length + 1));
   }
-  if (stage && touched.length) await runGit(dir, ['add', '-f', '--', ...touched]);
+  if (stage && touched.length) await runTeamGit(dir, ['add', '-f', '--', ...touched]);
   return tally;
 }
 
@@ -164,12 +165,12 @@ export async function migrateSharedActors(projectDir, { names = [], dryRun = fal
     if (!dryRun && (await listOutbox(slug)).length) return refuse('flush-failed', 'run(s) still pending; run `worca metrics push` first', { slug });
     let dir;
     try { dir = await ensureWorktree(slug, projectDir); }
-    catch (err) { return refuse('push-failed', err.message || String(err), { slug, hint: pushHint(err.stderr || '') }); }
+    catch (err) { return refuse('push-failed', err.message || String(err), { slug, hint: pushHint(err.stderr, PROTECTION_HINT) }); }
     const base = { slug, names: known.size };
     if (dryRun) {
       const f = await fetchTeamBranch(dir, METRICS_BRANCH);
-      if (!f.ok) return refuse('push-failed', 'git fetch failed', { slug, hint: pushHint(f.stderr) });
-      await runGit(dir, ['reset', '--hard', REMOTE_REF]);
+      if (!f.ok) return refuse('push-failed', 'git fetch failed', { slug, hint: pushHint(f.stderr, PROTECTION_HINT) });
+      await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
       const t = await rewriteFiles(dir, known, { stage: false });
       return { ok: true, ...base, scanned: t.scanned, changed: t.changed, pushed: false, dryRun: true };
     }
@@ -183,6 +184,6 @@ export async function migrateSharedActors(projectDir, { names = [], dryRun = fal
     });
     return res.ok
       ? { ok: true, ...base, scanned: tally.scanned, changed: res.pushed ? tally.changed : 0, pushed: res.pushed, dryRun: false }
-      : refuse('push-failed', `the push failed (${res.code})`, { slug, gitCode: res.code, stderr: res.stderr, hint: pushHint(res.stderr) });
+      : refuse('push-failed', `the push failed (${res.code})`, { slug, gitCode: res.code, stderr: res.stderr, hint: pushHint(res.stderr, PROTECTION_HINT) });
   });
 }

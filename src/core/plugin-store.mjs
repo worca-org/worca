@@ -13,8 +13,9 @@ import {
   existsSync, readdirSync, readFileSync, readlinkSync,
   mkdirSync, rmSync, symlinkSync, renameSync, unlinkSync,
 } from 'node:fs';
-import { join, resolve, isAbsolute, sep } from 'node:path';
+import { join, resolve, isAbsolute } from 'node:path';
 import { WORCA_PLUGIN_APIS, WORCA_ASK_FORMS_API } from './plugin-api.mjs';
+import { pathInside } from './fs-scope.mjs';
 import {
   normalizeManifest, validatePluginDir, apiSatisfies, dataContractIssues, apiMismatch, negotiatedApi,
   mcpBlockIgnored, MCP_NEEDS_API_5,
@@ -90,9 +91,7 @@ function sha256File(file) {
 
 /** True when the relative path `rel` still resolves INSIDE `dir`. */
 function insideDir(dir, rel) {
-  if (isAbsolute(rel) || /\\/.test(rel)) return false;
-  const root = resolve(dir);
-  return resolve(root, rel).startsWith(root + sep);
+  return !isAbsolute(rel) && !/\\/.test(rel) && pathInside(dir, join(dir, rel), { strict: true });
 }
 
 /** The "Will install" consent inventory (spec §6.1, design §9.4): agents +

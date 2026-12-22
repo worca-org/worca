@@ -3,9 +3,10 @@
 // tier and list price, whether it is free and ready, its prompt window, the engines that run it and its efforts.
 // ONE pure source for the Ask chat (list_models, the system prompt's Models section, the run card's per-agent picks)
 // and the Auto classifier's model lines. Pure: the catalog rows (config.mjs listModels) and the cost-override reader
-// (config.mjs modelCostConfig) are handed in; list prices come from the zero-import list-prices.mjs. Nothing here
+// (config.mjs modelCostConfig) are handed in; list prices come from list-prices.mjs. Nothing here
 // books a cost — resolveModelCost stays the one that does.
 import { listPriceFor, CODEX_PRICES, LONG_PROMPT_PRICING } from './list-prices.mjs';
+import { ONE_M_BUILTINS } from '../shared/builtin-models.mjs';
 import { harnessesOf } from '../shared/connections.mjs';
 
 /** Who makes a model, in picking order: Anthropic first, then OpenAI, then everyone else. */
@@ -24,9 +25,6 @@ export const TIERS = Object.freeze([
 /** The window the claude CLI assumes for a model it knows no limit of (config.mjs resolveModelEnv's note). */
 export const DEFAULT_CONTEXT_TOKENS = 200_000;
 const ONE_M = 1_000_000;
-// Built-ins that are 1M-only with no `[1m]` twin (config.mjs PREDEFINED_MODELS' comment); any `[1m]` id is 1M too.
-// Opus 5's window is stated nowhere in the code, so it keeps the default.
-const ONE_M_BUILTINS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-mythos-5-2', 'claude-mythos-5-1', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
 
 /** How to pick a model per agent step — ONE text for the Ask rules (prompt.mjs rule 18) and the Auto classifier's
  *  tuning guide. Stages by display name only: the Ask rules may not name an agent key. */

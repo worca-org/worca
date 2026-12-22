@@ -2,12 +2,7 @@
 // list the row that needs you opens under Details (run-needs.mjs), grouped by step; a path in another run's folder or
 // another session's scratch (the data channel E9 exists for) is marked. Expected paths never reach it (exec-manifest.mjs).
 
-function el(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
-}
+import { h as el } from './dom.mjs';
 
 /** The scope's Details list, grouped by step, with its closing note (the row that needs you shows it too). */
 export function scopeDetails(doc, scope) {

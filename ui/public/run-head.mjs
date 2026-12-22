@@ -4,10 +4,12 @@
 // fetch.
 import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
-import { CREATE_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PRS_LABEL, doneStatusWord, viewPrLabel } from '../../src/shared/ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
 import { PR_SEQUENCE_WAITING, prExemptText, prSourceText } from '../../src/shared/pr-auto.mjs';
 import { isGrowStop, sequenceStopAlso } from '../../src/shared/run-sequence-words.mjs';
+import { plural } from '../../src/shared/text.mjs';
+import { parseGithubPrUrl } from '../../src/shared/github-remote.mjs';
 import { prWatchWaiting } from './chat/pr-watch-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
@@ -31,7 +33,6 @@ export function pushTip(branch, push = null) {
 }
 
 export const WATCH_HELP = 'Start a fix run when checks fail or a reviewer asks for changes';
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const AMBER = Object.freeze({ state: 'needs-you', word: 'Needs you', dot: 'amber', symbol: null, pulse: false });
 const GREEN = Object.freeze({ state: 'ready', word: 'Ready', dot: 'green', symbol: null, pulse: false });
 const LIVE = new Set(['starting', 'working', 'paused', 'waiting']);
@@ -259,7 +260,7 @@ function runHead(f) {
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
-  if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
+  if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: doneStatusWord('ready') }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
   if (m.state !== 'ready') return { ...NONE, key: m.state };             // merged into its base without a PR (inBase)
   // A mock run's change is a placeholder: it never reads as work that is ready. With the PR status unknown the model's
@@ -364,8 +365,8 @@ const capFirst = (parts) => (parts.length && parts[0].kind === 'text' && parts[0
 /** "owner/repo#N" from a GitHub pull request URL; "#N" for any other host. */
 export function prRef(pr) {
   const url = String((pr && pr.url) || '');
-  const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
-  if (m) return `${m[1]}#${m[2]}`;
+  const gh = parseGithubPrUrl(url, { lenient: true });
+  if (gh) return `${gh.owner}/${gh.repo}#${gh.number}`;
   // A PR opened in this session has no number yet (number: null until a reload); Azure DevOps (/pullrequest/N) and
   // Bitbucket (/pull-requests/N) URLs carry it.
   const n = (pr && pr.number) || (/\/pull(?:request|-requests)\/(\d+)(?:[/?#]|$)/.exec(url) || [])[1];

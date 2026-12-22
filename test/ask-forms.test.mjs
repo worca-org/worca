@@ -274,6 +274,14 @@ test('gate 2 refuses oversize data and data nested deeper than 256 levels, by na
         cwd: await tmp(), pipelineDir, askId: 'shallow',
       });
       assert.equal(fine.ok, true, JSON.stringify(fine.errors));
+      // the boundary, exactly: the data, its list and the row are three levels, so 253 more reach 256
+      const at = async (levels, askId) => prepareFormAsk({
+        agentMeta: OPAQUE_META, payload: { form: 'rows', data: { rows: [{ x: deep(levels - 3) }] } },
+        cwd: await tmp(), pipelineDir, askId,
+      });
+      const full = await at(256, 'full');
+      assert.equal(full.ok, true, JSON.stringify(full.errors));
+      assert.equal((await at(257, 'over')).ok, false, '257 levels are refused');
     } },
   ]);
 });
@@ -308,6 +316,10 @@ test('gate 3 refuses a missing required field, an out-of-enum value, a malformed
           'collectAnswer clones a posted value with a JSON round trip, which Node 22 overflows at this depth');
       }
       assert.equal(check({ values: { verdict: 'approve', notes: 'fine' } }).ok, true);
+      // the boundary, exactly: the values themselves are one level, so 255 more reach 256
+      const at = (levels) => check({ values: { verdict: 'approve', bogus: deep(levels - 1) } });
+      assert.equal(at(256).ok, true, JSON.stringify(at(256).errors));
+      assert.equal(at(257).ok, false, '257 levels are refused');
     } },
   ]);
 });

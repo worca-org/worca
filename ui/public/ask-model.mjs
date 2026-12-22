@@ -11,7 +11,7 @@
 // left out of messages(), so every consumer hides them in one place (docs/speech.md). A seq gap is REPORTED ({gap:true}), never healed here — the panel
 // re-fetches the thread over REST and resubscribes (spec §10.8).
 
-const TERMINAL = new Set(['done', 'stopped', 'error']);
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
 
 export function createThreadModel({ threadId }) {
   let thread = { id: threadId, title: null, model: null, effort: null, totals: {}, updatedAt: null };
@@ -148,7 +148,7 @@ export function createThreadModel({ threadId }) {
 
   function applyJobFrame(frame) {
     const existing = rowById(frame.messageId);
-    if (existing && TERMINAL.has(existing.status)) return { dropped: 'terminal-message' };
+    if (existing && ENDED_SET.has(existing.status)) return { dropped: 'terminal-message' };
     if (live && frame.messageId === live.messageId) {
       if (frame.type === 'ask-start' && live.adopted && frame.seq < live.lastSeq) {
         // The subscribe replay (seq 1..N) landing AFTER a stray broadcast frame was

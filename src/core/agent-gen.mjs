@@ -22,6 +22,7 @@ import { resolveModelEnv } from './config.mjs';
 import { normalizeMeta } from './agent-registry.mjs';
 import { validateMetaV2 } from '../shared/graph/agent-meta.mjs';
 import { coerceDraftIcon } from '../shared/graph/agent-icon.mjs';
+import { abortError, isAbort } from './async-util.mjs';
 
 const SYSTEM_PROMPT =
   'You are an expert at writing agent system prompts and machine-readable agent metadata ' +
@@ -261,17 +262,7 @@ class AgentGen extends EventEmitter {
 
   _checkAbort() {
     if (this.abort.signal.aborted || this.status === 'stopped') {
-      const err = new Error('stopped');
-      err.name = 'AbortError';
-      throw err;
+      throw abortError('stopped');
     }
   }
-}
-
-function isAbort(err) {
-  // NAME only, matching orchestrator.isAbort (kept local: importing it would
-  // create an import cycle). _checkAbort stamps name='AbortError'; a message
-  // sniff also matched real failures mentioning "aborted"/"stopped" and would
-  // end agent generation silently.
-  return !!err && err.name === 'AbortError';
 }

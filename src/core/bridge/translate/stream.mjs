@@ -12,7 +12,7 @@
 // cost of a tool block appearing a moment later than its first delta.
 
 import { randomBytes } from 'node:crypto';
-import { CHAT_REASONING_SIGNATURE, chatReasoningText } from './common.mjs';
+import { CHAT_REASONING_SIGNATURE, chatReasoningText, messageStart } from './common.mjs';
 import { sayEmptyAccount } from '../errors.mjs';
 
 /** finish_reason -> stop_reason (§5.5). */
@@ -82,17 +82,7 @@ export class ChatStreamTranslator {
   _start() {
     if (this.started) return [];
     this.started = true;
-    return [{
-      event: 'message_start',
-      data: {
-        type: 'message_start',
-        message: {
-          id: this.id, type: 'message', role: 'assistant', model: this.model, content: [],
-          stop_reason: null, stop_sequence: null,
-          usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-        },
-      },
-    }];
+    return [messageStart(this.id, this.model)];
   }
 
   _closeText() {

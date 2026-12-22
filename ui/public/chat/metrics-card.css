@@ -1,4 +1,4 @@
-/* ---------- metrics card chrome (ui/public/ask-panel.mjs buildMetricsCard; docs/team-metrics.md "Chat") ---------- */
+/* ---------- metrics card chrome (ui/public/chat/change-cards.mjs buildMetricsCard; docs/team-metrics.md "Chat") ---------- */
 .ask-card.ask-mcard{gap:0;padding:16px 18px;border-width:1px;}
 .ask-mcard>*{min-width:0;}
 .ask-mcard-head{display:flex;align-items:center;gap:8px;height:24px;}

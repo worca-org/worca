@@ -1,18 +1,19 @@
 // ui/public/design/chat.mjs — the Design chat (C-10, L5.11), in two halves. The thin client, with no DOM: the chat the
-// design is attached to (designs.thread_id, a plain Ask thread) over the Ask panel's ask-model.mjs reducer, the send path with the
-// design payload, the stop and card routes, the frames app.js fans out to it, the mid-build question state from C-5
-// frames, and the receipt row's fixed copy. Modelled on workflows/chat-client.mjs. The dock (`createDesignChat`): what a
-// design adds to its chat on the Chat page, in studio.mjs's `.dz-chat-slot`. The chat draws the messages and sends them; the dock
+// design is attached to (designs.thread_id, a plain Ask thread) over the shared surface client (chat/surface-client.mjs) with the
+// design payload, the card routes, the mid-build question state from C-5 frames, and the receipt row's fixed copy. The dock
+// (`createDesignChat`): what a design adds to its chat on the Chat page, in studio.mjs's `.dz-chat-slot`. The chat draws the messages and sends them; the dock
 // draws the design's cards into the chat's hosts (paintCard), shows the plan, the build's questions and its feed under the
 // newest round's card, and lends the chat's composer its pins, Point and gear. Nothing runs when this file loads.
-import { createThreadModel } from '../ask-model.mjs';
-import { chatEngineOf, engineOfEntry } from '../ask-engine.mjs';
 import { fmtElapsed } from './stage-model.mjs';
-import { icon } from '../icons.mjs';
+import { button, h as node } from '../dom.mjs';
+import { safeJson } from '../http.mjs';
+import { icon, strokeSvg } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { buildChatQuestion, buildChatReceipt } from '../chat/question.mjs';
+import { createSurfaceChatClient } from '../chat/surface-client.mjs';
 import { createDotOrbs } from '../dot-orb.mjs';
 import { DESIGN_FAST_LABEL, DESIGN_PICTURES_DEFAULT } from '../../../src/shared/design-names.mjs';
+import { fmtUsd } from '../../../src/shared/format.mjs';
 import { createModelPills } from './model-pills.mjs';
 import { createComposerSettings, createPicturesRow, createSoundRow } from './composer-settings.mjs';
 import { createBuildNarration } from './narration.mjs';
@@ -21,7 +22,6 @@ import { buildSoundCard } from './sound-card.mjs';
 import { renderAskForm } from '../ask/form-renderer.mjs';
 
 const enc = encodeURIComponent;
-const readJson = async (res) => { try { return await res.json(); } catch { return {}; } };
 const postJson = (fetchFn, url, body) => fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 /** A question card's picks (`Map<qid, value>`, as buildChatQuestion hands them) as C-2 answers. */
 const answersOf = (picks) => [...(picks instanceof Map ? picks : new Map())].map(([id, value]) => ({ id, value }));
@@ -35,173 +35,39 @@ const trimPins = (pins) => (Array.isArray(pins) ? pins : [])
  * (404) or no longer has this design is dropped, and the next send asks the server for the design's thread again.
  * @param {{designId: string, threadId?: string|null, fetch: Function, sendWs?: Function, onChange?: Function}} o
  */
-export function createDesignChatClient({ designId, threadId: initial = null, fetch: fetchFn, sendWs = () => {}, onChange = () => {} } = {}) {
-  const post = (url, body) => postJson(fetchFn, url, body);
-  let threadId = typeof initial === 'string' && initial ? initial : null;
-  let model = null;
-  let catalog = null;
-  let sending = false;
-  let awaiting = null;                           // the assistant message a 202 promised, until its first frame lands
-  let gen = 0;                                   // a newer load or a drop wins over a slower load
-  let resyncing = null;                          // the reload a seq gap started: later frames wait for it
-
-  /** The thread is gone (deleted, or not a design thread): forget it; the next send recreates or recovers it. */
-  function drop() {
-    gen += 1;
-    threadId = null;
-    model = null;
-    awaiting = null;
-    onChange('structure');
-  }
-
-  async function load(id) {
-    const my = ++gen;
-    let res;
-    try { res = await fetchFn(`/api/ask/threads/${enc(id)}`); } catch { return false; }
-    if (my !== gen) return false;
-    if (!res.ok) { if (res.status === 404) drop(); return false; }
-    const snap = await readJson(res);
-    if (my !== gen) return false;
+export function createDesignChatClient({ designId, threadId: initial = null, fetch: fetchFn, sendWs, onChange } = {}) {
+  const client = createSurfaceChatClient({
+    fetch: fetchFn, sendWs, onChange,
+    initialThreadId: typeof initial === 'string' ? initial : null,
     // A chat can hold several designs: this design's chat is the one that lists it (an older answer names one designId).
-    const listed = snap.thread && (Array.isArray(snap.thread.designs) ? snap.thread.designs.some((d) => d && d.id === designId) : snap.thread.designId === designId);
-    if (!listed) { drop(); return false; }
-    model = createThreadModel({ threadId: id });
-    model.load(snap);
-    awaiting = null;                             // the snapshot's inFlight speaks for any turn in progress
-    if (snap.inFlight) sendWs({ type: 'subscribe', threadId: id });
-    onChange('structure');
-    return true;
+    isOwn: (thread) => (Array.isArray(thread.designs) ? thread.designs.some((d) => d && d.id === designId) : thread.designId === designId),
+    async createThread(post) {
+      const { status, body } = await post('/api/ask/threads', { mode: 'design', designId });
+      if (status === 201 && body.thread && typeof body.thread.id === 'string') return { thread: body.thread };
+      // Another tab made it first.
+      if (status === 409 && typeof body.threadId === 'string' && body.threadId) return { threadId: body.threadId };
+      return { error: body.error || `HTTP ${status}` };
+    },
+    loadError: 'This chat could not be loaded. Try again.',
+    // Every message says the design, an empty pin list included.
+    extraBody: ({ pins = [] }) => ({ context: { view: 'design' }, design: { designId, pins: trimPins(pins) } }),
+  });
+  /** A card's answers. A refusal throws the server's words, which the card shows, and one that names fields (422)
+   *  carries them as `err.errors` for the form's own marks. */
+  async function postAnswers(cardId, answers) {
+    const threadId = client.threadId();
+    if (!threadId) throw new Error('Answer not sent');
+    const r = await postJson(fetchFn, `/api/ask/threads/${enc(threadId)}/cards/${enc(cardId)}`, { answers });
+    const body = await safeJson(r);
+    if (!r.ok) throw Object.assign(new Error(body.error || 'Answer not sent'), Array.isArray(body.errors) ? { errors: body.errors } : {});
+    return body;
   }
-
-  async function defaultPick() {
-    if (!catalog) {
-      try { const r = await fetchFn('/api/ask/models'); catalog = r.ok ? await readJson(r) : null; } catch { catalog = null; }
-    }
-    // The server locks a chat to the engine of its first reply: a thread keeps its engine's default.
-    const engine = model && model.thread() ? model.thread().engine : null;
-    const own = engine && catalog && catalog.defaults ? catalog.defaults[engine] : null;
-    const d = own || (catalog && catalog.default);
-    return d && typeof d.model === 'string' && typeof d.effort === 'string' ? { model: d.model, effort: d.effort } : null;
-  }
-
-  /** The design's thread, loaded: the known one, else a new one (201), else the one another tab made (409). */
-  async function ensureThread() {
-    if (threadId && !model) {
-      await load(threadId);
-      if (threadId && !model) return 'This chat could not be loaded. Try again.';
-    }
-    if (threadId) return null;
-    const r = await post('/api/ask/threads', { mode: 'design', designId });
-    const body = await readJson(r);
-    if (r.status === 201 && body.thread && typeof body.thread.id === 'string') {
-      threadId = body.thread.id;
-      model = createThreadModel({ threadId });
-      model.load({ thread: body.thread, messages: [], attachments: [], runLinks: [], inFlight: null });
-      return null;
-    }
-    if (r.status === 409 && typeof body.threadId === 'string' && body.threadId) {
-      threadId = body.threadId;
-      if (await load(threadId)) return null;
-      return 'This chat could not be loaded. Try again.';
-    }
-    return body.error || `HTTP ${r.status}`;
-  }
-
   return {
-    threadId: () => threadId,
-    model: () => model,
-    // `awaiting` covers the gap between the 202 and the turn's first frame: a second Enter there would get a 409.
-    busy: () => sending || Boolean(awaiting) || Boolean(model && model.live()),
-    /** True once the thread loaded as a design thread; false with no thread, a gone one or one of another mode. */
-    async open() {
-      if (!threadId) return false;
-      if (model) return true;
-      return load(threadId);
-    },
-    /** The engine the next message runs on: the chat's lock once it has a reply, else the default pick's engine. */
-    async engine() {
-      if (threadId && !model) await load(threadId);
-      const pick = await defaultPick();
-      if (!pick) return null;
-      const t = model && model.thread() ? model.thread() : null;
-      const entry = catalog && Array.isArray(catalog.models) ? catalog.models.find((x) => x && x.id === pick.model) || null : null;
-      return chatEngineOf(model ? model.messages() : [], pick.model, catalog, t && t.engine) || engineOfEntry(entry);
-    },
-    /** Every message says the design, an empty pin list included. `attachments`: the files the design start took
-     *  ({name, dataBase64, bytes, attKind, mime}); only name and base64 go up. */
-    async send(text, { pins = [], attachments = [] } = {}) {
-      if (sending) return { ok: false, error: 'A message is already on its way.' };
-      sending = true;
-      onChange('sending');
-      try {
-        const refused = await ensureThread();
-        if (refused) return { ok: false, error: refused };
-        const pick = await defaultPick();
-        if (!pick) return { ok: false, error: 'No model is available for the chat.' };
-        const tid = threadId;
-        const m = model;
-        const files = (Array.isArray(attachments) ? attachments : []).filter((f) => f && typeof f.name === 'string' && typeof f.dataBase64 === 'string');
-        const r = await post(`/api/ask/threads/${enc(tid)}/messages`, { text, model: pick.model, effort: pick.effort,
-          context: { view: 'design' }, design: { designId, pins: trimPins(pins) },
-          ...(files.length ? { attachments: files.map((f) => ({ name: f.name, dataBase64: f.dataBase64 })) } : {}) });
-        const body = await readJson(r);
-        if (r.status !== 202) return { ok: false, error: body.error || `HTTP ${r.status}` };
-        // A drop or reload while the POST was out: the message went to the thread it was sent to; its rows arrive
-        // over the socket, never written into the model now showing.
-        if (threadId !== tid || model !== m) return { ok: true };
-        const echo = Array.isArray(body.attachments)
-          ? body.attachments.map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, attKind: a.kind ?? 'text', mime: a.mime ?? null }))
-          : files.map((f) => ({ name: f.name, bytes: f.bytes, attKind: f.attKind, mime: f.mime }));
-        m.noteLocalUserMessage({ id: body.userMessageId, text, attachments: echo });
-        awaiting = body.assistantMessageId || null;
-        sendWs({ type: 'subscribe', threadId: tid });
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: `Worca did not answer (${e && e.message ? e.message : e}).` };
-      } finally {
-        sending = false;
-        onChange('structure');
-      }
-    },
-    async stop() { if (threadId) { try { await post(`/api/ask/threads/${enc(threadId)}/stop`, {}); } catch { /* the turn ends anyway */ } } },
-    /** A clarifying card's answers (Task 9's card route). A refusal throws the server's words, which the question card
-     *  shows in its `.chat-rc-q-err`. */
-    async answerCard(cardId, picks) {
-      if (!threadId) throw new Error('Answer not sent');
-      const r = await post(`/api/ask/threads/${enc(threadId)}/cards/${enc(cardId)}`, { answers: answersOf(picks) });
-      const body = await readJson(r);
-      if (!r.ok) throw new Error(body.error || 'Answer not sent');
-      return body;
-    },
-    /** A `fields` card's values (`{fieldId: value}`). A refusal throws the server's words; one that names fields (422)
-     *  carries them as `err.errors` for the form's own marks. */
-    async answerForm(cardId, values) {
-      if (!threadId) throw new Error('Answer not sent');
-      const r = await post(`/api/ask/threads/${enc(threadId)}/cards/${enc(cardId)}`, { answers: values });
-      const body = await readJson(r);
-      if (!r.ok) {
-        const err = new Error(body.error || 'Answer not sent');
-        if (Array.isArray(body.errors)) err.errors = body.errors;
-        throw err;
-      }
-      return body;
-    },
-    pushFrame(frame) {
-      // Settings › Delete all chat history deletes design chats too (L5.3): drop the dead thread, or every next
-      // message posts to it and fails. A shared clear names its threads.
-      if (frame && frame.type === 'ask-history-cleared') {
-        if (threadId && (!Array.isArray(frame.threadIds) || frame.threadIds.includes(threadId))) drop();
-        return;
-      }
-      if (!model || !frame || frame.threadId !== threadId) return;
-      const r = model.apply(frame);
-      if (awaiting && frame.messageId === awaiting) awaiting = null;      // the turn is live: live() takes over busy()
-      // Every frame after a gap gaps too, until the reload lands: ONE GET, not one per frame.
-      if (r && r.gap) { if (!resyncing) resyncing = load(threadId).finally(() => { resyncing = null; }); return; }
-      onChange('frame');
-    },
-    onHello() { if (threadId) void load(threadId); },
-    resync() { return threadId ? load(threadId) : Promise.resolve(false); },
+    ...client,
+    /** A clarifying card's picks (`Map<qid, value>`). */
+    answerCard: (cardId, picks) => postAnswers(cardId, answersOf(picks)),
+    /** A `fields` card's values (`{fieldId: value}`). */
+    answerForm: (cardId, values) => postAnswers(cardId, values),
   };
 }
 
@@ -258,13 +124,13 @@ export function createQuestionState({ designId } = {}) {
 export async function answerBuildQuestion({ designId, fetch: fetchFn }, q, picks) {
   const r = await postJson(fetchFn, `/api/design/${enc(designId)}/builds/${enc(q.buildId)}/answer`, { askId: q.askId, answers: answersOf(picks) });
   if (r.ok) return 'answered';
-  const body = await readJson(r);
+  const body = await safeJson(r);
   if (r.status === 409 && body?.code !== 'credential-missing') return 'closed';
   throw new Error(body?.error || 'Answer not sent');
 }
 
 const SEP = ' · ';
-const costText = (card) => (card.costKnown && Number.isFinite(card.costUsd) ? `$${card.costUsd.toFixed(2)}` : 'cost unknown');
+const costText = (card) => (card.costKnown && Number.isFinite(card.costUsd) ? fmtUsd(card.costUsd, { round: 'fixed' }) : 'cost unknown');
 const agentsText = (n) => {
   const count = Number.isSafeInteger(n) && n > 0 ? n : 0;
   return `${count} agent${count === 1 ? '' : 's'}`;
@@ -338,15 +204,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const win = doc.defaultView || globalThis;
   const row0 = design && typeof design === 'object' ? design : {};
   const designId = typeof row0.id === 'string' ? row0.id : '';
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const iconBtn = (cls, label, name) => {
-    const b = h('button', cls);
-    b.type = 'button';
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    b.append(icon(doc, name, 16));
-    return b;
-  };
+  const h = (tag, cls, text) => node(doc, tag, cls, text);
   const planEl = planList && planList.el && planList.el.nodeType === 1 ? planList.el : null;
 
   let destroyed = false;
@@ -399,7 +257,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const pinRow = h('div', 'chat-composer-lead dsc-pins');
   pinRow.setAttribute('role', 'group');
   pinRow.setAttribute('aria-label', 'Pinned parts of the page');
-  const pointBtn = iconBtn('btn btn-quiet btn-icon dsc-point', 'Point at the page', 'cursor');
+  const pointBtn = button(doc, null, { variant: 'quiet', cls: 'btn-icon dsc-point', icon: icon(doc, 'cursor', 16),
+    title: 'Point at the page', label: 'Point at the page' });
   const sw = makeSwitch(doc, { label: 'Build fast', checked: fast, rowClass: 'dsc-fast dz-fast', inputClass: 'dsc-fast-input' });
   const capEl = h('span', 'dsc-fast-cap dz-fast-n');
   sw.row.append(capEl);
@@ -424,7 +283,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       try {
         const r = await fetchFn(`/api/design/${enc(designId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: { [role]: pick } }) });
         if (r.ok) return '';
-        const error = errorOf(await readJson(r), `The model was not saved (HTTP ${r.status}).`);
+        const error = errorOf(await safeJson(r), `The model was not saved (HTTP ${r.status}).`);
         if (!destroyed) setNote(error);
         return error;
       } catch {
@@ -446,17 +305,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   }
 
   // ── pins (C-6 `picked` plus P4's `label`) ───────────────────────────────────────────────────────────────────
-  function pinIcon() {
-    const NS = 'http://www.w3.org/2000/svg';
-    const s = doc.createElementNS(NS, 'svg');
-    const attrs = { viewBox: '0 0 24 24', width: '13', height: '13', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
-    for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
-    const path = doc.createElementNS(NS, 'path');
-    path.setAttribute('d', PIN_PATH);
-    s.append(path);
-    return s;
-  }
+  const pinIcon = () => strokeSvg(doc, PIN_PATH, { size: 13 });
   function paintPins() {
     const at = [...pinRow.querySelectorAll('.dsc-pin-x')].indexOf(doc.activeElement);
     pinRow.replaceChildren(...pins.map((p) => {
@@ -464,13 +313,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       const el = h('span', 'dsc-pin dz-pin-chip');
       el.title = words;
       el.append(pinIcon(), h('span', null, words));
-      const x = h('button', 'dz-pin-x dsc-pin-x');
-      x.type = 'button';
-      x.title = 'Remove';
-      x.setAttribute('aria-label', `Remove ${words}`);
-      x.append(icon(doc, 'x', 12));
-      x.addEventListener('click', () => removePin(p));
-      el.append(x);
+      el.append(button(doc, null, { cls: 'dz-pin-x dsc-pin-x', icon: icon(doc, 'x', 12), title: 'Remove', label: `Remove ${words}`,
+        onClick: () => removePin(p) }));
       return el;
     }));
     if (at >= 0) {
@@ -550,7 +394,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     let error = '';
     try {
       const r = await fetchFn(`/api/design/${enc(designId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fast: want }) });
-      if (!r.ok) error = errorOf(await readJson(r), `Build fast was not saved (HTTP ${r.status}).`);
+      if (!r.ok) error = errorOf(await safeJson(r), `Build fast was not saved (HTTP ${r.status}).`);
     } catch {
       error = 'Build fast was not saved.';
     }
@@ -572,7 +416,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     let error = '';
     try {
       const r = await fetchFn(`/api/design/${enc(designId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pictures: want }) });
-      if (!r.ok) error = errorOf(await readJson(r), `The Pictures switch was not saved (HTTP ${r.status}).`);
+      if (!r.ok) error = errorOf(await safeJson(r), `The Pictures switch was not saved (HTTP ${r.status}).`);
     } catch {
       error = 'The Pictures switch was not saved.';
     }
@@ -636,7 +480,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     let body = {};
     try {
       const r = await postJson(fetchFn, `/api/design/${enc(designId)}/versions/${enc(String(c.baseVersion))}/restore`, { round: c.round });
-      body = await readJson(r);
+      body = await safeJson(r);
       if (!r.ok) error = errorOf(body, `The page was not restored (HTTP ${r.status}).`);
     } catch {
       error = 'The page was not restored.';
@@ -937,7 +781,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     let body = null;
     try {
       const r = await fetchFn(LIMITS_URL);
-      body = r.ok ? await readJson(r) : null;
+      body = r.ok ? await safeJson(r) : null;
     } catch {
       body = null;
     }

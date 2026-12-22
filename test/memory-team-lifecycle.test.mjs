@@ -17,7 +17,7 @@ import { memoryRoot, projectScope, writeMemory, readMemory, removeMemory, listMe
 import { defaultMemoryDeps } from '../src/core/ask/memory-deps.mjs';
 import { mountDirs, mountMemory, syncBack, withStoreLock } from '../src/core/memory-sync.mjs';
 import { memoryCaps } from '../src/core/settings.mjs';
-import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import {
   queueTeamChanges, flushTeamMemory, refreshTeamLayer, teamMemoryStatus, teamMemorySettingChanged, deleteTeamNote, readTeamSnapshot,
   switchTeamMemoryOn, teamClientText, teamChangesFromSync, changedNoteNames, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing,
@@ -31,7 +31,7 @@ const homeB = tmpDir('worca-home-life-b-');
 useGitSandbox(before, after);
 useTempHome(after);
 after(() => { rmSync(root, { recursive: true, force: true }); rmSync(homeB, { recursive: true, force: true }); });
-afterEach(() => { _testing.reset(); metricsTesting.reset(); });
+afterEach(() => { _testing.reset(); teamGit.reset(); });
 
 const NOW = '2026-10-16T10:00:00.000Z';
 const LATER = '2026-10-17T10:00:00.000Z';
@@ -402,11 +402,11 @@ test('a note the host refused is never pushed again as it is: a Save without an 
     await flushTeamMemory(keyA, noSleep);
     assert.equal((await rowA('ivr')).state, 'blocked');
     let pushes = 0;
-    metricsTesting.setGit(async (cwd, args, opts) => { if (args[0] === 'push') pushes++; return metricsTesting.defaultGit(cwd, args, opts); });
+    teamGit.setGit(async (cwd, args, opts) => { if (args[0] === 'push') pushes++; return teamGit.defaultGit(cwd, args, opts); });
     const q = await writeA('ivr', text);                                  // the same text saved again
     const r = await flushTeamMemory(keyA, noSleep);
     assert.deepEqual([q.queued, pushes, r.ok], [[], 0, true]);
-  } finally { rmSync(hook, { force: true }); metricsTesting.reset(); }
+  } finally { rmSync(hook, { force: true }); teamGit.reset(); }
 });
 
 test('a defragment run\'s rewrite that lands while the note is pushed is never shared by the push (D15)', { skip }, async () => {

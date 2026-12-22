@@ -20,6 +20,9 @@ import { awayAnswersSummary } from '../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, runCostLabel, engineReportsCost } from '../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../core/engines/ready-cache.mjs';
 import { shortHelp } from '../shared/forms/project.mjs';
+import { fmtUsd } from '../shared/format.mjs';
+import { pauseWord } from '../shared/pause-words.mjs';
+import { clip, plural } from '../shared/text.mjs';
 
 const nodesOf = (m) => ((m && m.graph && m.graph.nodes) || []).filter(Boolean);
 const wiresOf = (m) => ((m && m.graph && m.graph.wires) || []).filter(Boolean);
@@ -37,7 +40,10 @@ export function fmtDur(ms) {
   if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
 }
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
+
+/** Why a run is paused, as the app says it: `cost limit`. A reason with no such word keeps its own, `time limit`. */
+export const pauseReasonWords = (reason) => pauseWord(reason, 'lower') || String(reason).replace(/_/g, ' ');
 
 /** ` · fix ← Reviewer`: the loop port that re-fired this execution
  *  (trigger.freshPorts ∩ the node's `loop: true` inputs) and the node that
@@ -151,12 +157,10 @@ export const manifestLabelOf = (manifest) => (id) => labelOf(manifest || {}, id)
 // ── Sessions (session groups, Task 55) ──
 const SESSION_MODE_WORDS = { subagents: 'sub-agents', shared: 'one conversation', separate: 'separate sessions' };
 const finite = (x) => Number.isFinite(x);
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const turnNo = (turnId) => String(turnId ?? '').split(':').pop() || '?';
 /** A session figure as text: unknown (null, or an engine without cost: the figure is then not the run's) never prints $0.00. */
 const sessionUsd = (engine, x) => (finite(x) && engineReportsCost(engine) ? runCostLabel(engine, x, usd) : 'cost unknown');
 const tok = (n) => (!finite(n) ? '0' : n >= 999950 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-const cut = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 const SESSION_COLS = [['turn', 6], ['step', 24], ['attempt', 9], ['duration', 10], ['tokens in/out/cache', 21], ['cost', 8], ['source', 9], ['verdict', 0]];
 const cols = (cells) => `  ${cells.map((x, i) => (SESSION_COLS[i][1] ? String(x).padEnd(SESSION_COLS[i][1]) : String(x))).join('')}`;
 /** Two figures that differ only past the cent print with four decimals, so a failed check never reads "$0.00 vs $0.00". */
@@ -240,7 +244,7 @@ export function formatSessionsReport(report, { color = (n, s) => s, labelOf: nam
         const usdRow = !engineReportsCost(e) || r.costSource === 'none' || (!finite(r.memberUsd) && !finite(r.hostOverheadUsd)) ? '—'
           : usd((finite(r.memberUsd) ? r.memberUsd : 0) + (finite(r.hostOverheadUsd) ? r.hostOverheadUsd : 0));
         const verdict = r.verdict === 'blocking' && finite(r.issues) ? `blocking · ${plural(r.issues, 'issue')}` : (r.verdict ?? '—');
-        lines.push(cols([turnNo(r.turnId), cut(String(nameOf(r.nodeId) ?? r.nodeId ?? '—'), 22), r.attempt ?? '—', finite(r.durationMs) ? fmtDur(r.durationMs) : '—',
+        lines.push(cols([turnNo(r.turnId), clip(String(nameOf(r.nodeId) ?? r.nodeId ?? '—'), 22), r.attempt ?? '—', finite(r.durationMs) ? fmtDur(r.durationMs) : '—',
           t ? `${tok(t.in)}/${tok(t.out)}/${tok((t.cr || 0) + (t.cw || 0))}` : '—', usdRow, r.costSource ?? '—', verdict]));
       }
     }
@@ -351,7 +355,7 @@ export function formatWorkflowProposal(w) {
   for (const l of wires.filter((x) => x.loop)) lines.push(`  loop: ${labelOf(l.from.node)} → ${labelOf(l.to.node)} (max ${l.maxCycles} cycles)`);
   if (p.ignoredProjectOverrides) lines.push('  note: this project\'s saved settings for that workflow are not applied to Auto runs');
   for (const msg of p.warnings || []) lines.push(`  ! ${msg}`);
-  if (Number(p.costUsd) > 0) lines.push(`  classifier cost so far: $${Number(p.costUsd).toFixed(2)}`);
+  if (Number(p.costUsd) > 0) lines.push(`  classifier cost so far: ${usd(p.costUsd)}`);
   return lines;
 }
 

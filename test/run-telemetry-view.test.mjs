@@ -143,4 +143,6 @@ test('contextChart: scaled to the peak, not a 1M window; the window is named off
   assert.match(fig.querySelector('svg title').textContent, /start 140\.0k, peak 512\.0k at 10m 0s/);
   const cap = [...fig.querySelectorAll('figcaption span')].map((n) => n.textContent);
   assert.deepEqual(cap, ['start 140.0k', 'peak 512.0k at 10m 0s', 'sub-agents 90.0k max', 'window 1M (off scale)', '23m 0s']);
+  assert.deepEqual([fig, ...fig.querySelectorAll('figcaption, figcaption span')].map((n) => n.className),
+    ['tel-chart-box', 'tel-cap mono', '', 'tel-cap-peak', 'tel-cap-sub', 'tel-cap-win', 'tel-cap-end']);
 });

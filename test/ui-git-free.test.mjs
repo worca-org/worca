@@ -9,6 +9,7 @@ import { renderPolicyEnableDialogBody, renderProjectTpCell, projectTpSummary } f
 import { renderInstallConsent } from '../ui/public/plugins-view.mjs';
 import { renderMarketplaceCard } from '../ui/public/marketplace/marketplaces-view.mjs';
 import { openSkillImport } from '../ui/public/skill-import.mjs';
+import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -231,6 +232,18 @@ test('app: a required plugin\'s Update 409 → the Update dialog says Needs git,
   assert.equal(d.getElementById('plugin-modal-title').textContent, 'Update beta');
   d.getElementById('plugin-modal-close').click();
   await new Promise((r) => setTimeout(r, 450));
+});
+
+test('app: a required plugin\'s update preview that got no answer says to try again: it stores nothing', async () => {
+  const d = await boot({
+    '/api/policy/scopes': () => json({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [{ name: 'alpha', state: 'outdated', homes: [], marketplace: '' }], blockedPlugins: [], anyEnabled: false }),
+    '/api/plugins/alpha/update': () => Promise.reject(new TypeError('Failed to fetch')),
+  });
+  const all = d.createElement('button'); all.className = 'pl-policy-all';
+  d.querySelector('section[data-view="team-policy"]').append(all);
+  all.click();
+  await settle();
+  assert.equal(d.querySelector('#toasts > .toast.err .tt').textContent, UNREACHABLE_READ);
 });
 
 test('app: team metrics with git posts no repo; the typed repo survives a repaint and is trimmed', async () => {

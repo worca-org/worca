@@ -5,6 +5,8 @@
 import { clip, RequirementsError } from './spec.mjs';
 import { asData, RoundError } from './round.mjs';
 import { isGenericBinary } from '../../shared/artifact-kinds.mjs';
+import { sizeLabel } from '../../shared/format.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const REQ_ATTACH_LIMITS = Object.freeze({
   files: 10,                        // per feature, and documents per brief (D7)
@@ -48,13 +50,7 @@ export const KIND_WORDS = Object.freeze({ text: 'text', image: 'image', binary: 
 export const kindTitle = (row) => (isGenericBinary(row) ? 'File' : KIND_TITLES[row.kind] || 'Text');
 export const kindWord = (row) => (isGenericBinary(row) ? 'file' : KIND_WORDS[row.kind] || 'text');
 
-/** 640 B, 9 KB, 2.1 MB. */
-export function sizeLabel(bytes) {
-  const v = Number(bytes) || 0;
-  if (v < 1024) return `${v} B`;
-  if (v < 1024 * 1024) return `${Math.round(v / 1024)} KB`;
-  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { sizeLabel };
 
 // ---- uploads (D7) ----
 
@@ -128,7 +124,6 @@ export const buildAskPrompt = (args) => buildReadPrompt({ ...args, summary: args
 function replyObject(text) {
   const t = typeof text === 'string' ? text.trim() : '';
   if (!t) throw new RoundError('the reply is empty');
-  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   for (const s of [t, t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)]) {
     try { const v = JSON.parse(s); if (isObj(v)) return v; } catch { /* the next form */ }
   }

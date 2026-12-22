@@ -5,10 +5,11 @@
 // app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
 // DevOps (titles, logins) goes through textContent.
 import { makeSwitch } from './switch.mjs';
-import { h } from './dom.mjs';
+import { h, button } from './dom.mjs';
 import { icon, setRunButton } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
-import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from './ship-words.mjs';
+import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from '../../src/shared/ship-words.mjs';
+import { fmtUsd } from '../../src/shared/format.mjs';
 
 export const AUTOMATIONS_EMPTY_RULES = 'No rules of your own yet. The switches above need none; add a rule for anything else.';
 export const AUTOMATIONS_EMPTY_EVENTS = 'Nothing yet. New issues and pull requests show here with what Worca did.';
@@ -39,12 +40,6 @@ const REASONS = Object.freeze({
   comment: 'a comment asked for another round',
 });
 
-function btn(doc, label, cls, onClick) {
-  const b = h(doc, 'button', cls || 'btn btn-sm', label);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-}
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 
 /** "Issue opened → Triage and propose", its filter in one line (`detail`) and its limits in another (`limits`). */
@@ -73,7 +68,7 @@ export function ruleSummary(rule, workflowNames = {}) {
 function limitsRow(doc, limits, onEdit) {
   const row = h(doc, 'div', 'automations-limits');
   row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(limits)}`));
-  if (onEdit) row.append(btn(doc, 'Edit limits', 'btn btn-sm btn-quiet', onEdit));
+  if (onEdit) row.append(button(doc, 'Edit limits', { size: 'sm', variant: 'quiet', onClick: onEdit }));
   return row;
 }
 
@@ -127,11 +122,12 @@ function eventRow(doc, e, cb, { projectName = null } = {}) {
   row.append(top);
   const triage = e.action === 'propose' && !commentOwed(e) && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
   const meta = [e.author ? `by @${e.author}` : '', ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || '', e.round ? `round ${e.round + 1}` : '', triage, st.reason,
-    e.costUsd ? `$${Number(e.costUsd).toFixed(2)}` : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
+    e.costUsd ? fmtUsd(e.costUsd, { round: 'fixed' }) : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
   row.append(h(doc, 'small', 'hint', meta));
   const acts = h(doc, 'div', 'pl-actions');
-  if (e.status === 'awaiting-approval' && cb.onApprove) acts.append(btn(doc, 'Approve', 'btn btn-primary btn-sm', () => cb.onApprove(e)));
-  if (e.pipelineId && cb.onOpenRun) acts.append(btn(doc, 'Open run', 'btn btn-sm', () => cb.onOpenRun(e)));
+  if (e.status === 'awaiting-approval' && cb.onApprove) acts.append(button(doc, 'Approve', { size: 'sm', variant: 'primary',
+    onClick: () => cb.onApprove(e) }));
+  if (e.pipelineId && cb.onOpenRun) acts.append(button(doc, 'Open run', { size: 'sm', onClick: () => cb.onOpenRun(e) }));
   const pr = prControl(doc, e);
   if (pr) acts.append(pr);
   if (acts.childNodes.length) row.append(acts);
@@ -193,8 +189,8 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
-    if (cb.onStartNow) acts.append(setRunButton(btn(doc, '', 'btn btn-sm', () => cb.onStartNow(e)), 'Start now'));
-    if (cb.onRemoveQueued) acts.append(btn(doc, 'Remove', 'btn btn-sm', () => cb.onRemoveQueued(e)));
+    if (cb.onStartNow) acts.append(setRunButton(button(doc, null, { size: 'sm', onClick: () => cb.onStartNow(e) }), 'Start now'));
+    if (cb.onRemoveQueued) acts.append(button(doc, 'Remove', { size: 'sm', onClick: () => cb.onRemoveQueued(e) }));
     if (acts.childNodes.length) row.append(acts);
     sec.append(row);
   });
@@ -237,7 +233,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   const head = h(doc, 'p', 'hint automations-repo');
   head.append(ws ? `Watching ${watched.length} repositor${watched.length === 1 ? 'y' : 'ies'}: ${watched.map((r) => r.repo).join(', ')}. ${deliveryLine(data, azure)} `
     : `Watching ${data.repo}. ${deliveryLine(data, azure)} `);
-  head.append(btn(doc, 'Check now', 'btn btn-sm btn-quiet', () => cb.onCheckNow?.()));
+  head.append(button(doc, 'Check now', { size: 'sm', variant: 'quiet', onClick: () => cb.onCheckNow?.() }));
   root.append(head);
   if (ws) {
     const off = (data.repos || []).filter((r) => !r.repo).map((r) => r.name);
@@ -268,7 +264,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
 
   const rules = h(doc, 'div', 'automations-rules drows');
   const rh = h(doc, 'div', 'pl-head');
-  rh.append(h(doc, 'h3', '', 'Rules'), btn(doc, 'Add rule', 'btn btn-sm', () => cb.onAddRule?.()));
+  rh.append(h(doc, 'h3', '', 'Rules'), button(doc, 'Add rule', { size: 'sm', onClick: () => cb.onAddRule?.() }));
   rules.append(rh);
   // An Auto-handle switch IS its rule: the switch above is its only control, so the list holds the rules added here.
   const own = (data.rules || []).filter((r) => r.origin !== 'auto-handle');
@@ -284,8 +280,8 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     if (s.detail) row.append(h(doc, 'small', 'hint', s.detail));
     row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null));
     const acts = h(doc, 'div', 'pl-actions');
-    acts.append(btn(doc, r.enabled ? 'Turn off' : 'Turn on', 'btn btn-sm', () => cb.onToggleRule?.(r, !r.enabled)));
-    acts.append(btn(doc, 'Delete', 'btn btn-sm', () => cb.onDeleteRule?.(r)));
+    acts.append(button(doc, r.enabled ? 'Turn off' : 'Turn on', { size: 'sm', onClick: () => cb.onToggleRule?.(r, !r.enabled) }));
+    acts.append(button(doc, 'Delete', { size: 'sm', onClick: () => cb.onDeleteRule?.(r) }));
     row.append(acts);
     rules.append(row);
   }
@@ -336,7 +332,7 @@ export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
     const custom = on.filter((r) => r.origin !== 'auto-handle').length;
     row.append(h(doc, 'small', 'hint', [...switches, ...(custom ? [`${custom} rule${custom === 1 ? '' : 's'}`] : [])].join(' · ')));
     const acts = h(doc, 'div', 'pl-actions');
-    acts.append(btn(doc, 'Open', 'btn btn-sm', () => cb.onOpenProject?.(key)));
+    acts.append(button(doc, 'Open', { size: 'sm', onClick: () => cb.onOpenProject?.(key) }));
     row.append(acts);
     list.append(row);
   }

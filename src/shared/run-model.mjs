@@ -22,6 +22,10 @@ import { runProgress, groupProgress, askWhat } from './run-progress.mjs';
 import { liveRoleRows } from './review/role-review.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
 import { parseBitbucketPrUrl } from './bitbucket-remote.mjs';
+import { ENDED_SET } from './run-status.mjs';
+import { pauseWord } from './pause-words.mjs';
+import { doneStatusWord } from './ship-words.mjs';
+import { plural } from './text.mjs';
 
 export const RUN_STATES = Object.freeze({
   starting: Object.freeze({ word: 'Starting', dot: 'peach', pulse: true, symbol: null }),
@@ -61,12 +65,9 @@ const ACTIONS = Object.freeze({
 /** What a run sequence's group row never offers: its own PR is the sequence's (plan 04 C11), its tickets are its own (D17). */
 const SEQUENCE_OWNS = new Set(['start-now', 'cancel']);
 
-// The pause reasons (src/core/failure-policy.mjs REASON) that ui/public/runs-list.mjs PAUSE_WORDS names, lower-cased.
-// Every other reason (error, recoverable, night_guardrail) and a person's own pause read plain "paused", as the list does.
-export const PAUSE_WORD = Object.freeze({
-  usage_limit: 'usage limit', cost_pipeline: 'cost limit', cost_total: 'total budget', cost_pipeline_policy: 'team cap',
-  cost_total_policy: 'team total', drain: 'restart',
-});
+/** Pauses the line does not name: it reads plain "paused" for them, as it does for a person's own pause. */
+const PLAIN_PAUSE = new Set(['error', 'recoverable', 'model_confirm']);
+const pauseCause = (reason) => (PLAIN_PAUSE.has(reason) ? '' : pauseWord(reason, 'lower'));
 
 const PR_STATES = Object.freeze({
   draft: { word: 'Draft', tone: 'ink-2' },
@@ -83,7 +84,6 @@ const PR_STATES = Object.freeze({
 const gitIcon = (s, pr) => (s === 'MERGED' ? 'merge' : s === 'CLOSED' ? 'pull-request-closed'
   : pr.draft || pr.isDraft ? 'pull-request-draft' : 'pull-request');
 
-const ENDED = new Set(['done', 'stopped', 'error']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
 const LIVE = new Set(['starting', 'working', 'needs-you', 'paused']);
 const FINISHED = new Set(['ready', 'in-review', 'merged']);
@@ -94,7 +94,6 @@ const TICKET_STATE = Object.freeze({ scheduled: 'waiting', missed: 'waiting', fi
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const join = (...parts) => cap(parts.filter(Boolean).join(' · '));
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** The PR state as icon + one word (spec §2.1a). null without a PR. `pr` may carry the refresh's verdict (D31):
  *  `draft`, `reviewDecision`, `mergeable` (MERGEABLE | CONFLICTING | UNKNOWN), `checks` (rollupChecks: {state, total,
@@ -146,7 +145,7 @@ const prReasonLine = (pr) => (pr.count > 1 || pr.number == null ? pr.word : `${p
 function stateOf(run, pr) {
   const s = String(run.status || '');
   if (!s && run.ticket) return TICKET_STATE[run.ticket.status] || 'waiting';
-  if (run.pendingQuestion != null && !ENDED.has(s)) return 'needs-you';
+  if (run.pendingQuestion != null && !ENDED_SET.has(s)) return 'needs-you';
   if (s === 'created' || s === 'starting') return 'starting';
   if (PARKED.has(s)) return 'paused';
   if (s === 'error') return 'failed';
@@ -191,7 +190,7 @@ function singleLine(state, run, prog, pr, opts) {
       const s = String(run.status);
       if (s === 'pausing') return join(where, 'pausing');
       if (run.resumePending) return join(where, 'resuming');   // a Resume request in flight (the browser's flag)
-      return join(where, 'paused', s === 'interrupted' ? 'interrupted' : PAUSE_WORD[run.pauseReason] || '');
+      return join(where, 'paused', s === 'interrupted' ? 'interrupted' : pauseCause(run.pauseReason));
     }
     case 'waiting': {
       // A held ticket waits on a stopped run sequence (plan 04 C10): "starts after" would be stale; the sequence's
@@ -207,7 +206,7 @@ function singleLine(state, run, prog, pr, opts) {
     }
     case 'failed': return join(where, 'failed', failedStep(run, where));
     case 'stopped': return where ? `Stopped at ${where}` : 'Stopped';
-    case 'ready': return 'Ready to ship';
+    case 'ready': return doneStatusWord('ready');
     case 'in-review': return pr && pr.number != null ? `In review · PR #${pr.number}` : 'In review';
     default: return pr && pr.inBase ? pr.word : 'Merged';
   }
@@ -476,7 +475,7 @@ export function groupModel(group, opts = {}) {
       // A held run waits on its stopped run sequence, so "waiting for run N" would be stale; the stop line says why.
       case 'waiting': return current.held ? `${where} · waiting` : idx > 0 ?`${where} · waiting for run ${idx}` : join(where, current.line.replace(/^Waiting · /, '').replace(/^Waiting$/, 'waiting'));
       case 'stopped': return atPlanning ? 'Stopped at its planning run' : `Stopped at run ${idx + 1} of ${total}`;
-      case 'ready': return `Ready to ship · ${done} of ${total} done`;
+      case 'ready': return `${doneStatusWord('ready')} · ${done} of ${total} done`;
       case 'in-review': {
         // Distinct PRs: a chain shipped as One records the same PR on every run.
         const urls = new Set(members.filter((m) => m.pr && m.pr.id !== 'merged' && m.pr.id !== 'closed').map((m) => m.pr.url || `#${m.pr.number}`));

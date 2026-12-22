@@ -4,15 +4,9 @@
 import { KINDS, kindCounts, pluginIconKind, kindTile, chip, landing } from './kinds.mjs';
 import { icon } from '../icons.mjs';
 import { addsRows } from './install-view.mjs';
+import { h as make } from '../dom.mjs';
 
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 function secHead(doc, id, label) {
   const h = make(doc, 'h3', 'section-title', label);

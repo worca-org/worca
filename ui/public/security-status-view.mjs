@@ -4,8 +4,8 @@
 // image (Current or Stale, the rebuild command). Read-only: no control changes anything here. Divided rows with one
 // `.badge` each (docs/design-system.md, Chips and badges); the setup assistant shows the same rows (postureBadge).
 import { docsLink } from './docs-links.mjs';
+import { h as el } from './dom.mjs';
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 /** The row's tone (security-posture.mjs) as a badge colour: green a protection that is on, grey a plain value, amber
  *  only where someone must act. */
 export const TONE_BADGE = Object.freeze({ ok: 'green', neutral: 'grey', attention: 'amber' });

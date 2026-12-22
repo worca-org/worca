@@ -10,6 +10,7 @@ import { placeFlyout } from './side-flyout.mjs';
 import { icon } from './icons.mjs';
 import { RECENT_SHOWN } from './group-add.mjs';
 import { GROUP_NAME_MAX } from './group-dialog.mjs';
+import { h } from './dom.mjs';
 
 let seq = 0;
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -18,7 +19,7 @@ export function openGroupPicker({ doc, anchor, groups, recent = [], onPick, onCr
   const anchorEl = () => (typeof anchor === 'function' ? anchor() : anchor);
   const uid = `gp${++seq}`;
   let n = 0;
-  const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
+  const mk = (tag, cls, text) => h(doc, tag, cls, text);
   const acts = new Map();
   const el = mk('div', 'group-picker');
   el.setAttribute('role', 'dialog');

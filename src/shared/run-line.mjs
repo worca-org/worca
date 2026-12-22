@@ -9,6 +9,9 @@ import { sanitizeIcon } from './graph/manifest.mjs';
 import { DEFAULT_MAX_CYCLES, BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
 import { askWhat } from './run-progress.mjs';
 import { runModel } from './run-model.mjs';
+import { ENDED_SET } from './run-status.mjs';
+import { isObj } from './is.mjs';
+import { plural } from './text.mjs';
 
 const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
 /** A row in one of these has finished: an `active` entry whose own row reads so is no longer in flight. */
@@ -16,7 +19,6 @@ const TERMINAL_ROW = new Set(['done', 'error', 'stopped', 'paused']);
 /** Run statuses in which an in-flight step runs. */
 const LIVE_STATUS = new Set(['running', 'starting', 'pausing']);
 const PARKED_STATUS = new Set(['paused', 'pausing', 'interrupted']);
-const ENDED_STATUS = new Set(['done', 'stopped', 'error']);
 /** The line's tone for each runModel state (C9); `needs-you` through a pull request reads `review`. */
 const TONE = Object.freeze({
   starting: 'starting', waiting: 'starting', working: 'running', 'needs-you': 'asking', paused: 'paused',
@@ -33,10 +35,8 @@ const VERB = Object.freeze({ plan: 'Planning', build: 'Building', review: 'Revie
 const SAY_WORD = Object.freeze({ running: 'running', asking: 'waiting for you', paused: 'paused', failed: 'failed',
   stopped: 'stopped' });
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A timestamp as epoch ms: a token's `firedAt` is a number, a row's `startedAt` an ISO string. NaN if neither. */
 const msOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
-const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 /** A status line's " · " parts; none for an empty or missing line. */
 const partsOf = (line) => (typeof line === 'string' && line ? line.split(' · ') : []);
@@ -199,7 +199,7 @@ export function runLine(input) {
     if (has('error')) return 'failed';
     if (has('paused')) return 'paused';
     if (has('stopped')) return 'stopped';
-    if (has('start')) return PARKED_STATUS.has(status) ? 'paused' : ENDED_STATUS.has(status) ? 'stopped' : 'running';
+    if (has('start')) return PARKED_STATUS.has(status) ? 'paused' : ENDED_SET.has(status) ? 'stopped' : 'running';
     return 'done';
   };
   const roundOf = (id) => {

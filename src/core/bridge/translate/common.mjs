@@ -1,11 +1,11 @@
 // src/core/bridge/translate/common.mjs
 // Helpers the two translated wire protocols share — openai-chat
-// (request.mjs) and openai-responses (responses-request.mjs /
+// (request.mjs / stream.mjs) and openai-responses (responses-request.mjs /
 // responses-stream.mjs): text, image and tool_result flattening, the
 // tool-search references, the effort a request asks for and how it maps to
-// the model's own levels, and the reasoning marker the Responses translator
-// round-trips through the thinking blocks the CLI echoes back
-// (2026-09-23-bridge-openai-responses-design.md §7–§8). Pure.
+// the model's own levels, the event a stream opens with, and the reasoning
+// marker the Responses translator round-trips through the thinking blocks the
+// CLI echoes back (2026-09-23-bridge-openai-responses-design.md §7–§8). Pure.
 
 import { Buffer } from 'node:buffer';
 import { REASONING_EFFORT_LEVELS } from '../../model-env.mjs';
@@ -118,6 +118,22 @@ export function mapEffort(requested, capabilities = {}) {
   const want = REASONING_EFFORT_LEVELS.indexOf(requested);
   const atOrBelow = levels.filter((e) => REASONING_EFFORT_LEVELS.indexOf(e) <= want);
   return atOrBelow.length ? atOrBelow[atOrBelow.length - 1] : levels[0];
+}
+
+/** The `message_start` a translated stream opens with, as an `{event, data}` pair: an empty assistant message. Its usage
+ *  is zero because neither OpenAI protocol reports any before the end; the closing `message_delta` carries it. */
+export function messageStart(id, model) {
+  return {
+    event: 'message_start',
+    data: {
+      type: 'message_start',
+      message: {
+        id, type: 'message', role: 'assistant', model, content: [],
+        stop_reason: null, stop_sequence: null,
+        usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    },
+  };
 }
 
 /**

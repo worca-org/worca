@@ -16,7 +16,7 @@ export function createInstalledTab({ doc, win, page, deps }) {
   const rowOf = (name) => (page.state.plugins || []).find((p) => p.name === name) || null;
   const fail = (title) => deps.notify({ tone: 'err', title });
   const changed = async () => { deps.invalidateAgentCaches?.(); await page.load(); };
-  const preview = (name) => deps.api('POST', `/api/plugins/${enc(name)}/update`, {});
+  const preview = (name) => deps.api('POST', `/api/plugins/${enc(name)}/update`, {}, { asks: true });
   const gitMissing = (r) => !r.ok && r.data?.code === 'GIT_MISSING';
   // A preview can take seconds (a git fetch): a sheet or dialog opened meanwhile is never taken over (typed settings, a
   // review that is applying) — the person moved on, and the row still offers the update.

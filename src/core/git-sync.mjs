@@ -8,53 +8,41 @@
 // Freshness is shared ACROSS processes: the UI server and every Ask Worca MCP child import this
 // module separately, so "last fetched" is the mtime of the repository's FETCH_HEAD (git writes it
 // on every fetch, ours or a person's). The in-memory map only collapses concurrent callers inside
-// ONE process onto one `git fetch`; a cross-process ref-lock race is retried (policy/sync.mjs `fetchPolicyBranch`).
-// No GIT_SSH_COMMAND override (metrics/sync.mjs `gitBaseEnv`): it would beat the user's core.sshCommand;
-// network commands run in their own session instead, so ssh has no tty to prompt on (defaultRun).
+// ONE process onto one `git fetch`; a cross-process ref-lock race is retried, as team-branch.mjs does for its branches.
+// No GIT_SSH_COMMAND override (team-branch.mjs `gitBaseEnv`): it would beat the user's core.sshCommand;
+// network commands run in their own session instead, so ssh has no tty to prompt on (runGit's `group`).
 
-import { spawn, spawnSync } from 'node:child_process';
 import { stat, realpath, readdir } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { devNull } from 'node:os';
-import { githubEnv } from './github-credentials.mjs';
-import { azureEnv } from './azure-credentials.mjs';
-import { bitbucketEnv, stripBitbucketCredentials } from './bitbucket-credentials.mjs';
-import { bitbucketServerEnv, stripBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
-import { stripHostCredentials } from './host-credentials.mjs';
+import { samePath } from './project-kind.mjs';
+import { gitEnvFor, stripHostCredentials } from './host-credentials.mjs';
 import { worcaHome } from './projects.mjs';
 import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl } from './git-info.mjs';
 import { forgeOf, linkTargetOf, sameRepo } from './forge.mjs';
 import { mapWithCap } from './fanout.mjs';
+import { isSafeBranchName } from '../shared/branch-name.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
 import { readRegularText } from './regular-file.mjs';
-import { guardedGitEnv } from './git-guard.mjs';
+import { runGit } from './git-run.mjs';
 import { proseHead } from './ask/redact.mjs';
 
 export const INTERACTIVE_TTL_MS = 45_000;
 export const INTERACTIVE_TIMEOUT_MS = 8_000;
 export const RUN_TIMEOUT_MS = 60_000;
+export { isSafeBranchName };
 export { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';   // 'x:sync:1' (plan §4.2)
 const LOCAL_TIMEOUT_MS = 30_000;
 const FF_TIMEOUT_MS = 120_000;
 const LOCAL_REF_RACE = /cannot lock ref|incorrect old value provided|unable to update local ref|Unable to create '[^']*\.lock'/;
 const QUIET_ENV = Object.freeze({ LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' });
 
-/** Default runner: `git args` in cwd → { ok, stdout, stderr, code, timedOut }. Never throws.
- *  `env` REPLACES process.env (a githubEnv() result is already a full env); QUIET_ENV always wins.
- *
- *  Network commands (`fetch`) run in their OWN session/process group on POSIX (`detached: true`
- *  = setsid). Reason: GIT_TERMINAL_PROMPT / *_ASKPASS only silence git's own prompts. ssh asks for
- *  a key passphrase or a host-key yes/no on /dev/tty directly, so when worca runs in a terminal the
- *  prompt lands there, and a SIGKILL of `git` alone leaves the `ssh` child blocked forever (one per
- *  project per background tick). With no controlling tty, ssh fails at once ("Permission denied" /
- *  "Host key verification failed" → kind 'auth'), and the timeout kills the whole group.
- *  core.sshCommand and ssh-agent keep working (C6 still holds).
- *  `merge` is a network command too (v8): worca's own clones are blobless (clone-project.mjs `runClone`,
+/** The commands that may talk to the remote: runGit gives them their own process group, so ssh cannot prompt on this
+ *  terminal and a timeout ends it with git. core.sshCommand and ssh-agent keep working (C6 still holds).
+ *  `merge` is one too (v8): worca's own clones are blobless (clone-project.mjs `runClone`,
  *  --filter=blob:none), so a fast-forward that checks out new files lazily fetches their blobs.
  *  `merge-tree` likewise (#620): it reads the blobs of both sides, which a blobless clone fetches lazily.
- *  `cat-file` likewise (readBlob): a blob a blobless clone does not hold yet is fetched lazily.
- *  Windows (v8): no setsid. Git for Windows' ssh can still prompt on an inherited console; on a
- *  timeout the whole tree is ended with `taskkill /T /F`, as script-runner.mjs `killTree` does. */
+ *  `cat-file` likewise (readBlob): a blob a blobless clone does not hold yet is fetched lazily. */
 const NETWORK_CMDS = new Set(['fetch', 'merge', 'merge-tree', 'cat-file']);
 /** Every git-sync call runs with git-guard.mjs's env (security G2): `reference-transaction` fires on
  *  fetch / update-ref / branch and `post-merge` on merge --ff-only, with the spawn env — worca's GitHub
@@ -67,50 +55,12 @@ export function hookFreeArgs() {
   if (process.platform === 'win32') { try { dir = join(worcaHome(), 'no-hooks'); } catch { /* devNull */ } }
   return ['-c', `core.hooksPath=${dir}`, '-c', 'core.fsmonitor=false', '-c', 'http.sslVerify=true'];
 }
-const liveGroups = new Set();   // pids of detached groups still running (POSIX)
-let exitHooked = false;
-function trackGroup(pid) {
-  // A detached group leads its own session, so a server exit / Ctrl+C no longer reaches it
-  // (the trap script-runner.mjs measured). Kill what is left, synchronously, on exit.
-  liveGroups.add(pid);
-  if (exitHooked) return;
-  exitHooked = true;
-  process.on('exit', () => { for (const p of liveGroups) { try { process.kill(-p, 'SIGKILL'); } catch { /* gone */ } } });
-}
+/** Default runner: `git args` in cwd → { ok, stdout, stderr, code, timedOut }. Never throws.
+ *  `env` REPLACES process.env (a githubEnv() result is already a full env); QUIET_ENV always wins.
+ *  A timeout asks git to stop before it kills it, so git can remove its *.lock files. */
 async function defaultRun(args, { cwd, timeoutMs = LOCAL_TIMEOUT_MS, env = null } = {}) {
-  let guarded;
-  try { guarded = await guardedGitEnv(cwd, { env: { ...(env || stripHostCredentials(process.env)), ...QUIET_ENV } }); }
-  catch (err) { return { ok: false, stdout: '', stderr: err.message, code: -1, timedOut: false }; }
-  return new Promise((done) => {
-    const network = NETWORK_CMDS.has(args[0]);
-    const win = process.platform === 'win32';
-    const group = network && !win;
-    let child;
-    try {
-      child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: group, env: guarded });
-    } catch (err) { done({ ok: false, stdout: '', stderr: err.message, code: -1, timedOut: false }); return; }
-    if (group && child.pid) trackGroup(child.pid);
-    let stdout = '', stderr = '', settled = false, timer = null;
-    const finish = (v) => {
-      if (settled) return;
-      settled = true; if (timer) clearTimeout(timer); done(v);
-    };
-    const kill = () => {
-      if (network && win && child.pid) {
-        try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* gone */ }
-        return;
-      }
-      // SIGTERM first so git can remove its *.lock files; SIGKILL the group if it is still there.
-      const sig = (s) => { try { if (group) process.kill(-child.pid, s); else child.kill(s); } catch { /* gone */ } };
-      sig('SIGTERM'); setTimeout(() => sig('SIGKILL'), 1_000).unref();
-    };
-    if (timeoutMs > 0) timer = setTimeout(() => { kill(); finish({ ok: false, stdout, stderr, code: -1, timedOut: true }); }, timeoutMs);
-    child.stdout.on('data', (b) => { stdout += b.toString(); });
-    child.stderr.on('data', (b) => { stderr += b.toString(); });
-    // A timed-out group stays in liveGroups until it really closes, so an exit in that second is covered.
-    child.on('error', (err) => { liveGroups.delete(child.pid); finish({ ok: false, stdout, stderr: stderr || err.message, code: -1, timedOut: false }); });
-    child.on('close', (code) => { liveGroups.delete(child.pid); finish({ ok: code === 0, stdout, stderr, code: code ?? -1, timedOut: false }); });
-  });
+  const fullEnv = { ...(env || stripHostCredentials(process.env)), ...QUIET_ENV };
+  return { timedOut: false, ...await runGit(cwd, args, { timeout: timeoutMs, fullEnv, kill: 'term', group: NETWORK_CMDS.has(args[0]) }) };
 }
 let _runner = defaultRun; const _run = (args, o) => (gitAvailable() ? _runner(args, o) : Promise.resolve({ ...gitMissingResult(), timedOut: false }));
 const inflight = new Map();   // `${realpath}\0${remote}` -> Promise<fetch result>
@@ -144,14 +94,6 @@ export async function prBaseRemote(projectDir, prUrl, { prefer = null } = {}) {
     }
     return names.includes(prefer) ? prefer : names[0] ?? null;
   } catch { return null; }
-}
-/** A branch name we are willing to sync (git ref rules, conservative alphabet, not a bare SHA). */
-export function isSafeBranchName(s) {
-  if (typeof s !== 'string' || !s || s.length > 255) return false;
-  if (!/^[A-Za-z0-9._/-]+$/.test(s) || /^[0-9a-f]{40}$/i.test(s)) return false;
-  if (s.startsWith('-') || s.startsWith('/') || s.endsWith('/') || s.endsWith('.') || s.endsWith('.lock')) return false;
-  if (s.includes('..') || s.includes('//')) return false;
-  return s.split('/').every((c) => c && !c.startsWith('.') && !c.endsWith('.lock'));
 }
 /** Redact URL credentials and GitHub / Azure DevOps token shapes from git output / URLs; cap the length. */
 export function scrubGitText(s, max = 2000) {
@@ -263,9 +205,7 @@ export async function commitsBetween(dir, from, to) {
   return Number.isFinite(n) ? n : null;
 }
 // git and Node can spell one directory differently (drive-letter / path case, 8.3 short names,
-// symlinked parents). Compare canonical paths, case-insensitively where the filesystem is.
-const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
-const samePath = (a, b) => (CASE_INSENSITIVE_FS ? a.toLowerCase() === b.toLowerCase() : a === b);
+// symlinked parents). Compare canonical paths (samePath: case-insensitively where the filesystem is).
 async function canonPath(p) { return resolve(await realpath(p).catch(() => p)); }
 
 /** Canonical absolute paths of the worktrees that have refs/heads/<base> checked out; null when
@@ -308,24 +248,17 @@ export async function remoteInfo(dir, remote = 'origin') {
   if (!r.ok || !r.stdout.trim()) return { ok: false, kind: 'no-remote', error: `no remote named "${remote}"` };
   const url = r.stdout.trim();
   const p = parseRemoteUrl(url);
-  return { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
+  const info = { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
     githubRepo: p && p.host === 'github.com' ? `${p.owner}/${p.repo}` : null,
     azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', bitbucketServer: forgeOf(p) === 'bitbucket-server',
     host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
+  // For readCred. Not enumerable, so a copy, a log line or an answer made of this object never carries it: it can hold a token.
+  return Object.defineProperty(info, 'url', { value: url });
 }
 
-/** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git.
- *  A Bitbucket Server remote gets its Bearer token as a per-call http.extraHeader, like clone does. */
-async function readCred(info) {
-  if (info.githubRepo) {
-    const r = await githubEnv('read', { repo: info.githubRepo, readAsPerson: true });
-    return { ...r, env: stripBitbucketServerCredentials(stripBitbucketCredentials(r.env)) };
-  }
-  if (info.azure) return { env: stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv('read'))), error: null };
-  if (info.bitbucket) return { env: stripBitbucketServerCredentials(bitbucketEnv('read')), error: null };
-  if (info.bitbucketServer) return { env: bitbucketServerEnv('read', info.host), error: null };
-  return { env: stripHostCredentials(process.env), error: null };
-}
+/** worca's server-side READ credential for the remote's host (App mode mints per call), for the person a GitHub fetch is
+ *  made for when they connected their account; other hosts: this machine's git. */
+const readCred = (info) => gitEnvFor('read', info.url, { readAsPerson: true });
 
 async function runFetch(key, dir, info, timeoutMs) {
   const cred = await readCred(info);

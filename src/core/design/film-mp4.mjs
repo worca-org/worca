@@ -22,6 +22,7 @@ import { findFfmpeg, toolHints } from '../../../assets/promo-kit/tools/find-tool
 import { exportStem } from '../../shared/design-names.mjs';
 import { MUSIC_FADE_IN, MUSIC_FADE_OUT } from '../../shared/sound-services.mjs';
 import { openArtifactUnder } from '../artifacts.mjs';
+import { abortError } from '../async-util.mjs';
 import { signalTree } from '../engines/spawn.mjs';
 import { scrubbedEnv } from '../plugin-shim.mjs';
 import { assembleDesign } from './assemble.mjs';
@@ -49,11 +50,7 @@ const PROBLEM_REF_MAX = 200;
 const STDERR_KEEP = 4096;
 const RM = Object.freeze({ recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
-function abortError() {
-  const e = new Error('the video was stopped');
-  e.name = 'AbortError';
-  return e;
-}
+const stopError = () => abortError('the video was stopped');
 
 /** `<design>/export`: the kept film and its record, and a job's folder while it renders. Never in work/. */
 export function filmExportDir(id) {
@@ -281,9 +278,9 @@ export function renderFilmMp4({
       for (const line of lines) if (line.trim()) onLine(line);
     });
     child.stderr?.on('data', (chunk) => { tail = (tail + chunk.toString('utf8')).slice(-STDERR_KEEP); });
-    child.on('error', (e) => settle(signal?.aborted ? abortError() : e));
+    child.on('error', (e) => settle(signal?.aborted ? stopError() : e));
     child.on('close', (code) => {
-      if (signal?.aborted) settle(abortError());
+      if (signal?.aborted) settle(stopError());
       else if (stalled) settle(new Error('the render stopped making progress'));
       else if (code === 0) settle(made ? null : new Error('the render ended without a video'), made);
       else settle(new Error(said || lastLine(tail) || `exit ${code}`));

@@ -2,30 +2,14 @@
 // Pure DOM renderers for the team-metrics switches outside the page (§4.11): Projects cell,
 // Enable dialog body, metrics-home picker (wizard step + Change sheet), workspace card row.
 // Like stats-view.mjs: no fetch, no listeners — app.js delegates events.
+import { button, h, svg } from './dom.mjs';
+import { strokeSvg } from './icons.mjs';
+import { code, dot, radioCard, ref, repoField, withRef } from './team-branch-ui.mjs';
 
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const DISABLE_HINT = 'Disable for the whole team: git push origin --delete worca-metrics';
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 const dayLabel = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? `${MO[d.getUTCMonth()]} ${d.getUTCDate()}` : ''; };
-const dot = (doc, tone) => { const d = h(doc, 'span', `dot tm-dot ${tone}`); d.setAttribute('aria-hidden', 'true'); return d; };
-const code = (doc, text) => h(doc, 'code', 'mono', text);
-/** A project, workspace or home NAME inside prose: bold and mono, so it reads as a name, not a word. */
-const ref = (doc, name) => h(doc, 'b', 'ref mono', name);
-/** `text` with every occurrence of `name` rendered as a ref; plain text when the name is absent. */
-function withRef(doc, text, name) {
-  const frag = doc.createDocumentFragment();
-  if (!name || !String(text).includes(name)) { frag.append(String(text)); return frag; }
-  const parts = String(text).split(name);
-  parts.forEach((part, i) => { if (i) frag.append(ref(doc, name)); if (part) frag.append(part); });
-  return frag;
-}
-function btn(doc, cls, text) { const b = h(doc, 'button', `btn btn-sm ${cls}`, text); b.type = 'button'; return b; }
 
 /** Classify a project status (from /api/team-metrics/scopes → projects[]) into a cell variant. */
 export function projectTmState(s) {
@@ -121,7 +105,7 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
       // Team-level setup (creates the shared branch on origin): a button that names
       // the feature, never a switch — turning it off again is not a one-click action.
       status.classList.add('muted'); status.textContent = 'Off · runs stay on this machine';
-      actions.append(btn(doc, 'tm-enable', 'Set up metrics…'));
+      actions.append(button(doc, 'Set up metrics…', { size: 'sm', cls: 'tm-enable' }));
       break;
     case 'delegate-invalid':
       line.append(dot(doc, 'red'));
@@ -130,7 +114,7 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
         s.delegateCode === 'DELEGATE_CHAIN' ? ', which itself delegates (no chains)'
           : s.delegateCode === 'DELEGATE_UNKNOWN' ? ', which is not a project in Worca on this machine'
             : ', which no longer records');
-      actions.append(btn(doc, 'tm-change', 'Change…'));
+      actions.append(button(doc, 'Change…', { size: 'sm', cls: 'tm-change' }));
       break;
     case 'blocked':
       line.append(dot(doc, 'amber'));
@@ -141,7 +125,7 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
     case 'rejected': {
       line.append(dot(doc, 'red'));
       status.textContent = s.lastErrorCode === 'PUSH_REJECTED' && s.lastErrorHint ? 'Push rejected · branch protection' : 'Push failed';
-      actions.append(btn(doc, 'tm-push', 'Retry'));
+      actions.append(button(doc, 'Retry', { size: 'sm', cls: 'tm-push' }));
       break;
     }
     case 'pending':
@@ -172,7 +156,7 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
   line.append(status);
   if (kind === 'pending') {
     line.append(h(doc, 'span', 'badge amber', `${s.pending} pending push`));
-    actions.append(btn(doc, 'tm-push', 'Push now'));
+    actions.append(button(doc, 'Push now', { size: 'sm', cls: 'tm-push' }));
   }
   cell.append(line);
   if (kind === 'rejected') {
@@ -197,32 +181,6 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
   return cell;
 }
 
-function radioCard(doc, { name, value, checked, title, body, disabled = false }) {
-  const card = h(doc, 'label', `radio-card${checked ? ' on' : ''}${disabled ? ' disabled' : ''}`);
-  const input = h(doc, 'input');
-  input.type = 'radio'; input.name = name; input.value = value; input.checked = !!checked; input.disabled = disabled;
-  const text = h(doc, 'span', 'radio-card-text');
-  text.append(h(doc, 'b', null, title));
-  const p = h(doc, 'small', 'hint');
-  for (const part of body) p.append(typeof part === 'string' ? part : code(doc, part.code));
-  text.append(p);
-  card.append(input, text);
-  return card;
-}
-
-/** The GitHub repository field (no git, no repository named in .git/config): a real <label for>, no hint text. */
-function repoField(doc, repo = '') {
-  const f = h(doc, 'div', 'field');
-  const label = h(doc, 'label', null, 'GitHub repository');
-  label.htmlFor = 'tm-repo-input';
-  const input = h(doc, 'input', 'input mono tm-repo');
-  Object.assign(input, { id: 'tm-repo-input', type: 'text', placeholder: 'owner/name', value: repo || '' });
-  input.setAttribute('spellcheck', 'false');
-  input.setAttribute('autocomplete', 'off');
-  f.append(label, input);
-  return f;
-}
-
 /** Enable dialog body (boards 5 + 6). mode: 'here' | 'delegate'. */
 export function renderEnableDialogBody({ project, origin, candidates = [], mode = 'here', attribution = 'git-user', change = false, repoInput = false, repo = '', needsGit = false }, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'tm-enable-body');
@@ -232,7 +190,7 @@ export function renderEnableDialogBody({ project, origin, candidates = [], mode 
   if (needsGit) sub.append(' · ', h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'));
   root.append(sub);
   // No git and no repository named in .git/config: the GitHub repository is typed once (P6).
-  if (repoInput) root.append(repoField(doc, repo));
+  if (repoInput) root.append(repoField(doc, 'tm', repo));
 
   const where = h(doc, 'div', 'field');
   where.append(h(doc, 'label', null, 'Where to record'));
@@ -306,7 +264,7 @@ export function renderMetricsHomePicker(members, { selectedPath, doc = globalThi
       row.append(name, status);
     } else {
       status.append(dot(doc, 'grey'), 'Not enabled');
-      row.append(name, status, btn(doc, 'tm-enable-now', 'Enable now…'));
+      row.append(name, status, button(doc, 'Enable now…', { size: 'sm', cls: 'tm-enable-now' }));
     }
     list.append(row);
   }
@@ -323,15 +281,11 @@ const needsAttention = (x) => x.state !== 'home' && x.state !== 'routed';
 // own branch, delegates elsewhere or has no origin is skipped, so the button would do nothing.
 const routable = (x) => x.state === 'not-recording' && x.reason !== 'no origin remote';
 
-const SVG = 'http://www.w3.org/2000/svg';
 /** The Team metrics sidebar icon, inline: marks the metrics home without labelling the project "home". */
 export function tmIcon(doc) {
-  const svg = doc.createElementNS(SVG, 'svg');
-  svg.setAttribute('class', 'tm-icon'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.9'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
-  for (const d of ['M4 19h16', 'M6 15l4-5 4 3 4-6']) { const path = doc.createElementNS(SVG, 'path'); path.setAttribute('d', d); svg.append(path); }
-  for (const [cx, cy] of [[6, 15], [10, 10], [14, 13], [18, 7]]) { const c = doc.createElementNS(SVG, 'circle'); c.setAttribute('cx', cx); c.setAttribute('cy', cy); c.setAttribute('r', '1.2'); svg.append(c); }
-  return svg;
+  const s = strokeSvg(doc, 'metrics', { stroke: 1.9, cls: 'tm-icon' });
+  s.append(...[[6, 15], [10, 10], [14, 13], [18, 7]].map(([cx, cy]) => svg(doc, 'circle', { cx, cy, r: 1.2 })));
+  return s;
 }
 const HOME_TITLE = 'Metrics home: workspace runs are recorded on this project\'s worca-metrics branch';
 /** The icon with its tooltip on a wrapper (an SVG <title> would leak into textContent). */
@@ -388,13 +342,8 @@ function runsCell(doc, x, home) {
   return td;
 }
 /** ✓ / ✗ glyph for a metrics line. */
-function mark(doc, tone) {
-  const svg = doc.createElementNS(SVG, 'svg');
-  svg.setAttribute('class', `ws-mark ${tone}`); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2.4'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
-  for (const d of (tone === 'bad' ? ['M6 6l12 12', 'M18 6L6 18'] : ['M5 12.5l4.5 4.5L19 7'])) { const path = doc.createElementNS(SVG, 'path'); path.setAttribute('d', d); svg.append(path); }
-  return svg;
-}
+const mark = (doc, tone) => strokeSvg(doc, tone === 'bad' ? ['M6 6l12 12', 'M18 6L6 18'] : 'M5 12.5l4.5 4.5L19 7',
+  { stroke: 2.4, cls: `ws-mark ${tone}` });
 const metricLine = (doc, tone, text) => { const l = h(doc, 'span', `ws-metric ${tone}`); l.append(mark(doc, tone), text); return l; };
 /**
  * "Metrics status": which metrics this project has — "–" (no branch), "Project metrics",
@@ -463,8 +412,8 @@ export function renderWsMetricsRow(ws, { doc = globalThis.document } = {}) {
     head.append(h(doc, 'span', 'ws-members-summary', `${routed} routed · ${members.filter(needsAttention).length} not routed`));
   }
   const actions = h(doc, 'span', 'ws-tbl-actions');
-  if (home.state !== 'unset' && members.some(routable)) actions.append(btn(doc, 'ws-route', 'Route all'));
-  actions.append(btn(doc, 'ws-home-change', home.state === 'unset' ? 'Choose metrics home…' : 'Change metrics home…'));
+  if (home.state !== 'unset' && members.some(routable)) actions.append(button(doc, 'Route all', { size: 'sm', cls: 'ws-route' }));
+  actions.append(button(doc, home.state === 'unset' ? 'Choose metrics home…' : 'Change metrics home…', { size: 'sm', cls: 'ws-home-change' }));
   head.append(actions);
   root.append(head);
 
@@ -489,7 +438,7 @@ export function renderWsMetricsRow(ws, { doc = globalThis.document } = {}) {
   root.append(table);
   if (collapsed) {
     const rest = members.length - WS_MEMBERS_COLLAPSED;
-    const more = btn(doc, 'ws-members-more', `Show ${rest} more`);
+    const more = button(doc, `Show ${rest} more`, { size: 'sm', cls: 'ws-members-more' });
     more.setAttribute('aria-expanded', 'false');
     more.addEventListener('click', (e) => {
       e.stopPropagation(); // the card header toggles the card on click

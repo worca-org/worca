@@ -582,6 +582,8 @@ test('label helpers (incl. nodeLabelLookup/agentNodeIdSet) read the v2 graph; a 
         /^Paused after an error: claude exited with code 1: disk full\. Fix the cause, then Resume/);
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: "You've hit your session limit · resets 6pm" }, 'Planner'),
         /^Paused: You've hit your session limit · resets 6pm\./);
+      assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: 'terminated' }, 'Planner'), /^Paused when worca was stopped\. Resume continues from here\./,
+        'a reason worca gave itself never shows its code');
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: null }, 'Planner'), /^Paused\. /);
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: null, lastAction: { kind: 'pause', by: 'ada@example.com' } }, 'Planner'), /^Paused\. /, 'no viewer yet: nobody named');
       // A run whose manifest has not arrived yet: no active agent to name, and the

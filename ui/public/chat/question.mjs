@@ -3,6 +3,7 @@
 // draws white under `:is(.rd-questions,.chat-rc-q)`: the heading outside the card with the `?` disc, one white
 // `.qblock` per question with keyed `.qopt` tiles, and the pill footer. Never an amber wash. Pure: DOM only through `doc`.
 import { wordsFor } from '../../../src/shared/answerer.mjs';
+import { h as make } from '../dom.mjs';
 
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
 const isNode = (v) => !!v && typeof v === 'object' && typeof v.nodeType === 'number';
@@ -20,12 +21,7 @@ const isNode = (v) => !!v && typeof v === 'object' && typeof v.nodeType === 'num
  *  entry's words, unless `register: 'plain'`
  *  → { el, picks: () => Map, destroy: () => void } */
 export function buildChatQuestion(doc, spec, { lead = null, strip = false, register } = {}) {
-  const h = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const questions = Array.isArray(spec.questions) ? spec.questions : [];
   const answered = spec.answered instanceof Map ? spec.answered : null;
   const picks = new Map();

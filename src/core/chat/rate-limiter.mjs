@@ -6,10 +6,9 @@
 // The only port deltas: injectable `now`, retry keyed on err.kind==='rate-limit'
 // (PluginOpError vocabulary) in addition to err.status===429, and logger
 // injection instead of console.warn.
+import { sleep } from '../async-util.mjs';
 
 const BACKOFF_DELAYS = [1000, 5000, 30000];
-
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class RingBuffer {
   constructor(size = 100) {
@@ -61,7 +60,7 @@ const isRateLimited = (err) => err?.status === 429 || err?.kind === 'rate-limit'
 export function createRateLimiter({
   ratePerMin = 20,
   ringSize = 100,
-  _sleep = defaultSleep,
+  _sleep = sleep,
   logger = () => {},
 } = {}) {
   const ring = new RingBuffer(ringSize);

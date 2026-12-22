@@ -176,7 +176,6 @@
   "test/engine-cli-guard.test.mjs": "",
   "test/extension-css-coverage.test.mjs": "",
   "test/extension-css.test.mjs": "",
-  "test/extension-sidebar-markup.test.mjs": "",
   "test/extras-names.test.mjs": "",
   "test/facts.test.mjs": "",
   "test/flags-usage.test.mjs": "",
@@ -365,7 +364,6 @@
   "test/windows-paths.test.mjs": "",
   "test/workflow-test-project-copy.test.mjs": "",
   "test/workflow-test-project-runner.test.mjs": "",
-  "test/workflow-test-try-guard-engines.test.mjs": "",
   "test/workflow-test-try-guard.test.mjs": "cuts _runTrySetup out of run-harness.mjs: only the setup step may ask for the registry tokens, and no run shows that without a real registry login",
   "test/wsmap-detector-lib-code.test.mjs": ""
  }

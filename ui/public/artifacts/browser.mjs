@@ -7,6 +7,8 @@
 // callbacks. Every string from data goes through textContent.
 import { groupArtifactsByKind, BULK_KIND_THRESHOLD } from './render.mjs';
 import { relOf, baseName, displayPath, isAbsolutePath, formatBytes, midTruncate, previewKindFor } from './common.mjs';
+import { button, h as make } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
 
 const RUN = '__run__';
 const GLYPH = {
@@ -151,12 +153,9 @@ export function createArtifactBrowser({
   order = null, onDownload = null, emptyText = 'No artifacts',
 }) {
   const win = doc.defaultView || globalThis;
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const svg = (body) => {
-    const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
+    const s = strokeSvg(doc, []);
     s.innerHTML = body;                                       // repo-shipped glyphs only
     return s;
   };
@@ -178,12 +177,8 @@ export function createArtifactBrowser({
   const head = h('div', 'afb-head');
   const title = h('span', 'afb-title');
   const sbox = h('div', 'afb-sbox');
-  const searchBtn = h('button', 'btn btn-sm btn-quiet btn-icon afb-ib afb-sbtn');
-  searchBtn.type = 'button';
-  searchBtn.title = 'Search';
-  searchBtn.setAttribute('aria-label', 'Search artifacts');
-  searchBtn.dataset.focusKey = 'search-btn';
-  searchBtn.appendChild(svg(GLYPH.search));
+  const searchBtn = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon afb-ib afb-sbtn', icon: svg(GLYPH.search),
+    title: 'Search', label: 'Search artifacts', data: { focusKey: 'search-btn' } });
   const input = h('input', 'afb-filter');
   input.type = 'search';
   input.autocomplete = 'off';

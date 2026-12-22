@@ -3,19 +3,13 @@
 // ask-run-card.mjs: the panel owns hydration (GET …/commands/:blockId) and the ask-command frames.
 import { paintStatusDot } from './status-dot.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
+import { button, h } from './dom.mjs';
 import { iconSvg, icon } from './icons.mjs';
 import { copyButton, copyFromButton } from './copy-button.mjs';
 import { fmtCmdDur, elapsedMs, isFailed, groupHeadParts, groupOpen } from './ask-command-group.mjs';
 export { isFailed };
 
 export const COMMAND_CARD_TYPE = 'command';
-
-function h(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text != null) el.textContent = text;
-  return el;
-}
 
 export function pillOf(v) {
   if (!v || v.status === 'running') return { text: 'running', family: 'peach' };
@@ -116,13 +110,8 @@ function showOrSayClosed(control, show, relabel = () => {}) {
 /** The Stop control of a running command: a quiet square-stop icon (as the composer's Stop), never a red button. A stack
  *  of commands shows one at a time, and a red one beside every running line read as an alarm. */
 function stopButton(doc, label, onClick) {
-  const btn = h(doc, 'button', 'btn btn-sm btn-quiet btn-icon ask-cmd-stop');
-  btn.type = 'button';
-  btn.setAttribute('aria-label', label);
-  btn.title = label;
-  btn.append(icon(doc, 'stop-square', 14));
-  btn.addEventListener('click', () => { btn.disabled = true; onClick(); });
-  return btn;
+  return button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon ask-cmd-stop', icon: icon(doc, 'stop-square', 14),
+    title: label, label, onClick: (e) => { e.currentTarget.disabled = true; onClick(); } });
 }
 
 /** A command long enough that the 3-line clamp may cut it (jsdom cannot measure, so this is a length test). */

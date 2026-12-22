@@ -53,7 +53,7 @@ const outsideDir = () => {
   after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-/** The adapters' own "is gone" line (gemini-family.mjs), its em dash and ellipsis spelled by code point. */
+/** The adapters' own "is gone" line (engines/session-errors.mjs), its em dash and ellipsis spelled by code point. */
 const goneLine = (name, session) => `[worca] ${name}: session ${session.slice(0, 12)}${String.fromCodePoint(0x2026)} is gone ${String.fromCodePoint(0x2014)} starting a fresh one`;
 /** A paused build of an `engine` design whose builder `hero` failed after reporting its session. */
 async function pausedHero(engine) {

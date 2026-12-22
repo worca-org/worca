@@ -61,6 +61,21 @@ test('every field says what it inherits and from where; an override shows Projec
   assert.equal(field(host, 'models.codex.workspaceScan'), null, 'workspace scans are set per user');
 });
 
+test('a save whose answer cannot be read says so on its card and keeps every card', async () => {
+  for (const body of [{}, { own: {} }]) {
+    const { window, host } = harness({ patch: () => ({ status: 200, body }) });
+    for (let i = 0; i < 4; i++) await tick();
+    field(host, 'askMaxTurns').querySelector('.inherit-clear').click();
+    host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(host.querySelectorAll('.pd-settings-card').length, 7);
+    const said = host.querySelector('.pd-settings-card[data-card="ask"] .card-alert').textContent;
+    assert.match(said, /It may not have been saved/);
+    assert.match(said, /cannot be read/);
+    assert.equal(window.document.querySelector('.toast'), null);
+  }
+});
+
 test('Save sends only what changed; a cleared field is null; a 400 shows on its card', async () => {
   let reply = { status: 200, body: { ...VIEW, own: { 'run.engine': 'codex' } } };
   const { window, host, calls } = harness({ patch: () => reply });
@@ -92,6 +107,22 @@ test('a failed read says so instead of painting guesses', async () => {
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(host.querySelector('.pd-settings-error .ca-detail').textContent, 'boom');
   assert.equal(host.querySelector('.pd-settings-card'), null);
+  const { host: offline } = harness({ settings: () => { throw new TypeError('Failed to fetch'); } });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(offline.querySelector('.pd-settings-error .ca-detail').textContent, "Worca's server could not be reached. Try again once the connection is back.");
+});
+
+test('a save that never reached Worca says so in the app\'s words', async () => {
+  const { window, host } = harness({ patch: () => { throw new TypeError('Failed to fetch'); } });
+  for (let i = 0; i < 4; i++) await tick();
+  const input = field(host, 'askMaxTurns').querySelector('.inherit-input');
+  input.value = '12';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
+  for (let i = 0; i < 4; i++) await tick();
+  const alert = host.querySelector('.pd-settings-card[data-card="ask"] .card-alert.err');
+  assert.equal(alert.querySelector('.ca-title').textContent, 'It may not have been saved');
+  assert.match(alert.querySelector('.ca-detail').textContent, /^Worca's server could not be reached\. .*check what was changed/);
 });
 
 test('the Claude card says its step models apply to the Default workflow only (review I6)', async () => {

@@ -17,9 +17,10 @@
 
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { splitMessage } from './feedback.mjs';
-import { actionError, httpError } from './action-errors.mjs';
+import { actionError } from './action-errors.mjs';
+import { jsonFetch as api } from './http.mjs';
 import { hx } from './dom.mjs';
-import { setRunButton } from './icons.mjs';
+import { setRunButton, strokeSvg } from './icons.mjs';
 import { pageModel, calendarRange } from './scheduled-runs/schedule-model.mjs';
 import { inWords, dayTitle, timeOf, headline, runningWords, SCHEDULE_EXAMPLES } from './scheduled-runs/schedule-words.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
@@ -39,33 +40,22 @@ const RANGE_CAP = 10_000;
 const MORE_KEY = 'more:done';
 const DONE_HEAD = '#sx-done .sx-part h2';
 const PARTS = { needs: 'Needs you', timed: 'At a time', chains: 'One after another', done: 'Done' };
+const LIVE_RING = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle class="sx-live-track" cx="8" cy="8" r="6" stroke-width="2.5"></circle><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 37.7" transform="rotate(-90 8 8)"></circle></svg>';
+/** The page's drawings: each call gives a new node. */
 const ICON = {
-  repeat: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l3 3-3 3"></path><path d="M4 11V9a3 3 0 0 1 3-3h13"></path><path d="M7 21l-3-3 3-3"></path><path d="M20 13v2a3 3 0 0 1-3 3H4"></path></svg>',
-  chev: '<svg class="sx-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>',
-  plus: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
-  // A line's head marks: the ring of a run that works (a grey track, an ink arc) and the clock of a start time.
-  live: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle class="sx-live-track" cx="8" cy="8" r="6" stroke-width="2.5"></circle><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 37.7" transform="rotate(-90 8 8)"></circle></svg>',
-  clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>',
+  repeat: () => strokeSvg(document, ['M17 3l3 3-3 3', 'M4 11V9a3 3 0 0 1 3-3h13', 'M7 21l-3-3 3-3', 'M20 13v2a3 3 0 0 1-3 3H4'], { size: 13, stroke: 2.2 }),
+  chev: () => strokeSvg(document, 'M6 9l6 6 6-6', { size: 16, cls: 'sx-chev' }),
+  plus: () => strokeSvg(document, 'plus', { size: 12, stroke: 2.4 }),
+  // A line's head marks: the ring of a run that works (a grey track, an ink arc; not a drawing of the set, so it is
+  // parsed as XML) and the clock of a start time.
+  live: () => document.importNode(new DOMParser().parseFromString(LIVE_RING, 'image/svg+xml').documentElement, true),
+  clock: () => strokeSvg(document, 'clock', { size: 16, stroke: 2.2 }),
 };
 /** A line head's mark: its class and its drawing (none for the dots). */
 const MARKS = { live: ['sx-live-dot', ICON.live], time: ['sx-time-mark', ICON.clock], bad: ['sx-bad-dot', null], done: ['sx-done-dot', null], wait: ['sx-wait-dot', null] };
 
-/** A constant SVG string from ICON as a node, parsed as XML. */
-function svgIcon(markup) {
-  const doc = new DOMParser().parseFromString(markup.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '), 'image/svg+xml');
-  return document.importNode(doc.documentElement, true);
-}
-
 /** The shared builder on this page's document, plus an `icon` prop: a drawing from ICON, put before the kids. */
-const h = (tag, { icon, ...props } = {}, ...kids) => hx(document, tag, props, icon ? svgIcon(icon) : null, ...kids);
-
-async function api(method, url, body) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  let data = {};
-  try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) throw httpError(res, data);
-  return data;
-}
+const h = (tag, { icon, ...props } = {}, ...kids) => hx(document, tag, props, icon ? icon() : null, ...kids);
 
 /** The link a row key stands for: `s:<id>` (or a day view's `s:<id>@<ms>`) a series, `t:<id>` a ticket. */
 function hrefOfKey(key) {
@@ -315,7 +305,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
 
   function metaNode(row) {
     const meta = h('div', { class: 'sx-meta' });
-    if (row.series) meta.append(svgIcon(ICON.repeat));
+    if (row.series) meta.append(ICON.repeat());
     if (row.dot) meta.append(h('span', { class: `sx-out-dot is-${row.dot}`, 'aria-hidden': 'true' }));
     if (row.rule) meta.append(h('span', { class: 'sx-rule', text: row.rule }));
     if (row.rule && row.project) meta.append(h('span', { 'aria-hidden': 'true', text: '·' }));
@@ -331,7 +321,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return [
       h('div', { class: 'sx-time' }, h('span', { class: `sx-t1${row.t1 === 'Off' ? ' is-muted' : ''}`, text: row.t1 }), h('span', { class: 'sx-t2', text: row.t2 || '' })),
       h('div', { class: 'sx-mid' }, titleNode(row), metaNode(row)),
-      h('div', { class: 'sx-end' }, etaNode(row), chevron ? svgIcon(ICON.chev) : null),
+      h('div', { class: 'sx-end' }, etaNode(row), chevron ? ICON.chev() : null),
     ];
   }
 

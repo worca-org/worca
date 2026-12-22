@@ -1,6 +1,7 @@
 import { renderInheritField, readDirtyFields, inheritedOf } from './inherit-field.mjs';
 import { renderEngineSection, utilityId } from './engine-settings-view.mjs';
 import { notify, cardAlert } from './feedback.mjs';
+import { jsonResult, refusalText } from './http.mjs';
 import { mountExecEnvPanel } from './exec-env-project-view.mjs';
 import { tagLevel } from './ui-level.mjs';
 import { ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
@@ -111,17 +112,22 @@ export function mountProjectSettings(host, { projectKey, projectDir, fetchFn = (
     if (fixed && fixed.mode.value === 'fixed' && !fixed.picker.read()) { cardAlert(item.card, { title: 'Not saved', detail: SOURCE_BRANCH_TEXT.fixedPick }); return; }
     item.msg.textContent = Object.keys(patch).length ? '' : 'Nothing changed.';
     if (!Object.keys(patch).length) return;
-    let response; let data;
-    try { response = await fetchFn(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }); data = await response.json(); }
-    catch (error) { cardAlert(item.card, { title: 'Not saved', detail: error?.message || 'Worca did not answer.' }); return; }
-    if (!response.ok) { cardAlert(item.card, { title: 'Not saved', detail: data?.error || `The server answered ${response.status}.` }); return; }
+    const { ok, status, data } = await jsonResult('PATCH', url, patch, { fetch: fetchFn });
+    if (!ok) { cardAlert(item.card, { title: status ? 'Not saved' : 'It may not have been saved', detail: refusalText(status, data) }); return; }
+    // A body that cannot be read comes back as {}: nothing to paint, and the edits of the other cards stay.
+    if (!data.own || !data.layers) { cardAlert(item.card, { title: 'It may not have been saved', detail: 'The answer cannot be read. Reload the page to see the settings as they are.' }); return; }
     render(data);
     notify({ tone: 'ok', title: 'Saved', detail: 'New runs of this project use it.' }, { doc });
   };
   const reload = async () => {
     // Apart from the settings Promise.all: its one catch would turn a failed list into "could not be read".
     const execEnvsP = fetchFn('/api/exec-envs').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    try { const [settings, config] = await Promise.all([fetchFn(url), fetchFn(`/api/config?projectDir=${encodeURIComponent(projectDir)}`)]); const data = await settings.json(); const cfg = await config.json(); catalog = cfg.models || []; if (!settings.ok) throw new Error(data.error);
+    try {
+      const [settings, config] = await Promise.all([url, `/api/config?projectDir=${encodeURIComponent(projectDir)}`].map((u) => jsonResult('GET', u, null, { fetch: fetchFn })));
+      for (const r of [settings, config]) if (r.status === 0) throw new Error(refusalText(0, null, 'GET'));
+      const { data } = settings;
+      if (!settings.ok) throw new Error(refusalText(settings.status, data));
+      catalog = config.data.models || [];
       const d = await execEnvsP;
       execEnvOptions = Array.isArray(d?.execEnvs) ? d.execEnvs.map(({ name, label }) => ({ value: name, label })) : null;
       render(data); } catch (error) { const box = doc.createElement('section'); box.className = 'card pd-settings-error'; cardAlert(box, { title: 'Project settings could not be read', detail: error?.message || '' }); host.replaceChildren(box); } };

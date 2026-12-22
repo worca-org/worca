@@ -14,6 +14,7 @@ import { safeAgentIcon, agentIconOf, SCRIPT_GLYPH, thumbnailFor } from '../graph
 import { classifyLoops } from '../../../src/shared/graph/loops.mjs';
 import { DND_TYPE, FLOW_CARDS } from './shell.mjs';
 import { toggleMenu } from './menu.mjs';
+import { h as make, svg as svgNode } from '../dom.mjs';
 import { iconSvg } from '../icons.mjs';
 import { isBuiltinWorkflow, isReservedWorkflowId } from '../graph/composer.mjs';
 
@@ -104,13 +105,11 @@ export function workflowDomains(list) {
  */
 export function createLibrary({ doc, host, actions }) {
   const win = doc.defaultView || globalThis;
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const act = (name, ...args) => { const fn = actions && actions[name]; return typeof fn === 'function' ? fn(...args) : undefined; };
   const svg = (body, viewBox = '0 0 24 24') => {
-    const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', viewBox); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
+    const s = svgNode(doc, 'svg', { viewBox, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round',
+      'stroke-linejoin': 'round', 'aria-hidden': 'true' });
     s.innerHTML = body;                                 // repo-shipped glyphs or safeAgentIcon output only
     return s;
   };

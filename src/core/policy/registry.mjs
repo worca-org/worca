@@ -21,6 +21,7 @@ import { normaliseDimension, MAX_DIMENSIONS } from '../../shared/tag-dimensions.
 import { MODEL_ROLES, TEAM_ROLE_HARNESSES } from '../../shared/model-roles.mjs';
 import { ENGINES } from '../../shared/engine-switch.mjs';
 import { PR_OPEN } from '../../shared/pr-auto.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const POLICY_SCHEMA = 1;
 export const KINDS = Object.freeze(['default', 'soft', 'hard']);
@@ -31,8 +32,6 @@ export const WINDOWS = Object.freeze(['weekly', 'monthly']);
 export const TEXT_MAX = 200;
 // settings.mjs UI_LEVELS (not importable here: the registry stays a leaf); test/policy-registry.test.mjs pins equality.
 const SETUP_UI_LEVELS = Object.freeze(['simple', 'advanced', 'expert']);
-// `EFFORTS` (below) is the Claude scale; Codex roles use this one.
-const ROLE_CODEX_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 
 const GROUPS = Object.freeze({
   cost: 'Cost', ask: 'Chat', guardrails: 'Guardrails', models: 'Models', setup: 'Setup', plugins: 'Plugins', runs: 'Runs',
@@ -115,7 +114,7 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/\-[\]]{0,199}$/;   // `/`: a Goose or OpenCode id is provider/model
 const PLUGIN_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-// Zero-import leaves only: model-env for the bridged-model `upstream` validator every
+// Leaves only, which import no core module: model-env for the bridged-model `upstream` validator every
 // catalog layer shares (model-bridge-design.md §6.3), night/config for the night.* rules.
 import { assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem, MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, modelIdProblem, effortsForEngine, defaultEffortsFor } from '../model-env.mjs';
 import { fieldError as nightFieldError, NIGHT_EFFORTS } from '../night/config.mjs';
@@ -124,7 +123,6 @@ import { validateMcpDefinition, screenNonSecretValue, SERVER_NAME_RE } from '../
 // Skill names (skills registry spec §2b-9, the Agent Skills rule; two names are reserved): a pure leaf.
 import { SKILL_NAME_RE, SKILL_NAME_MAX, RESERVED_SKILL_NAMES } from '../skills-registry/ids.mjs';
 
-const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const clip = (v, max = TEXT_MAX) => {
   if (v == null) return null;
   const s = String(v).replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').replace(/ {2,}/g, ' ').trim();
@@ -151,7 +149,7 @@ const MCP_VALUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
 const shown = (x) => (typeof x === 'string' ? x : JSON.stringify(x) ?? String(x));
 /** One `mcp.required` entry → { entry } normalised (§4.1 shape, defaults filled), or { error }. */
 function normalizeMcpEntry(e) {
-  if (!isPlainObject(e)) return { error: 'must be an object' };
+  if (!isObj(e)) return { error: 'must be an object' };
   const { values: rawValues, ...rest } = e;
   let entry; let fields = null;
   if (rest.plugin !== undefined) {
@@ -167,7 +165,7 @@ function normalizeMcpEntry(e) {
     fields = new Map(def.fields.map((f) => [f.key, f]));
   }
   if (rawValues !== undefined) {
-    if (!isPlainObject(rawValues)) return { error: 'values must be an object' };
+    if (!isObj(rawValues)) return { error: 'values must be an object' };
     const values = {};
     for (const [k, v] of Object.entries(rawValues)) {
       const f = fields ? fields.get(k) : null;
@@ -181,7 +179,7 @@ function normalizeMcpEntry(e) {
   }
   return { entry };
 }
-const mcpLabel = (e, i) => (!isPlainObject(e) ? `entry ${i + 1}`
+const mcpLabel = (e, i) => (!isObj(e) ? `entry ${i + 1}`
   : typeof e.plugin === 'string' ? `${e.plugin}/${shown(e.server)}` : typeof e.name === 'string' ? e.name : `entry ${i + 1}`);
 /** Keep the valid `mcp.required` entries; one "<label>: <why>" per dropped entry (a bad entry never drops the field). */
 function normalizeMcpRequired(list) {
@@ -210,14 +208,14 @@ export function mcpListComplete(warnings = []) {
 const SKILL_PLUGIN_RE = /^(?=.{1,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 /** One `skills.required` entry → { entry: { plugin, skill } } (other keys dropped), or { error }. Plugin skills only (F8). */
 function normalizeSkillEntry(e) {
-  if (!isPlainObject(e)) return { error: 'must be an object' };
+  if (!isObj(e)) return { error: 'must be an object' };
   if (e.plugin === undefined) return { error: 'an entry is { "plugin", "skill" }; plugin skills only' };
   if (!(typeof e.plugin === 'string' && SKILL_PLUGIN_RE.test(e.plugin))) return { error: `plugin "${shown(e.plugin)}" is not a valid plugin name` };
   if (!(typeof e.skill === 'string' && e.skill.length <= SKILL_NAME_MAX && SKILL_NAME_RE.test(e.skill))) return { error: `skill "${shown(e.skill)}" is not a valid skill name` };
   if (RESERVED_SKILL_NAMES.includes(e.skill)) return { error: `skill "${e.skill}" is a reserved name` };
   return { entry: { plugin: e.plugin, skill: e.skill } };
 }
-const skillLabel = (e, i) => (isPlainObject(e) && typeof e.plugin === 'string' ? `${e.plugin}/${shown(e.skill)}` : `entry ${i + 1}`);
+const skillLabel = (e, i) => (isObj(e) && typeof e.plugin === 'string' ? `${e.plugin}/${shown(e.skill)}` : `entry ${i + 1}`);
 /** Keep the valid `skills.required` entries; one "<label>: <why>" per dropped entry (a bad entry never drops the field). */
 export function normalizeSkillsRequired(list) {
   const value = []; const dropped = [];
@@ -282,10 +280,10 @@ function baseError(meta, value) {
       if (meta.domains) { for (const x of value) { const e = domainError(x); if (e) return e; } }
       return null;
     case 'steps': {
-      if (!isPlainObject(value)) return 'must be an object of role → { model, effort }';
+      if (!isObj(value)) return 'must be an object of role → { model, effort }';
       for (const [role, sel] of Object.entries(value)) {
         if (!/^[a-z][a-z0-9-]{0,63}$/i.test(role)) return `role "${role}" is not a valid agent key`;
-        if (!isPlainObject(sel)) return `role "${role}" must be { model, effort }`;
+        if (!isObj(sel)) return `role "${role}" must be { model, effort }`;
         if (sel.model != null && !(typeof sel.model === 'string' && MODEL_ID_RE.test(sel.model))) return `role "${role}": model must be a model id`;
         if (sel.effort != null && !EFFORTS.includes(sel.effort)) return `role "${role}": effort must be one of ${EFFORTS.join(' | ')}`;
       }
@@ -294,12 +292,12 @@ function baseError(meta, value) {
     case 'plugins': {
       if (!Array.isArray(value)) return 'must be a list of { name, marketplace, minVersion?, config? }';
       for (const p of value) {
-        if (!isPlainObject(p)) return 'every entry must be an object';
+        if (!isObj(p)) return 'every entry must be an object';
         if (!(typeof p.name === 'string' && PLUGIN_NAME_RE.test(p.name))) return `"${p?.name}" is not a valid plugin name`;
         if (p.marketplace != null && !(typeof p.marketplace === 'string' && p.marketplace.trim())) return `${p.name}: marketplace must be a string`;
         if (p.minVersion != null && !(typeof p.minVersion === 'string' && SEMVER_RE.test(p.minVersion))) return `${p.name}: minVersion must be a version like 1.2.0`;
         if (p.config != null) {
-          if (!isPlainObject(p.config)) return `${p.name}: config must be an object`;
+          if (!isObj(p.config)) return `${p.name}: config must be an object`;
           for (const [k, v] of Object.entries(p.config)) {
             if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return `${p.name}: config.${k} must be a string, number or boolean`;
             if (typeof v === 'string' && looksLikeSecret(v)) return `${p.name}: config.${k} looks like a secret; secrets never go on the branch`;
@@ -308,7 +306,7 @@ function baseError(meta, value) {
       }
       return null;
     }
-    case 'criteria': return isPlainObject(value) ? null : 'must be an object of criterion → weight';
+    case 'criteria': return isObj(value) ? null : 'must be an object of criterion → weight';
     case 'mcpServers':
       if (!Array.isArray(value)) return 'must be a list of MCP server entries';
       return normalizeMcpRequired(value).dropped[0] ?? null;
@@ -319,23 +317,23 @@ function baseError(meta, value) {
       if (!Array.isArray(value)) return 'must be a list of { key, label, values?, required? }';
       return normalizeTagDimensions(value).dropped[0] ?? null;
     case 'roles': {
-      if (!isPlainObject(value)) return 'must be an object of harness → { deep, everyday, quick }';
+      if (!isObj(value)) return 'must be an object of harness → { deep, everyday, quick }';
       for (const [hn, roles] of Object.entries(value)) {
         if (!TEAM_ROLE_HARNESSES.includes(hn)) return `harness "${hn}" has no team model roles (accepts ${TEAM_ROLE_HARNESSES.join(' | ')})`;
-        if (!isPlainObject(roles)) return `${hn} must be an object of role → { model, effort }`;
+        if (!isObj(roles)) return `${hn} must be an object of role → { model, effort }`;
         for (const [r, sel] of Object.entries(roles)) {
           if (!MODEL_ROLES.includes(r)) return `${hn}: role "${r}" is not one of ${MODEL_ROLES.join(' | ')}`;
-          if (!isPlainObject(sel) || !(typeof sel.model === 'string' && MODEL_ID_RE.test(sel.model))) return `${hn}.${r}: model must be an upstream model id`;
+          if (!isObj(sel) || !(typeof sel.model === 'string' && MODEL_ID_RE.test(sel.model))) return `${hn}.${r}: model must be an upstream model id`;
           for (const k of Object.keys(sel)) if (k !== 'model' && k !== 'effort') return `${hn}.${r}: unknown field "${k}"`;
           // Codex takes its own effort scale (minimal | low | medium | high | xhigh | max | ultra).
-          const allowed = hn === 'codex' ? ROLE_CODEX_EFFORTS : EFFORTS;
+          const allowed = hn === 'claude' ? EFFORTS : effortsForEngine(hn);
           if (sel.effort != null && !allowed.includes(sel.effort)) return `${hn}.${r}: effort must be one of ${allowed.join(' | ')}`;
         }
       }
       return null;
     }
     case 'record': {
-      if (!isPlainObject(value)) return 'must be an object';
+      if (!isObj(value)) return 'must be an object';
       const words = { bool: 'true or false', int: 'a whole number', string: 'a non-empty string', 'string[]': 'a list of non-empty strings' };
       const okText = (x) => typeof x === 'string' && x.trim() && x.length <= TEXT_MAX;
       for (const [k, v] of Object.entries(value)) {
@@ -361,7 +359,7 @@ function baseError(meta, value) {
 export function normalizeEntry(key, raw) {
   const meta = fieldMeta(key);
   if (!meta) return { entry: null, warning: `unknown field ${key}` };
-  if (!isPlainObject(raw)) return { entry: null, warning: `${key}: not an object` };
+  if (!isObj(raw)) return { entry: null, warning: `${key}: not an object` };
   let kind = KINDS.includes(raw.kind) ? raw.kind : null;
   if (!kind) return { entry: null, warning: `${key}: kind must be one of ${KINDS.join(' | ')}` };
   let warning = null;
@@ -397,7 +395,7 @@ export function effectiveKind(meta, kind) {
 function normalizeFieldMap(raw, warnings, prefix = '') {
   const out = {};
   if (raw == null) return out;
-  if (!isPlainObject(raw)) { warnings.push(`${prefix || 'fields'}: not an object — ignored`); return out; }
+  if (!isObj(raw)) { warnings.push(`${prefix || 'fields'}: not an object — ignored`); return out; }
   for (const key of Object.keys(raw)) {
     if (prefix === 'workspaceRuns' && fieldMeta(key)?.workspaceRuns === false) { warnings.push(`workspaceRuns.${key}: not allowed for workspace runs; dropped`); continue; }
     const { entry, warning, dropped = [] } = normalizeEntry(key, raw[key]);
@@ -413,7 +411,7 @@ function normalizeGuardrailSets(raw, warnings) {
   if (!Array.isArray(raw)) { warnings.push('catalogs.guardrailSets: not a list; ignored'); return []; }
   const out = []; const seen = new Set();
   for (const s of raw) {
-    if (!isPlainObject(s) || typeof s.id !== 'string' || !GUARDRAIL_ID_RE.test(s.id)) { warnings.push('catalogs.guardrailSets: an entry without a valid id was dropped'); continue; }
+    if (!isObj(s) || typeof s.id !== 'string' || !GUARDRAIL_ID_RE.test(s.id)) { warnings.push('catalogs.guardrailSets: an entry without a valid id was dropped'); continue; }
     const id = s.id.toLowerCase();
     if (seen.has(id)) { warnings.push(`catalogs.guardrailSets: duplicate id ${s.id} dropped`); continue; }
     seen.add(id);
@@ -433,7 +431,7 @@ function normalizeModels(raw, warnings) {
   if (!Array.isArray(raw)) { warnings.push('catalogs.models: not a list; ignored'); return []; }
   const out = []; const seen = new Set();
   for (const m of raw) {
-    if (!isPlainObject(m) || typeof m.id !== 'string' || !MODEL_ID_RE.test(m.id)) { warnings.push('catalogs.models: an entry without a valid id was dropped'); continue; }
+    if (!isObj(m) || typeof m.id !== 'string' || !MODEL_ID_RE.test(m.id)) { warnings.push('catalogs.models: an entry without a valid id was dropped'); continue; }
     const lc = m.id.toLowerCase();
     if (seen.has(lc)) { warnings.push(`catalogs.models: duplicate id ${m.id} dropped`); continue; }
     const entry = { id: m.id, label: clip(typeof m.label === 'string' && m.label.trim() ? m.label : m.id, 80) };
@@ -463,7 +461,7 @@ function normalizeModels(raw, warnings) {
       entry.engine = 'codex';
     }
     if (m.env != null) {
-      if (!isPlainObject(m.env)) { warnings.push(`catalogs.models: ${m.id}: env is not an object; dropped`); continue; }
+      if (!isObj(m.env)) { warnings.push(`catalogs.models: ${m.id}: env is not an object; dropped`); continue; }
       const env = {}; let bad = null;
       for (const [k, v] of Object.entries(m.env)) {
         if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(k)) { bad = `env key ${k} is not a valid variable name`; break; }
@@ -507,7 +505,7 @@ function normalizeModels(raw, warnings) {
  */
 export function normalizePolicyDoc(raw) {
   const warnings = [];
-  if (!isPlainObject(raw)) return { doc: null, warnings: ['policy.json is not a JSON object'], unknownSchema: false, delegateTo: null };
+  if (!isObj(raw)) return { doc: null, warnings: ['policy.json is not a JSON object'], unknownSchema: false, delegateTo: null };
   const schema = Number.isInteger(raw.schema) ? raw.schema : 1;
   if (schema > POLICY_SCHEMA) return { doc: null, warnings: [`policy.json schema ${schema} needs a newer Worca (this one reads ${POLICY_SCHEMA})`], unknownSchema: true, delegateTo: null };
   const delegateTo = typeof raw.delegateTo === 'string' && raw.delegateTo.trim() ? raw.delegateTo.trim().toLowerCase() : null;
@@ -581,8 +579,8 @@ export function serializePolicyDoc(doc) {
 /** Rank a guardrail tier (or a set's contents) for the minimum-tier rule: permissive < normal < secure. */
 export function tierRank(idOrSet) {
   if (typeof idOrSet === 'string') { const i = TIERS.indexOf(idOrSet); return i === -1 ? null : i; }
-  if (!isPlainObject(idOrSet)) return null;
-  const s = idOrSet.settings && isPlainObject(idOrSet.settings) ? idOrSet.settings : idOrSet;
+  if (!isObj(idOrSet)) return null;
+  const s = idOrSet.settings && isObj(idOrSet.settings) ? idOrSet.settings : idOrSet;
   if (s.envScrub === true) return 2;
   if ((Array.isArray(s.deny) && s.deny.length) || (Array.isArray(s.protectedPaths) && s.protectedPaths.length)) return 1;
   return 0;

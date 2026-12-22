@@ -7,13 +7,15 @@
 // .mdl-pick (span.mdl-pick-text, span.mdl-pick-eff, a chevron icon; .inherit when the row follows something) and gets
 // aria-expanded from here while its menu is open. The open/close lifecycle (one open picker per document, Escape,
 // outside press and focus, scroll and resize, the anchor leaving the document) is open-picker.mjs's.
-import { runsOn, modelGroups, effortsOn, HARNESS_EFFORTS } from '../../../src/shared/connections.mjs';
+import { modelGroups, effortsOn, HARNESS_EFFORTS } from '../../../src/shared/connections.mjs';
 import { CLI_DECIDES, isCliDecides } from '../../../src/shared/model-roles.mjs';
 import { displayName } from './catalogue-model.mjs';
+import { splitModels } from './model-family.mjs';
 import { modelMark } from './brand-marks.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
-import { icon } from '../icons.mjs';
+import { checkMark } from '../ask/composer-parts.mjs';
 import { openPicker } from './open-picker.mjs';
+import { h as make } from '../dom.mjs';
 
 const str = (v) => (typeof v === 'string' && v ? v : '');
 const modelOf = (value) => (value && typeof value === 'object' ? str(value.model) : '');
@@ -26,46 +28,15 @@ const shape = (model, effort) => (model || effort ? { ...(model ? { model } : {}
 const withUpstream = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
 const missingText = (id) => `${id} (not in the catalog)`;
 
-/** The family a built-in belongs to, so only the newest of each is up front (ask-panel.mjs familyKey, model-pills). */
-function familyKey(m) {
-  if ((m.engine || 'claude') === 'copilot' && m.id.startsWith('copilot/')) {
-    return `copilot:${(m.id.slice('copilot/'.length).match(/^[a-z]+(?:-[a-z]+)*/) || ['other'])[0]}`;
-  }
-  const fam = (m.id.match(/^claude-(opus|fable|sonnet|haiku)-/) || [])[1];
-  if (fam) return `claude:${fam}`;
-  const codexFam = (m.engine || 'claude') === 'codex' && (m.id.match(/^gpt-[\d.]+-([a-z][a-z0-9-]*)$/) || [])[1];
-  if (codexFam) return `codex:${codexFam}`;
-  if (m.custom === 'plugin' && m.plugin) return `plugin:${m.plugin}`;
-  return 'other';
-}
-
 /** The /api/config row's name: displayName with upstream filled from upstreamModel. */
 export function modelName(m) {
   if (!m || typeof m !== 'object') return '';
   return displayName(withUpstream(m));
 }
 
-/** The short list and the rest, for one harness (runsOn). Order of checks: the current id → primary (even hidden or
- *  blocked, even from another harness) and its family counts as seen; not on the harness → dropped; hidden → dropped;
- *  needsSignIn → rest, { blocked: true, hint } where hint = signInReason 'no_key' ? "Needs key" : "Needs sign-in";
- *  custom === 'global' → primary; first of its family → primary; else rest. Families are met in catalogue order, as
- *  the Chat picker's: one met before the current id keeps its place. Entries are { ...row, blocked?, hint? } copies in
- *  catalogue order. */
+/** The short list and the rest, for one harness: model-family.mjs's split with a signed-out model kept as a disabled row. */
 export function splitForPicker(catalog, engine, current = '') {
-  const primary = [];
-  const rest = [];
-  const seen = new Set();
-  for (const m of rowsOf(catalog)) {
-    if (current && m.id === current) { primary.push({ ...m }); seen.add(familyKey(m)); continue; }
-    if (!runsOn(m, engine)) continue;
-    if (m.hidden) continue;
-    if (m.needsSignIn) { rest.push({ ...m, blocked: true, hint: m.signInReason === 'no_key' ? 'Needs key' : 'Needs sign-in' }); continue; }
-    if (m.custom === 'global') { primary.push({ ...m }); continue; }
-    const fam = familyKey(m);
-    if (seen.has(fam)) rest.push({ ...m });
-    else { seen.add(fam); primary.push({ ...m }); }
-  }
-  return { primary, rest };
+  return splitModels(rowsOf(catalog), { current, engine: engine || 'claude', blocked: 'row' });
 }
 
 /** One pane's rows. pane: 'main' | 'effort' | 'more'.
@@ -169,19 +140,6 @@ export function pickLabel(value, catalog) {
 }
 
 // ---- the open menu ---------------------------------------------------------------------------------------------------
-function make(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
-/** span.ask-model-check: the Chat picker's tick. */
-function checkMark(doc) {
-  const c = make(doc, 'span', 'ask-model-check');
-  c.append(icon(doc, 'check', 12));
-  return c;
-}
 
 /** Why a disabled item is off, for its title. */
 function offTitle(item, { model, modelOnly }) {

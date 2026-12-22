@@ -4,13 +4,15 @@
 // through it. fs posture mirrors run-context.mjs: ENOENT is a normal, silent
 // outcome; a REAL read error is reported through `onError` and skipped; nothing
 // here throws on a missing source. Every store write is preceded by a snapshot.
-import { readFile, writeFile, readdir, mkdir, rm, rename, cp, realpath, stat } from 'node:fs/promises';
+import { readFile, readdir, mkdir, rm, cp, realpath, stat } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+import { writeFileAtomic } from './fs-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 import { teamMemoryEnabled } from './settings.mjs';
 import { isValidSkillName } from './skills.mjs';
 import { parseFrontmatter, stripFrontmatter } from './frontmatter.mjs';
+import { plural } from '../shared/text.mjs';
 
 export const MEMORY_DIR = 'memory';
 export const HOOK_MAX_CHARS = 160;
@@ -158,13 +160,10 @@ async function readTextMaybe(p, onError) {
   try { return await readFile(p, 'utf8'); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
-let tmpSeq = 0;   // two writers in one process (parallel executions, several live runs) must never share a temp name
-/** Atomic text write: temp file beside the target + rename (POSIX and Windows). */
+/** Atomic text write that makes the folder first. */
 async function writeAtomic(p, text) {
   await mkdir(resolve(p, '..'), { recursive: true });
-  const tmp = `${p}.tmp-${process.pid}-${Date.now()}-${++tmpSeq}`;
-  try { await writeFile(tmp, text, 'utf8'); await rename(tmp, p); }
-  catch (err) { await rm(tmp, { force: true }).catch(() => {}); throw err; }
+  await writeFileAtomic(p, text);
 }
 /** The scope dir, created and PROVEN to live under the store root. A scope dir that is a
  *  symlink or junction out of the root would carry writeAtomic's temp file + rename (and
@@ -542,7 +541,6 @@ export function renderMemoryBlock(sections, { engine = 'claude', teamDir = null,
 
 // ── health (§8) ──────────────────────────────────────────────────────────────
 const DEFAULT_DEFRAG = Object.freeze({ writes: 10, files: 30, bytesPct: 60, alwaysOnBytes: 16384 });
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const names = (list) => `${list.slice(0, 3).map((e) => `${e.name}.md`).join(', ')}${list.length > 3 ? ', …' : ''}`;
 
 /**

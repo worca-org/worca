@@ -14,8 +14,10 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
     { url: 'http://localhost/#marketplace/installed' }));
   const doc = window.document;
   const calls = [];
-  const api = async (method, url, body) => {
+  const asked = [];   // the calls marked `asks`: a POST that stores nothing
+  const api = async (method, url, body, opts) => {
     calls.push([method, url, body]);
+    if (opts?.asks) asked.push([method, url, body]);
     const r = routes[`${method} ${url}`];
     return (typeof r === 'function' ? await r(body || {}) : r) || fail(404, { error: 'no route' });
   };
@@ -40,6 +42,6 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
     confirmModal: async (o) => { calls.push(['confirm', o.title]); return confirms.length ? confirms.shift() : true; },
     promptModal: async (o) => { calls.push(['prompt', o.title, o.message || '']); return prompts.length ? prompts.shift() : null; },
   };
-  return { window, doc, calls, page, deps, notified, navigated, waits,
+  return { window, doc, calls, asked, page, deps, notified, navigated, waits,
     wait: async (ms) => { waits.push(ms); clock += ms; }, now: () => clock };
 }

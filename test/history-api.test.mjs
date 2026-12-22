@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { writeStoreMeta } from '../src/core/artifacts.mjs';
-import { writeClarify, writeReview } from '../src/core/artifacts.mjs';
+import { writeClarify, writeReview, listPipelines, listAllPipelines } from '../src/core/artifacts.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -207,4 +207,24 @@ test('GET /api/history: a run the reviewer stopped carries reviewStop { reason }
   const row = j.pipelines.find((p) => p.id === rv.id);
   assert.deepEqual(row.reviewStop, { reason: 'the plan said stop' });
   assert.equal('reviewStop' in j.pipelines.find((p) => p.id === alphaId), false);
+});
+
+test('a run reads the same in its project\'s list and in the list of all runs, facts of its resume point and outcome included', async () => {
+  const dir = tmpDir('worca-cc-histapi-facts-');
+  const modelConfirm = { model: 'claude-fable-5-1', reason: 'premium' };
+  const { id, key } = await seedPipeline(dir, { title: 'Every fact', status: 'interrupted', startedAt: '2026-06-03T00:00:00Z',
+    totalCostUsd: 1.5, totalActiveMs: 4000, runEngine: 'codex', runEngines: ['codex', 'claude'], endReached: false,
+    openIssues: [{ nodeId: 'n_review', count: 2 }, { nodeId: 'n_design', count: 1 }], reviewStop: { reason: 'not safe', nodeId: 'n_review' },
+    resumePoint: { version: 2, kind: 'boundary', pauseReason: 'usage_limit', pauseDetail: 'You hit your limit', limitEngine: 'codex',
+      limitResetAt: '2026-06-03T15:00:00.000Z', limitScope: 'model', limitModel: 'gpt-5.5-codex', modelConfirm } });
+  const [own] = await listPipelines(dir);
+  assert.equal(own.id, id);
+  const { projectKey, projectName, projectDir, ...listed } = (await listAllPipelines()).find((p) => p.id === id);
+  assert.equal(projectKey, key);
+  assert.deepEqual(listed, own, 'the list of all runs adds only which project a run is of');
+  // resumable is false, not absent: there is a resume point, but this project is not onboarded.
+  const facts = { pauseReason: 'usage_limit', pauseDetail: 'You hit your limit', limitEngine: 'codex', limitResetAt: '2026-06-03T15:00:00.000Z',
+    limitScope: 'model', limitModel: 'gpt-5.5-codex', modelConfirm, resumable: false, runEngine: 'codex', runEngines: ['codex', 'claude'],
+    openIssueCount: 3, endReached: false, reviewStop: { reason: 'not safe' }, totalCostUsd: 1.5, totalActiveMs: 4000 };
+  assert.deepEqual(Object.fromEntries(Object.keys(facts).map((k) => [k, own[k]])), facts);
 });

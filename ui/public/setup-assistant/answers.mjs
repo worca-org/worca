@@ -9,6 +9,7 @@ import { runsOn } from '../../../src/shared/connections.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 /** The guide's steps, in order. Applying and Ready are screens, not steps. */
 export const GUIDE_STEPS = Object.freeze([
@@ -84,7 +85,6 @@ function same(a, b) {
   const ka = Object.keys(a).filter((k) => a[k] != null); const kb = Object.keys(b).filter((k) => b[k] != null);
   return ka.length === kb.length && ka.every((k) => same(a[k], b[k]));
 }
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 const checkOf = (detect, id) => (detect?.checks || []).find((c) => c?.id === id);
 const uniq = (list) => [...new Set(list)];
@@ -278,14 +278,14 @@ export function initialAnswers({ saved, detect = null, entry = 'first', step = n
     if (!WORK_KEYS.includes(k)) continue;
     const blank = Array.isArray(savedKeys) ? !savedKeys.includes(k) : a.work[k] == null;
     if (entry !== 'team' && !(entry === 'first' && blank)) continue;
-    a.work[k] = isRecord(v) && isRecord(a.work[k]) ? { ...a.work[k], ...structuredClone(v) } : structuredClone(v);
+    a.work[k] = isObj(v) && isObj(a.work[k]) ? { ...a.work[k], ...structuredClone(v) } : structuredClone(v);
     a.found.team.push(`work.${k}`);
   }
   // #1450: each empty Claude Code / Codex role starts on Worca's default (GET /api/settings roleDefaults), so the
   // person sees and saves a model for it; a saved or team role is never replaced, nor a "Let <tool> decide".
   a.found.defaults = [];
   const st = saved.settings || {};
-  for (const [harness, picks] of Object.entries(isRecord(st.roleDefaults) ? st.roleDefaults : {})) {
+  for (const [harness, picks] of Object.entries(isObj(st.roleDefaults) ? st.roleDefaults : {})) {
     if (harness === 'claude' && st.claudeAuth === 'signed-out') continue;
     for (const [role, pick] of Object.entries(picks || {})) {
       const cur = a.models.modelRoles?.[harness]?.[role];
@@ -304,7 +304,7 @@ export function initialAnswers({ saved, detect = null, entry = 'first', step = n
 function pickedHarnesses(runEngine, savedRoles, detect) {
   const pickable = pickableHarnesses(detect);
   const first = runEngine || (pickable.includes('claude') ? 'claude' : pickable[0]);
-  const hasRole = (h) => Object.values(isRecord(savedRoles?.[h]) ? savedRoles[h] : {}).some((v) => v && (v.model || isCliDecides(v)));
+  const hasRole = (h) => Object.values(isObj(savedRoles?.[h]) ? savedRoles[h] : {}).some((v) => v && (v.model || isCliDecides(v)));
   const picked = new Set(first ? [first] : []);
   for (const h of pickable) if (hasRole(h)) picked.add(h);
   return ROLE_HARNESSES.filter((h) => picked.has(h)).concat([...picked].filter((h) => !ROLE_HARNESSES.includes(h)));
@@ -659,7 +659,8 @@ export function setupStepForSignIn(btn) { return btn?.dataset?.provider === 'cop
 
 // ── per-step differ and reset ──
 
-const roleNames = (answers) => new Set([
+/** Every model id a role or the Chat answer names: such a model is never dropped from an import list. */
+export const roleNames = (answers) => new Set([
   ...Object.values(answers.models?.modelRoles || {}).flatMap((h) => Object.values(h || {}).map((v) => v?.model)),
   answers.models?.askModel?.model,
 ].filter(Boolean));
@@ -860,7 +861,7 @@ const getPath = (o, path) => path.split('.').reduce((v, k) => (v == null ? undef
 function setPath(o, path, value) {
   const keys = path.split('.'); const last = keys.pop();
   let cur = o;
-  for (const k of keys) { if (!isRecord(cur[k])) cur[k] = {}; cur = cur[k]; }
+  for (const k of keys) { if (!isObj(cur[k])) cur[k] = {}; cur = cur[k]; }
   if (value === undefined) delete cur[last]; else cur[last] = clone(value);
 }
 /**

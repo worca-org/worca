@@ -1,20 +1,28 @@
 // ui/public/setup-assistant/ui.mjs — the setup guide's small DOM builders, shared by the shell and the step painters.
-// Pure DOM: every builder takes the document, and text always goes in as text (never markup).
+// Pure DOM: every builder takes the document, and text always goes in as text (never markup). Plus the one thing Welcome
+// and Harness both do from a button: Check again.
 import { copyButton, copyFromButton } from '../copy-button.mjs';
-import { h as el } from '../dom.mjs';
+import { button as domButton, h as el } from '../dom.mjs';
 
 /** `<tag class=cls>text</tag>`; `text` null leaves it empty. */
 export { el };
-/** A `type=button` button that runs `onClick`. */
-export function button(doc, text, cls, onClick) {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  if (onClick) b.addEventListener('click', onClick);
-  return b;
-}
+/** A `type=button` button that runs `onClick`; `cls` is its whole class. */
+export const button = (doc, text, cls, onClick) => domButton(doc, text, { cls, onClick });
 /** A `.badge` chip in one of the house tones (green, amber, grey, red, team). */
 export function badge(doc, tone, text) { return el(doc, 'span', `badge ${tone}`, text); }
 
+/**
+ * Check again: the machine check once more (the shell's recheck replaces S.detect and repaints). A failure is said on
+ * the step's own line, `S[lineKey]`. In place, like the button: a repaint would replace the pressed button while it is
+ * busy.
+ */
+export async function checkAgain(ctx, b, lineKey) {
+  if (ctx.S.claudeChecking) return;
+  ctx.set({ [lineKey]: '' }, { repaint: false });
+  b.closest('.sg-body')?.querySelector('.sg-check-line')?.remove();
+  const ok = await ctx.flows.recheck({ button: b });
+  if (!ok) ctx.set({ [lineKey]: ctx.S.claudeChecked });
+}
 
 /**
  * A copyable command: the command as `code`, then an icon-only copy button ("Copy command"). Icon-only on purpose: a

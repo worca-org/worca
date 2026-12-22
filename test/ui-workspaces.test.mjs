@@ -9,7 +9,7 @@ import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 import { confirmDialog, confirmChoice, dialogChoices, dialogText } from './helpers/confirm-modal.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { pressEscape } from './helpers/popups.mjs';
+import { discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const WS = [
   { id: 'wks-alpha-00000001', name: 'Alpha WS', description: '# Workspace: Alpha\n## Overview\ntwo svcs', projectPaths: ['/a/svc-iam', '/a/svc-ui'], projectKeys: ['k1', 'k2'], exists: [true, true], createdAt: '2026-09-01T10:00:00.000Z', updatedAt: '2026-09-18T10:00:00.000Z' },
@@ -635,6 +635,68 @@ test('#555 D10: two failed metrics-home saves leave exactly one .tm-home-err', a
   const errs = doc.querySelectorAll('#plugin-modal .tm-home-err');
   assert.equal(errs.length, 1, 'one error line, reused');
   assert.equal(errs[0].textContent, 'disk full');
+});
+
+// Each of these writes when its button is pressed, and an add starts a paid re-scan too: a question over it would promise
+// a way back that is gone.
+test('Add projects, Metrics home and Policy home wait for their write: no way out asks or closes, a second press sends nothing', async () => {
+  const [home, other] = WS[0].projectPaths;
+  const policy = { projects: [], homes: [], requirements: [], scopes: { projects: [], workspaces: [] }, workspaces: [{ id: WS[0].id, name: 'Alpha WS',
+    home: { state: 'ok', slug: 'acme/gateway', path: home }, members: [{ path: home, slug: 'acme/gateway', state: 'home' }, { path: other, slug: 'acme/console', state: 'own' }] }] };
+  const scan = { members: [home, other].map((path, i) => ({ path, key: `k${i + 1}`, slug: `acme/${i}`, hasOrigin: true, recordsLocally: true })) };
+  const pick = (window, input) => { input.checked = true; input.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  await checkRows([
+    { name: 'Add projects', tab: '', opener: '.wd-members-add', box: `input[value="${THIRD.path}"]`, send: 'Add', sent: { add: [THIRD.path] } },
+    { name: 'Metrics home: Save', tab: '/team', opener: '.ws-home-change', box: `input[value="${other}"]`, send: 'Save', sent: { metricsProject: other } },
+    { name: 'Metrics home: Clear home', tab: '/team', opener: '.ws-home-change', box: `input[value="${other}"]`, send: 'Clear home', sent: { metricsProject: null } },
+    { name: 'Policy home: Use this home', tab: '/team', opener: '.wsp-home-change', box: `input[value="${other}"]`, send: 'Use this home', sent: { policyProject: other } },
+    { name: 'Policy home: Clear home', tab: '/team', opener: '.wsp-home-change', box: `input[value="${other}"]`, send: 'Clear home', sent: { policyProject: null } },
+  ].map(({ name, tab, opener, box, send, sent }) => ({ name, run: async () => {
+    const writes = [];
+    let refuse = true;
+    let release;
+    const { window, show } = await boot({ fetchHandler: (u, opts) => {
+      if (u.includes('/api/team-metrics/scopes')) return answer(TM_SCOPES);
+      if (u.includes('/api/policy/scopes')) return answer(policy);
+      if (u.endsWith('/metrics-scan')) return answer(scan);
+      if (/\/api\/workspaces\/wks-alpha-00000001(\/members)?$/.test(u) && ['PATCH', 'POST'].includes(opts.method)) {
+        writes.push(JSON.parse(opts.body));
+        return new Promise((r) => { release = r; }).then(() => (refuse ? { ok: false, status: 500, json: async () => ({ error: 'disk full' }) }
+          : { ok: true, status: 200, json: async () => ({ workspace: WS[0], clearedHomes: [] }) }));
+      }
+      return withThird(u);
+    } });
+    const doc = window.document;
+    show(`workspaces/wks-alpha-00000001${tab}`);
+    await settle(8);
+    click(window, doc.querySelector(`#ws-detail ${opener}`));
+    await settle();
+    const modal = doc.getElementById('plugin-modal');
+    const open = () => !modal.classList.contains('hidden');
+    const button = (label) => [...doc.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === label);
+    pick(window, modal.querySelector(box));
+    click(window, button(send));
+    await settle();
+    assert.deepEqual(writes, [sent]);
+    for (const leave of [() => pressEscape(window), () => click(window, doc.getElementById('plugin-modal-close')), () => click(window, button('Cancel'))]) {
+      leave();
+      await settle(2);
+      assert.deepEqual([discardPrompt(doc), open()], [null, true]);
+    }
+    click(window, button(send));
+    await settle(2);
+    assert.equal(writes.length, 1, 'one write at a time');
+    release();
+    await settle();
+    assert.match(modal.textContent, /disk full/, 'the refusal lands where the person looks');
+    refuse = false;
+    click(window, button(send));
+    await settle(2);
+    assert.equal(writes.length, 2, 'a refusal frees the button');
+    release();
+    await settle();
+    assert.equal(open(), false);
+  } })));
 });
 
 // P5: a workspace may hold registered Folder projects (annotated vcs 'none' aligned with projectPaths).

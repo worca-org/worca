@@ -1,6 +1,7 @@
 import { runsOn, effortsOn } from '../../src/shared/connections.mjs';
 import { appendModelGroups } from './model-options.mjs';
 import { isCliDecides } from '../../src/shared/model-roles.mjs';
+import { h as node } from './dom.mjs';
 /** The model select's value for "Let <tool> decide" (#1450): read back as { cliDecides: true }, never a catalog id. */
 export const CLI_DECIDES_VALUE = '__cli__';
 export const INHERIT_HEAD = Object.freeze({ user: 'Same as my settings', team: 'Team default', default: 'Worca default' });
@@ -27,7 +28,6 @@ export function formatPair(value, catalog = [], fallback = null) {
   const name = value.model ? hit?.label || value.model : 'model default'; return value.effort ? `${name} · ${value.effort}` : name;
 }
 const STATE = new WeakMap();
-const node = (doc, tag, cls, text) => { const el = doc.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
 const option = (doc, value, label) => { const el = node(doc, 'option', null, label); el.value = value; return el; };
 function efforts(doc, select, spec, modelId, keep) {
   const hit = modelId ? (spec.catalog || []).find((model) => model?.id === modelId) : null;

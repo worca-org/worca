@@ -335,8 +335,8 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     let settled = false;
     const killTimer = setTimeout(() => { timedOut = true; killPluginChild(child, run.user); }, limit);
     const settle = (fn, v) => { if (!settled) { settled = true; clearTimeout(killTimer); fn(v); } };
-    child.stdout.setEncoding('utf8').on('data', (c) => { stdout += c; });
-    child.stderr.setEncoding('utf8').on('data', (c) => { stderr += c; });
+    child.stdout?.setEncoding('utf8').on('data', (c) => { stdout += c; });
+    child.stderr?.setEncoding('utf8').on('data', (c) => { stderr += c; });
     child.on('error', (err) => settle(rejectFrame, new PluginOpError('protocol', `plugin "${plugin}": spawn failed: ${err.message}`)));
     child.on('close', (code, signal) => {
       const answered = completeFrame(stdout);
@@ -372,7 +372,8 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
       settle(rejectFrame, new PluginOpError('protocol',
         `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${redactAskText(stdout).slice(0, 200)}`));
     });
-    child.stdin.end(payload); // config/secrets/state via stdin only
+    child.stdin?.on('error', () => {});   // it ended without reading its input: 'close' or 'error' answers
+    child.stdin?.end(payload); // config/secrets/state via stdin only
   });
 
   for (const l of Array.isArray(frame.logs) ? frame.logs : []) {

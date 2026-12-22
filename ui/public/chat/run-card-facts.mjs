@@ -12,21 +12,21 @@
 // paints (run-card-view.mjs).
 import { TERMINAL_RUN_STATUS, snapshotFromState } from '../ask-run-card.mjs';
 import { modelInput } from './run-model-input.mjs';
+import { createRunReads } from './run-source.mjs';
 import { lineCache } from '../run-line.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { runLine } from '../../../src/shared/run-line.mjs';
 import { lineEndFor, planRowsOf, runCardOf, workingAgentsOf } from '../../../src/shared/run-card.mjs';
 import { taskOfStepKey } from '../../../src/shared/chat-widgets/facts.mjs';
 import { readsLikeDocument } from '../../../src/shared/artifact-kinds.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
-const runUrl = (id) => `/api/ask/runs/${encodeURIComponent(id)}`;
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
 const filesUrl = (id, offset) => `/api/runs/${encodeURIComponent(id)}/artifacts${offset ? `?offset=${offset}` : ''}`;
 
 /** The most pages of a run's artifacts one read follows (200 rows each). */
 const FILE_PAGES = 10;
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A held run's status that means it ended (chat widgets fixes C4): an interrupted run is parked, not ended. */
 const ENDED_RUN = new Set([...TERMINAL_RUN_STATUS].filter((st) => st !== 'interrupted'));
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -59,16 +59,18 @@ function refFrom(ident, snap) {
 }
 
 /**
- * @param {{runStore?:object|null, fetch:Function, now?:()=>number, onChange:()=>void, canCreatePr?:()=>boolean,
+ * @param {{runStore?:object|null, fetch:Function, reads?:object|null, now?:()=>number, onChange:()=>void, canCreatePr?:()=>boolean,
  *   shown?:(follow:object)=>boolean, doc?:Document|null, rereadMs?:number, missingMs?:number, tickMs?:number,
- *   debounceMs?:number}} deps `shown(follow)` says whether that follow's card is on screen now (the tick asks it).
+ *   debounceMs?:number}} deps `reads` the panel's shared run reads (chat/run-source.mjs createRunReads; its own over
+ *   `fetch` without them); `shown(follow)` says whether that follow's card is on screen now (the tick asks it).
  * @returns {{want:(follows:object[])=>void, cardOf:(follow:object, opts?:{fileTaken?:boolean})=>object|null,
  *   agentsOf:(follow:object)=>object[],
  *   plansOf:(follow:object)=>({sub:string, rows:Array<{mark:string, text:string, end:string, opens?:object}>}|null),
  *   refOf:(follow:object)=>object, runsOf:(follow:object)=>Set<string>, again:(id:string)=>void, destroy:()=>void}}
  */
-export function createRunCardFacts({ runStore = null, fetch, now = () => Date.now(), onChange, canCreatePr = () => false,
+export function createRunCardFacts({ runStore = null, fetch, reads = null, now = () => Date.now(), onChange, canCreatePr = () => false,
   shown = () => true, doc = null, rereadMs = 30000, missingMs = 2000, tickMs = 1000, debounceMs = 400 }) {
+  const reader = (reads || createRunReads({ fetch, now, rereadMs })).reader();
   let destroyed = false;
   let wanted = [];                // the follows, in the column's order
   let ids = new Set();            // every run id (pipeline or live) a wanted follow names
@@ -76,7 +78,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
   const files = new Map();        // pipeline id → { list: null|array, inflight, readFor, again, timer, retry }
   const tasks = new Map();        // pipeline id → { value: null|array, readFor, want, inflight, timer }
   const readNo = new WeakMap();   // a REST snapshot → its read's number (the line cache's sequence)
-  let reads = 0;
+  let readCount = 0;
   const lines = lineCache(32);
   let queued = false;
   let ticker = null;
@@ -105,11 +107,12 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
 
   // ---- a run over REST (GET /api/ask/runs/:id) ----
 
-  async function readRun(id, e) {
+  /** `how`: createRunReads' three ways. Only the 30 s read of a run that goes on may take another reader's answer. */
+  async function readRun(id, e, how = 'fresh') {
     e.inflight = true;
     e.again = false;
     const forStatus = e.want;
-    const { status, body } = await getJson(runUrl(id));
+    const { status, body } = await reader[how](id);
     if (destroyed || rest.get(id) !== e) return;
     e.inflight = false;
     clearTimeout(e.timer);
@@ -119,6 +122,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     // C1: the server's own word that the run's ending is saved and its teardown still runs.
     const snap = read ? { ...read, finishing: body.finishing === true } : null;
     let after = 0;
+    let next = 'fresh';
     if (status === 404) {
       e.snap = null;
       e.failed = false;
@@ -131,10 +135,10 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     } else {
       e.failed = false;
       e.snap = snap;
-      reads += 1;
-      readNo.set(snap, reads);
+      readCount += 1;
+      readNo.set(snap, readCount);
       e.readFor = forStatus;
-      if (!snap.terminal) after = rereadMs;
+      if (!snap.terminal) { after = rereadMs; next = 'due'; }
       else if (snap.finishing) after = missingMs;     // the settle frame may never come (or name a run not held here)
     }
     // A frame asked again while this read was out, or a new ending came meanwhile: once more, now.
@@ -146,7 +150,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     if (after) {
       e.timer = setTimeout(() => {
         e.timer = null;
-        if (!destroyed && rest.get(id) === e && ids.has(id) && !e.inflight) readRun(id, e);
+        if (!destroyed && rest.get(id) === e && ids.has(id) && !e.inflight) readRun(id, e, next);
       }, after);
     }
     changed();
@@ -175,7 +179,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
       return e;
     }
     if (e.inflight || e.timer) return e;
-    if (e.snap === undefined) readRun(id, e);
+    if (e.snap === undefined) readRun(id, e, 'first');
     return e;
   }
 

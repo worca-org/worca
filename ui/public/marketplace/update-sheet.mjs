@@ -4,15 +4,9 @@
 import { createSheet } from './layers.mjs';
 import { newCard, needsTick, isIncluded, isReady, isUpToDate, footState, sheetTitle, previewedLabel } from './update-model.mjs';
 import { renderUpdateCard, renderUpdateFoot } from './update-view.mjs';
+import { h as make } from '../dom.mjs';
 
 const list = (v) => (Array.isArray(v) ? v : []);
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** The Update review controller. open(names?) reviews those plugins (default: every row with `latest`); it resolves
  *  once every card's preview has settled. */
@@ -70,7 +64,7 @@ export function createUpdateReview({ doc, win, page, deps }) {
   // anything else → its error. An answer for an open that is no longer current paints nothing.
   async function previewCard(cur, card) {
     if (!live(cur)) return;
-    const r = await deps.api('POST', url(card), {});
+    const r = await deps.api('POST', url(card), {}, { asks: true });
     if (!live(cur)) return;
     const p = r?.ok ? r.data?.preview : null;
     if (p && typeof p === 'object' && typeof p.candidateSha === 'string' && p.candidateSha) {   // apply binds to it

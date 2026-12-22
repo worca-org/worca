@@ -6,8 +6,8 @@
 import { resolvePath } from './paths.mjs';
 import { walkLayout, whenOk } from './layout.mjs';
 import { widgetClass } from './catalog.mjs';
+import { isObj } from '../is.mjs';
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const MAX_TABLE_ROWS = 10;
 const REPLY_HINT_FIELDS = 3;
 const ROW_WIDGETS = new Set(['rank', 'table-select', 'gallery', 'review-list']);
@@ -16,12 +16,12 @@ const FALSE_WORDS = new Set(['n', 'no', 'false', 'off', '0']);
 
 const rowsOf = (path, data) => {
   const rows = typeof path === 'string' ? resolvePath(path, { data }) : [];
-  return Array.isArray(rows) ? rows.filter(isObject) : [];
+  return Array.isArray(rows) ? rows.filter(isObj) : [];
 };
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 /** A row's property, OWN keys only (C20): the row is agent data and the key is the form author's
  *  text (`titleKey`, a column's `key`, `options.value`) — every row inherits `constructor`. */
-const own = (r, k) => (isObject(r) && typeof k === 'string' && Object.hasOwn(r, k) ? r[k] : undefined);
+const own = (r, k) => (isObj(r) && typeof k === 'string' && Object.hasOwn(r, k) ? r[k] : undefined);
 /** A scalar as text. Anything else — absent, null, an object — is no text at all, so the words
  *  "undefined", "null" and "[object Object]" never reach a chat channel. */
 const text = (v) => (isScalar(v) ? String(v) : '');
@@ -43,12 +43,12 @@ const BODY_CHARS = 160;
 const oneLine = (s) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > BODY_CHARS ? `${t.slice(0, BODY_CHARS - 1)}…` : t; };
 /** An author's label for a choice. Text only — which is also what keeps the inherited
  *  `labels.constructor` (a function) from ever being one. */
-const labelOf = (item, v) => (isObject(item.labels) && typeof item.labels[v] === 'string' ? item.labels[v] : String(v));
+const labelOf = (item, v) => (isObj(item.labels) && typeof item.labels[v] === 'string' ? item.labels[v] : String(v));
 const size = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((bytes || 0) / 1024))} KB`);
 
 function optionsOf(item, schema, data) {
   if (Array.isArray(item.suggest)) return item.suggest.map((s) => ({ value: s, label: s }));
-  if (isObject(item.options)) {
+  if (isObj(item.options)) {
     return rowsOf(item.options.from, data).map((r) => ({ value: own(r, item.options.value || 'id'), label: text(own(r, item.options.label || 'label')) }))
       .filter((o) => isScalar(o.value) && o.value !== '').map((o) => ({ value: o.value, label: o.label || String(o.value) }));
   }
@@ -151,7 +151,7 @@ export function projectForm(ask, { ref, maxChars = 0 } = {}) {
 export function unfoldForm(ask) {
   const shown = new Set();
   return (values, field) => {
-    const { blocks } = formBlocks(ask, isObject(values) ? values : {});
+    const { blocks } = formBlocks(ask, isObj(values) ? values : {});
     const at = blocks.find((b) => b.field !== undefined && b.field === field);
     if (field !== undefined && !at) return [];   // that field is not shown under these answers
     const fresh = blocks.filter((b) => !shown.has(b.key) && (!at || b.item <= at.item));
@@ -190,7 +190,7 @@ function formBlocks(ask, values) {
     // An absent optional value prints NOTHING: this text is posted to a chat channel, and the
     // word "undefined" in it is a bug the reader sees. A missing file in a row is a dash.
     const fileOr = (rel) => (text(rel) === '' ? '—' : fileLine(text(rel)));
-    const isFile = typeof eff.bind === 'string' && Array.isArray(ask.fileRefs) && ask.fileRefs.some((r) => isObject(r) && r.path === eff.bind);
+    const isFile = typeof eff.bind === 'string' && Array.isArray(ask.fileRefs) && ask.fileRefs.some((r) => isObj(r) && r.path === eff.bind);
     if (TEXT_WIDGETS.has(w) && isFile) {
       if (text(v) !== '') show(`[${w}] ${fileLine(text(v))}`);
     } else if (w === 'markdown') {
@@ -214,7 +214,7 @@ function formBlocks(ask, values) {
       if (v !== undefined && v !== null) show(`[json] ${JSON.stringify(v)}`);
     } else if (w === 'table' || w === 'table-select') {
       // gate 1 holds `columns` to [{ key, label }], but a persisted ask outlives the gate that admitted it
-      const cols = (Array.isArray(eff.columns) ? eff.columns : []).filter((c) => isObject(c) && typeof c.key === 'string');
+      const cols = (Array.isArray(eff.columns) ? eff.columns : []).filter((c) => isObj(c) && typeof c.key === 'string');
       const rows = rowsOf(eff.bind, data);
       if (cols.length) {
         show(cols.map((c) => c.label || c.key).join(' | '),

@@ -23,6 +23,7 @@
 // none of them (D1).
 // Every run row and member also carries `ring` (run-ring.mjs: the status ring in the dot's place, null where the dot
 // stays) and `stepAt` (the real step its line names); a group row's `ring` is its runs' average.
+import { button, h as textEl } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
 import { REVIEWER_STOP_WORDS, reviewReasonSentence, reviewReasonText } from '../../src/shared/reviewer-stop-words.mjs';
@@ -37,6 +38,9 @@ import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { runModel, groupModel, finishedNeedsYou, watchWhy } from '../../src/shared/run-model.mjs';
 import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
+import { LIVE } from '../../src/shared/run-status.mjs';
+import { pauseWord } from '../../src/shared/pause-words.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { kindChip } from './run-kind.mjs';
 import { groupReviewReason } from '../../src/shared/run-group-words.mjs';
 import { groupRowLine } from '../../src/shared/run-group-row-words.mjs';
@@ -103,12 +107,6 @@ const DONE = new Set(['done', 'complete', 'completed']);
 const FAILED = new Set(['error', 'failed']);
 const STOPPED = new Set(['stopped', 'aborted']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
-// A pause names its cause, like statusPill ("Paused · cost limit") but short enough for a row.
-// error / recoverable / a manual pause read plain "Paused".
-const PAUSE_WORDS = Object.freeze({
-  cost_pipeline: 'Cost limit', cost_total: 'Total budget', cost_pipeline_policy: 'Team cap',
-  cost_total_policy: 'Team total', usage_limit: 'Usage limit', drain: 'Restart', model_confirm: 'Confirm model',
-});
 // Search words per icon, beyond the row's own word: "paused" finds a cost-limit pause too.
 const STATE_TERMS = Object.freeze({
   ask: 'waiting question review', paused: 'paused', fail: 'failed error', stop: 'stopped',
@@ -121,7 +119,9 @@ function parkedState(s, pauseReason, limitEngine = null, limitNote = '') {
   if (s === 'pausing') return { icon: 'paused', word: 'Pausing', detail: '' };
   if (s === 'interrupted') return { icon: 'paused', word: 'Interrupted', detail: '' };
   if (pauseReason === 'usage_limit' && limitEngine) return { icon: 'paused', word: `${engineLabel(limitEngine)} usage limit`, detail: limitNote || '' };
-  return { icon: 'paused', word: PAUSE_WORDS[pauseReason] || 'Paused', detail: pauseReason === 'usage_limit' ? limitNote || '' : '' };
+  // A pause names its cause, like statusPill ("Paused · cost limit") but short enough for a row; an error or a manual
+  // pause has no short word and reads plain "Paused".
+  return { icon: 'paused', word: pauseWord(pauseReason, 'short') || 'Paused', detail: pauseReason === 'usage_limit' ? limitNote || '' : '' };
 }
 
 /** A question's word, naming its step the way the mockup does ("Plan review"): a workflow
@@ -236,7 +236,7 @@ export function roundMarkerOf(x) {
   return m && typeof m === 'object' && m.pipelineId && Number.isInteger(m.round) && m.round >= 2 ? m : null;
 }
 // D5: a round in one of these statuses is live; its run stands for the stack.
-const LIVE_ROUND = new Set(['created', 'starting', 'running', 'paused', 'pausing']);
+const LIVE_ROUND = new Set([...LIVE, 'paused']);
 const FIXING_ROUND = new Set(['created', 'starting', 'running']);
 
 const normPrUrl = (u) => String(u || '').trim().toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '');
@@ -894,7 +894,7 @@ export function buildRunsModel({
   const sections = [];
   const push = (id, title, rows, extra = {}) => { if (rows.length) sections.push({ id, title, rows, count: rows.length, ...extra }); };
   if (view.show !== 'all') {
-    const titles = { needs: 'Needs you', running: 'Running', waiting: 'Waiting', finished: 'Finished', ready: 'Ready to ship', archived: 'Archived' };
+    const titles = { needs: 'Needs you', running: 'Running', waiting: 'Waiting', finished: 'Finished', ready: doneStatusWord('ready'), archived: 'Archived' };
     const id = ['needs', 'running', 'waiting'].includes(view.show) ? view.show : 'recent';
     push(id, titles[view.show], view.show === 'needs' ? shown.sort(cmpNeeds) : shown.sort(byDispatch));
   } else {
@@ -954,13 +954,6 @@ export function isMemberOpen(row, sel) {
   return !!((sel.pipelineId && row.memberKeys.has(`p:${sel.pipelineId}`)) || (sel.runId && row.memberKeys.has(`r:${sel.runId}`)));
 }
 
-function textEl(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  n.className = cls;
-  n.textContent = text;
-  return n;
-}
-
 /** The PR chip (spec §2.1a): icon + word, the title in the tooltip. Shared with group-page.mjs and the run pages (slice 4, D1).
  *  `link`: a member row's chip is its own link to the PR (QA 7), above the row's stretched title link.
  *  `number`: the run page's PR bar names its PR inside the chip, between the git-state icon and the word (run 3, D11).
@@ -978,14 +971,7 @@ export function prChip(doc, pr, { link = false, number = false, word = true, gly
   return s;
 }
 
-function iconButton(doc, cls, name, label) {
-  const b = doc.createElement('button');
-  b.type = 'button';
-  b.className = `btn btn-sm btn-quiet btn-icon ${cls}`;
-  b.setAttribute('aria-label', label);
-  b.append(icon(doc, name, 14));
-  return b;
-}
+const iconButton = (doc, cls, name, label) => button(doc, null, { size: 'sm', variant: 'quiet', cls: `btn-icon ${cls}`, icon: icon(doc, name, 14), label });
 
 /** Up to 2 label chips after the title, then "+N" (its title names the rest). Null when the row has none. */
 export function rowLabels(doc, labels) {
@@ -1206,18 +1192,11 @@ export function renderRunsList(doc, model, { checked = new Set(), selecting = fa
     sec.append(...(head ? [head] : []), rows);
     if (s.more) {
       // #948 s2: "Show more" under the Chats column's project and flat lists; Runs keeps "Show older".
-      const b = textEl(doc, 'button', 'btn btn-sm btn-quiet runs-older', s.moreLabel || 'Show older');
-      b.type = 'button';
-      sec.append(b);
+      sec.append(button(doc, s.moreLabel || 'Show older', { size: 'sm', variant: 'quiet', cls: 'runs-older' }));
     }
     out.push(sec);
   }
-  const retryBtn = () => {
-    const b = textEl(doc, 'button', 'btn btn-sm btn-secondary runs-retry', 'Try again');
-    b.type = 'button';
-    b.dataset.runsRetry = '1';
-    return b;
-  };
+  const retryBtn = () => button(doc, 'Try again', { size: 'sm', cls: 'btn-secondary runs-retry', data: { runsRetry: '1' } });
   if (!model.shown) {
     // Only a list with nothing at all says loading or offline: a Show-filtered empty view keeps its own note.
     if (loading && !model.total) out.push(textEl(doc, 'p', 'runs-note runs-loading', loadingText));

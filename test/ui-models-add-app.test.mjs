@@ -658,7 +658,7 @@ test('6. Edit a copy asks for the plugin secrets, keeps harness and connection, 
     } },
     { name: 'a Codex plugin model with an upstream: the provider form on Codex keeps the plugin model\'s id (the copy shadows it); the POST keeps id, engine and upstream, no copyFrom', run: async () => {
       const { window, doc, bodies } = await boot({ hash: 'models', arms: [
-        ['GET', '/api/plugins/acme-models/model-env?id=acme-codex', ok({ id: 'acme-codex', label: 'Acme Codex', efforts: ['medium'], env: {}, secretKeys: [], engine: 'codex', upstream: CODEX_UP })],
+        ['GET', '/api/plugins/acme-models/model-env?id=acme-codex', ok({ id: 'acme-codex', label: 'Acme Codex', efforts: ['medium'], env: {}, secretKeys: [], engine: 'codex', upstream: { ...CODEX_UP, apiKey: '••••••9999' } })],
         ['POST', '/api/models', ok({ ok: true })],
         ['GET', '/api/models', () => ok(plugins())],
       ] });
@@ -674,6 +674,7 @@ test('6. Edit a copy asks for the plugin secrets, keeps harness and connection, 
       assert.equal(post?.body?.id, 'acme-codex');
       assert.equal(post.body.engine, 'codex');
       assert.equal(post.body.upstream?.model, 'gpt-x');
+      assert.doesNotMatch(JSON.stringify(post.body), /••/, 'a masked key is never sent as the copy\'s own');
       assert.equal('copyFrom' in post.body, false);
     } },
     { name: 'a plugin model on its own endpoint: each env key once (the endpoint form\'s two rows take the plugin\'s), Save open', run: async () => {

@@ -6,6 +6,7 @@
 // built with DOM APIs and textContent. The same pass names the answer's web links for screen readers (D11b): "…, opens
 // in the panel" or "…, opens in a new tab", from `webHint` (chat-link-route.mjs linkHint, given by app.js).
 import { fileRefsInText, fileRefFromCode, clampLines, FILE_REFS_MAX } from '../../src/shared/file-refs.mjs';
+import { h } from './dom.mjs';
 
 export const FILE_LINK_TTL_MS = 60_000;
 const SHOW_TEXT = 4;   // NodeFilter.SHOW_TEXT
@@ -41,7 +42,7 @@ export function createFileLinks({ doc, fetch, threadId = () => null, enabled = (
   const ck = (thread, key) => `${thread}\n${key}`;
   const fresh = (k) => { const hit = cache.get(k); return !!hit && now() - hit.at < ttlMs; };
   const confirmed = (k) => { const hit = cache.get(k); return hit && hit.result && hit.result.ok === true ? hit.result : null; };
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   function link(thread, ref, r, text) {
     const { line, endLine } = r.type === 'dir' ? { line: null, endLine: null } : clampLines(ref, r.lines);

@@ -1307,6 +1307,21 @@ test('sandbox egress: in a box the overlay hands the sidecar list over as WORCA_
   assert.doesNotMatch(eg.split(/^ {2}egress:/m)[0], /^\s+WORCA_EGRESS_ALLOW:/m, 'never under the name Worca\'s own policy reads');
 });
 
+test('sandboxAllowList: the sandbox variable wins when set, even empty; ".invalid" leaves the deny list only', async () => {
+  const { sandboxAllowList } = await sandboxPolicy();
+  const DEFAULTS = ['api.anthropic.com', 'github.com', '.github.com', '.githubusercontent.com', 'registry.npmjs.org'];
+  const rows = [
+    ['nothing set', {}, { allow: DEFAULTS, deny: [] }],
+    ['only the shared variable', { WORCA_EGRESS_ALLOW: 'pypi.org' }, { allow: ['pypi.org'], deny: [] }],
+    ['only the sandbox variable', { WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example, .acme.example' }, { allow: ['git.acme.example', '.acme.example'], deny: [] }],
+    ['both', { WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example', WORCA_EGRESS_ALLOW: 'pypi.org' }, { allow: ['git.acme.example'], deny: [] }],
+    ['the sandbox variable set empty', { WORCA_SANDBOX_EGRESS_ALLOW: '', WORCA_EGRESS_ALLOW: 'pypi.org' }, { allow: DEFAULTS, deny: [] }],
+    // Dropping it from the allow list would leave that list empty, which means the default hosts: "nothing" would open them.
+    ['the platform\'s "nothing listed" in both lists', { WORCA_EGRESS_ALLOW: '.invalid', WORCA_EGRESS_DENY: '.invalid, evil.example' }, { allow: ['.invalid'], deny: ['evil.example'] }],
+  ];
+  for (const [what, env, want] of rows) assert.deepEqual(sandboxAllowList(env), want, what);
+});
+
 test('sandbox egress: a denied host name leaves allowOut; IP and CIDR denies go into denyOut as they are', async () => {
   const { sandboxEgress } = await sandboxPolicy();
   const env = { WORCA_EGRESS_ALLOW: 'github.com,.github.com,registry.npmjs.org,1.1.1.1', WORCA_EGRESS_DENY: 'registry.npmjs.org, .github.com, 9.9.9.0/24, .invalid' };

@@ -4,8 +4,9 @@
 // in-place edit of the chosen file. The file it writes is a small but real LikeC4 model, so the
 // deterministic cards after it (c4Check, c4Render) run for real on a mock run and the Artifacts
 // tab has a genuine .c4 to open.
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { readJsonFileSync } from './json-file.mjs';
 
 export const C4_SETUP_FILE = 'c4-setup.json';
 export const C4_FOUND_FILE = 'c4-found.json';
@@ -82,8 +83,6 @@ export function mockC4Source(bands, { title = 'Mock system' } = {}) {
   return lines.join('\n');
 }
 
-function readJson(p) { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } }
-
 /**
  * Write the mock model and the envelope. `modelPath` is the architect's `model` port path (in the
  * pipeline dir, where the setup answers and discovery result also live); `cwd` the run's checkout;
@@ -91,8 +90,8 @@ function readJson(p) { try { return JSON.parse(readFileSync(p, 'utf8')); } catch
  */
 export function writeMockC4({ modelPath, cwd, members = [] }) {
   const pdir = dirname(modelPath);
-  const values = (readJson(join(pdir, C4_SETUP_FILE)) || {}).values || {};
-  const found = readJson(join(pdir, C4_FOUND_FILE)) || { files: [] };
+  const values = (readJsonFileSync(join(pdir, C4_SETUP_FILE), null) || {}).values || {};
+  const found = readJsonFileSync(join(pdir, C4_FOUND_FILE), null) || { files: [] };
   const listed = Array.isArray(found.rootDirs) ? found.rootDirs.filter((r) => r && r.dir) : [];
   const roots = listed.length > 1 ? listed : members.length ? members : [{ key: listed[0]?.key ?? null, dir: cwd }];
   const workspace = roots.length > 1;

@@ -6,7 +6,8 @@
 // proposal card draws no mini graph: the canvas is the preview.
 // The card DOM is workflows/card-views.mjs, shared with Ask Worca.
 import { icon } from '../icons.mjs';
-import { cardKit, plural, draftCardView, buildCardView, okChip, scriptApprovalCardView } from './card-views.mjs';
+import { cardKit, draftCardView, buildCardView, okChip, scriptApprovalCardView } from './card-views.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 export function createCardController({ doc, composer, sessionId, client, actions = {}, blocks = () => [],
   reducedMotion = () => false, onChange = () => {}, occluder = () => null }) {
@@ -138,7 +139,7 @@ export function createCardController({ doc, composer, sessionId, client, actions
     const c = b.card;
     const r = inLibrary(c) ? { ok: true, key: c.draft.key }
       : c.type === 'agent-draft' ? await act('saveAgentDraft', c.draft) : await act('saveScriptDraft', c.draft);
-    if (!r || !r.ok) { act('notify', { tone: 'err', title: 'Not saved', detail: (r && r.error) || 'failed' }); return { ok: false, error: (r && r.error) || 'failed' }; }
+    if (!r || !r.ok) { act('notify', { tone: 'err', title: r?.status === 0 ? 'It may not have been saved' : 'Not saved', detail: (r && r.error) || 'failed' }); return { ok: false, error: (r && r.error) || 'failed' }; }
     let added = false;
     if (add && c.then && Array.isArray(c.then.ops) && c.then.ops.length && onDoc(c)) {
       await act('reloadRegistry');

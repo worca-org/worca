@@ -22,13 +22,10 @@
 // keep seeing it. Lint output reaches the DOM through textContent and title only.
 
 import { icon } from './icons.mjs';
+import { escapeHtml } from '../../src/shared/html.mjs';
 
-const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-
-/** Escape the five HTML metacharacters. Pure; the default highlighter. */
-export function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c]);
-}
+/** The default highlighter; the script screens read it from here too. */
+export { escapeHtml };
 
 // Trailing-edge: a burst of keystrokes costs ONE highlight pass. 60 ms is below
 // the threshold where a repaint reads as lag and well above a fast typist's

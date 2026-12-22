@@ -23,8 +23,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIR_NAME_RE, pluginDataDir, pluginsRoot } from './plugins-lock.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { readJsonFileSync } from './json-file.mjs';
 import { isVaultRef, ownerField } from './secrets/refs.mjs';
 import { noteUnresolved, resolveVaultRefSync } from './secrets/settings-resolver.mjs';
+import { isObj } from '../shared/is.mjs';
 
 /** The bucket every source gets for free; the only one a single-profile source uses. */
 export const DEFAULT_PROFILE = 'default';
@@ -44,15 +46,6 @@ function profileId(id) {
   return p;
 }
 
-function readJson(file) {
-  try {
-    const v = JSON.parse(readFileSync(file, 'utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-  } catch {
-    return {};
-  }
-}
-
 /** In-band format marker for the profile envelope. No shape heuristic can be
  *  exact here: config keys come from configSchema, but STATE keys are whatever
  *  a connector passed to ctx.state.set(), so a legacy flat file may legally be
@@ -60,7 +53,6 @@ function readJson(file) {
  *  marker distinguishes the two, and only writeBucket/deleteProfile emit it. */
 const ENVELOPE_FORMAT = 'profiles/1';
 
-const isBag = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The marked { $format, profiles: {...} } envelope, tolerant of a
  *  missing/garbage file. A file WITHOUT the marker is a pre-profiles flat bag
@@ -68,10 +60,10 @@ const isBag = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
  *  implicit DEFAULT_PROFILE bucket so an upgrade never orphans stored
  *  config/secrets/state; the next writeBucket persists the marked envelope. */
 function readBuckets(file) {
-  const raw = readJson(file);
-  if (raw.$format === ENVELOPE_FORMAT && isBag(raw.profiles)) {
+  const raw = readJsonFileSync(file, {}, { accept: 'record' });
+  if (raw.$format === ENVELOPE_FORMAT && isObj(raw.profiles)) {
     return Object.fromEntries(
-      Object.entries(raw.profiles).filter(([id, bag]) => isValidProfileId(id) && isBag(bag)),
+      Object.entries(raw.profiles).filter(([id, bag]) => isValidProfileId(id) && isObj(bag)),
     );
   }
   return Object.keys(raw).length ? { [DEFAULT_PROFILE]: raw } : {};
@@ -139,7 +131,7 @@ export function configStamp(name) {
  * @returns {Array<{id:string, label:string}>}
  */
 export function listProfiles(name) {
-  const raw = readJson(files(name).profiles);
+  const raw = readJsonFileSync(files(name).profiles, {}, { accept: 'record' });
   const list = Array.isArray(raw.profiles) ? raw.profiles : [];
   return list
     .filter((p) => p && isValidProfileId(p.id))
@@ -416,7 +408,7 @@ export function readTicketUpdates(name, profile, sourceId) {
   const sid = String(sourceId ?? '');
   // Own keys only: a source id such as "__proto__" must not read Object.prototype.
   const rec = Object.hasOwn(bucket, sid) ? bucket[sid] : null;
-  return isBag(rec) ? rec : null;
+  return isObj(rec) ? rec : null;
 }
 
 /** Replace one profile's record for one task source; every other profile and source is left alone. Atomic. */
@@ -424,7 +416,7 @@ export function writeTicketUpdates(name, profile, sourceId, record) {
   const pid = profileId(profile);
   const sid = String(sourceId ?? '');
   if (!sid) throw new Error('a task source id is required');
-  if (!isBag(record)) throw new Error('a ticket updates record must be an object');
+  if (!isObj(record)) throw new Error('a ticket updates record must be an object');
   const file = files(name).ticketUpdates;
   writeBucket(file, pid, { ...readBucket(file, pid), [sid]: record });
   return { ok: true };

@@ -56,6 +56,7 @@ const MIXED = {
   'go/store.go': 'func (Order) TableName() string { return "legacy_orders" }\nvar c = db.Collection("events")\n',
   'tests/fixtures/seed.sql': 'SELECT * FROM fixture_rows;\n',
   'alembic/versions/001_init.py': "def upgrade():\n    op.create_table(\n        'report_runs',\n        sa.Column('id'),\n        schema='reports',\n    )\n",
+  'alembic/versions/002_marks.py': "def upgrade():\n    op.create_table(\n        'marks',\n        sa.Column('kind', server_default=\"x)\"),\n        schema='reports',\n    )\n",
 };
 
 const ALTERED = {
@@ -145,7 +146,7 @@ test('db: migration tools — Rails, Django (app_label default and db_table), Kn
   const r = await runDetector(detector, member('mixed'), ws.members);
   assert.deepEqual(rows(r), [
     'C table:fixture_rows', 'P table:app_users', 'P table:app_users', 'P table:carts', 'P table:events', 'P table:legacy_orders', 'P table:ops.Shipments',
-    'P table:orders', 'P table:Post', 'P table:prices', 'P table:reports.report_runs', 'P table:sessions', 'P table:shop_product', 'P table:users',
+    'P table:orders', 'P table:Post', 'P table:prices', 'P table:reports.marks', 'P table:reports.report_runs', 'P table:sessions', 'P table:shop_product', 'P table:users',
   ].sort());
   assert.equal(r.facts.find((f) => f.key === 'table:fixture_rows').test, true);
   assertEvidence(member('mixed'), r);

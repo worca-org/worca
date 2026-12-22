@@ -4,23 +4,19 @@
 // Models are pure (unit-tested without a DOM); the dialogs follow modal-guard.mjs
 // (Escape and a real outside click close them; focus returns to the opener).
 import { hx } from './dom.mjs';
-import { icon } from './icons.mjs';
+import { icon, strokeSvg } from './icons.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
+import { relTime } from '../../src/shared/format.mjs';
+
+/** False for a base the server refuses to sync: the UI paints it Unknown without asking. */
+export { isSafeBranchName as isSyncableBranchName } from '../../src/shared/branch-name.mjs';
 
 const WORD = { diverged: 'diverged', dirty: 'dirty', behind: 'behind', offline: 'offline', local: 'not on the remote', ok: 'up to date' };
 const TONE = { diverged: 'amber', dirty: 'amber', behind: 'blue', offline: 'grey', local: 'grey', ok: 'green' };
 const RANK = { diverged: 4, dirty: 3, behind: 2, offline: 1, local: 0.5, ok: 0 };   // no ties: the workspace chip must not depend on member order
 
-export function ago(isoStr, now = Date.now()) {
-  const t = Date.parse(isoStr || '');
-  if (!Number.isFinite(t)) return 'never';
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-}
+export const ago = (iso, now = Date.now()) => relTime(iso, { now, style: 'min', empty: 'never', round: 'each' });
 /** "3 min ago", or — with no fetch time — "never" only when nothing failed: a failed fetch can
  *  wipe FETCH_HEAD, and "never" would then deny a fetch that did happen. */
 export function fetchedAgo(b, now = Date.now()) {
@@ -39,16 +35,6 @@ export function cssEscape(s) {
   s = String(s == null ? '' : s);
   const css = globalThis.CSS;
   return (css && css.escape) ? css.escape(s) : s.replace(/["\\\]]/g, '\\$&');
-}
-
-/** Twin of src/core/git-sync.mjs#isSafeBranchName (test/ui-branch-sync-model.test.mjs pins them
- *  together): a base the server refuses to sync. The UI paints it Unknown without asking. */
-export function isSyncableBranchName(s) {
-  if (typeof s !== 'string' || !s || s.length > 255) return false;
-  if (!/^[A-Za-z0-9._/-]+$/.test(s) || /^[0-9a-f]{40}$/i.test(s)) return false;
-  if (s.startsWith('-') || s.startsWith('/') || s.endsWith('/') || s.endsWith('.') || s.endsWith('.lock')) return false;
-  if (s.includes('..') || s.includes('//')) return false;
-  return s.split('/').every((c) => c && !c.startsWith('.') && !c.endsWith('.lock'));
 }
 
 /** The status pill in the details dialog's head. hidden:true → no remote: no pill (edge case table). */
@@ -257,20 +243,8 @@ export function syncStageTitle(record, base = '') {
 
 const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-function svgIcon(paths, size = 17) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'aria-hidden': 'true' })) svg.setAttribute(k, String(v));
-  for (const d of paths) {
-    const p = document.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
-    svg.append(p);
-  }
-  return svg;
-}
-// The question bubble the Q&A surfaces share (app.js questionIcon), with the mark inside it.
-const questionSvg = () => svgIcon(['M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z',
-  'M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6', 'M12 14.9h.01']);
+// The question bubble the Q&A surfaces share, with the mark inside it.
+const questionSvg = () => strokeSvg(document, 'tab-qa', { size: 17, stroke: 1.8 });
 
 const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : '');
 

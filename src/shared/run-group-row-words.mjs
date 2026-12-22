@@ -3,13 +3,13 @@
 // its runs are plain rows under it. Pure, no DOM, no node: imports. Built on run-group-words.mjs (plan 1), which it
 // does not edit. `row` is runs-list.mjs groupRow's output.
 import { groupHeadline } from './run-group-words.mjs';
+import { pauseWord } from './pause-words.mjs';
+import { doneStatusWord } from './ship-words.mjs';
 import { buildMembersOf, isGrowStop, memberRunNumber, sequenceStopHead } from './run-sequence-words.mjs';
 
 const SETTLED = new Set(['ready', 'in-review', 'merged']);
-// The pause reasons runs-list.mjs PAUSE_WORDS names.
-const PAUSE_WORDS = Object.freeze({ cost_pipeline: 'Cost limit', cost_total: 'Total budget', cost_pipeline_policy: 'Team cap',
-  cost_total_policy: 'Team total', usage_limit: 'Usage limit', drain: 'Restart', model_confirm: 'Confirm model' });
-const pauseRest = (reason) => (PAUSE_WORDS[reason] || '').toLowerCase();
+// Read off the short word, not `lower`: a group's row names only the pauses the Runs list names.
+const pauseRest = (reason) => pauseWord(reason, 'short').toLowerCase();
 
 const compact = (xs) => xs.filter((x) => typeof x === 'string' && x !== '');
 const waitsWord = (n) => `${n} run${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
@@ -72,7 +72,7 @@ function needsLine(row) {
   const rounds = mb.rounds && mb.rounds.length ? `${mb.rounds.length} ${mb.rounds.length === 1 ? 'round' : 'rounds'}` : '';
   if (m.prNeeds) return { lead: `${who} needs you`, rest: compact([m.notMergedBack ? 'Not merged back' : m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds]) };
   if (m.state === 'needs-you') return { lead: `${who} needs you`, rest: [] };
-  if (m.state === 'paused') return { lead: `${who} paused`, rest: compact([PAUSE_WORDS[mb.run && mb.run.pauseReason] || '']) };
+  if (m.state === 'paused') return { lead: `${who} paused`, rest: compact([pauseWord(mb.run && mb.run.pauseReason, 'short')]) };
   return m.state === 'failed' ? { lead: `${who} failed`, rest: [] } : null;
 }
 
@@ -96,7 +96,7 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
     if (m.prUnknown) return { lead, rest: compact(['PR status unknown', time]) };
     const counts = prCounts(row);
     const prs = m.state === 'merged' ? counts.merged || (counts.open ? 0 : m.prCount || 0) : counts.open || (counts.merged ? 0 : m.prCount || 0);
-    if (m.state === 'ready') return { lead, rest: compact(['Ready to ship', time]) };
+    if (m.state === 'ready') return { lead, rest: compact([doneStatusWord('ready'), time]) };
     const n = groupPrNumber(row);
     const word = m.state === 'merged' ? 'merged' : 'in review';
     const pr = prs >= 2 ? `${prs} PRs ${word}` : m.state === 'merged' ? 'Merged' : n != null ? `PR #${n} in review` : 'PR in review';
@@ -115,7 +115,7 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
     const said = { 'needs-you': 'needs you', paused: 'paused', failed: 'failed' }[ps];
     if (said) {
       const r = plan.run || {};
-      return { lead: `The planning run ${said}`, rest: ps === 'failed' ? compact([time]) : ps === 'paused' ? compact([PAUSE_WORDS[r.pauseReason] || '']) : [] };
+      return { lead: `The planning run ${said}`, rest: ps === 'failed' ? compact([time]) : ps === 'paused' ? compact([pauseWord(r.pauseReason, 'short')]) : [] };
     }
     return { lead: 'Planning', rest: compact([plan && plan.title ? String(plan.title) : sub]) };
   }

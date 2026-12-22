@@ -5,13 +5,9 @@
 // endpoint calls, the modal shell, and mounting; node:test drives these via jsdom.
 
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { relTime as ageOf } from '../../src/shared/format.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 const sha7 = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '');
 
@@ -303,7 +299,8 @@ export function collectConfigForm(formEl) {
 // mid-flight: connected (ok), waiting (ok:false + pending — the caller keeps
 // polling), or failed (ok:false + errors[], each pinned to its config field).
 // A connector may return no envelope at all on a transport error; `result`
-// then carries { error: { kind, message } } from the /api/sources/call frame.
+// then carries { error: { kind, message } } from the /api/sources/call frame,
+// or { error: '<string>' } when the call itself failed.
 export function renderConnectResult(result, { doc = globalThis.document } = {}) {
   const r = result || {};
   const root = h(doc, 'div', 'pl-connect-result');
@@ -326,7 +323,7 @@ export function renderConnectResult(result, { doc = globalThis.document } = {}) 
   root.appendChild(h(doc, 'div', 'badge red', 'not connected'));
   const errors = Array.isArray(r.errors) && r.errors.length
     ? r.errors
-    : [{ message: (r.error && r.error.message) || r.message || 'connection failed' }];
+    : [{ message: (typeof r.error === 'string' ? r.error : r.error?.message) || r.message || 'connection failed' }];
   for (const e of errors) {
     const row = h(doc, 'div', 'pl-connect-err');
     if (e.field) row.appendChild(h(doc, 'span', 'mono', e.field));
@@ -373,15 +370,5 @@ export function renderReferences409(refs, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// relTime(iso) -> "just now"/"5m ago"/"3h ago"/"2d ago"/ISO date fallback. Pure,
-// jsdom-safe (tests pass a fixed `now`). Exported for reuse + unit tests (C4).
-export function relTime(iso, now = Date.now()) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return String(iso || 'unknown');
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60); if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24); if (d < 30) return `${d}d ago`;
-  return String(iso).slice(0, 10);
-}
+/** When a plugin or a marketplace last changed: "5m ago", then the ISO date; tests pass a fixed `now`. */
+export const relTime = (iso, now = Date.now()) => ageOf(iso, { now });

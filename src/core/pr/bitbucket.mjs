@@ -7,11 +7,12 @@
 import { bitbucketAuthHeader, readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
 import { sameRepo } from '../forge.mjs';
-import { limitBlocked, noteLimited, isRateLimitText, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { isRateLimitText, _testing as limitsTesting } from '../host-rate-limit.mjs';
 import { redactLastLines } from '../ask/redact.mjs';
+import { createRestClient, fail, lookupFailure, optional, REST_TIMEOUT_MS, watchFailure } from './rest.mjs';
 
 export const API_ORIGIN = 'https://api.bitbucket.org';
-export const BITBUCKET_TIMEOUT_MS = 20_000;
+export const BITBUCKET_TIMEOUT_MS = REST_TIMEOUT_MS;
 const STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED', SUPERSEDED: 'CLOSED' };
 // Without a state filter the listing answers OPEN pull requests only.
 const ALL_STATES = 'state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED';
@@ -38,74 +39,54 @@ export const _testing = {
 
 const repoApi = (r) => `${API_ORIGIN}/2.0/repositories/${enc(r.owner)}/${enc(r.repo)}`;
 const prApi = (p) => `${repoApi(p)}/pullrequests/${p.number}`;
-const fail = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
 /** A BBQL string literal. */
 const lit = (s) => `"${String(s).replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 const fullName = (r) => `${r.owner}/${r.repo}`.toLowerCase();
 /** A PR whose source branch lives in the base repository (a fork's same-named branch is not ours). */
 const ownSource = (pr, r) => String(pr?.source?.repository?.full_name || '').toLowerCase() === fullName(r);
 
-/** The limit window of an API URL. */
-const limitKey = (url) => ({ host: new URL(url).host, resource: 'api' });
+/** Bitbucket's own words for a failure, '' without any. */
+const saidBy = (json) => (typeof json?.error?.message === 'string' ? json.error.message : '');
 
 /**
- * One REST call to api.bitbucket.org. Throws Error{kind:'auth'|'network'|'timeout'|'failed'|'rate-limited', status?, body?}.
- * A GET makes no request while the host's limit window is open (`gate: false` for a read inside a write); a 429, or a
- * 403 saying rate limit, records the window (Retry-After honoured) and throws RateLimitedError.
- * Redirects are followed by hand (at most 3): a hop on api.bitbucket.org keeps the auth header; a hop to another host
- * (a step log on storage) is followed only with `foreignRedirect` and never carries it. `text: true` reads the body as
- * text into `text`.
+ * The call, its redirects followed by hand (at most 3): a hop on api.bitbucket.org keeps the auth header; a hop to
+ * another host (a step log on storage) is followed only with `foreignRedirect` and never carries it.
  */
-export async function bbFetch(role, url, { method = 'GET', body, env = process.env, text = false,
-  auth = bitbucketAuthHeader(role, env), timeoutMs = BITBUCKET_TIMEOUT_MS, foreignRedirect = false, gate = true } = {}) {
-  if (!auth) throw fail('auth', 'no Bitbucket credential: set WORCA_BB_TOKEN where worca runs');
-  if (!String(url).startsWith(`${API_ORIGIN}/`)) throw fail('failed', 'not a Bitbucket API URL');
-  if (gate && method === 'GET') {
-    const blocked = limitBlocked(limitKey(url));
-    if (blocked) throw new RateLimitedError({ ...limitKey(url), retryAt: blocked.until });
-  }
-  const signal = AbortSignal.timeout(timeoutMs);
-  const accept = text ? '*/*' : 'application/json';
-  let res;
+async function send(url, init, { foreignRedirect = false }) {
   let at = String(url);
-  try {
-    for (let hop = 0; ; hop++) {
-      const own = new URL(at).origin === API_ORIGIN;
-      res = await _fetch(at, {
-        method, redirect: 'manual', signal,
-        headers: own ? { accept, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth } : { accept },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-      const loc = res.status >= 300 && res.status < 400 && method === 'GET' ? res.headers?.get?.('location') : null;
-      if (!loc) break;
-      if (hop >= MAX_REDIRECTS) throw fail('failed', 'Bitbucket redirected too many times');
-      const next = new URL(loc, at);
-      if (next.protocol !== 'https:') throw fail('failed', 'Bitbucket redirected off https');
-      if (next.origin !== API_ORIGIN && !foreignRedirect) throw fail('failed', `Bitbucket redirected to ${next.host}`);
-      try { await res.body?.cancel?.(); } catch { /* the redirect's own body is never read */ }
-      at = next.href;
-    }
-  } catch (e) {
-    if (e?.kind) throw e;
-    throw fail(e?.name === 'TimeoutError' ? 'timeout' : 'network', `Bitbucket unreachable: ${e?.message || e}`);
+  for (let hop = 0; ; hop++) {
+    const own = new URL(at).origin === API_ORIGIN;
+    const res = await _fetch(at, { ...init, redirect: 'manual', headers: own ? init.headers : { accept: init.headers.accept } });
+    const loc = res.status >= 300 && res.status < 400 && init.method === 'GET' ? res.headers?.get?.('location') : null;
+    if (!loc) return { res, at };
+    if (hop >= MAX_REDIRECTS) throw fail('failed', 'Bitbucket redirected too many times');
+    const next = new URL(loc, at);
+    if (next.protocol !== 'https:') throw fail('failed', 'Bitbucket redirected off https');
+    if (next.origin !== API_ORIGIN && !foreignRedirect) throw fail('failed', `Bitbucket redirected to ${next.host}`);
+    try { await res.body?.cancel?.(); } catch { /* the redirect's own body is never read */ }
+    at = next.href;
   }
-  if (res.status === 401) throw fail('auth', 'Bitbucket refused the token (expired, revoked, or missing a scope)', { status: 401 });
-  const limited = (message) => {
-    const key = limitKey(at);
-    const reset = Number(res.headers?.get?.('x-ratelimit-reset') || NaN);
-    const { until } = noteLimited(key, { retryAfter: res.headers?.get?.('retry-after'), resetAt: reset * 1000 });
-    return new RateLimitedError({ ...key, retryAt: until, message });
-  };
-  if (text && res.ok) return { status: res.status, text: String(await res.text()) };
-  let json = null;
-  if (res.status !== 204) { try { json = await res.json(); } catch { json = null; } }
-  if (!res.ok) {
-    const msg = typeof json?.error?.message === 'string' ? json.error.message : '';
-    const message = `Bitbucket ${res.status}${msg ? `: ${msg}` : ''}`;
-    if (res.status === 429 || (res.status === 403 && isRateLimitText(msg))) throw limited(message);
-    throw fail(res.status === 403 ? 'auth' : 'failed', message, { status: res.status, body: json });
-  }
-  return { status: res.status, json };
+}
+
+const client = createRestClient({
+  label: 'Bitbucket',
+  noCredential: 'no Bitbucket credential: set WORCA_BB_TOKEN where worca runs',
+  check: (url) => { if (!String(url).startsWith(`${API_ORIGIN}/`)) throw fail('failed', 'not a Bitbucket API URL'); },
+  headers: ({ auth, text, body }) => ({ accept: text ? '*/*' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth }),
+  send,
+  refusal: (status) => (status === 401 ? 'Bitbucket refused the token (expired, revoked, or missing a scope)' : null),
+  isLimit: (status, json) => status === 429 || (status === 403 && isRateLimitText(saidBy(json))),
+  resetHeader: 'x-ratelimit-reset',
+  errorText: (status, json) => `Bitbucket ${status}${saidBy(json) ? `: ${saidBy(json)}` : ''}`,
+});
+
+/**
+ * One REST call to api.bitbucket.org: rest.mjs's `request`, with its options and its errors. A 403 saying rate limit
+ * counts as one. `text: true` reads the body as text into `text`; `foreignRedirect` lets it come from another host (see
+ * `send`). `auth` replaces the role's own header.
+ */
+export async function bbFetch(role, url, { env = process.env, auth = bitbucketAuthHeader(role, env), ...options } = {}) {
+  return client.request(url, { ...options, auth });
 }
 
 /** Every page of a paged listing (`values` + `next`), at most `maxPages`. `complete` is false when pages ran out. */
@@ -197,12 +178,6 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
   }
 }
 
-/** A failed lookup: null (a failure reads as "no PR"), or with `strict` the classified error. A 404 is always null. */
-function lookupFailure(e, strict) {
-  if (!strict || e?.status === 404) return null;
-  throw e?.kind ? e : fail('failed', e?.message || String(e));
-}
-
 /** { state: OPEN|MERGED|CLOSED, url, number, isDraft, mergeable } | null — never throws, unless `strict` (then only a
  *  404 is null and every other failure throws its bbFetch error). `withMergeable` reads the file conflicts of an OPEN
  *  PR (one more call); otherwise mergeable is UNKNOWN. */
@@ -290,9 +265,6 @@ export async function prComment({ prUrl, body, env = process.env } = {}) {
   } catch (e) { return watchFailure(e); }
 }
 
-const watchFailure = (e) => ({ ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed',
-  error: e?.message || String(e) });
-
 // ── Watch PR (#619 parity) ──────────────────────────────────────────────────
 // The Bitbucket half of the PR watch adapter. Each answer is the snapshot shape pr-watch.mjs's collectTriggers reads
 // (the GitHub field names), so the watcher stays forge-blind. Failures are { ok:false, class:'rate-limit'|'auth'|
@@ -307,8 +279,6 @@ const PIPELINE_URL_RE = /^https:\/\/bitbucket\.org\/([^/?#]+)\/([^/?#]+)\/(?:add
 export const PIPELINES_CHECK = 'Bitbucket Pipelines';
 const PIPELINE_NAME_RE = /^Pipeline #\d+\b/;
 const LOG_LINES = 200;
-/** A best-effort read: the snapshot still answers without it; a 429 is never swallowed. */
-const optional = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
 /** The build number of a Pipelines status of repository `p` (its result link), else null. */
 function pipelineNo(p, s) {
   const m = PIPELINE_URL_RE.exec(String(s?.url || ''));

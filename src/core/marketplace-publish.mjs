@@ -28,7 +28,9 @@ import { BITBUCKET_CREDENTIAL_KEYS, readBitbucketCredentials } from './bitbucket
 import { BITBUCKET_SERVER_CREDENTIAL_KEYS, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 import { parseCloneAllow, cloneAllowed } from './clone-project.mjs';
 import { hasTokenShape } from './mcp-secrets.mjs';
+import { readJsonFile } from './json-file.mjs';
 import { createPr, editPrBody, ghRepoAccess, ghForkRepo, prProviderFor } from './git-info.mjs';
+import { GIT_ENV_DROP } from './git-run.mjs';
 import { hookFreeArgs, isSafeBranchName, scrubGitTail, scrubGitText, classifyFetchError } from './git-sync.mjs';
 
 export const INDEX_FILE = 'worca-cc-marketplace.json';
@@ -261,7 +263,7 @@ export function buildPrBody({ name, subdir, update, oldVersion, newVersion, work
 const execFileP = promisify(execFile);
 const GIT_TIMEOUT_MS = 120_000;
 // Never from the ambient env: a hook/CI GIT_DIR would retarget the repo; GIT_AUTHOR_* beat -c user.* (D14).
-const STRIP_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX',
+const STRIP_ENV = [...GIT_ENV_DROP,
   'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE'];
 
 /**
@@ -363,10 +365,6 @@ async function stagedFiles(d, repo, baseSha, subdir, scrub) {
     } catch { /* unreadable: nothing to scan */ }
   }
   return rows;
-}
-
-async function readJsonOrNull(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
 }
 
 async function readIndex(repo, paths) {
@@ -490,7 +488,7 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     assertNoSymlinkOnPath(symlinks, subdir);                // before ANY read of, or write into, the checkout
     const index = await readIndex(repo, paths);
     const pluginDir = join(repo, ...subdir.split('/'));
-    const folderManifest = await readJsonOrNull(join(pluginDir, 'worca-cc-plugin.json'));
+    const folderManifest = await readJsonFile(join(pluginDir, 'worca-cc-plugin.json'), null);
     const { update } = placePlugin({ name, subdir, paths, index, discovered: atBase.discovered,
       folderManifestName: folderManifest && typeof folderManifest.name === 'string' ? folderManifest.name : null });
     const oldVersion = update && typeof folderManifest.version === 'string' ? folderManifest.version : null;

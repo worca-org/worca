@@ -7,6 +7,7 @@ import { TEMPLATE_VERSION, DEFAULT_MAX_CYCLES } from './constants.mjs';
 import { portsFnFor, portsOf } from './ports.mjs';
 import { autoLayout } from './layout.mjs';
 import { validateGraph } from './validate.mjs';
+import { isObj } from '../is.mjs';
 
 export class ShapeError extends Error {
   constructor(issues) {
@@ -27,7 +28,6 @@ const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
  *  the open issues when spent, so an assembled clarify → plan → refine → implement ⇄ review stays Default's twin. */
 const SELF_LOOP_DEFAULT = Object.freeze({ maxCycles: 1, onExhausted: 'clean' });
 const ON_EXHAUSTED = ['clean', 'gate'];
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 // Model output and plugin-authored text are UNTRUSTED and end up in a terminal
 // (the CLI proposal), a system prompt (agent cards) and a workflow row name:
@@ -45,7 +45,7 @@ export function cleanText(v, max) {
 
 function cycles(v, issues, where) {
   if (v === undefined || v === null || v === true) return DEFAULT_MAX_CYCLES;
-  const n = isObject(v) ? v.maxCycles : v;
+  const n = isObj(v) ? v.maxCycles : v;
   if (n === undefined || n === null) return DEFAULT_MAX_CYCLES;
   const int = Math.floor(Number(n));
   if (!Number.isFinite(int) || int < 1 || int > SHAPE_LIMITS.maxCycles) {
@@ -60,7 +60,7 @@ function cycles(v, issues, where) {
  *  normalizeShape(normalizeShape(x)) === normalizeShape(x) (the classifier returns
  *  a normalized shape and assembleShape normalizes again). */
 function tunablesOf(raw) {
-  const src = { ...(isObject(raw.tunables) ? raw.tunables : {}), ...raw };
+  const src = { ...(isObj(raw.tunables) ? raw.tunables : {}), ...raw };
   const out = {};
   // Model/effort ids are model-authored too: cleaned + capped (they land in messages).
   if (typeof src.model === 'string' && cleanText(src.model, 80)) out.model = cleanText(src.model, 80);
@@ -77,7 +77,7 @@ function tunablesOf(raw) {
  */
 export function normalizeShape(raw) {
   const issues = [];
-  const r = isObject(raw) ? raw : {};
+  const r = isObj(raw) ? raw : {};
   const name = cleanText(r.name, SHAPE_LIMITS.maxNameLen) || 'Auto workflow';
   const taskKind = TASK_KINDS.includes(r.taskKind) ? r.taskKind : 'prompt';
   const reasoning = cleanText(r.reasoning, SHAPE_LIMITS.maxReasoningLen);
@@ -105,7 +105,7 @@ export function normalizeShape(raw) {
     return id;
   };
   const stageOf = (entry, fallbackId, where) => {
-    if (!isObject(entry)) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage must be an object` }); return null; }
+    if (!isObj(entry)) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage must be an object` }); return null; }
     if (Array.isArray(entry.parallel)) { issues.push({ code: 'NESTED_GROUP', message: `${where}: parallel groups cannot nest` }); return null; }
     const agent = typeof entry.agent === 'string' ? entry.agent.trim() : '';
     if (!AGENT_KEY_RE.test(agent)) { issues.push({ code: 'BAD_AGENT', message: `${where}: "agent" must be an agent key`, stageId: fallbackId }); return null; }
@@ -113,10 +113,10 @@ export function normalizeShape(raw) {
     const stage = { id, agent, tunables: tunablesOf(entry), selfLoop: null, loop: entry.loop !== false };
     if (entry.selfLoop !== undefined && entry.selfLoop !== null && entry.selfLoop !== false) {
       const v = entry.selfLoop;
-      if (v === true || (isObject(v) && (v.maxCycles === undefined || v.maxCycles === null))) stage.selfLoop = { ...SELF_LOOP_DEFAULT };
+      if (v === true || (isObj(v) && (v.maxCycles === undefined || v.maxCycles === null))) stage.selfLoop = { ...SELF_LOOP_DEFAULT };
       else {
         stage.selfLoop = { maxCycles: cycles(v, issues, `${where}.selfLoop`) };
-        if (isObject(v) && v.onExhausted !== undefined) {
+        if (isObj(v) && v.onExhausted !== undefined) {
           if (ON_EXHAUSTED.includes(v.onExhausted)) stage.selfLoop.onExhausted = v.onExhausted;
           else issues.push({ code: 'BAD_ON_EXHAUSTED', message: `${where}.selfLoop: onExhausted must be ${ON_EXHAUSTED.join(' or ')}` });
         }
@@ -128,7 +128,7 @@ export function normalizeShape(raw) {
   const stages = [];
   rawStages.forEach((entry, i) => {
     const n = i + 1;
-    if (isObject(entry) && Array.isArray(entry.parallel)) {
+    if (isObj(entry) && Array.isArray(entry.parallel)) {
       const members = [];
       entry.parallel.forEach((m, j) => {
         const s = stageOf(m, `s${n}${String.fromCharCode(97 + j)}`, `stages[${i}].parallel[${j}]`);
@@ -156,7 +156,7 @@ export function normalizeShape(raw) {
   };
   const loops = [];
   (Array.isArray(r.loops) ? r.loops : []).forEach((l, i) => {
-    if (!isObject(l)) { issues.push({ code: 'BAD_LOOP', message: `loops[${i}]: must be an object` }); return; }
+    if (!isObj(l)) { issues.push({ code: 'BAD_LOOP', message: `loops[${i}]: must be an object` }); return; }
     const from = resolveRef(l.from, `loops[${i}].from`);
     const to = resolveRef(l.to, `loops[${i}].to`);
     if (from && to) loops.push({ from, to, maxCycles: cycles(l.maxCycles, issues, `loops[${i}]`) });
@@ -183,7 +183,7 @@ const sameGroup = (units, a, b) => units.some((u) => u.parallel && u.parallel.so
  */
 export function assembleShape(rawShape, { registry = {}, portsFn = null, humanInLoop = true } = {}) {
   const shape = normalizeShape(rawShape);
-  const index = registry instanceof Map ? Object.fromEntries(registry) : (isObject(registry) ? registry : {});
+  const index = registry instanceof Map ? Object.fromEntries(registry) : (isObj(registry) ? registry : {});
   const ports = typeof portsFn === 'function' ? portsFn : portsFnFor(index);
   const issues = [];
   const warnings = [];

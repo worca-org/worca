@@ -12,9 +12,9 @@
 //          includeAgents=true, dryRun?, onConflict?, resolutions?, repoRoot?,
 //          use='draft' (D17: 'draft' or a version number — what is exported) }
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { writeFile, mkdir, cp, readdir, rename } from 'node:fs/promises';
+import { mkdir, cp, readdir } from 'node:fs/promises';
 import { join, resolve, dirname, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readWorkflow, resolveGraph } from './workflows.mjs';
@@ -28,6 +28,7 @@ import { loadScriptRegistry } from './script-registry.mjs';
 import { normalizeCases, CASES_VERSION } from '../shared/graph/script-cases.mjs';
 import { slugify } from './artifacts.mjs';
 import { readRegularText } from './regular-file.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
 import { isValidSkillName, collectRequiredSkills, resolveSkill, pluginSkillDirs } from './skills.mjs';
 import { normalizeProjectPath } from './projects.mjs';
 import { defaultRoot } from './settings.mjs';
@@ -111,18 +112,6 @@ function err(message, code) { return Object.assign(new Error(message), { code })
  * pre-collapsed by callers so the value stays on one line.
  */
 function yamlScalar(s) { return `'${String(s == null ? '' : s).replace(/'/g, "''")}'`; }
-
-/**
- * Durable write: write to a temp sibling, then atomically rename over the target so a
- * crash or concurrent read never observes a half-written file. A partial write would
- * corrupt the content-hash stamp and make the NEXT export mis-classify the file as
- * "locally modified" (a spurious conflict). Mirrors settings.mjs's persist pattern.
- */
-async function writeFileAtomic(path, text) {
-  const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, text, 'utf8');
-  await rename(tmp, path);
-}
 
 /** Blanket conflict policies accepted by applyExport's `onConflict` (CLI + API share these). */
 export const ON_CONFLICT_MODES = ['skip', 'overwrite', 'namespace'];

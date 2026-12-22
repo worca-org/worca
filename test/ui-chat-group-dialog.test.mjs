@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { openChatGroupDialog } from '../ui/public/chat-group-dialog.mjs';
+import { backdropClick, dragOut, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
+import { checkRows } from './helpers/rows.mjs';
 
 const CHATS = [{ id: 'ask_00000001', title: 'Fix the login' }, { id: 'ask_00000002', title: 'SSO on Safari' }];
 const icon = (doc) => doc.createElement('i');
@@ -106,4 +108,96 @@ test('the hint is a polite live region; Tab from the primary button wraps to the
   assert.equal(doc.activeElement, doc.getElementById('chat-group-name'));
   key(win, doc.activeElement, { key: 'Tab', shiftKey: true });
   assert.equal(doc.activeElement, ok);
+});
+
+test('a typed name is never lost to a stray click or one Escape', async () => {
+  const open = (opts = {}) => {
+    const win = dom(); const doc = win.document;
+    openChatGroupDialog({ doc, chats: CHATS, suggestOn: false, api: async () => ({}), icon, opener: doc.getElementById('o'), ...opts });
+    return { win, doc, input: doc.getElementById('chat-group-name'), modal: doc.querySelector('.chat-group-modal'), up: () => !!doc.querySelector('.chat-group-modal') };
+  };
+  const suggest = async (m, p) => (p.endsWith('suggest-name') ? { source: 'model', name: 'Login and SSO' } : {});
+  await checkRows([
+    { name: 'a press in the field released on the backdrop, and a click on the backdrop itself, keep it open', run: () => {
+      const { win, input, modal, up } = open();
+      type(win, input, 'Login work');
+      dragOut(win, input, modal);
+      assert.ok(up(), 'a selection dragged out of the field');
+      backdropClick(win, modal);
+      assert.ok(up(), 'a click beside the card');
+      assert.equal(input.value, 'Login work');
+    } },
+    { name: 'Escape asks after typing: Keep editing keeps the name, Discard closes and hands the focus back', run: async () => {
+      const { win, doc, input, up } = open();
+      type(win, input, 'Login work');
+      pressEscape(win, input);
+      assert.ok(discardPrompt(doc));
+      keepEditing(doc);
+      await settle();
+      assert.ok(up());
+      assert.equal(input.value, 'Login work');
+      pressEscape(win, input);
+      discardChanges(doc);
+      await settle();
+      assert.equal(up(), false);
+      assert.equal(doc.activeElement, doc.getElementById('o'));
+    } },
+    { name: 'Escape closes an untouched one, a Rename included', run: () => {
+      for (const opts of [{}, { mode: 'rename', suggestOn: true, group: { id: 'askg_00000001', name: 'Release prep', nameSource: 'user' } }]) {
+        const { win, doc, up } = open(opts);
+        pressEscape(win);
+        assert.equal(up(), false, opts.mode || 'create');
+        assert.equal(discardPrompt(doc), null);
+      }
+    } },
+    { name: 'a suggested name is nobody\'s typing: Escape closes, also after Suggest again', run: async () => {
+      const { win, doc, input, up } = open({ suggestOn: true, api: suggest });
+      await settle();
+      assert.equal(input.value, 'Login and SSO');
+      doc.querySelector('.chat-group-modal [aria-label="Suggest again"]').click();
+      await settle();
+      assert.equal(input.value, 'Login and SSO');
+      pressEscape(win, input);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(up(), false);
+    } },
+    { name: 'a name typed over the suggestion is: Escape asks', run: async () => {
+      const { win, doc, input, up } = open({ suggestOn: true, api: suggest });
+      await settle();
+      type(win, input, 'Login and SSO fixes');
+      pressEscape(win, input);
+      assert.ok(discardPrompt(doc));
+      assert.ok(up());
+    } },
+    { name: 'its keys rest while the question is up: no save, no new suggestion', run: async () => {
+      const calls = [];
+      const { win, doc, input } = open({ suggestOn: true, api: async (m, p) => { calls.push(p); return suggest(m, p); } });
+      await settle();
+      type(win, input, 'Mine');
+      pressEscape(win, input);
+      calls.length = 0;
+      const keep = discardPrompt(doc).querySelector('.discard-keep');
+      key(win, keep, { key: 'Enter', metaKey: true });
+      key(win, keep, { key: '®', code: 'KeyR', altKey: true });
+      await settle();
+      assert.deepEqual(calls, []);
+      keepEditing(doc);
+      await settle();
+      key(win, input, { key: 'Enter', metaKey: true });
+      await settle();
+      assert.deepEqual(calls, ['/api/ask/groups'], 'back on top: it saves');
+    } },
+    { name: 'nothing closes it while the save is out', run: async () => {
+      let answer;
+      const { win, input, modal, up } = open({ api: () => new Promise((r) => { answer = r; }) });
+      type(win, input, 'Login work');
+      modal.querySelector('.btn-primary').click();
+      pressEscape(win, input);
+      [...modal.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+      assert.ok(up());
+      answer({ group: { id: 'askg_00000001', name: 'Login work' } });
+      await settle();
+      assert.equal(up(), false);
+    } },
+  ]);
 });

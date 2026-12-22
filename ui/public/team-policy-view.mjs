@@ -6,47 +6,21 @@
 // no fetch, no network — app.js owns data and delegates events. The few listeners here are
 // purely local (a show-all toggle, chip add/remove inside the editor).
 
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
+import { code, dot, emptyState, radioCard, ref, repoField, withRef } from './team-branch-ui.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { HARNESS_EFFORTS } from '../../src/shared/connections.mjs';
 import { normaliseDimension } from '../../src/shared/tag-dimensions.mjs';
 import { MODEL_ROLES, TEAM_ROLE_HARNESSES, ROLE_LABELS } from '../../src/shared/model-roles.mjs';
-const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+import { fmtUsd, relTime as ageOf } from '../../src/shared/format.mjs';
+import { plural } from '../../src/shared/text.mjs';
 export const POLICY_PAUSE_REASONS = Object.freeze(['cost_pipeline_policy', 'cost_total_policy']);
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-const dot = (doc, tone) => { const d = h(doc, 'span', `dot tm-dot ${tone}`); d.setAttribute('aria-hidden', 'true'); return d; };
-const code = (doc, text) => h(doc, 'code', 'mono', text);
-/** A project, workspace or home NAME inside prose: bold and mono, so it reads as a name, not a word. */
-const ref = (doc, name) => h(doc, 'b', 'ref mono', name);
-/** `text` with every occurrence of `name` rendered as a ref; plain text when the name is absent. */
-function withRef(doc, text, name) {
-  const frag = doc.createDocumentFragment();
-  if (!name || !String(text).includes(name)) { frag.append(String(text)); return frag; }
-  const parts = String(text).split(name);
-  parts.forEach((part, i) => { if (i) frag.append(ref(doc, name)); if (part) frag.append(part); });
-  return frag;
-}
-function btn(doc, cls, text, primary = false) { const b = h(doc, 'button', `${primary ? 'btn btn-primary btn-sm' : 'btn btn-sm'} ${cls}`, text); b.type = 'button'; return b; }
 const usd = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export function relTime(iso, now = Date.now()) {
-  const ms = now - Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} min ago`;
-  const hrs = Math.round(m / 60);
-  if (hrs < 48) return `${hrs} h ago`;
-  const d = Math.round(hrs / 24);
-  if (d < 30) return `${d} d ago`;
-  const dt = new Date(iso);
-  return `${MO[dt.getUTCMonth()]} ${dt.getUTCDate()}`;
-}
+/** Full minutes, and the date once a policy is a month old. */
+export const relTime = (iso, now = Date.now()) => ageOf(iso, { now, style: 'min', empty: null, round: 'floor', dateAfter: 30 });
 const capText = (caps) => {
   if (!caps) return '';
   const parts = [];
@@ -121,7 +95,7 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
       break;
     case 'off':
       status.classList.add('muted'); status.textContent = 'Off · your settings apply';
-      actions.append(btn(doc, 'tp-enable', 'Set up policy…'));
+      actions.append(button(doc, 'Set up policy…', { size: 'sm', cls: 'tp-enable' }));
       break;
     case 'unsupported':
       line.append(dot(doc, 'red'));
@@ -134,7 +108,7 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
         s.delegateCode === 'DELEGATE_CHAIN' ? ', which itself follows another (no chains)'
           : s.delegateCode === 'DELEGATE_UNKNOWN' ? ', which is not a project in Worca on this machine'
             : ', which no longer carries a policy');
-      actions.append(btn(doc, 'tp-change', 'Change…'));
+      actions.append(button(doc, 'Change…', { size: 'sm', cls: 'tp-change' }));
       hint = h(doc, 'small', 'hint mono tm-hint', 'your settings apply · pick a new home');
       break;
     case 'blocked':
@@ -146,12 +120,12 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
     case 'follows':
       line.append(dot(doc, 'green'));
       status.append('On · follows ', ref(doc, s.home || s.delegateTo), fields);
-      actions.append(btn(doc, 'tp-open', 'Open'), btn(doc, 'tp-change', 'Change…'));
+      actions.append(button(doc, 'Open', { size: 'sm', cls: 'tp-open' }), button(doc, 'Change…', { size: 'sm', cls: 'tp-change' }));
       break;
     default:
       line.append(dot(doc, 'green'));
       status.textContent = `On · policy home${fields}${s.updatedAt ? ` · updated ${relTime(s.updatedAt, now)}` : ''}`;
-      actions.append(btn(doc, 'tp-open', 'Open'));
+      actions.append(button(doc, 'Open', { size: 'sm', cls: 'tp-open' }));
   }
   if ((kind === 'home' || kind === 'follows') && s.title) status.title = s.title;
   line.append(status);
@@ -170,32 +144,6 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
   return cell;
 }
 
-function radioCard(doc, { name, value, checked, title, body, disabled = false }) {
-  const card = h(doc, 'label', `radio-card${checked ? ' on' : ''}${disabled ? ' disabled' : ''}`);
-  const input = h(doc, 'input');
-  input.type = 'radio'; input.name = name; input.value = value; input.checked = !!checked; input.disabled = disabled;
-  const text = h(doc, 'span', 'radio-card-text');
-  text.append(h(doc, 'b', null, title));
-  const p = h(doc, 'small', 'hint');
-  for (const part of body) p.append(typeof part === 'string' ? part : code(doc, part.code));
-  text.append(p);
-  card.append(input, text);
-  return card;
-}
-
-/** The GitHub repository field (no git, no repository named in .git/config): a real <label for>, no hint text. */
-function repoField(doc, repo = '') {
-  const f = h(doc, 'div', 'field');
-  const label = h(doc, 'label', null, 'GitHub repository');
-  label.htmlFor = 'tp-repo-input';
-  const input = h(doc, 'input', 'input mono tp-repo');
-  Object.assign(input, { id: 'tp-repo-input', type: 'text', placeholder: 'owner/name', value: repo || '' });
-  input.setAttribute('spellcheck', 'false');
-  input.setAttribute('autocomplete', 'off');
-  f.append(label, input);
-  return f;
-}
-
 /** Enable dialog body (board 3). mode: 'here' | 'follow'. */
 export function renderPolicyEnableDialogBody({ project, origin, candidates = [], mode = 'here', change = false, repoInput = false, repo = '', needsGit = false }, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'tp-enable-body');
@@ -204,7 +152,7 @@ export function renderPolicyEnableDialogBody({ project, origin, candidates = [],
   if (!repoInput) sub.append(' · origin ', code(doc, origin || '—'));
   if (needsGit) sub.append(' · ', h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'));
   root.append(sub);
-  if (repoInput) root.append(repoField(doc, repo));
+  if (repoInput) root.append(repoField(doc, 'tp', repo));
   const where = h(doc, 'div', 'field');
   where.append(h(doc, 'label', null, 'Where the policy lives'));
   where.append(radioCard(doc, { name: 'tp-where', value: 'here', checked: mode === 'here' && !change, disabled: change, title: 'Here, on this repository',
@@ -465,10 +413,10 @@ export function renderPolicyPluginsPanel(payload, { doc = globalThis.document } 
       const [tone, label] = PLUGIN_STATE[r.state] || ['grey', r.state];
       const state = h(doc, 'td'); state.append(h(doc, 'span', `badge ${tone}`, label));
       const act = h(doc, 'td', 'tp-plugin-act');
-      if (r.state === 'missing') { const b = btn(doc, 'pl-policy-install', 'Install…'); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); }   // quiet: the head carries the primary action
-      else if (r.state === 'outdated') { const b = btn(doc, 'pl-policy-update', 'Update…'); b.dataset.name = r.name; act.append(b); }
+      if (r.state === 'missing') { const b = button(doc, 'Install…', { size: 'sm', cls: 'pl-policy-install' }); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); }   // quiet: the head carries the primary action
+      else if (r.state === 'outdated') { const b = button(doc, 'Update…', { size: 'sm', cls: 'pl-policy-update' }); b.dataset.name = r.name; act.append(b); }
       else if (r.state === 'disabled') act.append(h(doc, 'small', 'hint', 'enable it on the Marketplace page'));
-      else if (r.config) { const b = btn(doc, 'pl-policy-configure', 'Configure…'); b.dataset.name = r.name; act.append(b); }
+      else if (r.config) { const b = button(doc, 'Configure…', { size: 'sm', cls: 'pl-policy-configure' }); b.dataset.name = r.name; act.append(b); }
       tr.append(name, want, have, state, act);
       tbody.append(tr);
     }
@@ -543,35 +491,20 @@ export function renderPolicyCatalogPanel(payload, { doc = globalThis.document } 
 }
 
 export function renderPolicyEmptyState({ doc = globalThis.document } = {}) {
-  const grid = h(doc, 'div', 'empty tm-empty');
-  const card = (step, title, body, href, label, primary) => {
-    const c = h(doc, 'section', 'card');
-    c.append(h(doc, 'div', 'tm-step', step), h(doc, 'h3', null, title));
-    const p = h(doc, 'p', 'hint');
-    for (const part of body) p.append(typeof part === 'string' ? part : h(doc, 'code', 'mono', part.code));
-    const a = h(doc, 'a', primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', label); a.href = href;
-    c.append(p, a);
-    return c;
-  };
-  grid.append(
-    card('01 · PROJECT', 'Set up team policy on a project',
-      ['Creates a ', { code: 'worca-policy' }, " branch on the project's origin holding one document: cost caps, expected plugins, model and guardrail defaults. The project needs a git remote. Every teammate's Worca reads it; nothing is added to your code branches."], '#projects', 'Go to Projects', true),
-    card('02 · WORKSPACE', 'Pick a policy home for a workspace',
-      ['Workspace runs use the policy of one member you choose, with the values that document sets for workspace runs. The choice lives on this machine and can be changed on the workspace card.'], '#workspaces', 'Go to Workspaces', false),
-  );
-  const foot = h(doc, 'small', 'hint tm-empty-foot', "Already set up by a teammate? Worca checks each project's origin for the branch on start and every hour. ");
-  const check = h(doc, 'button', 'btn btn-sm btn-quiet tp-check-now', 'Check now'); check.type = 'button';
-  foot.append(check);
-  const out = h(doc, 'div');
-  out.append(grid, foot);
-  return out;
+  return emptyState(doc, {
+    project: { title: 'Set up team policy on a project',
+      body: ['Creates a ', { code: 'worca-policy' }, " branch on the project's origin holding one document: cost caps, expected plugins, model and guardrail defaults. The project needs a git remote. Every teammate's Worca reads it; nothing is added to your code branches."] },
+    workspace: { title: 'Pick a policy home for a workspace',
+      body: ['Workspace runs use the policy of one member you choose, with the values that document sets for workspace runs. The choice lives on this machine and can be changed on the workspace card.'] },
+    foot: "Already set up by a teammate? Worca checks each project's origin for the branch on start and every hour. ",
+    checkCls: 'btn btn-sm btn-quiet tp-check-now',
+  });
 }
 
 // ---- Team policy page: edit mode (board 5) --------------------------------------------------
 const KIND_LABEL = { default: 'Default', soft: 'Soft', hard: 'Hard' };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-const EFFORTS_BY_ENGINE = { claude: EFFORTS, codex: CODEX_EFFORTS, cursor: [], copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], gemini: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], goose: ['low', 'medium', 'high', 'max'], opencode: ['minimal', 'low', 'medium', 'high', 'max'] };
+const EFFORTS_BY_ENGINE = { ...HARNESS_EFFORTS, claude: EFFORTS };   // a policy takes `low` for Claude too (policy/registry.mjs)
 
 function listChips(doc, row, items, labelOf) {
   const list = row.querySelector('.tp-list');
@@ -779,7 +712,7 @@ function valueControl(doc, meta, entry, row) {
         model.value = v?.[hn]?.[r]?.model || ''; model.setAttribute('aria-label', `${name} model`);
         const sw = h(doc, 'div', 'select-wrap'); const effort = h(doc, 'select', 'select tp-role-effort'); effort.setAttribute('aria-label', `${name} effort`);
         const none = h(doc, 'option', null, 'effort'); none.value = ''; effort.append(none);
-        for (const e of (hn === 'codex' ? CODEX_EFFORTS : EFFORTS)) { const o = h(doc, 'option', null, e); o.value = e; if (v?.[hn]?.[r]?.effort === e) o.selected = true; effort.append(o); }
+        for (const e of EFFORTS_BY_ENGINE[hn]) { const o = h(doc, 'option', null, e); o.value = e; if (v?.[hn]?.[r]?.effort === e) o.selected = true; effort.append(o); }
         sw.append(effort); line.append(h(doc, 'span', 'tp-role-label', name), model, sw); wrap.append(line);
       }
       break;
@@ -1349,9 +1282,9 @@ export function renderWsPolicyLine(w, { doc = globalThis.document } = {}) {
   const members = w.members || [];
   root.append(h(doc, 'span', 'tm-label', 'Team policy'));
   const actions = h(doc, 'span', 'ws-tbl-actions');
-  if (home.state === 'ok') actions.append(btn(doc, 'wsp-open', 'Open policy'));
-  if (home.state === 'ok' && members.some((m) => m.state === 'none')) actions.append(btn(doc, 'wsp-route', 'Route all'));
-  actions.append(btn(doc, 'wsp-home-change', home.state === 'unset' ? 'Choose policy home…' : 'Change policy home…'));
+  if (home.state === 'ok') actions.append(button(doc, 'Open policy', { size: 'sm', cls: 'wsp-open' }));
+  if (home.state === 'ok' && members.some((m) => m.state === 'none')) actions.append(button(doc, 'Route all', { size: 'sm', cls: 'wsp-route' }));
+  actions.append(button(doc, home.state === 'unset' ? 'Choose policy home…' : 'Change policy home…', { size: 'sm', cls: 'wsp-home-change' }));
   root.append(actions);
 
   const facts = h(doc, 'dl', 'tp-facts ws-policy-facts');
@@ -1460,20 +1393,21 @@ const TEAM_CAP_ANY = {
 };
 
 /** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` the pause's headline, `text` its
- *  sentence as plain text, the figures raw as the harness detail carries them. Pure. */
+ *  sentence as plain text; the spend reads as every cost does, the cap as the harness detail carries it. Pure. */
 export function teamCapPauseWords(rec, { budget = null } = {}) {
   const r = rec || {};
   const total = r.pauseReason === 'cost_total_policy';
   const title = total ? 'Team total cap reached' : 'Team cost cap reached';
   const m = teamCapFigures(r);
   if (!m) return { title, text: total ? TEAM_CAP_ANY.total : TEAM_CAP_ANY.pipeline };
-  const [, spent, cap, period, home] = m;
+  const [, figure, cap, period, home] = m;
+  const spent = fmtUsd(figure.replaceAll(',', ''));
   const b = budget || {};
   const text = total
-    ? `Estimated spend is $${spent} this ${period || 'period'}, past the $${cap} total cap set by ${home}'s team policy.`
+    ? `Estimated spend is ${spent} this ${period || 'period'}, past the $${cap} total cap set by ${home}'s team policy.`
       + (b.totalLimitUsd != null ? ` Your own total limit $${Number(b.totalLimitUsd).toFixed(2)} still applies.` : '')
       + ' You can continue past the team cap once for this period; the overshoot is recorded to team metrics.'
-    : `This pipeline's estimated cost hit $${spent}, the per-pipeline cap of $${cap} set by ${home}'s team policy.`
+    : `This pipeline's estimated cost hit ${spent}, the per-pipeline cap of $${cap} set by ${home}'s team policy.`
       + (b.pipelineLimitUsd != null ? ` Your own limit is $${Number(b.pipelineLimitUsd).toFixed(2)}.` : '')
       + ' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.';
   return { title, text };
@@ -1498,8 +1432,8 @@ export function requiredAllLabel(requirements = []) {
 function requiredActions(doc, requirements) {
   const frag = doc.createDocumentFragment();
   const label = requiredAllLabel(requirements);
-  if (label) frag.append(btn(doc, 'pl-policy-all', label, true));
-  frag.append(btn(doc, 'pl-policy-setup', 'Set up…'));
+  if (label) frag.append(button(doc, label, { size: 'sm', variant: 'primary', cls: 'pl-policy-all' }));
+  frag.append(button(doc, 'Set up…', { size: 'sm', cls: 'pl-policy-setup' }));
   return frag;
 }
 
@@ -1530,8 +1464,8 @@ export function renderRequiredStrip(requirements = [], blockedPlugins = [], { do
       r.state === 'missing' ? 'not installed' : r.state === 'disabled' ? 'disabled' : `installed ${r.installed?.version || '?'} · below the floor`);
     row.append(state);
     const act = h(doc, 'span', 'pl-required-act');
-    if (r.state === 'missing') { const b = btn(doc, 'pl-policy-install', 'Install…'); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); }
-    else if (r.state === 'outdated') { const b = btn(doc, 'pl-policy-update', 'Update…'); b.dataset.name = r.name; act.append(b); }
+    if (r.state === 'missing') { const b = button(doc, 'Install…', { size: 'sm', cls: 'pl-policy-install' }); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); }
+    else if (r.state === 'outdated') { const b = button(doc, 'Update…', { size: 'sm', cls: 'pl-policy-update' }); b.dataset.name = r.name; act.append(b); }
     else if (r.state === 'disabled') act.append(h(doc, 'small', 'hint', 'enable it below'));
     row.append(act);
     list.append(row);
@@ -1567,14 +1501,14 @@ function mcpRowParts(doc, r) {
   const [tone, text, action, consent] = MCP_ROW[r.state];
   const state = h(doc, 'span', `badge ${tone} tp-mcp-state`, r.state === 'needs-plugin' ? `Needs plugin ${r.plugin}` : r.state === 'skipped' ? r.problem : text);
   const sub = r.state === 'skipped' ? `${r.field || r.name} in ${r.setName}` : r.plugin ? `from ${r.plugin}` : `team definition · ${r.type}`;
-  let button = null;
+  let actBtn = null;
   if (action) {
-    button = btn(doc, 'tp-mcp-act', action === 'set' ? (r.field ? `Set ${r.field}` : 'Open card') : MCP_ACTION_LABEL[action], action === 'install');
+    actBtn = button(doc, action === 'set' ? (r.field ? `Set ${r.field}` : 'Open card') : MCP_ACTION_LABEL[action], { size: 'sm', variant: action === 'install' ? 'primary' : null, cls: 'tp-mcp-act' });
     // `state`: the row as painted — app.js repaints instead of acting when the row has moved on since.
-    Object.assign(button.dataset, { home: r.home, server: r.serverId, action, state: r.state });
-    if (consent) button.dataset.consent = '1';
+    Object.assign(actBtn.dataset, { home: r.home, server: r.serverId, action, state: r.state });
+    if (consent) actBtn.dataset.consent = '1';
   }
-  return { tone, state, sub, button };
+  return { tone, state, sub, actBtn };
 }
 
 /** The MCP tab's strip (the renderRequiredStrip family): MCP requirements and required skills (`skills`, the
@@ -1600,23 +1534,23 @@ export function renderMcpStrip(rows = [], { doc = globalThis.document, skills = 
       openSkills.length ? `${openSkills.length} skill${openSkills.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' and ');
     head.append(h(doc, 'span', 'badge slate', 'team policy'), h(doc, 'b', null, `${homes}: ${what} to set up`));
   }
-  const actions = h(doc, 'div', 'pl-required-actions'); actions.append(btn(doc, 'pl-policy-setup', 'Set up…'));
+  const actions = h(doc, 'div', 'pl-required-actions'); actions.append(button(doc, 'Set up…', { size: 'sm', cls: 'pl-policy-setup' }));
   head.append(actions);
   root.append(head);
   const list = h(doc, 'div', 'pl-required-list');
   for (const r of open) {
-    const { tone, state, sub, button } = mcpRowParts(doc, r);
+    const { tone, state, sub, actBtn } = mcpRowParts(doc, r);
     const row = h(doc, 'div', 'pl-required'); row.dataset.server = r.serverId;
     const text = h(doc, 'span', 'pl-required-text'); text.append(h(doc, 'b', 'mono', r.name), h(doc, 'small', 'hint', sub));
-    const act = h(doc, 'span', 'pl-required-act'); if (button) act.append(button);
+    const act = h(doc, 'span', 'pl-required-act'); if (actBtn) act.append(actBtn);
     row.append(dot(doc, tone), text, state, act);
     list.append(row);
   }
   for (const r of openSkills) {
-    const { tone, state, sub, button } = skillRowParts(doc, r);
+    const { tone, state, sub, actBtn } = skillRowParts(doc, r);
     const row = h(doc, 'div', 'pl-required'); row.dataset.skill = r.skillId;
     const text = h(doc, 'span', 'pl-required-text'); text.append(h(doc, 'b', 'mono', r.name), h(doc, 'small', 'hint', sub));
-    const act = h(doc, 'span', 'pl-required-act'); if (button) act.append(button);
+    const act = h(doc, 'span', 'pl-required-act'); if (actBtn) act.append(actBtn);
     row.append(dot(doc, tone), text, state, act);
     list.append(row);
   }
@@ -1680,28 +1614,28 @@ export function renderSetupChecklist({ home, requirements = [], seeds = [], trus
   for (const r of requirements) {
     const label = h(doc, 'span'); label.append(h(doc, 'b', null, r.state === 'outdated' ? `Update ${r.name}` : r.state === 'ok' ? `${r.name} installed` : `Install ${r.name}`), r.minVersion ? ` ≥ ${r.minVersion}` : '', r.marketplace ? ` from ${r.marketplace}` : '');
     let action = null;
-    if (r.state === 'missing') { action = btn(doc, 'pl-policy-install', 'Install…', true); action.dataset.name = r.name; action.dataset.marketplace = r.marketplace || ''; }
-    else if (r.state === 'outdated') { action = btn(doc, 'pl-policy-update', 'Update…'); action.dataset.name = r.name; }
+    if (r.state === 'missing') { action = button(doc, 'Install…', { size: 'sm', variant: 'primary', cls: 'pl-policy-install' }); action.dataset.name = r.name; action.dataset.marketplace = r.marketplace || ''; }
+    else if (r.state === 'outdated') { action = button(doc, 'Update…', { size: 'sm', cls: 'pl-policy-update' }); action.dataset.name = r.name; }
     else if (r.state === 'ok') action = h(doc, 'span', 'badge green', 'done');
     else if (r.state === 'disabled') action = h(doc, 'span', 'badge amber', 'disabled');
     row(r.state === 'ok' ? 'green' : 'amber', label, r.state === 'outdated' ? `installed ${r.installed?.version || '?'} · opens the update preview: commits, diffstat, manifest changes` : r.state === 'missing' ? 'opens the consent inventory: source, SHA, agents, tools' : null, action);
     if (r.config) {
       const cfg = h(doc, 'span'); cfg.append(h(doc, 'b', null, `Configure ${r.name}`), ` · ${Object.keys(r.config).join(', ')} seeded by the policy; secrets are yours to enter`);
-      const c = btn(doc, 'pl-policy-configure', 'Configure…'); c.dataset.name = r.name; c.disabled = r.state === 'missing';
+      const c = button(doc, 'Configure…', { size: 'sm', cls: 'pl-policy-configure' }); c.dataset.name = r.name; c.disabled = r.state === 'missing';
       if (c.disabled) c.title = `Install ${r.name} first`;
       row('grey', cfg, r.state === 'missing' ? `available once ${r.name} is installed` : 'opens the plugin\'s settings', c);
     }
   }
   for (const r of mcp) {
-    const { tone, state, sub, button } = mcpRowParts(doc, r);
+    const { tone, state, sub, actBtn } = mcpRowParts(doc, r);
     const main = h(doc, 'span'); main.append(h(doc, 'span', 'tp-mcp-kind', 'MCP '), h(doc, 'b', 'mono', r.name));
-    const action = doc.createDocumentFragment(); action.append(state); if (button) action.append(button);
+    const action = doc.createDocumentFragment(); action.append(state); if (actBtn) action.append(actBtn);
     row(tone, main, sub, action).classList.add('tp-mcp-row');
   }
   for (const r of skills) {
-    const { tone, state, sub, button } = skillRowParts(doc, r);
+    const { tone, state, sub, actBtn } = skillRowParts(doc, r);
     const main = h(doc, 'span'); main.append(h(doc, 'span', 'tp-skill-kind', 'Skill '), h(doc, 'b', 'mono', r.name));
-    const action = doc.createDocumentFragment(); action.append(state); if (button) action.append(button);
+    const action = doc.createDocumentFragment(); action.append(state); if (actBtn) action.append(actBtn);
     row(tone, main, sub, action).classList.add('tp-skill-row');
   }
   if (!seeds.length && !requirements.length && !mcp.length && !skills.length) list.append(h(doc, 'div', 'hist-empty', 'Nothing to set up.'));
@@ -1730,20 +1664,19 @@ const SKILL_ROW = {   // state → [tone, badge, button, consent dialog first]
   skipped: ['red', null, null, false],                // the badge is the problem
   ok: ['green', 'On', null, false],
 };
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 function skillRowParts(doc, r) {
   const [tone, text, label, consent] = SKILL_ROW[r.state];
   const state = h(doc, 'span', `badge ${tone} tp-skill-state`, r.state === 'needs-plugin' ? `Needs plugin ${r.plugin}` : r.state === 'skipped' ? r.problem : text);
   const facts = [`${r.plugin}${r.code ? ` @ ${r.code}` : ''}`, plural(r.files, 'file'),
     ...(r.scripts.length ? [plural(r.scripts.length, 'script')] : []), ...(r.shellBlocks ? [plural(r.shellBlocks, 'shell block')] : [])];
-  let button = null;
+  let actBtn = null;
   if (label) {
-    button = btn(doc, 'tp-skill-act', label, consent);
+    actBtn = button(doc, label, { size: 'sm', variant: consent ? 'primary' : null, cls: 'tp-skill-act' });
     // `state`: the row as painted — the click flow repaints instead of acting when the row has moved on since.
-    Object.assign(button.dataset, { home: r.home, skill: r.skillId, state: r.state });
-    if (consent) button.dataset.consent = '1';
+    Object.assign(actBtn.dataset, { home: r.home, skill: r.skillId, state: r.state });
+    if (consent) actBtn.dataset.consent = '1';
   }
-  return { tone, state, sub: r.state === 'needs-plugin' || !r.code ? `from ${r.plugin}` : facts.join(' · '), button };
+  return { tone, state, sub: r.state === 'needs-plugin' || !r.code ? `from ${r.plugin}` : facts.join(' · '), actBtn };
 }
 
 // P1's hooks finding text (skills registry U1: src/core/skills-registry/texts.mjs SKILL_HOOKS_TEXT — the browser cannot

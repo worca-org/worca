@@ -19,12 +19,15 @@ import {
   keyFromName, inferInterface, mergeInterface, savedRows, cycleValue, PORT_TYPES, WHEN_CYCLE, INPUT_MODES, CHIP_PARAM_TYPES,
 } from '../../src/shared/graph/script-infer.mjs';
 import { SCRIPT_COLORS, SCRIPT_KEY_RE, RESERVED_SCRIPT_KEYS } from '../../src/shared/graph/script-meta.mjs';
+import { button } from './dom.mjs';
 import { iconSvgOf } from '../../src/shared/graph/script-icons.mjs';
 import { splitMessage } from './feedback.mjs';
+import { bareReason } from './action-errors.mjs';
 import { dialogOpen } from './modal-guard.mjs';
 import {
   SCRIPT_TEMPLATES, SCRIPT_WIN32_TEMPLATE, SHELL_COMMAND_TEMPLATE, SCRIPT_EXAMPLES, RUNTIME_DEFAULTS, blankScriptMeta,
 } from '../../src/shared/graph/script-templates.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 // The scaffold templates live in src/shared (P3 Task 1): the Scripts page, the
 // `worca script new` CLI and `worca plugin new-script` must emit the SAME file.
@@ -68,7 +71,6 @@ export function portLineOf(s) {
   return s && s.ports === 'config' ? 'ports per card' : String((s && s.portSummary) || '');
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** This session's dot for a script (C10, W15): green when every stored case
  *  passed, red on any failure, grey when something ran, hollow when nothing did. */
@@ -107,9 +109,8 @@ export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, c
   main.appendChild(meta);
   card.appendChild(main);
   const actions = h(doc, 'div', 'script-actions');
-  const btn = (cls, label, kind) => { const b = h(doc, 'button', `btn ${kind} btn-sm ${cls}`, label); b.type = 'button'; return b; };
-  actions.append(btn('script-open', 'Open', 'btn'), btn('script-duplicate', 'Duplicate', 'btn'));
-  if (s.origin === 'user') actions.appendChild(btn('script-delete', 'Delete', 'btn-danger'));
+  actions.append(button(doc, 'Open', { size: 'sm', cls: 'script-open' }), button(doc, 'Duplicate', { size: 'sm', cls: 'script-duplicate' }));
+  if (s.origin === 'user') actions.appendChild(button(doc, 'Delete', { size: 'sm', variant: 'danger', cls: 'script-delete' }));
   card.appendChild(actions);
   return card;
 }
@@ -647,7 +648,7 @@ export function createScriptsController({
       flash(`Saved "${key}".`, 'ok');
       if (Array.isArray(st.pendingCases) && st.pendingCases.length) {
         const c = await api.writeCases(key, st.pendingCases);
-        if (!c.ok) flash(`Saved "${key}". Its test cases were not saved: ${(c.data && c.data.error) || c.status}`, 'warn');
+        if (!c.ok) flash(`Saved "${key}". Its test cases ${c.status === 0 ? 'may not be' : 'were not'} saved: ${bareReason((c.data && c.data.error) || `HTTP ${c.status}`)}.`, 'warn');
         st.pendingCases = [];
       }
       navigate(scriptRoute(key));

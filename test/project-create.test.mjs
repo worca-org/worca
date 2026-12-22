@@ -340,6 +340,16 @@ const git = (dir, ...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8
 
 test('makeGitProject: Folder → Git in place, Link remote on a Git project, and every refusal leaves nothing', async () => {
   await checkRows([
+    { name: 'two at once on one folder: one git init, the second refused, the .git stays', run: async () => {
+      const p = await folderProject('mg-twice');
+      let inits = 0;
+      const gitInit = async (d) => { inits += 1; await new Promise((r) => setTimeout(r, 30)); return runGitInit(d); };
+      const outs = await Promise.all([1, 2].map(() => outcome(makeGitProject({ key: p.key }, { gitInit }))));
+      assert.equal(outs.filter((o) => o === 'ok').length, 1, outs.join(' / '));
+      assert.equal(inits, 1, 'the second waits for the first and never runs git init');
+      assert.equal(existsSync(join(p.path, '.git', 'HEAD')), true);
+      assert.equal((await listProjects()).find((x) => x.key === p.key).vcs, 'git');
+    } },
     { name: 'converts: .git with no commit, vcs git, same key, files untouched', run: async () => {
       const p = await folderProject('mg-ok');
       _resetCanonicalRootCache();

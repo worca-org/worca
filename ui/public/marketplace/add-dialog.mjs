@@ -8,7 +8,9 @@ import { buildCatalog } from './catalog.mjs';
 import { displayUrl, isLocalPath, marketplaceNotes, renderNotes, renderDisclosure } from './marketplaces-view.mjs';
 import { renderNeedsGit } from '../plugins-view.mjs';
 import { fieldError, clearFieldErrors } from '../feedback.mjs';
+import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 export const ADD_POLL_MS = 2000;   // the clone dialog's fallback interval (app.js pollCloneJob): a dropped socket never strands the dialog
 export const PHASES = Object.freeze(['resolving', 'fetching', 'reading', 'checking']);
@@ -23,7 +25,6 @@ export function phaseLines(job) {
   ];
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
 // How far a job has got: its phase, then an ended job past every phase. A frame that beat the 202 can be further on.
 const reach = (job) => (!job ? -1 : job.state === 'done' || job.state === 'error' ? PHASES.length + 1
@@ -39,13 +40,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   let session = null;   // { jobId, url, early, shown } of the add this dialog shows; null once it closed
   let poll = null;
 
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const button = (cls, text) => { const b = make('button', cls, text); b.type = 'button'; return b; };
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
   const sep = () => { const s = make('span', null, '·'); s.setAttribute('aria-hidden', 'true'); return s; };
   const stopPoll = () => { if (poll != null) { timers.clear(poll); poll = null; } };
   // SM70: leaving #marketplace closes the dialog without asking — the user left (install-sheet.mjs onHash).
@@ -67,7 +62,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     d.panel.setAttribute('aria-labelledby', 'mk-add-title');
     const title = make('h2', 'section-title', 'Add marketplace');
     title.id = 'mk-add-title';
-    const close = button('btn btn-quiet btn-icon mk-dlg-close');
+    const close = button(doc, null, { variant: 'quiet', cls: 'btn-icon mk-dlg-close' });
     close.setAttribute('aria-label', 'Close');
     close.append(icon(doc, 'x', 16));
     close.addEventListener('click', () => d.close());
@@ -86,8 +81,8 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     const progress = make('ol', 'mk-progress');
     progress.setAttribute('aria-label', 'Progress');
     progress.setAttribute('aria-live', 'polite');
-    const secondary = button('btn btn-quiet mk-add-secondary');
-    const primary = button('btn btn-primary mk-add-primary');
+    const secondary = button(doc, null, { variant: 'quiet', cls: 'mk-add-secondary' });
+    const primary = button(doc, null, { variant: 'primary', cls: 'mk-add-primary' });
     const u = { dlg: d, title, tile: kindTile(doc, 'mkt', { size: 'md' }), field, input, git, progress, secondary, primary,
       view: 'idle', kind: 'form', onPrimary: null, onSecondary: null };
     d.replace({ head: [u.tile, title, close], body: [field, git], foot: [secondary, primary] });
@@ -271,7 +266,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
         if (k) main.append(chip(doc, 'warn', plural(k, 'note'), { icon: 'alert' }));
         if (item.installed) li.append(chip(doc, 'ok', 'Installed', { icon: 'check' }));
         else {
-          const install = button('btn btn-sm mk-prow-install', 'Install');
+          const install = button(doc, 'Install', { size: 'sm', cls: 'mk-prow-install' });
           install.setAttribute('aria-label', `Install ${item.name}`);
           install.addEventListener('click', () => {
             u.dlg.close();

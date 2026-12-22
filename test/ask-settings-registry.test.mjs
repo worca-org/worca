@@ -516,6 +516,35 @@ test('models.claude.utility.naming: a user-scope Claude pair on namingModel, nev
   assert.match(p.error, /^unknown setting "models\.claude\.utility\.naming"/, 'user-only: unknown per project, not "keys and tokens"');
 });
 
+test('the user-only Claude pairs: each reads, checks and writes its own settings key', async () => {
+  await checkRows([
+    ['models.claude.utility.agentGen', 'agentGenModel', 'Agent generation model'],
+    ['models.claude.utility.naming', 'namingModel', 'Run naming model'],
+    ['models.claude.secondOpinion', 'secondOpinionModel', 'Second-opinion reviewer model (Claude Code)'],
+  ].map(([id, key, label]) => ({ name: id, run: async () => {
+    const stored = async (value) => (await setup({ settings: { [key]: value } }).reg.list({ scope: 'user', query: id })).settings.map((r) => [r.id, r.label, r.group, r.stored]);
+    assert.deepEqual(await stored({ model: ' claude-opus-5-5 ', effort: 'high', apiKey: 'sk-SECRET123' }), [[id, label, 'Models', { model: 'claude-opus-5-5', effort: 'high' }]]);
+    assert.deepEqual(await stored({ model: 'claude-opus-5-5', effort: '' }), [[id, label, 'Models', { model: 'claude-opus-5-5' }]]);
+    for (const junk of [undefined, null, 'claude-opus-5-5', ['claude-opus-5-5'], {}, { model: ' ' }, { model: 5 }, { effort: 'high' }]) assert.deepEqual(await stored(junk), [[id, label, 'Models', null]], JSON.stringify(junk));
+
+    const { reg, s, bodies, slots } = setup();
+    const apply = (value) => reg.apply({ id, scope: 'user', value });
+    let r = await apply({ model: 'CLAUDE-SONNET-5' });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(bodies.at(-1), { [key]: { model: 'claude-sonnet-5', effort: '' } }, 'the catalog casing; no effort is written as none');
+    assert.deepEqual(slots.at(-1), { id, engine: 'claude', value: { model: 'claude-sonnet-5' } }, 'it must run on Claude, not only be in the catalog');
+    r = await apply({ model: 'claude-sonnet-5', effort: 'max' });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /claude-sonnet-5 does not offer effort "max"/);
+    assert.equal((await apply('claude-sonnet-5')).error, `${key} must be { model, effort } or null`);
+    r = await apply(null);
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(bodies.at(-1), { [key]: null });
+    assert.equal(key in s, false);
+    assert.equal(slots.length, 1, 'nothing to check for an empty pair');
+  } })));
+});
+
 test('team memory (1a): the project defs leave out the memory.team opt-in and label memory.teamMaxFiles; a chat change of memory.team is refused', async () => {
   const { settingIds, assertProjectSettingsPatch } = await import('../src/core/settings-cascade.mjs');
   const ids = settingIds({ roles: [] });

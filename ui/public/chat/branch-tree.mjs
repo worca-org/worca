@@ -5,6 +5,7 @@
 // One popover at a time. role=tree with the focus moved by the arrow keys; Escape, a press outside or the focus leaving
 // close it. It owns every plain key it gets, as the menus do (workflows/menu.mjs).
 import { icon } from '../icons.mjs';
+import { h as build } from '../dom.mjs';
 
 const TEXT = Object.freeze({
   find: 'Find a branch',
@@ -39,12 +40,7 @@ const namesOf = (list) => (Array.isArray(list) ? list.filter((b) => typeof b ===
 export function openBranchTree({ doc, anchor, local = [], current = null, remote = null, picked = null, localNote = '', onPick, label = 'Source branch' }) {
   closeBranchTree();
   const win = doc.defaultView || globalThis;
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => build(doc, tag, cls, text);
   const el = make('div', 'menu rpc-tree-pop');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', label);

@@ -30,12 +30,13 @@ import { ntHash, ntowfv2, parseType3 } from '../../src/core/ntlm.mjs';
  *   forgetDelayMs: delay before that forgetting 407 (the login-swap race test).
  *   staleOnce: the first CORRECT Digest answer gets a 407 with a fresh nonce and stale=true (RFC 7616 §3.3);
  *   later ones pass.
+ *   early: answer a request as soon as its head is in; its body is read after and counted in stats.bodyBytes.
  */
 export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 'User', domain = 'Domain',
   password = 'Password', originPort, closeOn407 = false, silent = false, headNoBody407 = true,
   afterType3 = null, status = 200, statusChallenge = false, rejectDelayMs = 0, holdType3 = false,
-  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false } = {}) {
-  const stats = { sockets: 0, closed: 0, type1: 0, type3: 0, basic: 0, digest: 0, stale: 0, heads: [], authHeaders: [] };
+  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false, early = false } = {}) {
+  const stats = { sockets: 0, closed: 0, type1: 0, type3: 0, basic: 0, digest: 0, stale: 0, bodyBytes: 0, heads: [], authHeaders: [] };
   const sockets = new Set();
   const held = [];
   const want = Buffer.from(`${domain}\\${user}:${password}`).toString('base64');
@@ -64,16 +65,23 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
     let challenge = null;
     let authed = false;   // this connection is logged in (NTLM/Negotiate)
     let served = 0;       // credential-free requests served since the login
+    let owed = 0;         // `early`: bytes of an answered request's body still to come
     const onData = (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       for (;;) {
+        const body = buf.subarray(0, owed);
+        buf = buf.subarray(body.length);
+        owed -= body.length;
+        stats.bodyBytes += body.length;
+        if (owed) return;
         const end = buf.indexOf('\r\n\r\n');
         if (end < 0) return;
         const [line, ...rest] = buf.subarray(0, end).toString('latin1').split('\r\n');
         const headers = Object.fromEntries(rest.map((l) => [l.slice(0, l.indexOf(':')).toLowerCase(), l.slice(l.indexOf(':') + 1).trim()]));
         const len = Number(headers['content-length'] || 0);
-        if (buf.length < end + 4 + len) return;
-        buf = buf.subarray(end + 4 + len);
+        if (early) owed = len;
+        else if (buf.length < end + 4 + len) return;
+        buf = buf.subarray(end + 4 + (early ? 0 : len));
         stats.heads.push({ socket: id, line, headers });
         if (silent) return;
         const [method, target] = line.split(' ');

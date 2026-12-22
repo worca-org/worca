@@ -35,8 +35,6 @@ import { AWAY_GLYPH } from '../away-glyph.mjs';
 import { createSessionLayer, sessionWords } from './session-layer.mjs';
 import { flagOn } from '../flags.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 export const FANOUT_GLYPH = '⤫';
 /** px a press must travel before it becomes a PAN rather than a click. The run
  *  canvas delegates row/gate/result clicks off the same stage, so the threshold
@@ -95,6 +93,7 @@ export function agentIconOf(meta) {
 }
 
 // The ƒ glyph lives with the icon set (one source for the page's tile and this canvas).
+import { h as make, svg } from '../dom.mjs';
 import { SCRIPT_GLYPH } from '../../../src/shared/graph/script-icons.mjs';
 export { SCRIPT_GLYPH };
 
@@ -142,14 +141,8 @@ export function createGraphView(host, {
   stage.setAttribute('aria-label', 'pipeline canvas');
   const world = doc.createElement('div');
   world.className = 'gv-world';
-  const wiresEl = doc.createElementNS(SVG_NS, 'svg');
-  wiresEl.setAttribute('class', 'gv-wires');
-  wiresEl.setAttribute('width', '1');
-  wiresEl.setAttribute('height', '1');
-  const ghost = doc.createElementNS(SVG_NS, 'path');
-  ghost.setAttribute('class', 'wire ghost');
-  ghost.dataset.ghost = '1';
-  wiresEl.appendChild(ghost);          // ALWAYS last: committed wires insert BEFORE it
+  const ghost = svg(doc, 'path', { class: 'wire ghost', 'data-ghost': '1' });   // ALWAYS last: committed wires insert BEFORE it
+  const wiresEl = svg(doc, 'svg', { class: 'gv-wires', width: 1, height: 1 }, ghost);
   world.appendChild(wiresEl);
   stage.appendChild(world);
   // Never replaceChildren(host): `.gv-chip` (the refusal chip) is the stage's
@@ -175,17 +168,7 @@ export function createGraphView(host, {
   let sessLive = false;           // sessionsLive() at the last render: a drag frame keeps the words and chips in step
   const stats = { wireDUpdates: 0, ghostUpdates: 0, rectReads: 0 };
 
-  const h = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const svgEl = (tag, cls) => {
-    const n = doc.createElementNS(SVG_NS, tag);
-    if (cls) n.setAttribute('class', cls);
-    return n;
-  };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const portsAt = (node) => portsOf(portsFn, node) || { inputs: [], outputs: [] };
   const sizeOf = (node) => nodeSize(node, portsAt(node), { footerRows: footers.get(node.id) || 0, ...geo });
 
@@ -378,13 +361,8 @@ export function createGraphView(host, {
     if (el) el.style.transform = `translate(${node.x}px, ${node.y}px)`;
   }
 
-  const svgChevron = () => {
-    const s = doc.createElementNS(SVG_NS, 'svg');
-    s.setAttribute('class', 'chev'); s.setAttribute('viewBox', '0 0 24 24');
-    s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.innerHTML = '<path d="M6 9l6 6 6-6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
-    return s;
-  };
+  const svgChevron = () => svg(doc, 'svg', { class: 'chev', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor' },
+    svg(doc, 'path', { d: 'M6 9l6 6 6-6', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   /** One footer band -> one element (the run monitor's vocabulary; see Interfaces). */
   function bandEl(nodeId, band) {
     if (band.kind === 'fan') {
@@ -560,10 +538,7 @@ export function createGraphView(host, {
       img.alt = '';
       tile.appendChild(img);
     } else {
-      const icon = svgEl('svg');
-      icon.setAttribute('viewBox', l.viewBox);
-      icon.setAttribute('fill', 'none');
-      icon.setAttribute('stroke', 'currentColor');
+      const icon = svg(doc, 'svg', { viewBox: l.viewBox, fill: 'none', stroke: 'currentColor' });
       icon.innerHTML = l.icon;
       tile.appendChild(icon);
     }
@@ -684,8 +659,7 @@ export function createGraphView(host, {
       }
       let path = wireEls.get(w.id);
       if (!path) {
-        path = svgEl('path', 'wire');
-        path.dataset.wireId = w.id;
+        path = svg(doc, 'path', { class: 'wire', 'data-wire-id': w.id });
         wireEls.set(w.id, path);
         wiresEl.insertBefore(path, ghost);      // committed wires go BEFORE the ghost
       }

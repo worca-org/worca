@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window', 'File']) {
@@ -794,6 +795,27 @@ test('board 21: Replace without an edited summary has no choice; Escape and Canc
   assert.equal(host.querySelector('.req-files .req-file-refused').textContent, 'huge.pdf was not added: it is over 25 MB.');
 });
 
+test('board 21: Replace: a changed choice is asked about before Escape drops it; without a choice a click outside closes too', async () => {
+  const m = await openFeature(feature({ attachments: [att({ summaryEdited: true })] }));
+  const choose = (host) => pick(host.querySelector('[data-menu="file-ratt_00000000000a"] input[type="file"]'), [mkFile('b.md', '# b')]);
+  const wrap = () => document.querySelector('.req-dlg-wrap');
+  choose(m.host);
+  backdropClick(window, wrap());
+  document.querySelector('[data-ui="replace-keep"]').click();
+  backdropClick(window, wrap());
+  assert.ok(wrap() && !discardPrompt(document), 'with a choice a click outside does nothing');
+  pressEscape(window);
+  assert.ok(discardPrompt(document) && wrap(), 'Keep my text was picked: Escape asks');
+  discardChanges(document);
+  await tick();
+  assert.equal(wrap(), null);
+  const plain = await openFeature(feature());
+  choose(plain.host);
+  assert.ok(wrap());
+  backdropClick(window, wrap());
+  assert.equal(wrap(), null, 'buttons only: a click outside is the safe No');
+});
+
 test('board 21: Read again asks first on an edited summary; Remove asks before deleting', async () => {
   const { host, calls } = await openFeature(feature({ attachments: [att({ summaryEdited: true })] }), { [`POST ${HREF}/read-again`]: OK, [`DELETE ${HREF}`]: OK });
   asked.length = 0;
@@ -975,7 +997,10 @@ test('error copy: the Replace dialog, the ask panel and the start dialog never s
   [...document.querySelectorAll('.req-dialog button')].at(-1).click();
   await settle();
   assert.equal(document.querySelector('.req-dialog .req-dlg-msg').textContent, 'Worca could not finish that. Try again.');
-  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));   // close it: its key handler is on the document
+  pressEscape(window);   // close it: its key handler is on the document
+  assert.ok(document.querySelector('.req-dialog'), 'the reason was not saved: Escape asks first');
+  discardChanges(document);
+  await tick();
   assert.equal(document.querySelector('.req-dialog'), null);
 });
 

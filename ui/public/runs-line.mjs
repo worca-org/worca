@@ -3,16 +3,13 @@
 // new. The words come from src/shared/run-group-words.mjs (runsLineOf, stageLineOf, runsLineLabels). Classes `rl-runs-*`
 // only, so no rule can reach the chat's `.rl` line (ui/public/run-line.mjs).
 import { runsLineLabels } from '../../src/shared/run-group-words.mjs';
+import { h as el, setText, setAttr, setHidden } from './dom.mjs';
 
 const DONE_TONES = new Set(['done', 'review', 'merged']);
-const el = (doc, tag, cls) => { const e = doc.createElement(tag); e.className = cls; return e; };
-const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const setAttr = (e, k, v) => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
 // A custom property is set with setProperty: `style['--at'] = v` sets nothing.
 const setStyle = (e, k, v) => {
   if (k.startsWith('--')) { if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v); } else if (e.style[k] !== v) e.style[k] = v;
 };
-const setHidden = (e, h) => { if (e.hidden !== h) e.hidden = h; };
 const pct = (x) => `${Math.round(x * 10000) / 100}%`;
 
 function build(doc, total, flags) {

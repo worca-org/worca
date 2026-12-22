@@ -5,10 +5,14 @@
 import { parseQuotedMessage } from '../../../ui/public/pinpoint-model.mjs';
 import { ctxPercent, ctxLevel, fmtCtx, fmtUsd, fmtWindow, ctxBreakdown, fmtShare, kTok, CTX_COST_HINT } from '../../../ui/public/ask-meter.mjs';
 import { pickerGroups, needsHarness } from '../../../ui/public/ask-engine.mjs';
-import { modelGroups } from '../../../src/shared/connections.mjs';
-import { icon } from '../../../ui/public/icons.mjs';
+import { modelGroups, HARNESS_EFFORTS } from '../../../src/shared/connections.mjs';
+import { button, h as make, svg as svgNode } from '../../../ui/public/dom.mjs';
+import { icon, strokeSvg } from '../../../ui/public/icons.mjs';
+import { checkMark, iconButton, sizeInput } from '../../../ui/public/ask/composer-parts.mjs';
 
-/** ask-panel.mjs ICONS (module-private there; the markup test reads the strings from that file and pins them). */
+export { make };
+
+/** The glyphs of this composer: the first three are the Ask panel's own (the markup test compares what the two draw). */
 export const ICON = Object.freeze({
   plus: 'M12 5v14M5 12h14',
   chevronDown: 'M6 9l6 6 6-6',
@@ -17,9 +21,6 @@ export const ICON = Object.freeze({
   camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
   settings: ['M4 21v-7', 'M4 10V3', 'M12 21v-9', 'M12 8V3', 'M20 21v-5', 'M20 12V3', 'M1 14h6', 'M9 8h6', 'M17 16h6'],
 });
-/** The send glyph — the same path as ask-panel.mjs ICONS.send (the markup test reads it from that file). */
-export const SEND_ICON_PATH = ICON.send;
-
 /** Every class this module (and sidebar.mjs) puts on an element that style.css or sidebar.css must style.
  *  test/extension-css.test.mjs asserts each has a rule in the generated sidebar CSS. */
 export const SIDEBAR_CLASSES = Object.freeze([
@@ -44,55 +45,11 @@ export const SIDEBAR_CLASSES = Object.freeze([
   'wx-settings-check', 'wx-pin-hint', 'wx-settings-paired',
 ]);
 
-export function make(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
-}
-
-/** ask-panel.mjs svgIcon: one <path> per string (d is one path or an array). */
-function svgIcon(doc, d, size, stroke) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = doc.createElementNS(NS, 'svg');
-  svg.setAttribute('width', String(size)); svg.setAttribute('height', String(size)); svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', String(stroke));
-  svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
-  for (const part of [].concat(d)) { const p = doc.createElementNS(NS, 'path'); p.setAttribute('d', part); svg.appendChild(p); }
-  return svg;
-}
-
 /** ask-panel.mjs ctxRing: a track and a 100-unit arc that starts at 12 o'clock. */
 function ctxRing(doc) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = doc.createElementNS(NS, 'svg');
-  for (const [k, v] of [['width', '16'], ['height', '16'], ['viewBox', '0 0 16 16'], ['fill', 'none'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
-  for (const cls of ['ask-ctx-ring-track', 'ask-ctx-ring-arc']) {
-    const c = doc.createElementNS(NS, 'circle');
-    for (const [k, v] of [['class', cls], ['cx', '8'], ['cy', '8'], ['r', '6'], ['stroke-width', '2.5']]) c.setAttribute(k, v);
-    svg.appendChild(c);
-  }
-  const arc = svg.lastChild;
-  arc.setAttribute('pathLength', '100');
-  arc.setAttribute('transform', 'rotate(-90 8 8)');
-  arc.setAttribute('stroke-dasharray', '0 100');
-  return { svg, arc };
-}
-
-/** Same structure as ask-panel.mjs buildQuoteChip (:570). */
-export function buildQuoteChip(doc, q, onRemove) {
-  const chip = make(doc, 'div', 'ask-chip ask-chip-quote');
-  chip.setAttribute('role', 'group');
-  chip.setAttribute('aria-label', 'Quoted text');
-  const m = make(doc, 'div', 'ask-chip-quote-m');
-  m.append(make(doc, 'div', 'ask-chip-quote-k', q.src ? `From ${q.src}` : 'Quoting'), make(doc, 'div', `ask-chip-quote-t${q.code ? ' mono' : ''}`, q.text));
-  const x = make(doc, 'button', 'ask-chip-x');
-  x.append(icon(doc, 'x', 12));
-  x.type = 'button';
-  x.setAttribute('aria-label', 'Remove quote');
-  x.addEventListener('click', onRemove);
-  chip.append(m, x);
-  return chip;
+  const ring = (cls, map) => svgNode(doc, 'circle', { class: cls, cx: 8, cy: 8, r: 6, 'stroke-width': '2.5', ...map });
+  const arc = ring('ask-ctx-ring-arc', { pathLength: 100, transform: 'rotate(-90 8 8)', 'stroke-dasharray': '0 100' });
+  return { svg: svgNode(doc, 'svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' }, ring('ask-ctx-ring-track'), arc), arc };
 }
 
 export function buildPageChip(doc, { title, readable, on }, onToggle) {
@@ -116,21 +73,6 @@ export function buildSendsNote(doc, tab, withText, hasQuote, { screenshots = 0, 
   if (screenshots) parts.push(`${screenshots} screenshot${screenshots === 1 ? '' : 's'} with their page details`);
   if (action && action.runId) parts.push('the running worca run it belongs to');
   return make(doc, 'div', 'wx-sends', `Sends with your message: ${parts.join(', ')}.`);
-}
-
-/** ask-panel.mjs fitInput (:377): one line minimum, 120px maximum. Every programmatic write to the value must call it
- *  (an assignment fires no input event). */
-export function fitInput(input) {
-  input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight || 0, 120)}px`;
-}
-
-/** ask-panel.mjs appendToComposer (:1209): append on a new line, never replace (Pinpoint Use this / Discuss / Go deeper). */
-export function appendDraftText(cur, add) {
-  const a = String(add ?? '').trim();
-  if (!a) return String(cur ?? '');
-  const c = String(cur ?? '');
-  return c ? `${c.replace(/\s*$/, '')}\n${a}` : a;
 }
 
 // ---- the thread list (review M1) -------------------------------------------------------------------------------------
@@ -169,39 +111,11 @@ export function threadOptions(list, openId) {
   ];
 }
 
-/** The Chat head's New chat glyph, ask-panel.mjs ICONS.plus (test/extension-sidebar-markup.test.mjs pins it to that
- *  file and to the button the Ask panel renders). */
-export const NEW_CHAT_ICON_PATH = ICON.plus;
-
-/** ask-panel.mjs checkMark: the ✓ beside the current pick, a stroke icon. */
-function checkMark(doc) {
-  const n = make(doc, 'span', 'ask-model-check');
-  n.append(icon(doc, 'check', 12));
-  return n;
-}
-
 /** ask-panel.mjs newChatPlus: the Chat head's New chat, a quiet icon button (.btn-icon) with a plus. Named "New chat"
  *  (the panel adds its ⌥⌘N hint; the sidebar has no such key). The markup test pins it to the button the Ask panel renders. */
 export function buildNewChatButton(doc, className, onClick) {
-  const b = make(doc, 'button', `btn btn-quiet btn-icon ${className} chat-new-plus`);
-  b.type = 'button';
-  b.title = 'New chat';
-  b.setAttribute('aria-label', 'New chat');
-  b.setAttribute('data-ask-new-btn', '');
-  b.appendChild(svgIcon(doc, NEW_CHAT_ICON_PATH, 16, 2));
-  b.addEventListener('click', onClick);
-  return b;
-}
-
-/** ask-panel.mjs iconButton (:432), with its svgIcon defaults (17px, stroke 1.9). */
-export function buildIconButton(doc, className, title, d, onClick) {
-  const b = make(doc, 'button', className);
-  b.type = 'button';
-  b.title = title;
-  b.setAttribute('aria-label', title);
-  b.appendChild(svgIcon(doc, d, 17, 1.9));
-  b.addEventListener('click', onClick);
-  return b;
+  return button(doc, null, { variant: 'quiet', cls: `btn-icon ${className} chat-new-plus`, icon: strokeSvg(doc, ICON.plus, { size: 16 }),
+    title: 'New chat', label: 'New chat', data: { askNewBtn: '' }, onClick });
 }
 
 // ---- the chat scope (Ask's pill + popover) ---------------------------------------------------------------------
@@ -339,7 +253,7 @@ export function fillModelPopover(doc, panel, { catalog, pick, lock, pane = 'main
     const back = menuItem(doc, 'ask-pane-back', '‹ Effort', () => onPane('main'), { labelClass: null });
     back.setAttribute('data-ask-pane-back', '');
     panel.append(back, make(doc, 'div', 'ask-pop-divider'));
-    const efforts = entry && Array.isArray(entry.efforts) ? entry.efforts : ['medium', 'high', 'xhigh', 'max'];
+    const efforts = entry && Array.isArray(entry.efforts) ? entry.efforts : HARNESS_EFFORTS.claude;
     for (const e of efforts) panel.appendChild(menuItem(doc, 'ask-effort-item', e, () => onEffort(e), { checked: !!pick && pick.effort === e }));
     return;
   }
@@ -452,11 +366,6 @@ export function fillCtxPopover(doc, p, s) {
   if (s.cost) p.appendChild(make(doc, 'div', 'ask-ctx-hint', `This chat so far: ${s.cost}`));
 }
 
-/** The messages route echoes {id,name,bytes,kind,mime}; ask-model reads attKind (as ask-panel.mjs sendMessage maps it). */
-export function echoAttachments(stored) {
-  return (Array.isArray(stored) ? stored : []).map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, attKind: a.kind ?? 'text', mime: a.mime ?? null }));
-}
-
 /**
  * The composer — Ask's bottom bar (ask-panel.mjs buildComposer) minus voice and Sets, plus the capture button.
  * Built ONCE per paired session (M4). → refs; every handler is the caller's (missing ones do nothing).
@@ -475,7 +384,7 @@ export function buildComposer(doc, o) {
   input.className = 'ask-input';
   input.rows = 1;
   input.placeholder = o.placeholder;
-  input.addEventListener('input', () => { fitInput(input); o.onInput(input.value); });
+  input.addEventListener('input', () => { sizeInput(input); o.onInput(input.value); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); o.onSend(); } });
   input.addEventListener('paste', (e) => call(o.onPaste, e));
   const msg = make(doc, 'div', 'ask-composer-msg');
@@ -486,9 +395,9 @@ export function buildComposer(doc, o) {
   file.multiple = true;
   file.hidden = true;
   file.addEventListener('change', () => { const fs = [...(file.files || [])]; file.value = ''; if (fs.length) call(o.onFiles, fs); });
-  const attach = buildIconButton(doc, 'btn btn-quiet btn-icon', 'Attach files', ICON.plus, () => file.click());
+  const attach = iconButton(doc, 'btn btn-quiet btn-icon', 'Attach files', ICON.plus, () => file.click());
   attach.setAttribute('data-ask-attach-btn', '');
-  const capture = buildIconButton(doc, 'btn btn-quiet btn-icon', 'Capture an area of the page', ICON.camera, () => call(o.onCapture));
+  const capture = iconButton(doc, 'btn btn-quiet btn-icon', 'Capture an area of the page', ICON.camera, () => call(o.onCapture));
   capture.setAttribute('data-wx-capture-btn', '');
   const scope = make(doc, 'button', 'btn btn-sm btn-quiet ask-scope-btn');
   scope.type = 'button';
@@ -496,7 +405,7 @@ export function buildComposer(doc, o) {
   scope.setAttribute('aria-haspopup', 'menu');
   scope.title = NO_PROJECT_TITLE;
   const scopeLabel = make(doc, 'span', 'ask-scope-label', 'No project');
-  scope.append(scopeLabel, svgIcon(doc, ICON.chevronDown, 11, 2));
+  scope.append(scopeLabel, strokeSvg(doc, ICON.chevronDown, { size: 11 }));
   scope.addEventListener('click', () => call(o.onScope, scope));
   const spacer = make(doc, 'span', 'ask-composer-spacer');
   const meter = make(doc, 'span', 'ask-meter');
@@ -520,27 +429,22 @@ export function buildComposer(doc, o) {
   modelEngine.hidden = true;
   const modelLabel = make(doc, 'span', 'ask-model-btn-label', '');
   const modelEffort = make(doc, 'span', 'ask-model-btn-effort', '');
-  model.append(modelEngine, modelLabel, modelEffort, svgIcon(doc, ICON.chevronDown, 12, 2));
+  model.append(modelEngine, modelLabel, modelEffort, strokeSvg(doc, ICON.chevronDown, { size: 12 }));
   model.addEventListener('click', () => call(o.onModel, model));
   const send = make(doc, 'button', 'btn btn-primary btn-icon ask-send');
   send.type = 'button';
   send.setAttribute('data-ask-send', '');
   send.setAttribute('aria-label', 'Send');
-  send.appendChild(svgIcon(doc, ICON.send, 15, 2.2));
+  send.appendChild(strokeSvg(doc, ICON.send, { size: 15, stroke: 2.2 }));
   send.addEventListener('click', o.onSend);
   const stop = make(doc, 'button', 'btn btn-icon ask-stop');
   stop.type = 'button';
   stop.setAttribute('data-ask-stop', '');
   stop.setAttribute('aria-label', 'Stop');
   stop.hidden = true;
-  const sq = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
   // The Ask panel's exact glyph (ask-panel.mjs buildComposer's stop rect), for pixel parity.
-  sq.setAttribute('width', '10'); sq.setAttribute('height', '10'); sq.setAttribute('viewBox', '0 0 24 24');
-  sq.setAttribute('fill', 'currentColor'); sq.setAttribute('aria-hidden', 'true');
-  const r = doc.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  r.setAttribute('x', '6'); r.setAttribute('y', '6'); r.setAttribute('width', '12'); r.setAttribute('height', '12'); r.setAttribute('rx', '2');
-  sq.appendChild(r);
-  stop.appendChild(sq);
+  stop.append(svgNode(doc, 'svg', { width: 10, height: 10, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': 'true' },
+    svgNode(doc, 'rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 })));
   stop.addEventListener('click', o.onStop);
   row.append(file, attach, capture, scope, spacer, meter, model, send, stop);
   box.append(lead, chips, input, msg, row);
@@ -579,7 +483,7 @@ export function buildFileChip(doc, f, onRemove) {
   return chip;
 }
 
-/** Same as ask-panel.mjs renderAnswerInto (:4976): live rows read model.live().text, md vs plain classes. */
+/** Same as ask-panel.mjs renderAnswerInto: live rows read model.live().text, md vs plain classes. */
 export function renderAnswerInto(div, text, renderer, { live = false } = {}) {
   const out = renderer.render(text);
   if (out.kind === 'md') {
@@ -594,7 +498,7 @@ export function renderAnswerInto(div, text, renderer, { live = false } = {}) {
   }
 }
 
-/** ask-panel.mjs buildAttachmentPill's text branch (:2648). Images are pills here too: an <img> cannot send the token. */
+/** ask-panel.mjs buildAttachmentPill's text branch. Images are pills here too: an <img> cannot send the token. */
 export function buildAttachmentPill(doc, b) {
   const pill = make(doc, 'span', 'extra-pill ask-attachment-pill');
   pill.appendChild(make(doc, 'span', 'extra-pill-name', b.name || '(attachment)'));
@@ -602,7 +506,7 @@ export function buildAttachmentPill(doc, b) {
 }
 
 /**
- * One transcript row, ask-panel.mjs buildMessage (:5025) minus the activity/thinking rows and live cards.
+ * One transcript row, ask-panel.mjs buildMessage minus the activity/thinking rows and live cards.
  * @param {{text:(row)=>string, live:(row)=>boolean, renderer:object, sentQuote?:object|null, openInWorca:()=>void}} o
  * → { el, answer } (answer: the .ask-answer element to patch on ask-delta, or null)
  */

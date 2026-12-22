@@ -2,9 +2,11 @@
 // pick a past run (G7), use this run as a test example (board 3), and test a version with its connectors (boards 4, 30). Pure DOM.
 import { el, btn, seg, field, testDialog, runStatusBadge, refusedRun, startInto, noteField, NOTE_HINT_SUGGEST } from './test-ui.mjs';
 import { icon, setRunButton } from '../icons.mjs';
-import { fmtUsd, andList, parseUsd } from '../../../src/shared/workflow-tests/checks.mjs';
+import { fmtUsd, parseUsd } from '../../../src/shared/workflow-tests/checks.mjs';
 import { estimateOf, fmtUsdRange, aboutUsd } from '../../../src/shared/workflow-tests/compare.mjs';
 import { serverName } from '../../../src/shared/workflow-tests/connector-name.mjs';
+import { ENDED_SET } from '../../../src/shared/run-status.mjs';
+import { andList } from '../../../src/shared/text.mjs';
 import { allOnProject, leftOutText, leftOutBlockedText, NONE_READY_TEXT, LOCK_LEAD, LOCK_REST, REAL_BLOCKED_HINT, DISK_KEY, TIME_KEY, TIME_NOT_KNOWN, diskRow, aboutDuration, SETUP_TAKES_LEAD, setupTakesRest,
   pickerNoneText, RUN_IT_ONCE, WRITE_YOURSELF, fromRunIntro, WHERE_TITLE, STARTS_FROM_RUN, pastRunProjectNote, DEV_CAPTION, SETUP_LABEL, SETUP_HINT_PAST,
   PLUGINS_OFF_PERSONAL, PLUGINS_OFF_PROJECT, pluginsEngineNoteLine, BEFORE_RUNS_LEAD, BEFORE_RUNS_SEVERAL, beforeRunsRest }
@@ -19,7 +21,7 @@ const AUTO_WORKFLOW_ID = 'wf_auto';
  *  so the item is not offered for them. A plugin's workflow (`wfp_<plugin>_<slug>`, plugin-workflows.mjs) has no tests
  *  (review M7), nor has Auto when it matched no saved workflow: the item would only be refused. */
 export function canUseAsExample({ flag, noProject, projectRun = false, status, templateId, reserved }) {
-  return !!flag && (!!noProject || !!projectRun) && ['done', 'stopped', 'error'].includes(String(status || '')) && !!templateId && !reserved
+  return !!flag && (!!noProject || !!projectRun) && ENDED_SET.has(String(status || '')) && !!templateId && !reserved
     && templateId !== AUTO_WORKFLOW_ID && !/^wfp_/.test(String(templateId));
 }
 

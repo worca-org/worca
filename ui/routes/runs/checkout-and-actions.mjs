@@ -34,6 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { actions, actionsEnabledHere, activeActionSnaps, askViewer, badRequest, bareWorkspaceKey, builtins, busyActionRunIds, checkoutRecOf, emitChanged, ensureSetup, isFinishingRun, isLiveRun, liveActionsOf, memberFor, noRawCommand, presetScopeOf, projectDirForKey, rejectRawTerminalFields, requireActions, requireTerminal, runRowForScope, runs, sendCheckoutError, sendPresetError, setupJobs, setupLate, stackStates, stackTokens, startOrQueue, startRunAs, stopCheckoutServices, terminalError, terminals } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
+import { ENDED_SET } from '../../../src/shared/run-status.mjs';
 import { errorResponse, sendMapped } from '../http.mjs';
 
 export function register(app) {
@@ -91,8 +92,6 @@ function refuseTestTryRow(res, row) {
   return true;
 }
 
-const FINISHED = new Set(['done', 'stopped', 'error']);
-
 app.post('/api/runs/:id/checkout', async (req, res) => {
   const row = runRowForScope(req, res); if (!row) return;
   if (refuseTestTryRow(res, row)) return;
@@ -106,7 +105,7 @@ app.post('/api/runs/:id/checkout', async (req, res) => {
   // the terminal check theirs out themselves). Skipped for useExisting (a link, no new worktree) and for a
   // run that is not finished, so the core's NOT_FINISHED answers that one. Unknown facts (affected: null)
   // count as changed, so a legacy run keeps checking out everything.
-  if (!useExisting && FINISHED.has(row.status)) {
+  if (!useExisting && ENDED_SET.has(row.status)) {
     const all = membersOfRow(row);
     const asked = members ? all.filter((m) => members.includes(m.projectKey)) : row.target === 'workspace' ? all : [];
     const results = await readRunResultsForRow(row);
@@ -372,7 +371,7 @@ const BUILTIN_NAMES = { editor: 'Editor', terminal: 'Terminal', fileManager: 'Th
 app.get('/api/runs/:id/actions', async (req, res) => {
   const row = runRowForScope(req, res); if (!row) return;
   const all = membersOfRow(row);
-  const finished = ['done', 'stopped', 'error'].includes(row.status);
+  const finished = ENDED_SET.has(row.status);
   // Change facts, so the tab can offer only what the run touched. The frozen results.json answers
   // for a finished run with no git at all; `live:false` keeps a run still going from spawning
   // rev-list per member (its counts are about to move anyway — it reports affected:null). In a ref

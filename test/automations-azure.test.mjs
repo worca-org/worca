@@ -83,6 +83,15 @@ test('adapter: listIssues reads changed work items (Boards token) and the active
   assert.equal(calls.find((c) => /pullrequests/.test(c.url)).auth, basic('code-pat'));
 });
 
+test('adapter: a failed read says of which kind it is, and with which status', async () => {
+  for (const [status, kind] of [[429, 'rate-limit'], [401, 'auth'], [500, 'failed']]) {
+    azureApi.reset();
+    fakeAzure([[/\/_apis\/wit\/workitems\/5/, () => [status, { message: 'no' }]]]);
+    const r = await createAzureAutomationHost({ env: ENV }).getIssue({ repo: REPO, number: 5 });
+    assert.deepEqual([r.ok, r.class, r.status], [false, kind, status]);
+  }
+});
+
 test('adapter: comments in markdown, approvals read from the waiting work items, review threads, files, own login', async () => {
   const calls = fakeAzure([
     [/workItems\/5\/comments\?format=markdown/, () => [200, { id: 1 }]],

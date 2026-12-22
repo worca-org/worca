@@ -13,11 +13,10 @@
 // /** @typedef {import('./azure.mjs').PrCreateResult} PrCreateResult */
 import { readBitbucketServerCredentials, bitbucketServerHosts, isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
 import { parseBitbucketServerPrUrl, bitbucketServerPrUrl } from '../../shared/bitbucket-server-remote.mjs';
-import { limitBlocked, noteLimited, readLimitKey, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { readLimitKey, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { createRestClient, fail, lookupFailure, optional, REST_TIMEOUT_MS, watchFailure } from './rest.mjs';
 
-export { parseBitbucketServerPrUrl };
-
-export const BITBUCKET_SERVER_TIMEOUT_MS = 20_000;
+export const BITBUCKET_SERVER_TIMEOUT_MS = REST_TIMEOUT_MS;
 const STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED' };   // SUPERSEDED is a Cloud state, not Server's
 const enc = encodeURIComponent;
 // A branch lookup reads at most this many pages: `at` + `direction=OUTGOING` already narrow the listing to one
@@ -36,8 +35,6 @@ export function forkRefusal(baseRepo) {
 const coordsOf = (p) => ({ host: p?.host, key: p?.key || p?.owner, slug: p?.repo || p?.slug });
 const apiRepo = (c, tail = '') => `https://${c.host}/rest/api/1.0/projects/${enc(c.key)}/repos/${enc(c.slug)}${tail}`;
 
-function fail(kind, message, extra = {}) { const e = new Error(message); Object.assign(e, { kind }, extra); return e; }
-
 // Merge-check verdicts per commit pair: a bounded memo, like pr/bitbucket.mjs, so a watch poll does not ask again
 // for an unchanged PR.
 const MEMO_MAX = 500;
@@ -52,52 +49,37 @@ export const _testing = {
   reset() { _fetch = (...a) => globalThis.fetch(...a); mergeMemo.clear(); limitsTesting.resume(); },
 };
 
-/**
- * One REST call. Throws Error{kind:'auth'|'network'|'timeout'|'failed'|'rate-limited', status?, body?}. A GET makes no
- * request while the host's limit window is open (`gate: false` for a read inside a write: writes are never held); a
- * 429 records the window (Retry-After honoured) and throws RateLimitedError. The window is keyed by readLimitKey, the
- * key the PR status store checks before a lookup.
- */
-async function request(url, { method = 'GET', body, token, ok = [200, 201, 204], env = process.env, gate = true } = {}) {
-  if (!token) throw fail('auth', 'no Bitbucket Server token: set WORCA_BB_SERVER_TOKEN where worca runs');
+/** Throws unless the URL's host is on the list. Asked before the token goes into a header. */
+function onHostList(url, env) {
   let hostname = '';
   try { hostname = new URL(url).hostname; } catch { throw fail('network', 'Bitbucket Server: invalid API URL'); }
   if (!isBitbucketServerHost(hostname, env)) {
     throw fail('auth', `Bitbucket Server: ${hostname} is not in WORCA_BB_SERVER_HOSTS (every caller is allow-list gated)`);
   }
-  const limitKey = readLimitKey(hostname);
-  if (gate && method === 'GET') {
-    const blocked = limitBlocked(limitKey);
-    if (blocked) throw new RateLimitedError({ ...limitKey, retryAt: blocked.until });
-  }
-  let res;
-  try {
-    res = await _fetch(url, {
-      method,
-      signal: AbortSignal.timeout(BITBUCKET_SERVER_TIMEOUT_MS),
-      headers: {
-        accept: 'application/json',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-        authorization: `Bearer ${token}`,
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-  } catch (e) {
-    throw fail(e?.name === 'TimeoutError' ? 'timeout' : 'network', `Bitbucket Server unreachable: ${e?.message || e}`);
-  }
-  if (res.status === 401 || res.status === 403) throw fail('auth', `Bitbucket Server refused the token (${res.status})`, { status: res.status });
-  if (res.status === 429) {
-    const { until } = noteLimited(limitKey, { retryAfter: res.headers?.get?.('retry-after') });
-    throw new RateLimitedError({ ...limitKey, retryAt: until, message: 'Bitbucket Server 429: rate limit reached' });
-  }
-  let json = null;
-  if (res.status !== 204) { try { json = await res.json(); } catch { json = null; } }
-  if (!ok.includes(res.status)) {
-    const msg = Array.isArray(json?.errors) ? json.errors.map((e) => e.message).filter(Boolean).join('; ') : '';
-    throw fail('failed', `Bitbucket Server ${res.status}${msg ? `: ${msg}` : ''}`, { status: res.status, body: json });
-  }
-  return { status: res.status, json };
 }
+
+const OK = [200, 201, 204];
+const client = createRestClient({
+  label: 'Bitbucket Server',
+  noCredential: 'no Bitbucket Server token: set WORCA_BB_SERVER_TOKEN where worca runs',
+  check: onHostList,
+  limitKey: (url) => readLimitKey(new URL(url).hostname),   // the key the PR status store checks before a lookup
+  headers: ({ auth, body }) => ({
+    accept: 'application/json',
+    ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    authorization: `Bearer ${auth}`,
+  }),
+  send: async (url, init) => ({ res: await _fetch(url, init), at: url }),
+  refusal: (status) => (status === 401 || status === 403 ? `Bitbucket Server refused the token (${status})` : null),
+  ok: (res) => OK.includes(res.status),
+  limitText: 'Bitbucket Server 429: rate limit reached',
+  errorText(status, json) {
+    const msg = Array.isArray(json?.errors) ? json.errors.map((e) => e.message).filter(Boolean).join('; ') : '';
+    return `Bitbucket Server ${status}${msg ? `: ${msg}` : ''}`;
+  },
+});
+/** One REST call with `token`: rest.mjs's `request`, with its options ({ method, body, env, gate }) and its errors. */
+const request = (url, { token, ...options }) => client.request(url, { ...options, auth: token });
 
 const toPr = (coords, pr) => ({
   state: STATE[pr?.state] || null,
@@ -199,14 +181,6 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
   }
 }
 
-/** A failed lookup: null (a failure reads as "no PR"), or with `strict` the classified error. A 404 is always null.
- *  Same contract as pr/bitbucket.mjs and pr/azure.mjs: lookupPrForBranch asks with `strict` so the PR status store
- *  never records a failed read as "no PR". */
-function lookupFailure(e, strict) {
-  if (!strict || e?.status === 404) return null;
-  throw e?.kind ? e : fail('failed', e?.message || String(e));
-}
-
 /**
  * MERGEABLE | CONFLICTING | UNKNOWN for an OPEN PR: Server's merge check (GET …/pull-requests/{id}/merge, REPO_READ)
  * at the PR's current head and base commits. `outcome` CONFLICTED (or `conflicted`) is a conflict and CLEAN is
@@ -277,8 +251,6 @@ export async function findPrForBranch({ head, baseRepo, includeClosed = false, w
 // (replyToThread, prComment, failedBuildLog) stays unsupported — the watcher aborts a fix run
 // gracefully when those cannot help.
 const STATUS_STATE = { SUCCESSFUL: 'SUCCESS', FAILED: 'FAILURE', INPROGRESS: 'PENDING' };
-/** A best-effort read (a missing base or compare answer never fails the snapshot); a 429 is never swallowed. */
-const opt = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
 const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 /** Every PAGE of /rest/build-status/latest/commits/{sha}, then one status per build `key` — the newest update (build
  *  tools re-report a commit; only its latest state matters). `key` is the build's identity on Server; `name` is an
@@ -398,8 +370,8 @@ async function snapshotFacts(coords, number, env, { comments: withComments = tru
   const sortFailure = contexts.some(failedContext) && baseSha;
   const [acts, baseRes, behind] = await Promise.all([
     withComments ? activitiesOf(coords, number, token, env) : [],
-    sortFailure ? opt(buildStatusesAt(coords.host, baseSha, token, env).then((s) => baseResultsOf(s)), NO_BASE) : NO_BASE,
-    sortFailure ? opt(behindOf(coords, baseSha, headSha, token, env), 0) : 0,
+    sortFailure ? optional(buildStatusesAt(coords.host, baseSha, token, env).then((s) => baseResultsOf(s)), NO_BASE) : NO_BASE,
+    sortFailure ? optional(behindOf(coords, baseSha, headSha, token, env), 0) : 0,
   ]);
   return { facts: { ...facts, ...baseRes, behindBy: behind, mergeable }, contexts, comments: commentsOf(acts), closed: false };
 }
@@ -413,9 +385,7 @@ export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
     const r = await snapshotFacts(p, p.number, env);
     if (!r) return { ok: false, class: 'failed', error: 'malformed Bitbucket Server pull request (or a pull request from a fork)' };
     return { ok: true, pr: { ...r.facts, contexts: r.contexts, threads: [], comments: r.comments, reviews: [] } };
-  } catch (e) {
-    return { ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed', error: e?.message || String(e) };
-  }
+  } catch (e) { return watchFailure(e); }
 }
 /** The PR card's raw facts, in GitHub's terms. null on any failure (prChecks turns null into an unavailable card). */
 export async function prCheckFacts({ prUrl, env = process.env } = {}) {

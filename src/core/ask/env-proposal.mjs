@@ -13,16 +13,14 @@ import { listExecBackends, getExecBackend } from '../exec-env/registry.mjs';
 import { readProjectExecEnv } from '../config.mjs';
 import { listProjects } from '../projects.mjs';
 import { setProjectEnvSpec, clearProjectEnvSpec, setProjectBackendConfig } from '../exec-env/project-env.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const ENV_CARD_TYPE = 'environment';
 /** The tools whose result mints an environment card (events.mjs / turn.mjs). */
 export const ENV_PROPOSAL_TOOLS = Object.freeze(['propose_environment_spec_change', 'propose_environment_build']);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const toolsText = (s) => (s && Array.isArray(s.tools) && s.tools.length ? s.tools.map((t) => `${t.name} ${t.version}`).join(', ') : 'none');
 const aptText = (s) => (s && Array.isArray(s.apt) && s.apt.length ? s.apt.join(', ') : 'none');
 const noteOf = (inp) => clip(str(inp.note), 200);
@@ -140,7 +138,7 @@ const real = createEnvProposalValidators();
 export const validateEnvSpecChange = real.validateSpecChange;
 export const validateEnvBuild = real.validateBuild;
 export const validateSandboxConfig = real.validateSandboxConfig;
-/** One validator per tool name (turn.mjs _onEnvProposal). */
+/** One validator per tool name (turn.mjs _checkCard). */
 export function validateEnvProposal(name, input, validators = real) {
   if (name === 'propose_environment_spec_change') return validators.validateSpecChange(input);
   if (name === 'propose_environment_build') return validators.validateBuild(input);
@@ -190,18 +188,8 @@ export async function applyEnvironmentChange(card, io = {}) {
   throw new Error(`unknown environment change kind "${card && card.kind}"`);
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-/** `[worca event] environment card …` — the synthetic turn's prompt after the user acted on the card. */
-export function envEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] environment card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] environment card ${cardId} failed${result?.code ? ` (${eventText(result.code, 40)})` : ''}: ${eventText(result?.error || 'unknown error', 300)}; "${summary}"`;
-  return `[worca event] environment card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
+/** `[worca event] …` — the synthetic turn's prompt after the user acted on an environment card. */
+export const envEventPrompt = (answer) => cardEventPrompt('environment', answer, { summary: 160, error: 300, detail: 300, code: true });
+
 /** The user-row notice above the event turn. */
-export function envNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const envNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

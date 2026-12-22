@@ -2,6 +2,7 @@
 // One component for the Ship card (chat, group page, Plans) and the single-run Ship it dialog.
 import { isReleaseVersion } from '../../../src/shared/release-version.mjs';
 import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
 
 const SOURCE = (h) => (h && h.from === 'tag' ? `Last tag ${h.lastTag} + minor`
   : h && h.from === 'package' ? `From package.json ${h.packageVersion}`
@@ -9,7 +10,7 @@ const SOURCE = (h) => (h && h.from === 'tag' ? `Last tag ${h.lastTag} + minor`
 
 /** → { el, setHint(hint), check() → { ok:true, value:{version}|null } | { ok:false } } */
 export function renderReleaseRow(doc, hint = null) {
-  const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const el = h('div', 'release-row');
   el.setAttribute('data-release-row', '');
   let cur = hint; let open = false; let editing = false; let version = null;

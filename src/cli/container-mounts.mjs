@@ -8,13 +8,15 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path';
+import { basename, join, parse, posix, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 import { maskPlan, secretPathsFor, isSecretPath, isSecretPathList, HISTORY_ADDED_ARGS, HISTORY_REMEDY } from '../core/secret-paths.mjs';
+import { pathInside } from '../core/fs-scope.mjs';
 import { resolveSetting } from '../core/settings-cascade.mjs';
 import { guardedGitEnv } from '../core/git-guard.mjs';
 import { gitState } from '../core/git-available.mjs';
+import { plural } from '../shared/text.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -34,10 +36,7 @@ const notTheProjects = (rel) => rel.startsWith(WORCA_DIR) || INSTALLED.test(rel)
 
 const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
 /** Is `child` the folder `parent` or inside it? */
-const within = (parent, child) => {
-  const r = relative(parent, child);
-  return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
-};
+const within = (parent, child) => pathInside(parent, child, { fold: process.platform === 'win32' });
 
 /**
  * The one folder a project-scoped box binds, as its real path (the path the box sees). Refuses what is not one
@@ -193,10 +192,9 @@ export function removeProjectMount(dir) {
 }
 
 const names = (list, max = 10) => (list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', '));
-const plural = (n, one, many) => (n === 1 ? one : many);
 /** The lines `up` prints for a project-scoped box: what is mounted and masked, and each secret it cannot mask. */
 export function maskLines({ projectDir, masks, committed, history = [], skippedLinks, trackedUnknown }) {
-  const lines = [{ level: 'info', text: `project  ${projectDir}   only this folder is mounted; ${masks.length} secret ${plural(masks.length, 'file', 'files')} masked${masks.length ? `: ${names(masks)}` : ''}` }];
+  const lines = [{ level: 'info', text: `project  ${projectDir}   only this folder is mounted; ${plural(masks.length, 'secret file')} masked${masks.length ? `: ${names(masks)}` : ''}` }];
   if (trackedUnknown) lines.push({ level: 'warn', text: `container mount: ${trackedUnknown}, so committed files could not be told apart; every matching file is masked` });
   if (committed.length) {
     const one = committed.length === 1;

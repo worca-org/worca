@@ -2,19 +2,20 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod, utimes } from 'node:fs/promises';
-import { writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   fetchRemote, syncStatus, fastForward, fastForwardTo, ensureLocalBranch, syncBaseForRun, listBranches,
-  resolveSourceRef, incomingCommits, commitsBetween, isSafeBranchName, isSafeRemoteName,
+  remoteInfo, resolveSourceRef, incomingCommits, commitsBetween, isSafeBranchName, isSafeRemoteName,
   classifyFetchError, scrubGitText, scrubGitTail, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, _testing,
 } from '../src/core/git-sync.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import '../src/core/exec-env/registry.mjs';   // registers each backend's secret names, so a strip knows them
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 
@@ -392,6 +393,25 @@ test('a timed-out fetch kills its whole process group (no orphaned ssh left wait
   assert.equal(alive, false, 'the ssh stand-in must not outlive the timeout');
 });
 
+test('a timed-out local call is asked to stop before it is killed, so git can remove its lock files', { skip: process.platform === 'win32' }, async () => {
+  const { a } = await world();
+  // A git that holds a lock and lets go of it only when asked to stop.
+  const bin = join(root, `lock-git-${n}`), lock = join(root, `held-${n}.lock`);
+  mkdirSync(bin);
+  await writeFile(join(bin, 'git'), `#!/bin/sh
+[ "$1" = config ] && exit 0
+echo x > "${lock}"
+trap 'rm -f "${lock}"; exit 1' TERM
+i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done
+`);
+  await chmod(join(bin, 'git'), 0o755);
+  const r = await withEnv({ PATH: `${bin}:${process.env.PATH}` },
+    () => _testing.defaultRun(['update-ref', 'refs/heads/x', 'HEAD'], { cwd: a, timeoutMs: 2_000 }));   // room for the stand-in to set its trap on a loaded machine
+  assert.deepEqual(r, { ok: false, stdout: '', stderr: '', code: -1, timedOut: true });
+  for (const end = Date.now() + 3_000; existsSync(lock) && Date.now() < end;) await new Promise((res) => setTimeout(res, 20));
+  assert.equal(existsSync(lock), false, 'git was killed without the time to remove its lock');
+});
+
 test('merge path re-checks HEAD: a checkout of another branch after status → in-use, nothing moves', async () => {
   const { a, push } = await world();
   await push('h.txt', 'two'); await fetchRemote(a);
@@ -564,6 +584,40 @@ test('fetch of an Azure DevOps remote carries the ADO read helper, never a GitHu
   assert.equal(fetchEnv.WORCA_ADO_GIT_TOKEN, 'pat');
   assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
   assert.equal(fetchEnv.GH_TOKEN, undefined);
+});
+
+test("a fetch gives git its own forge's credential, and none of another forge, a tracker or an execution backend", async () => {
+  const { a } = await world();
+  const TOKENS = { GH_TOKEN: 'ghp_x', WORCA_ADO_TOKEN: 'pat', WORCA_ADO_BOARDS_TOKEN: 'boards', WORCA_BB_TOKEN: 'bbtok', WORCA_BB_SERVER_TOKEN: 'srvtok',
+    WORCA_JIRA_TOKEN: 'jira', WORCA_JIRA_TOKEN_DC: 'jira2', E2B_API_KEY: 'e2b', WORCA_E2B_TEMPLATE: 'tpl' };
+  const held = (env) => Object.keys(env).filter((k) => k in TOKENS || ['WORCA_GIT_TOKEN', 'WORCA_ADO_GIT_TOKEN', 'WORCA_BB_GIT_TOKEN'].includes(k)).sort();
+  await checkRows([
+    ['https://github.com/acme/api.git', ['GH_TOKEN', 'WORCA_GIT_TOKEN']],
+    [AZ_URL, ['WORCA_ADO_GIT_TOKEN']],
+    ['git@bitbucket.org:acme/api.git', ['WORCA_BB_GIT_TOKEN']],
+    ['https://bbs.example.com/scm/ops/api.git', []],   // its token is a header in GIT_CONFIG_VALUE_1
+    ['https://git.example.com/acme/api.git', []],
+  ].map(([url, want]) => ({ name: url, run: async () => {
+    let fetchEnv;
+    _testing.setRunner((args, opts) => {
+      if (args[0] === 'remote' && args[1] === 'get-url') return Promise.resolve({ ok: true, stdout: `${url}\n`, stderr: '', code: 0, timedOut: false });
+      if (args[0] === 'fetch') { fetchEnv = opts.env; return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false }); }
+      return _testing.defaultRun(args, opts);
+    });
+    try {
+      await withEnv({ ...NO_ADO, ...NO_BB, ...NO_BB_SERVER, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined, GITHUB_TOKEN: undefined,
+        WORCA_BB_SERVER_HOSTS: 'bbs.example.com', ...TOKENS }, () => fetchRemote(a, { maxAgeMs: 0 }));
+    } finally { _testing.setRunner(null); }
+    assert.deepEqual(held(fetchEnv), want);
+  } })));
+});
+
+test("a remote's URL, which can hold a token, stays out of what is printed or sent", async () => {
+  _testing.setRunner(() => Promise.resolve({ ok: true, stdout: 'https://bot:s3cret@git.example.com/acme/api.git\n', stderr: '', code: 0, timedOut: false }));
+  const info = await remoteInfo('/p').finally(() => _testing.setRunner(null));
+  assert.equal(info.url, 'https://bot:s3cret@git.example.com/acme/api.git');
+  assert.doesNotMatch(JSON.stringify(info), /s3cret/);
+  assert.equal('url' in { ...info }, false);
 });
 
 test('a fast-forward on an Azure DevOps remote merges with the ADO read helper', { skip: process.platform === 'win32' }, async () => {

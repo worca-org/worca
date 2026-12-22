@@ -8,6 +8,7 @@
 // which change at 2 Hz (L4.17). Its parts (zones) are rebuilt only when the phase, the question or `followOff`
 // changes; every other paint updates them in place, so a paint never swaps a button under the pointer.
 
+import { button as make, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 
 const PHASES = new Set(['none', 'plan', 'build', 'end', 'halt']);
@@ -55,26 +56,10 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
   let destroyed = false;
   let zone = { key: '', nodes: [], dots: null, dotEls: new Map() };
 
-  const button = (cls, label, fn) => {
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = cls;
-    if (label) b.textContent = label;
-    b.addEventListener('click', fn);
-    return b;
-  };
-  const iconButton = (name, label, fn) => {
-    const b = button('btn btn-sm btn-quiet btn-icon', '', fn);
-    b.setAttribute('aria-label', label);
-    b.title = label;
-    b.append(icon(doc, name));
-    return b;
-  };
-  const span = (cls) => {
-    const s = doc.createElement('span');
-    s.className = cls;
-    return s;
-  };
+  const button = (cls, text, fn) => make(doc, text, { cls, onClick: fn });
+  const iconButton = (name, label, fn) => make(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon', icon: icon(doc, name),
+    title: label, label, onClick: fn });
+  const span = (cls) => h(doc, 'span', cls);
 
   const unhover = () => {
     if (hoverId === null) return;

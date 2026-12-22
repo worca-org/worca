@@ -1,8 +1,7 @@
 // src/core/policy/sync.mjs
 // The worca-policy branch: discovery, the local worktree, enable / follow, publish, status
-// (team-policy design §4, §9). Reuses the team-metrics git primitives (metrics/sync.mjs:
-// runGit, projectSlug, orphanCommit, identityArgs, findLocalRepoBySlug, isNonFastForward)
-// so a policy commit obeys the same hook-free, sign-free, identity rules as a metrics one.
+// (team-policy design §4, §9). The git protocol is team-branch.mjs's; the orphan commit and the
+// identity rules are metrics/sync.mjs's, so a policy commit follows the same ones as a metrics commit.
 //
 // Unlike metrics, policy is few writers editing ONE file: there is no outbox, no flush loop,
 // and the branch is expected to be PROTECTED (only maintainers push). Every read comes from
@@ -10,18 +9,20 @@
 // path except the one bounded fetch a project with no cache at all pays.
 
 import { EventEmitter } from 'node:events';
-import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
-import { join, dirname, basename, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, basename } from 'node:path';
 import { worcaHome, listProjects } from '../projects.mjs';
-import { projectKey, canonicalProjectRoot } from '../store.mjs';
+import { projectKey } from '../store.mjs';
 import { readTeamPolicyPrefs, writeTeamPolicyPrefs } from '../config.mjs';
 import { readWorkspace, listWorkspaces } from '../workspaces.mjs';
-import { withLock } from '../metrics/lock.mjs';
 import {
-  runGit, addBranchWorktree, projectSlug, gitUserName, orphanCommit, identityArgs, findLocalRepoBySlug, isNonFastForward,
-  slugDirName, DISCOVERY_TTL_MS, DISCOVERY_RETRY_MS,
+  projectSlug, gitUserName, orphanCommit, identityArgs, findLocalRepoBySlug, isNonFastForward, slugDirName,
 } from '../metrics/sync.mjs';
+import {
+  runTeamGit, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, withQueuedLock, pushHint, samePath, createDiscovery,
+  DISCOVERY_TTL_MS, DISCOVERY_RETRY_MS,
+} from '../team-branch.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
 import { normalizePolicyDoc, emptyPolicyDoc, serializePolicyDoc, POLICY_SCHEMA, fieldMeta } from './registry.mjs';
 import { capSummary, fieldCount, effectiveRows } from './effective.mjs';
@@ -33,10 +34,8 @@ export const POLICY_BRANCH = 'worca-policy';
 export const POLICY_DIR = '.worca-policy';
 export const POLICY_FILE = `${POLICY_DIR}/policy.json`;
 export const REMOTE_REF = `refs/remotes/origin/${POLICY_BRANCH}`;
-export const FETCH_REFSPEC = `+refs/heads/${POLICY_BRANCH}:${REMOTE_REF}`;
 export const MAX_PUSH_ATTEMPTS = 5;
 export const PROTECTION_HINT = `you may not have push rights to \`${POLICY_BRANCH}\`; copy the JSON and open a pull request against that branch, or ask a maintainer`;
-export { DISCOVERY_TTL_MS };
 
 const README_TEXT = `# worca-policy\n\nThis branch carries the team policy Worca reads for this repository (\`${POLICY_FILE}\`): cost caps, expected plugins, model and guardrail defaults. Edit it from Worca's Team policy page or by pull request. Protect this branch so only maintainers can push; every teammate's Worca reads it. To turn the policy off for the whole team, delete this branch: \`git push origin --delete ${POLICY_BRANCH}\`.\n`;
 
@@ -55,33 +54,12 @@ const httpsStderr = (stderr) => (String(stderr || '').trim() === firstLine(stder
 const iso = (ms) => new Date(ms).toISOString();
 
 // In-process serialization per slug, then the cross-process lock file (metrics/lock.mjs).
-const _queues = new Map();
-function withSlugLock(slug, fn) {
-  const file = lockFile(slug);
-  const prev = _queues.get(file) || Promise.resolve();
-  const run = prev.catch(() => {}).then(() => withLock(file, fn));
-  const tail = run.catch(() => {});
-  _queues.set(file, tail);
-  tail.then(() => { if (_queues.get(file) === tail) _queues.delete(file); });
-  return run;
-}
+function withSlugLock(slug, fn) { return withQueuedLock(lockFile(slug), fn); }
 
 // ---- git ----------------------------------------------------------------------
-const LOCAL_REF_RACE = /cannot lock ref|incorrect old value provided|unable to update local ref|Unable to create '[^']*\.lock'/;
-
-export async function fetchPolicyBranch(dir, { timeoutMs = 120_000 } = {}) {
-  let r;
-  for (let i = 0; i < 3; i++) {
-    r = await runGit(dir, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', FETCH_REFSPEC], { timeoutMs });
-    if (r.ok || !LOCAL_REF_RACE.test(r.stderr)) return r;
-    await new Promise((res) => setTimeout(res, 50 + Math.floor(Math.random() * 200)));
-  }
-  return r;
-}
-
 /** `git show origin/worca-policy:.worca-policy/policy.json`, normalised. Never throws. */
 async function readRemotePolicy(dir) {
-  const r = await runGit(dir, ['show', `${REMOTE_REF}:${POLICY_FILE}`], { timeoutMs: 10_000 });
+  const r = await runTeamGit(dir, ['show', `${REMOTE_REF}:${POLICY_FILE}`], { timeoutMs: 10_000 });
   return parseRemotePolicy(r.ok ? r.stdout : null);
 }
 
@@ -94,12 +72,10 @@ export function parseRemotePolicy(text) {
 }
 
 /** The policy hint for a push rejection: protection is EXPECTED here, so the hint is about rights, not exemption. */
-export function pushHint(stderr) {
-  return /protected|hook declined|pre-receive|GH006|GH013|rule violation|push declined|GL-HOOK|denied|permission/i.test(String(stderr || '')) ? PROTECTION_HINT : null;
-}
+const rightsHint = (stderr) => pushHint(stderr, PROTECTION_HINT, { permission: true });
 // P6: over the GitHub API a credential without write rights is refused with an HTTP 403 ("Resource not accessible by …")
 // or, on a repository it may read, a 404 on the write: the same rights hint.
-const httpsPushHint = (stderr) => pushHint(stderr) || (/\(HTTP 403\)|Resource not accessible|not found on GitHub/i.test(String(stderr || '')) ? PROTECTION_HINT : null);
+const httpsRightsHint = (stderr) => rightsHint(stderr) || (/\(HTTP 403\)|Resource not accessible|not found on GitHub/i.test(String(stderr || '')) ? PROTECTION_HINT : null);
 
 // ---- discovery (§9) ---------------------------------------------------------------
 /**
@@ -127,7 +103,7 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
   }
   const https = teamOverHttps(projectDir);
   // A repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`) is asked nothing — a host slug's answer.
-  const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, POLICY_BRANCH, { timeoutMs: lsTimeoutMs })) : await runGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${POLICY_BRANCH}`], { timeoutMs: lsTimeoutMs });
+  const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, POLICY_BRANCH, { timeoutMs: lsTimeoutMs })) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${POLICY_BRANCH}`], { timeoutMs: lsTimeoutMs });
   if (!ls.ok) return write({ hasOrigin: true, slug, originDisplay, lastDiscoveryError: firstLine(ls.stderr), lastDiscoveryAt: iso(now) });
   const sha = ls.stdout.trim().split(/\s+/)[0] || null;
   if (!sha) {
@@ -143,7 +119,7 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
     return !!(m && fieldMeta(m[1]));
   });
   if (sha !== prev.headSha || !prev.docKnown || staleRead) {
-    const f = https ? await readBranchFile(slug, sha, POLICY_FILE, { timeoutMs: fetchTimeoutMs }) : await fetchPolicyBranch(projectDir, { timeoutMs: fetchTimeoutMs });
+    const f = https ? await readBranchFile(slug, sha, POLICY_FILE, { timeoutMs: fetchTimeoutMs }) : await fetchTeamBranch(projectDir, POLICY_BRANCH, { timeoutMs: fetchTimeoutMs });
     if (!f.ok) {
       const next = write({ present: true, hasOrigin: true, slug, originDisplay, docKnown: !!prev.docKnown, lastDiscoveryError: firstLine(f.stderr), lastDiscoveryAt: iso(now) });
       if (!prev.present) emit(slug, 'discovered');
@@ -158,37 +134,10 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
   return next;
 }
 
-/** Every registered project plus every workspace policy home. */
-export async function discoverAllPolicies({ force = false } = {}) {
-  const paths = new Set((await listProjects()).filter((p) => p.exists).map((p) => p.path));
-  for (const w of await listWorkspaces()) if (w.policyProject) paths.add(w.policyProject);
-  const out = [];
-  for (const p of paths) {
-    try { out.push({ path: p, prefs: await discoverPolicy(p, { force }) }); }
-    catch (err) { out.push({ path: p, error: String(err?.message || err) }); }
-  }
-  return out;
-}
-
-const isStale = (prefs) => !prefs?.checkedAt || Date.now() - Date.parse(prefs.checkedAt) >= DISCOVERY_TTL_MS;
-
-/**
- * discover: true         → rediscover when stale (page opens, statuses)
- *           false        → cache only
- *           'if-missing' → cache only unless there is no cache at all; then one bounded
- *                          discovery (10 s / 15 s). The run-start path (design §9: cache first).
- */
-async function prefsFor(projectDir, { discover = true } = {}) {
-  let prefs = readTeamPolicyPrefs(projectKey(projectDir));
-  if (discover === 'if-missing') {
-    const tried = prefs?.checkedAt || (prefs?.lastDiscoveryAt && Date.now() - Date.parse(prefs.lastDiscoveryAt) < DISCOVERY_RETRY_MS);
-    if (!tried) prefs = await discoverPolicy(projectDir, { lsTimeoutMs: 10_000, fetchTimeoutMs: 15_000 }).catch(() => prefs);
-    else if (isStale(prefs)) void discoverPolicy(projectDir).catch(() => {});   // background refresh for the NEXT run
-  } else if (discover && isStale(prefs)) {
-    prefs = await discoverPolicy(projectDir).catch(() => prefs);
-  }
-  return prefs;
-}
+/** Discovery over every project and policy home, and one project's cached prefs (createDiscovery says when origin is
+ *  asked). A run starts with 'if-missing': the cache first, an old one refreshed behind it for the next run. */
+const { discoverAll: discoverAllPolicies, prefsFor } = createDiscovery({ readPrefs: readTeamPolicyPrefs, discover: discoverPolicy, homeField: 'policyProject', refreshStale: true });
+export { discoverAllPolicies };
 
 /** A project carries a policy (present, read, not a marker). */
 export const carriesPolicy = (prefs) => !!prefs?.present && !!prefs.docKnown && !prefs.delegateTo && !prefs.unknownSchema;
@@ -229,12 +178,6 @@ export async function resolveProjectPolicy(projectDir, { discover = true } = {})
   return { ok: true, home: t.slug, homeDir: target.path, sha: t.headSha, doc: t.doc, delegated: true, from: own.slug, warnings: t.warnings || [], checkedAt: t.checkedAt ?? null };
 }
 
-const samePath = (a, b) => {
-  if (!a || !b) return false;
-  if (resolve(a) === resolve(b)) return true;
-  try { return canonicalProjectRoot(a) === canonicalProjectRoot(b); } catch { return false; }
-};
-
 /**
  * The policy that governs runs of a workspace: its policy home's (a member that carries a
  * policy OR follows one — design §9 "follows the home the member follows").
@@ -252,29 +195,8 @@ export async function resolveWorkspacePolicy(workspaceOrId, { discover = true } 
 }
 
 // ---- worktree, enable / follow, publish (§9) --------------------------------------
-async function removeWorktreeDir(dir, projectDir) {
-  if (projectDir) await runGit(projectDir, ['worktree', 'remove', '--force', dir]);
-  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
-  if (projectDir) await runGit(projectDir, ['worktree', 'prune']);
-}
-
 /** git worktree of the project repo at policy/repos/<slug>, detached at origin/worca-policy. */
-export async function ensureWorktree(slug, projectDir) {
-  const dir = worktreePath(slug);
-  if (existsSync(dir)) {
-    const top = await runGit(dir, ['rev-parse', '--show-toplevel'], { timeoutMs: 10_000 });
-    let healthy = false;
-    try { healthy = top.ok && realpathSync.native(top.stdout.trim()) === realpathSync.native(dir); } catch { healthy = false; }
-    if (healthy) return dir;
-    await removeWorktreeDir(dir, projectDir);
-  }
-  await mkdir(dirname(dir), { recursive: true });
-  const f = await fetchPolicyBranch(projectDir);
-  if (!f.ok) throw policyError('FETCH_FAILED', firstLine(f.stderr) || 'git fetch failed', { stderr: f.stderr });
-  const err = await addBranchWorktree(projectDir, dir, REMOTE_REF);
-  if (err) throw policyError('WORKTREE_FAILED', firstLine(err), { stderr: err });
-  return dir;
-}
+export async function ensureWorktree(slug, projectDir) { return ensureBranchWorktree(worktreePath(slug), projectDir, POLICY_BRANCH); }
 
 /** @returns {Promise<{slug:string}>} the validated home to follow */
 async function validateFollowTarget(delegateTo, ownSlug) {
@@ -319,7 +241,7 @@ export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo =
   const body = mode === 'follow' ? JSON.stringify(doc, null, 2) + '\n' : serializePolicyDoc(doc);
   const https = teamOverHttps(projectDir);
   const result = await withSlugLock(slug, async () => {
-    const ls = https ? await lsRemoteHttps(slug, POLICY_BRANCH) : await runGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${POLICY_BRANCH}`], { timeoutMs: 20_000 });
+    const ls = https ? await lsRemoteHttps(slug, POLICY_BRANCH) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${POLICY_BRANCH}`], { timeoutMs: 20_000 });
     if (!ls.ok) throw policyError('REMOTE_UNREACHABLE', firstLine(ls.stderr), https ? httpsStderr(ls.stderr) : { stderr: ls.stderr });
     if (ls.stdout.trim()) {
       if (change && mode === 'follow') return https ? rewriteMarkerHttps(slug, doc) : rewriteMarker(slug, projectDir, doc);
@@ -331,14 +253,14 @@ export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo =
         message: mode === 'follow' ? `policy: follow ${target}` : 'policy: enable team policy' });
       if (made.ok) return { action: 'created' };
       if (made.exists) return { action: 'joined' };
-      throw policyError('PUSH_REJECTED', firstLine(made.stderr), { ...httpsStderr(made.stderr), hint: httpsPushHint(made.stderr) });
+      throw policyError('PUSH_REJECTED', firstLine(made.stderr), { ...httpsStderr(made.stderr), hint: httpsRightsHint(made.stderr) });
     }
     const commit = await orphanCommit(projectDir, { 'README.md': README_TEXT, [POLICY_FILE]: body },
       mode === 'follow' ? `policy: follow ${target}` : 'policy: enable team policy', 'git-user');
-    const push = await runGit(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
+    const push = await runTeamGit(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
     if (!push.ok) {
       if (isNonFastForward(push.stderr)) { await ensureWorktree(slug, projectDir); return { action: 'joined' }; }
-      throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr) });
+      throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: rightsHint(push.stderr) });
     }
     await ensureWorktree(slug, projectDir);
     return { action: 'created' };
@@ -352,20 +274,20 @@ export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo =
 async function rewriteMarker(slug, projectDir, doc) {
   const dir = await ensureWorktree(slug, projectDir);
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
-    const f = await fetchPolicyBranch(dir);
+    const f = await fetchTeamBranch(dir, POLICY_BRANCH);
     if (!f.ok) throw policyError('FETCH_FAILED', firstLine(f.stderr), { stderr: f.stderr });
-    const reset = await runGit(dir, ['reset', '--hard', REMOTE_REF]);
+    const reset = await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
     if (!reset.ok) throw policyError('WORKTREE_FAILED', firstLine(reset.stderr), { stderr: reset.stderr });
     const cur = await readFile(join(dir, POLICY_FILE), 'utf8').then(JSON.parse).catch(() => ({}));
     if (!cur.delegateTo) throw policyError('DELEGATE_INVALID', 'this project carries its own policy; its branch is not a marker');
     if (sameMetricsSlug(cur.delegateTo, doc.delegateTo)) return { action: 'changed' };
     await writeFile(join(dir, POLICY_FILE), JSON.stringify({ ...cur, enabledAt: doc.enabledAt, enabledBy: doc.enabledBy, delegateTo: doc.delegateTo }, null, 2) + '\n');
-    await runGit(dir, ['add', '-A', '-f', POLICY_DIR]);
-    const c = await runGit(dir, [...(await identityArgs(projectDir, 'git-user')), 'commit', '-q', '--no-verify', '-m', `policy: follow ${doc.delegateTo}`]);
+    await runTeamGit(dir, ['add', '-A', '-f', POLICY_DIR]);
+    const c = await runTeamGit(dir, [...(await identityArgs(projectDir, 'git-user')), 'commit', '-q', '--no-verify', '-m', `policy: follow ${doc.delegateTo}`]);
     if (!c.ok) throw policyError('COMMIT_FAILED', firstLine(c.stderr), { stderr: c.stderr });
-    const push = await runGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
+    const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
     if (push.ok) return { action: 'changed' };
-    if (!isNonFastForward(push.stderr)) throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr) });
+    if (!isNonFastForward(push.stderr)) throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: rightsHint(push.stderr) });
   }
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
@@ -393,7 +315,7 @@ async function rewriteMarkerHttps(slug, doc) {
     const body = JSON.stringify({ ...cur, enabledAt: doc.enabledAt, enabledBy: doc.enabledBy, delegateTo: doc.delegateTo }, null, 2) + '\n';
     const r = await commitFiles(slug, POLICY_BRANCH, { parent: head, files: { [POLICY_FILE]: body }, message: `policy: follow ${doc.delegateTo}` });
     if (r.ok) return { action: 'changed' };
-    if (!r.conflict) throw policyError('PUSH_REJECTED', firstLine(r.stderr), { ...httpsStderr(r.stderr), hint: httpsPushHint(r.stderr) });
+    if (!r.conflict) throw policyError('PUSH_REJECTED', firstLine(r.stderr), { ...httpsStderr(r.stderr), hint: httpsRightsHint(r.stderr) });
   }
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
@@ -411,7 +333,7 @@ async function publishHttps(slug, doc, body, commitMsg) {
     if (!readme.ok) throw policyError('FETCH_FAILED', firstLine(readme.stderr), httpsStderr(readme.stderr));
     const r = await commitFiles(slug, POLICY_BRANCH, { parent: head, files: { [POLICY_FILE]: body, ...(readme.text == null ? { 'README.md': README_TEXT } : {}) }, message: commitMsg });
     if (r.ok) return { sha: r.sha, unchanged: !!r.unchanged };
-    if (!r.conflict) throw policyError('PUSH_REJECTED', firstLine(r.stderr), { ...httpsStderr(r.stderr), hint: httpsPushHint(r.stderr) });
+    if (!r.conflict) throw policyError('PUSH_REJECTED', firstLine(r.stderr), { ...httpsStderr(r.stderr), hint: httpsRightsHint(r.stderr) });
   }
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
@@ -444,31 +366,31 @@ export async function publishPolicy(projectDir, rawDoc, { message = null, now = 
     }
     const dir = await ensureWorktree(slug, projectDir);
     for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
-      const f = await fetchPolicyBranch(dir);
+      const f = await fetchTeamBranch(dir, POLICY_BRANCH);
       if (!f.ok) throw policyError('FETCH_FAILED', firstLine(f.stderr), { stderr: f.stderr });
-      const reset = await runGit(dir, ['reset', '--hard', REMOTE_REF]);
+      const reset = await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
       if (!reset.ok) { await removeWorktreeDir(dir, projectDir); throw policyError('WORKTREE_FAILED', firstLine(reset.stderr), { stderr: reset.stderr }); }
       // Same content as the branch (everything but the stamp): nothing to publish. Compared on
       // the normalised shape, so a re-publish of what is already there never mints a commit.
       const current = await readFile(join(dir, POLICY_FILE), 'utf8').then((t) => normalizePolicyDoc(JSON.parse(t)).doc).catch(() => null);
       if (current && sameContent(current, doc)) {
-        const head = await runGit(dir, ['rev-parse', 'HEAD']);
+        const head = await runTeamGit(dir, ['rev-parse', 'HEAD']);
         return { sha: head.ok ? head.stdout.trim() : null, unchanged: true };
       }
       await mkdir(join(dir, POLICY_DIR), { recursive: true });
       await writeFile(join(dir, POLICY_FILE), body, 'utf8');
       if (!existsSync(join(dir, 'README.md'))) await writeFile(join(dir, 'README.md'), README_TEXT, 'utf8');
-      await runGit(dir, ['add', '-A', '-f', POLICY_DIR, 'README.md']);
-      const status = await runGit(dir, ['status', '--porcelain']);
+      await runTeamGit(dir, ['add', '-A', '-f', POLICY_DIR, 'README.md']);
+      const status = await runTeamGit(dir, ['status', '--porcelain']);
       if (status.ok && !status.stdout.trim()) {
-        const head = await runGit(dir, ['rev-parse', 'HEAD']);
+        const head = await runTeamGit(dir, ['rev-parse', 'HEAD']);
         return { sha: head.ok ? head.stdout.trim() : null, unchanged: true };
       }
-      const c = await runGit(dir, [...(await identityArgs(projectDir, 'git-user')), 'commit', '-q', '--no-verify', '-m', commitMsg]);
+      const c = await runTeamGit(dir, [...(await identityArgs(projectDir, 'git-user')), 'commit', '-q', '--no-verify', '-m', commitMsg]);
       if (!c.ok) throw policyError('COMMIT_FAILED', firstLine(c.stderr), { stderr: c.stderr });
-      const push = await runGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
-      if (push.ok) { const head = await runGit(dir, ['rev-parse', 'HEAD']); return { sha: head.ok ? head.stdout.trim() : null, unchanged: false }; }
-      if (!isNonFastForward(push.stderr)) throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr) });
+      const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${POLICY_BRANCH}`], { timeoutMs: 120_000 });
+      if (push.ok) { const head = await runTeamGit(dir, ['rev-parse', 'HEAD']); return { sha: head.ok ? head.stdout.trim() : null, unchanged: false }; }
+      if (!isNonFastForward(push.stderr)) throw policyError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: rightsHint(push.stderr) });
     }
     throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
   });
@@ -608,5 +530,3 @@ export function startTeamPolicyBackground({ log = (m) => console.warn(m), onTick
   const offGit = onGitChange((s) => { if (s.available) void tick(true); });
   return () => { offGit(); clearInterval(timer); };
 }
-
-export const _testing = { reset() { _queues.clear(); } };

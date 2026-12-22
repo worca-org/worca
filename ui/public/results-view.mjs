@@ -2,6 +2,8 @@
 // Pure shaping helpers for the run Results view. ESM so both the browser (app.js)
 // and node:test can import them. DOM only via the explicit doc param — keep it
 // unit-testable.
+import { h as _el } from './dom.mjs';
+import { isObj } from '../../src/shared/is.mjs';
 
 /** Human-readable summary chips from a Layer-1 results object. */
 export function summaryChips(results) {
@@ -54,13 +56,6 @@ export function diffBadges(results) {
 }
 
 // ── Plugin provenance (spec §7.5, §9.3, §11) ───────────────────────────────────
-
-function _el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** Badge for a plugin-sourced pipeline row; null for prompt/markdown or a
  *  corrupt source_ref (old rows render statically, never throw — §11). */
@@ -153,7 +148,6 @@ export function memoryChangesRows(memory) {
 // ── The run page's Memory tab (run page restyle 11, C8) ─────────────────────────────────────────────────────────
 
 const MEMORY_KINDS = ['added', 'modified', 'deleted', 'rejected', 'failed', 'proposed'];
-const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const textOf = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 /** A ref as memoryChangesRows reads it, every field a string: the ledger comes from an agent-writable memory.json. */
 const cleanRef = (r) => ({ scope: textOf(r.scope), name: textOf(r.name), reason: textOf(r.reason), kind: textOf(r.kind) });
@@ -181,12 +175,12 @@ const NOTE_KIND = {
  * is, an empty scope never. Total over any shape: it runs on every state frame, over an agent-writable ledger.
  */
 export function memoryNoteRows(memory, { storeKey = '', route } = {}) {
-  const changes = isPlainObject(memory) && Array.isArray(memory.changes) ? memory.changes : [];
+  const changes = isObj(memory) && Array.isArray(memory.changes) ? memory.changes : [];
   const rows = [];
   changes.forEach((c, i) => {
-    if (!isPlainObject(c)) return;
+    if (!isObj(c)) return;
     const clean = { agentKey: textOf(c.agentKey), nodeId: textOf(c.nodeId) };
-    for (const k of MEMORY_KINDS) if (Array.isArray(c[k])) clean[k] = c[k].filter(isPlainObject).map(cleanRef);
+    for (const k of MEMORY_KINDS) if (Array.isArray(c[k])) clean[k] = c[k].filter(isObj).map(cleanRef);
     const [row] = memoryChangesRows({ changes: [clean] });
     if (!row) return;
     for (const chip of row.chips) {

@@ -2,41 +2,17 @@
 // Both are body-level .viewer-modal hosts, so dialogOpen() and modal-guard treat them like every other pop-up:
 // Escape and the scrim reach only the layer on top. ONE sheet host per document, shared by every createSheet
 // controller (P4 install, P6 manage and update); one dialog root per createDialog call, removed on close (SM21).
-import { guardModal } from '../modal-guard.mjs';
+import { guardModal, focusables, trapTab } from '../modal-guard.mjs';
 import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
 
 /** Dispatched on the document after a layer closes; detail { layer: 'sheet' | 'dialog' }. */
 export const LAYER_CLOSED = 'mk-layer-closed';
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
 const WIDTHS = ['sm', 'md', 'lg'];
 const KINDS = ['viewer', 'decision', 'form'];
 const sheets = new WeakMap();        // Document -> the one sheet host and its parts
 const openDialog = new WeakMap();    // Document -> { layer, handOff } of the createDialog layer on screen
-
-function make(doc, tag, cls) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  return n;
-}
-
-function focusables(panel) {
-  return [...panel.querySelectorAll(FOCUSABLE)].filter((n) => n.tabIndex >= 0 && !n.closest('[hidden], .hidden') && n.checkVisibility?.() !== false);
-}
-
-// Tab / Shift+Tab wrap between the panel's first and last focusable element.
-function trapTab(panel) {
-  panel.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    const list = focusables(panel);
-    const active = panel.ownerDocument.activeElement;
-    if (!list.length) { e.preventDefault(); panel.focus(); return; }
-    const first = list[0];
-    const last = list[list.length - 1];
-    if (e.shiftKey && (active === first || active === panel)) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
-  });
-}
 
 // What close() needs to find the opener again after a re-render: its data-focus-key (the page's re-render key), else
 // its first class and the first of data-key / data-name / data-id it carries (no CSS.escape: jsdom lacks it).
@@ -113,8 +89,8 @@ function sheetHost(doc) {
   return s;
 }
 
-/** A controller over the ONE reused sheet host (created on first use, appended to <body>). */
-export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer' }) {
+/** A controller over the ONE reused sheet host (created on first use, appended to <body>). `stops`: modal-guard's. */
+export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer', stops = () => false }) {
   const s = sheetHost(doc);
   const { root, panel, closeButton } = s;
   let busyOn = false;
@@ -159,7 +135,7 @@ export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer' }) {
       s.owner = own;
       paintBusy();
       root.classList.remove('hidden');
-      guard = guardModal(root, { kind, close, busy, ...(isDirty ? { isDirty } : {}) }).opened();
+      guard = guardModal(root, { kind, close, busy, stops, ...(isDirty ? { isDirty } : {}) }).opened();
       focusIn(panel, closeButton);
     },
     close,
@@ -184,8 +160,9 @@ export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer' }) {
   return layer;
 }
 
-/** One dialog per opening (SM21): built here, appended to <body> by open(), removed by close(). No Close of its own (SM40). */
-export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind = 'decision' }) {
+/** One dialog per opening (SM21): built here, appended to <body> by open(), removed by close(). No Close of its own (SM40).
+ *  `stops`: modal-guard's. */
+export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind = 'decision', stops = () => false }) {
   const root = make(doc, 'div', 'viewer-modal mk-layer mk-dialog-host');
   root.id = 'mk-dialog-host';
   const panel = make(doc, 'section', 'mk-dialog');
@@ -237,7 +214,7 @@ export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind 
       shown = true;
       openDialog.set(doc, { layer, handOff });
       paintBusy();
-      guard = guardModal(root, { kind, close, busy }).opened();
+      guard = guardModal(root, { kind, close, busy, stops }).opened();
       focusIn(panel, null);
     },
     close,

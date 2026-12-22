@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { registerChatCard, registerComposerAddon, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
@@ -167,7 +168,32 @@ test('ctx.postCard POSTs the card route and resolves its body; a refusal throws 
     (e) => e.status === 409 && e.body.code === 'CHANGED_SINCE' && /Changed since/.test(e.message));
   rec.cardThrows = true;
   await assert.rejects(c.postCard(block, { state: 'reverted' }),
-    (e) => e.status === 0 && e.body === null && e.message === 'network error', 'offline: the same error shape, the built-in cards\' word');
+    (e) => e.status === 0 && e.body === null && e.message === UNREACHABLE_DETAIL, 'offline: the same error shape, the words every failed request says');
+  const sent = rec.calls.length;
+  await assert.rejects(c.postCard(null, {}), (e) => e.status === 0 && e.body === null && e.message === 'no chat to post to');
+  assert.equal(rec.calls.length, sent, 'a card that is not in the chat sends nothing');
+});
+
+test('a built-in card says a refusal, a dropped connection and a reply that failed on its own line, and its button works again', async () => {
+  const rec = {};
+  const ctx = await openThread(rec);
+  push(ctx, [START, { type: 'ask-card', block: card('card_00000007', 'proposed', AWAY_CARD) }], 1);
+  const el = ctx.doc.querySelector('[data-ask-ac-apply]').closest('.ask-card');
+  const press = async (response) => {
+    rec.cardResponse = response;
+    el.querySelector('[data-ask-ac-apply]').click();
+    assert.equal(el.querySelector('[data-ask-ac-apply]').disabled, true, 'one press at a time');
+    await ctx.tick(); await ctx.tick();
+    assert.equal(el.querySelector('[data-ask-ac-apply]').disabled, false);
+    return el.querySelector('.ask-card-err').textContent;
+  };
+  const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  assert.equal(await press(answer(409, { error: 'turn in flight' })), 'Chat is still replying. Try again once the answer lands.');
+  assert.equal(await press(answer(409, { error: 'card is declined' })), 'card is declined');
+  assert.equal(await press(answer(502, {})), 'The server answered 502.');
+  assert.equal(await press(answer(200, { ok: true, turn: { error: 'no model available' } })), 'Chat could not reply: no model available');
+  rec.cardThrows = true;
+  assert.equal(await press(null), UNREACHABLE_DETAIL);
 });
 
 test('s5: ctx.postChanges POSTs the thread\'s changes route with the ref and the text; a refusal throws with status and body', async () => {

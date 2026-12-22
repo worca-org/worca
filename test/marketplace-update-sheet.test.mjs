@@ -23,7 +23,7 @@ const both = (confirm = () => ok({ ok: true, updated: true })) => ({
 test('opens every plugin with an update, previews one at a time, then shows the canvas footer', async () => {
   const first = deferred();
   const slack = { name: 'slack-chat', version: '0.1.0', contributions: { chatChannels: 1 }, latest: null };
-  const { doc, calls, review } = setup([SRC_ROW, slack, MCP_ROW], {
+  const { doc, calls, asked, review } = setup([SRC_ROW, slack, MCP_ROW], {
     'POST /api/plugins/atlassian-mcp/update': () => first.p,
     'POST /api/plugins/github-source/update': ok({ preview: SRC_PREVIEW }),
   });
@@ -38,6 +38,7 @@ test('opens every plugin with an update, previews one at a time, then shows the 
   first.resolve(ok({ preview: MCP_PREVIEW }));
   await opening;
   assert.deepEqual(calls.map((c) => c[1]), ['/api/plugins/atlassian-mcp/update', '/api/plugins/github-source/update']);
+  assert.deepEqual(asked, calls, 'a preview stores nothing');
   assert.deepEqual([$(doc, '.mk-upd-meta').textContent, $(doc, '.mk-upd-only').textContent, $(doc, '.mk-upd-go').textContent, $(doc, '.mk-upd-go').disabled],
     ['1 of 2 ready', 'Update atlassian-mcp only', 'Update 2 plugins', true]);
   assert.equal(cardOf(doc, 'github-source').querySelector('.mk-disc').getAttribute('aria-expanded'), 'true', 'the card to review is open');

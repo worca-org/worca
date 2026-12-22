@@ -2,7 +2,8 @@
 // Save applies live (the server swaps the upstream); a new upstream must pass a Test first (UNTESTED).
 import { withButton, fieldError, clearFieldErrors } from './feedback.mjs';
 import { makeSwitch } from './switch.mjs';
-import { h as make } from './dom.mjs';
+import { button, h as make } from './dom.mjs';
+import { jsonResult, refusalText } from './http.mjs';
 
 // The status sentences live in src/shared so setup apply's proxy-swap row says the same thing.
 export { PORT_EMPTY_NOTE, PORT_SWITCH_NOTE, FIXED_PORT_NOTE, SAVED_TEXT, PORT_PENDING_TEXT, NOT_SAVED_TEXT, SAVED_OFF_TEXT } from '../../src/shared/network-proxy-text.mjs';
@@ -22,12 +23,13 @@ const PASSWORD_NOTES = {
   digest: 'Digest cannot use a saved login (it needs the password): put DOMAIN%5Cuser:password@ in HTTPS_PROXY, or choose NTLMv2.',
 };
 
-/** The card's JSON request helper; exported for the setup assistant (A18). */
-export async function fetchJson(url, { method = 'GET', body } = {}) {
-  const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-  let data = {};
-  try { data = await r.json(); } catch { /* an empty body */ }
-  return { ok: r.ok, status: r.status, data };
+/** The card's JSON request helper: any answer comes back, a dropped connection throws. The setup assistant shares it and
+ *  words that failure itself; its `headers` hold an endpoint key, which never goes into a URL. `asks`: a POST that stores
+ *  nothing, so a lost one leaves nothing to look up. */
+export async function fetchJson(url, { method = 'GET', body, headers, asks = false } = {}) {
+  const r = await jsonResult(method, url, body, { headers });
+  if (r.status === 0) throw new Error(refusalText(0, null, asks ? 'GET' : method));
+  return r;
 }
 
 function field(doc, id, label, input, control = input) {
@@ -107,8 +109,8 @@ function build(doc, body) {
     ...loginRows,
   );
   const actions = make(doc, 'div', 'add-project-actions');
-  const btn = (id, text, primary = false) => { const b = make(doc, 'button', primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', text); b.type = 'button'; b.id = id; return b; };
-  const save = btn('npSave', 'Save'); const login = btn('npLogin', 'Log in', true); const logout = btn('npLogout', 'Log out'); const test = btn('npTest', 'Test');
+  const btn = (id, text, look = {}) => { const b = button(doc, text, { size: 'sm', ...look }); b.id = id; return b; };
+  const save = btn('npSave', 'Save'); const login = btn('npLogin', 'Log in', { variant: 'primary' }); const logout = btn('npLogout', 'Log out'); const test = btn('npTest', 'Test');
   const detect = btn('npDetect', 'Auto-detect');   // GET /api/proxy/detect: fills host and port from this machine's settings
   actions.append(save, logout, detect, test, login);
   // Empty small.hint lines filled by JS: the Settings tooltip contract allows no static .hint text.
@@ -126,14 +128,10 @@ function build(doc, body) {
   const results = make(doc, 'ul', 'np-results');
   results.id = 'npTestResults';
   // needs-login only: the setup assistant's Network step (AC-4.5); the card's own Log in keeps its label.
-  const setup = make(doc, 'button', 'btn btn-sm np-setup', 'Fix in setup assistant');
-  setup.type = 'button';
-  setup.id = 'npSetup';
+  const setup = btn('npSetup', 'Fix in setup assistant', { cls: 'np-setup' });
   setup.hidden = true;
   // Sidecar unreachable only: read the status again (nothing else can work until the sidecar answers).
-  const retry = make(doc, 'button', 'btn btn-sm', 'Retry');
-  retry.type = 'button';
-  retry.id = 'npRetry';
+  const retry = btn('npRetry', 'Retry');
   retry.hidden = true;
   actions.prepend(retry);   // in the card's action row, before the others (they are off while it shows)
   body.append(drows, actions, basicNote, where, status, setup, results);
@@ -249,7 +247,7 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
     });
     /** Test these values (saved or not); one row per host. @returns {Promise<boolean|null>} passed; null: it could not run */
     const runTest = async (c, patch) => {
-      const r = await fj('/api/proxy/test', { method: 'POST', body: { networkProxy: patch } });
+      const r = await fj('/api/proxy/test', { method: 'POST', body: { networkProxy: patch }, asks: true });
       // NOT_CONFIGURED / UPSTREAM_INVALID / TEST_RUNNING: the server's sentence, as is.
       if (!r.ok) { c.status.textContent = r.data.error || 'The test could not run'; renderResults(c.results, []); return null; }
       renderResults(c.results, r.data.results);

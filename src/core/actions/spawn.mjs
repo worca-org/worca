@@ -34,6 +34,7 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
   });
   live.set(child, platform);
   const pump = (stream, name) => {
+    if (!stream) return;   // out of file handles: the caller hears the child's 'error'
     let buf = '';
     stream.setEncoding('utf8');
     stream.on('data', (d) => {

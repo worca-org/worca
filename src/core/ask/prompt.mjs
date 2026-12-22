@@ -11,6 +11,7 @@ import { CHAT_SOURCE_BRANCH_LABELS } from '../../shared/chat-source-branch.mjs';
 import { tabAddress } from '../../shared/preview-url.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { redactAskText } from './redact.mjs';
+import { plainTags } from './card-event-text.mjs';
 import { GIT_ONLY_ASK_TOOLS } from './tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../auto/recipes.mjs';
 import { MODEL_PICK_POLICY, compareFacts, factsLine } from '../model-tiers.mjs';   // prompt DATA: names stages, never agent keys
@@ -181,10 +182,12 @@ const clip = (s, n) => { const t = redactAskText(s); return t.length > n ? `${t.
 // inside the line it rides on — forged run:/project: facts, or an early close that
 // turns the rest of a real header into ordinary prose. The delimiters are the one
 // piece of syntax this module owns, so they are neutralised in every interpolated
-// value; buildContextHeader pushes the real tags unflattened.
+// value; buildContextHeader pushes the real tags unflattened. A [worca event] line is
+// what the model ACTS on (a card answered, a run ended), so no value may spell one either.
 const CONTEXT_TAG_RE = /\[\/?worca context\]/gi;
 const flattenBreaks = (line) => String(line).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
-const flatten = (line) => flattenBreaks(line).replace(CONTEXT_TAG_RE, '(worca context)');
+const noTags = (text) => plainTags(String(text).replace(CONTEXT_TAG_RE, '(worca context)'));
+const flatten = (line) => noTags(flattenBreaks(line));
 
 // Every interpolated name/label is capped: `wf.name`, `n.displayName`, `p.name` and
 // `w.name` had no cap at all, so one plugin-shipped 200 000-char workflow name grew
@@ -970,11 +973,11 @@ export function renderChatContextPrompt(block) {
 
 /** The `feature` blocks of a user row (FEAT-21 attach) as the model reads them: the started specs the person attached, under
  *  one heading, in the order attached. The block's markdown is a frozen snapshot, so a later edit never changes it. A
- *  forged [worca context] delimiter inside a spec is neutralised as in every interpolated value. '' when none. */
+ *  forged [worca context] or [worca event] tag inside a spec is neutralised as in every interpolated value. '' when none. */
 export function renderAttachedRequirementsPrompt(blocks) {
   const specs = (Array.isArray(blocks) ? blocks : [])
     .filter((b) => b && b.kind === 'feature' && typeof b.markdown === 'string' && b.markdown)
-    .map((b) => redactAskText(b.markdown).replace(CONTEXT_TAG_RE, '(worca context)'));
+    .map((b) => noTags(redactAskText(b.markdown)));
   if (!specs.length) return '';
   return `## Attached requirements\n\nThe user attached these started requirements to this message. They are the specs to work from.\n\n${specs.join('\n\n')}`;
 }
@@ -983,7 +986,8 @@ export function renderAttachedRequirementsPrompt(blocks) {
  * DB-replay fallback (spec §6.2.7): the newest messages that fit in `maxChars`,
  * rendered chronologically inside a fence, then the turn prompt. The newest
  * message is always included (clipped from the end if it alone overflows). A
- * replay is stored text, so every row is redacted, before the cut.
+ * replay is stored text, so every row is redacted, before the cut, and holds no
+ * [worca context] delimiter. A [worca event] row stays as it is: worca sent it.
  */
 export function buildRestoredPrompt(messages, turnPrompt, { maxChars = ASK_LIMITS.restoredMaxChars } = {}) {
   const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m.text === 'string' && m.text.trim());
@@ -992,7 +996,7 @@ export function buildRestoredPrompt(messages, turnPrompt, { maxChars = ASK_LIMIT
   for (let i = list.length - 1; i >= 0; i--) {
     const m = list[i];
     const role = m.role === 'assistant' ? 'Assistant' : m.role === 'system' ? 'System' : 'User';
-    const entry = `${role}: ${redactAskText(m.text).trim()}`;
+    const entry = `${role}: ${redactAskText(m.text).trim().replace(CONTEXT_TAG_RE, '(worca context)')}`;
     if (used + entry.length + 2 > maxChars) {
       if (entries.length === 0) entries.unshift(entry.slice(0, maxChars));
       break;

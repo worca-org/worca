@@ -24,6 +24,8 @@ import { mapWithCap } from '../fanout.mjs';
 import { listPullRequestsForBranches, mergedAt as bitbucketMergedAt } from '../pr/bitbucket.mjs';
 import { readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
+import { parseGithubPrUrl } from '../../shared/github-remote.mjs';
+import { stripAllForgesExcept } from '../host-credentials.mjs';
 
 export const PR_EVENTS_DIR = 'prs';
 export const MAX_EVENT_FILE_BYTES = 64 * 1024;
@@ -40,10 +42,12 @@ const AZ_STATE = { active: 'OPEN', completed: 'MERGED', abandoned: 'CLOSED' };
 const BB_STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED', SUPERSEDED: 'CLOSED' };
 const STATES = new Set(['OPEN', 'MERGED', 'CLOSED']);
 
+/** Runs gh, with no secret but GitHub's own. */
 function defaultRun(cmd, args, { timeout = 30_000 } = {}) {
   return new Promise((resolve) => {
     try {
-      execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      const env = stripAllForgesExcept('github', process.env);
+      execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env }, (err, stdout, stderr) => {
         resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || err?.message || ''), code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, missing: err?.code === 'ENOENT' });
       });
     } catch (err) { resolve({ ok: false, stdout: '', stderr: String(err?.message || err), code: -1, missing: err?.code === 'ENOENT' }); }
@@ -68,10 +72,11 @@ export const bitbucketCoordsForSlug = (slug) => {
   return m ? { host: 'bitbucket.org', owner: m[1].toLowerCase(), repo: m[2].toLowerCase() } : null;
 };
 
-/** GitHub "…/pull/12", Azure DevOps "…/pullrequest/12" or Bitbucket "…/pull-requests/12" → { repo: <metrics slug>, number } | null */
+/** GitHub "…/pull/12", Azure DevOps "…/pullrequest/12" or Bitbucket "…/pull-requests/12" → { repo: <metrics slug>, number } | null.
+ *  null for a Bitbucket Server PR: the timeline has no lookup for that host. */
 export function parsePrUrl(url) {
-  const m = /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i.exec(String(url || ''));
-  if (m) return { repo: `${m[1]}/${m[2]}`, number: Number(m[3]) };
+  const gh = parseGithubPrUrl(url, { lenient: true });
+  if (gh) return { repo: `${gh.owner}/${gh.repo}`, number: gh.number };
   const az = parseAzurePrUrl(url);
   if (az) return { repo: azureMetricsSlug(az), number: az.number };
   const bb = parseBitbucketPrUrl(url);

@@ -5,7 +5,8 @@
 // state — so test/ui-getting-started.test.mjs drives it in jsdom without booting
 // app.js. Completion is never decided here: `status.steps` is the server's word
 // (GET /api/onboarding, src/core/onboarding.mjs), this module only paints it.
-import { icon } from './icons.mjs';
+import { h, svg } from './dom.mjs';
+import { icon, strokeSvg } from './icons.mjs';
 import { guardModal } from './modal-guard.mjs';
 
 /** Shelf order = the arc: prerequisite → first object → see the loop → talk to
@@ -154,14 +155,11 @@ const VIGNETTES = {
  * @param {{animate:boolean, delay:number}} o
  */
 export function vignette(doc, id, { animate = true, delay = 0 } = {}) {
-  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 120 70');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `gs-vig-svg ${animate ? 'play' : 'static'}`);
-  svg.style.setProperty('--tile-delay', `${delay}s`);
+  const vig = svg(doc, 'svg', { viewBox: '0 0 120 70', 'aria-hidden': 'true', class: `gs-vig-svg ${animate ? 'play' : 'static'}` });
+  vig.style.setProperty('--tile-delay', `${delay}s`);
   const parts = (VIGNETTES[id] || (() => []))();
-  svg.innerHTML = parts.join('');
-  return svg;
+  vig.innerHTML = parts.join('');
+  return vig;
 }
 
 /* ------------------------------------------------------------------ shelf */
@@ -293,10 +291,7 @@ export function renderGettingStartedPill(host, status, onOpen) {
   btn.className = 'gs-pill';
   btn.setAttribute('aria-label', `Getting started: ${pillText}`);
   btn.title = 'Getting started';
-  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l4.5 4.5L20 6"></path></svg>';
-  const text = doc.createElement('span');
-  text.textContent = pillText;
-  btn.appendChild(text);
+  btn.append(strokeSvg(doc, 'M4 12.5l4.5 4.5L20 6', { stroke: 1.9 }), h(doc, 'span', null, pillText));
   btn.addEventListener('click', () => onOpen && onOpen());
   host.appendChild(btn);
 }

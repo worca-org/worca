@@ -2,15 +2,12 @@ import { icon } from './icons.mjs';
 import { jobRow } from '../../src/shared/model-jobs.mjs';
 import { renderInheritField, readDirtyFields } from './inherit-field.mjs';
 import { engineLabel, engineChoiceLabel, isBetaEngine, ENGINE_NAMES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES, ENGINES } from '../../src/shared/engine-switch.mjs';
+import { HARNESS_EFFORTS } from '../../src/shared/connections.mjs';
 import { applyEngineLocks, engineLock } from './engine-locks.mjs';
-import { ROLE_LABELS, roleOfSettingId, toolDecidesText, isCliDecides } from '../../src/shared/model-roles.mjs';
+import { ROLE_LABELS, roleOfSettingId, toolDecidesText, isCliDecides, jobSlot } from '../../src/shared/model-roles.mjs';
 const roleLabelText = (role) => `From ${ROLE_LABELS[role]}`;
-// The own-sign-in engines have no effort flag, except Goose and OpenCode.
-export const ENGINE_EFFORTS = Object.freeze({ claude: Object.freeze(['medium', 'high', 'xhigh', 'max']), codex: Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
-  copilot: Object.freeze(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']),
-  ...Object.fromEntries(SIGN_IN_ENGINE_NAMES.map((e) => [e, Object.freeze([])])),
-  goose: Object.freeze(['low', 'medium', 'high', 'max']), opencode: Object.freeze(['minimal', 'low', 'medium', 'high', 'max']),
-  gemini: Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']), qwen: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']) });
+// The efforts a row offers when its model names none of its own (inherit-field.mjs): the engine's whole list.
+export const ENGINE_EFFORTS = HARNESS_EFFORTS;
 // An inherited value's label; an unset one stays null, so the field shows its bare heading.
 const engineName = (v) => (v == null ? null : engineLabel(v));
 // The run's helper jobs, named from the one job table (model-jobs.mjs MODEL_JOBS).
@@ -243,7 +240,6 @@ export function rolesPatchToSettingsBody(dirty) {
   for (const [id, value] of Object.entries(dirty || {})) { const [, h, , r] = id.split('.'); ((body.modelRoles ||= {})[h] ||= {})[r] = value; }
   return body;
 }
-const CLAUDE_HELPER_KEYS = Object.freeze({ title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel', memoryDefrag: 'memoryDefrag', agentGen: 'agentGenModel', naming: 'namingModel', commandSummary: 'commandSummaryModel', secondOpinion: 'secondOpinionModel' });
 const CLAUDE_PAIR_KEYS = new Set(['memoryDefrag', 'agentGenModel', 'namingModel', 'commandSummaryModel', 'secondOpinionModel']);
 export function enginePatchToSettingsBody(patch) {
   const body = {};
@@ -261,7 +257,7 @@ export function enginePatchToSettingsBody(patch) {
       body.requirementsInterview = Object.keys(pair).length ? pair : null; continue;
     }
     match = /^models\.claude\.(?:utility\.)?(title|classifier|prDescription|memoryDefrag|agentGen|naming|commandSummary|secondOpinion)$/.exec(id);
-    if (match) { const key = CLAUDE_HELPER_KEYS[match[1]]; body[key] = CLAUDE_PAIR_KEYS.has(key) ? (value && value.model ? { model: value.model, effort: value.effort || '' } : null) : (value && value.model) || ''; }
+    if (match) { const key = jobSlot('claude', match[1]); body[key] = CLAUDE_PAIR_KEYS.has(key) ? (value && value.model ? { model: value.model, effort: value.effort || '' } : null) : (value && value.model) || ''; }
   }
   return body;
 }

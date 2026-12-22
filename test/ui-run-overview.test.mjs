@@ -5,6 +5,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { fmtDuration, fmtUsd } from '../src/shared/format.mjs';
 
 // Loaded per test, so a missing export fails each test by name instead of the whole file at once.
 const load = () => import('../ui/public/run-overview.mjs');
@@ -13,23 +14,7 @@ const trackDom = useDomRelease(afterEach);
 const newDom = () => trackDom(new JSDOM('<!doctype html><body></body>'));
 const newDoc = () => newDom().window.document;
 
-// app.js's formatters (fmtDuration, fmtUsd), which the page passes: '' for a non-finite figure.
-const USD = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-function fmtDuration(ms) {
-  const v = Number(ms);
-  if (!Number.isFinite(v) || v < 0) return '';
-  const s = Math.round(v / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-function fmtUsd(n) {
-  const v = Number(n);
-  if (!Number.isFinite(v)) return '';
-  if (v > 0 && v < 0.01) return '<$0.01';
-  return `$${USD.format(v)}`;
-}
+// The page passes app.js's formatters: '' for a non-finite figure.
 const FMT = { duration: fmtDuration, usd: fmtUsd };
 
 /** The Progress card as C1 draws it. */

@@ -11,6 +11,7 @@ import { mountRunsResize } from './runs-resize.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { notify } from './feedback.mjs';
 import { icon } from './icons.mjs';
+import { jsonResult, refusalText } from './http.mjs';
 import { openGroupPicker } from './group-picker.mjs';
 import { openChatGroupDialog } from './chat-group-dialog.mjs';
 import { readRecentGroups, noteRecentGroup, addedNotice } from './group-add.mjs';
@@ -256,14 +257,9 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   // ---- topic groups (#948 s3) ----
   /** One request: parsed JSON, { error, status } on a refusal, or { aborted: true }. */
   async function call(method, url, body, signal) {
-    try {
-      const r = await fetchImpl(url, body === undefined ? { method, signal }
-        : { method, signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      const j = await r.json().catch(() => ({}));
-      return r.ok ? j : { error: j.error || 'The server did not answer.', status: r.status };
-    } catch (err) {
-      return err && err.name === 'AbortError' ? { aborted: true } : { error: 'The server is not reachable.', status: 0 };
-    }
+    const { ok, status, data, aborted } = await jsonResult(method, url, body, { signal, fetch: fetchImpl, aborted: true });
+    if (aborted) return { aborted };
+    return ok ? data : { error: refusalText(status, data, method), status };
   }
   const gid = (id) => encodeURIComponent(id);
   const word = (n) => `${n} chat${n === 1 ? '' : 's'}`;

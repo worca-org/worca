@@ -49,7 +49,8 @@ import { validateWorkspaceChange } from './workspace-deps.mjs';
 import { validateActionsChange } from './actions-deps.mjs';
 import { validateMcpChange } from './mcp-deps.mjs';
 import { scrub } from './mcp-proposal.mjs';
-import { actionsProposalInput } from './actions-proposal.mjs';
+import { PROPOSAL_KINDS } from './proposal-kinds.mjs';
+import { PROPOSAL_PINS } from './tool-deps.mjs';
 import { validateProxyChange, validateProxyFlagOn } from './proxy-deps.mjs';
 import { validateEnvProposal } from './env-proposal.mjs';
 import { scriptApprovalCard } from './script-approval.mjs';
@@ -67,6 +68,7 @@ import { effectiveTimeZone } from './schedule-spec.mjs';
 import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { composerCardFrom } from './composer-payload.mjs';
 import { scriptNodesForThread } from './composer-deps.mjs';
@@ -91,11 +93,17 @@ import { recordClaudeLimit } from '../usage-limits.mjs';
 
 export function createAskTurn(opts) { return new AskTurn(opts); }
 
-const TERMINAL = new Set(['done', 'stopped', 'error']);
 // worca Chat P2 (review P2-1): what a sub-agent's chat-action call asked for, in the "Not applied: …" notice.
 const SUB_ACTION_WORDS = Object.freeze({ change_setting: 'change a setting', pause_run: 'pause a run', resume_run: 'resume a run',
   propose_stop_run: 'stop a run', send_direction: 'send a direction to a run', propose_pull_request: 'create a PR',
   propose_changes: 'propose changes' });
+
+/** Whether the MCP child took a call: a failed one, and a refusal ({ ok: false }), already reached the model as text. */
+const childAccepted = (text, isError) => {
+  if (isError) return false;
+  try { return JSON.parse(text)?.ok === true; } catch { return false; }
+};
+const ENVIRONMENT_KIND = PROPOSAL_KINDS.find((kind) => kind.type === 'environment');
 
 // The classified notice's raw-detail cap — the runner's own reject is already
 // tail-capped tighter than this; the slice(-N) here only bounds the unusual
@@ -403,7 +411,7 @@ class AskTurn extends EventEmitter {
   }
 
   stop() {
-    if (TERMINAL.has(this.status)) return;
+    if (ENDED_SET.has(this.status)) return;
     this.stopping = true;
     try { this.abort.abort(); } catch { /* ignore */ }
   }
@@ -696,239 +704,72 @@ class AskTurn extends EventEmitter {
   }
 
   /**
-   * propose_metrics_change RESULT: the child validated for the model's self-correction; the parent re-validates the
-   * same INPUT authoritatively (metrics-proposal.mjs is pure over the real readers) and mints the card. An isError
-   * result or a child {ok:false} already reached the model as text — no card, no notice.
+   * A settings card's tool RESULT (proposal-kinds.mjs has the kinds). The child validated the input so the model could
+   * correct itself; that answer is only a hint. The parent checks the same INPUT again over the real readers and mints
+   * the card, or says in a notice why there is none. What the child refused, and a call that failed, already reached the
+   * model as text: no card, no notice.
    */
-  async _onMetricsProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    const raw = input && typeof input === 'object' ? input : {};
-    // The child's pinned-scope default, replayed (tools.mjs propose_metrics_change): the card matches what the model saw.
-    const pin = this.pinnedScope;
-    const kind = typeof raw.kind === 'string' ? raw.kind.trim() : '';
-    let inp = raw;
-    if (pin && !(typeof raw.projectKey === 'string' && raw.projectKey.trim()) && !(typeof raw.workspaceId === 'string' && raw.workspaceId.trim())) {
-      if (pin.projectKey && (kind === 'enable' || kind === 'record')) inp = { ...raw, projectKey: pin.projectKey };
-      if (pin.workspaceId && (kind === 'workspace_home' || kind === 'route_members')) inp = { ...raw, workspaceId: pin.workspaceId };
-    }
+  async _onCardProposal(kind, { name = kind.tools[0], input, text, isError }) {
+    // A project's sandbox settings are an environment card, with that card's checks.
+    if (kind.type === 'project' && input && input.kind === 'sandbox') kind = ENVIRONMENT_KIND;
+    // events.mjs hands over a script call only when it waits for the person; every other kind says so in its answer.
+    if (kind.type !== 'script-approval' && !childAccepted(text, isError)) return;
+    if (kind.type === 'web' && !this.web) return;
     try {
-      const r = await d.validateMetricsChange(inp);
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
+      const r = await this._checkCard(kind, name, input && typeof input === 'object' ? input : {});
+      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
       else {
         const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Metrics change rejected: ${errors.join('; ')}` });
+        this.reducer.addBlock({ kind: 'notice', text: `${kind.label}${errors.join('; ')}` });
       }
     } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Metrics change rejected: ${err?.message || err}` });
+      // A thrown MCP reader error can quote a path, a name or a value.
+      const why = err?.message || err;
+      this.reducer.addBlock({ kind: 'notice', text: `${kind.label}${kind.type === 'mcp' ? scrub(why) : why}` });
     }
     this._persistBlocks();
   }
 
-  /**
-   * propose_away_mode_change RESULT: the metrics card's split — the child validated for the model, the parent
-   * re-validates the same INPUT over the real readers (away-proposal.mjs) and mints the card.
-   */
-  async _onAwayProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
+  /** The parent's own check of one settings card → { ok, card } | { ok: false, errors }. A kind that takes the chat's
+   *  scope when the call names no target gets the same fill the child gave it, so the card matches what the model saw. */
+  async _checkCard(kind, name, input) {
     const d = this.deps;
-    const raw = input && typeof input === 'object' ? input : {};
-    // The child's pinned-project default, replayed (tools.mjs propose_away_mode_change).
-    const pin = this.pinnedScope;
-    const inp = raw.level === 'project' && !(typeof raw.projectKey === 'string' && raw.projectKey.trim()) && pin && pin.projectKey ? { ...raw, projectKey: pin.projectKey } : raw;
-    try {
-      const r = await d.validateAwayChange(inp);
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Away mode change rejected: ${errors.join('; ')}` });
+    const scope = this.pinnedScope;
+    if (kind.type === 'script-approval') return this._scriptCard(name, input);
+    const validate = d[kind.validateKey];
+    if (kind.type === 'schedule') return validate(input, { timeZone: this.timeZone });
+    if (kind.type === 'mcp') return validate(input, { pin: scope });
+    if (kind.type === 'environment') {
+      const key = (typeof input.projectKey === 'string' && input.projectKey.trim()) || (scope && scope.projectKey) || '';
+      if (this.scopeGated && key) {
+        let members = [];
+        if (scope && scope.workspaceId) { try { members = await d.workspaceMemberKeys(scope.workspaceId); } catch { members = []; } }
+        if (!targetInScope(scope, { projectKey: key }, members)) return { ok: false, errors: [scopeRefusalText(scope, { projectKey: key })] };
       }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Away mode change rejected: ${err?.message || err}` });
+      return validate(name, { ...input, ...(key ? { projectKey: key } : {}) });
     }
-    this._persistBlocks();
+    const pin = PROPOSAL_PINS[kind.type];
+    return validate(pin ? pin(input, scope) : input);
   }
 
-  /**
-   * propose_policy_change RESULT: the metrics card's split — the child validated for the model, the parent re-validates
-   * the same INPUT over the real readers (policy-proposal.mjs) and mints the card.
-   */
-  async _onPolicyProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    const raw = input && typeof input === 'object' ? input : {};
-    // The child's pinned-scope default, replayed (tools.mjs fillPolicyPin): the card matches what the model saw.
-    const pin = this.pinnedScope;
-    const kind = typeof raw.kind === 'string' ? raw.kind.trim() : '';
-    let inp = raw;
-    if (pin && !(typeof raw.projectKey === 'string' && raw.projectKey.trim()) && !(typeof raw.workspaceId === 'string' && raw.workspaceId.trim())) {
-      if (pin.projectKey && (kind === 'enable' || kind === 'edit')) inp = { ...raw, projectKey: pin.projectKey };
-      if (pin.workspaceId && (kind === 'edit' || kind === 'workspace_home' || kind === 'route_members')) inp = { ...raw, workspaceId: pin.workspaceId };
-    }
-    try {
-      const r = await d.validatePolicyChange(inp);
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Policy change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Policy change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_schedule_change RESULT: the metrics card's split — the child validated for the model, the parent
-   * re-validates the same INPUT against the live rows and mints the card. A child {ok:false} already reached
-   * the model as text: no card, no notice.
-   */
-  async _onScheduleProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateScheduleChange(input && typeof input === 'object' ? input : {}, { timeZone: this.timeZone });
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Schedule change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Schedule change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_model_change RESULT: the metrics card's split — the child validated for the model, the parent
-   * re-validates the same INPUT over the real catalog and providers and mints the card. A child {ok:false}
-   * already reached the model as text: no card, no notice.
-   */
-  async _onModelProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateModelChange(input && typeof input === 'object' ? input : {});
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Model change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Model change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_clone_project RESULT: the model card's split — the child validated for the model, the parent
-   * re-validates the same INPUT (and adds how GitHub is reached) and mints the card. A child {ok:false}
-   * already reached the model as text: no card, no notice.
-   */
-  async _onCloneProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateCloneProposal(input && typeof input === 'object' ? input : {});
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Clone rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Clone rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_project_change RESULT: the clone card's split — the child validated for the model, the parent
-   * re-validates the same INPUT (dry runs against the live registry and disk) and mints the card. A child
-   * {ok:false} already reached the model as text: no card, no notice.
-   */
-  async _onProjectProposal(input, text, isError) {
-    // kind "sandbox" changes an existing project's sandbox settings: an environment card, gated like the others.
-    if (input && typeof input === 'object' && input.kind === 'sandbox') return this._onEnvProposal('propose_project_change', input, text, isError);
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateProjectProposal(input && typeof input === 'object' ? input : {});
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Project change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Project change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /** G6: save_script / a draft test_script answered pending in the child (nothing written, nothing run): the card that
-   *  shows the user the program, minted from the tool INPUT. The card route runs or saves it behind their click. */
-  async _onScriptApproval(name, input) {
-    // A run by key: the card shows the saved script as the parent reads it, never what the child said. A save: the card
-    // keeps which version it replaces.
-    const key = input && typeof input === 'object' && typeof input.key === 'string' ? input.key.trim() : '';
+  /** The card that shows the program a pending save_script / test_script call holds (nothing written, nothing run).
+   *  A run by key shows the saved script as the parent reads it, never what the child said; a save keeps which version it
+   *  replaces. The card route runs or saves it behind the person's click. */
+  async _scriptCard(name, input) {
+    const key = typeof input.key === 'string' ? input.key.trim() : '';
     let saved;
-    if (key && (name === 'save_script' || (name === 'test_script' && !(input && input.draft)))) {
+    if (key && (name === 'save_script' || (name === 'test_script' && !input.draft))) {
       try { saved = await this.deps.readScript(key); } catch { saved = undefined; }
     }
     const r = scriptApprovalCard(name, input, { pin: this.pinnedScope, saved });
-    this.reducer.addBlock(r.ok ? { kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card }
-      : { kind: 'notice', text: `Script card not shown: ${r.error}` });
-    this._persistBlocks();
-  }
-
-  /** propose_web_access RESULT: the clone card's split — a child {ok:false} already reached the model as text. */
-  async _onWebProposal(input, text, isError) {
-    if (isError || !this.web) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateWebProposal(input && typeof input === 'object' ? input : {});
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Web access request rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Web access request rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
+    return r.ok ? r : { ok: false, errors: [r.error] };
   }
 
   /** propose_scope_switch RESULT (P4): the clone card's split — the child validated for the model; the parent re-checks
    *  against this turn's scope and the thread's earlier scope cards, then mints the ask card. A child refusal, or a
    *  duplicate the child could not see yet, adds nothing: the model already has the child's answer. */
   async _onScopeSwitch(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
+    if (!childAccepted(text, isError)) return;
     const d = this.deps;
     let r = null;
     try { r = await d.validateScopeSwitch(input && typeof input === 'object' ? input : {}, { scope: this.pinnedScope, threadId: this.threadId }); } catch { r = null; }
@@ -943,152 +784,12 @@ class AskTurn extends EventEmitter {
   /** ask_question RESULT (freeform chat D5): the child validated for the model; the parent re-validates the same INPUT
    *  and mints the card. One open question per turn: a second call in the same message adds nothing. */
   async _onQuestion(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
+    if (!childAccepted(text, isError)) return;
     const r = validateQuestion(input && typeof input === 'object' ? input : {});
     if (!r.ok) return;
     const snap = this.reducer.snapshot();
     if ((snap.blocks || []).some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.state === 'proposed')) return;
     this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_workspace_change RESULT: the model card's split — the child validated for the model, the parent
-   * re-validates the same INPUT against the live registry and mints the card. The child's pinned-workspace
-   * default is replayed (tools.mjs propose_workspace_change) so the card matches what the model saw. A child
-   * {ok:false} already reached the model as text: no card, no notice.
-   */
-  async _onWorkspaceProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    const raw = input && typeof input === 'object' ? input : {};
-    const pin = this.pinnedScope;
-    const inp = pin && pin.workspaceId && raw.kind !== 'create' && !(typeof raw.workspaceId === 'string' && raw.workspaceId.trim())
-      ? { ...raw, workspaceId: pin.workspaceId } : raw;
-    try {
-      const r = await d.validateWorkspaceChange(inp);
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Workspace change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Workspace change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_actions_change RESULT: the workspace card's split — the child validated for the model, the parent
-   * re-validates the same INPUT against the stored config and mints the card. The child's pinned-target default
-   * is replayed (actionsProposalInput) so the card matches what the model saw. A child {ok:false} already
-   * reached the model as text: no card, no notice.
-   */
-  async _onActionsProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateActionsChange(actionsProposalInput(input, this.pinnedScope));
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Actions change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Actions change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /** propose_mcp_change RESULT: an ok child result is re-validated against the registry before a card is minted
-   *  (the child's verdict is only the model's self-correction); a rejection becomes a notice. */
-  async _onMcpProposal(input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = await d.validateMcpChange(input && typeof input === 'object' ? input : {}, { pin: this.pinnedScope });
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `MCP server change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      // D19: a thrown reader error can quote a path, a name or a value; scrub it like the route's apply error.
-      this.reducer.addBlock({ kind: 'notice', text: `MCP server change rejected: ${scrub(err?.message || err)}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_network_proxy_change / propose_corporate_proxy_on RESULT: the child's {ok:true} is only a hint — the parent
-   * re-validates the same INPUT against the flag and the stored settings now, and mints the card. A child {ok:false}
-   * already reached the model as text: no card, no notice.
-   */
-  async _onProxyProposal(name, input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    try {
-      const r = name === 'propose_corporate_proxy_on' ? await d.validateProxyFlagOn(input) : await d.validateProxyChange(input);
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Proxy change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Proxy change rejected: ${err?.message || err}` });
-    }
-    this._persistBlocks();
-  }
-
-  /**
-   * propose_environment_spec_change / propose_environment_build / propose_project_change kind "sandbox" RESULT: the
-   * child's {ok:true} is only a hint. The parent replays the chat-scope gate (a project outside it is refused; no
-   * projectKey takes the pinned project), re-validates the same INPUT against the project as it is now, and mints the
-   * environment card. A child {ok:false} already reached the model as text: no card, no notice.
-   */
-  async _onEnvProposal(name, input, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    const raw = input && typeof input === 'object' ? input : {};
-    const scope = this.pinnedScope;
-    const key = (typeof raw.projectKey === 'string' && raw.projectKey.trim()) || (scope && scope.projectKey) || '';
-    try {
-      if (this.scopeGated && key) {
-        let members = [];
-        if (scope && scope.workspaceId) { try { members = await d.workspaceMemberKeys(scope.workspaceId); } catch { members = []; } }
-        if (!targetInScope(scope, { projectKey: key }, members)) {
-          this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${scopeRefusalText(scope, { projectKey: key })}` });
-          this._persistBlocks();
-          return;
-        }
-      }
-      const r = await d.validateEnvProposal(name, { ...raw, ...(key ? { projectKey: key } : {}) });
-      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
-      else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${errors.join('; ')}` });
-      }
-    } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${err?.message || err}` });
-    }
     this._persistBlocks();
   }
 
@@ -1241,21 +942,7 @@ class AskTurn extends EventEmitter {
       onShowFiles: ({ text, isError }) => this._onShowFiles(text, isError),
       onAwaySwitch: this.surfaceLocked ? null : ({ text, isError }) => this._onAwaySwitch(text, isError),
       onChatAction: this.surfaceLocked ? null : ({ name, text, isError, sub }) => this._onChatAction(name, text, isError, sub === true),
-      onMetricsProposal: ({ input, text, isError }) => this._onMetricsProposal(input, text, isError),
-      onAwayProposal: ({ input, text, isError }) => this._onAwayProposal(input, text, isError),
-      onPolicyProposal: ({ input, text, isError }) => this._onPolicyProposal(input, text, isError),
-      onScheduleProposal: ({ input, text, isError }) => this._onScheduleProposal(input, text, isError),
-      onModelProposal: ({ input, text, isError }) => this._onModelProposal(input, text, isError),
-      onCloneProposal: ({ input, text, isError }) => this._onCloneProposal(input, text, isError),
-      onProjectProposal: ({ input, text, isError }) => this._onProjectProposal(input, text, isError),
-      onWorkspaceProposal: ({ input, text, isError }) => this._onWorkspaceProposal(input, text, isError),
-      onActionsProposal: ({ input, text, isError }) => this._onActionsProposal(input, text, isError),
-      onMcpProposal: ({ input, text, isError }) => this._onMcpProposal(input, text, isError),
-      onProxyProposal: ({ input, text, isError }) => this._onProxyProposal('propose_network_proxy_change', input, text, isError),
-      onProxyFlagProposal: ({ input, text, isError }) => this._onProxyProposal('propose_corporate_proxy_on', input, text, isError),
-      onEnvProposal: ({ name, input, text, isError }) => this._onEnvProposal(name, input, text, isError),
-      onWebProposal: ({ input, text, isError }) => this._onWebProposal(input, text, isError),
-      onScriptApproval: ({ name, input }) => this._onScriptApproval(name, input),
+      ...Object.fromEntries(PROPOSAL_KINDS.map((kind) => [kind.hook, (call) => this._onCardProposal(kind, call)])),
       onScopeSwitch: this.surfaceLocked ? null : ({ input, text, isError }) => this._onScopeSwitch(input, text, isError),
       onQuestion: this.surfaceLocked ? null : ({ input, text, isError }) => this._onQuestion(input, text, isError),
       onDesignAction: this.design ? ({ name, text, isError }) => this._onDesignAction(name, text, isError) : null,

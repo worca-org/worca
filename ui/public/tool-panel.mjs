@@ -2,6 +2,7 @@
 // pane, now with mixed tabs (Terminal, Files, Changes; later kinds register in tool-kinds.mjs). It keeps the pane's
 // element and layout contract (aside.term-pane, body.term-open, --term-w), so every page rule, Escape guard and the
 // side column keep working. Built in JS and appended to <body>, like the pane was: index.html only holds icon hosts.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { ICON_SLOTS } from './tool-kinds.mjs';
@@ -25,16 +26,9 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
   const st = { open: false, view: null, runId: null, carry: null, fresh: new Set(), page: 'tab', mounted: null, guest: null, note: '',
     drag: null, sessionsAsked: false, inerted: false, pendingTimer: null, destroyed: false, expand: null, focusSection: null };
   const drawn = { strip: '' };
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const iconButton = (name, label, cls, onClick) => {
-    const b = make('button', `btn btn-sm btn-quiet btn-icon ${cls}`);
-    b.type = 'button';
-    b.setAttribute('aria-label', label);
-    b.title = label;
-    b.append(icon(doc, name, 14));
-    b.addEventListener('click', onClick);
-    return b;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
+  const iconButton = (name, label, cls, onClick) => button(doc, null, { size: 'sm', variant: 'quiet', cls: `btn-icon ${cls}`,
+    icon: icon(doc, name, 14), title: label, label, onClick });
 
   // ── DOM ──────────────────────────────────────────────────────────────────────────────────────────
   const root = make('aside', 'term-pane tool-panel');

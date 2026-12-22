@@ -3,6 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
+import { backdropClick, discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -1175,6 +1176,64 @@ test('Start with a workflow: Cancel and Escape send nothing and leave the choice
   host.remove();
 });
 
+test('run setup: Escape asks once a model, its harness or the note changed; what loading filled in is no change', async () => {
+  fakeApi({ ...BASE, ...BUILD, ...SETUP, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await chooseCareful(host);
+  const open = async () => {
+    host.querySelector('[data-ui="start-go"]').click();
+    for (let i = 0; i < 6; i++) await tick();
+    const note = setupDlg().querySelector('[data-ui="runsetup-note"]');
+    return { model: setupDlg().querySelector('[data-ui="model-n_plan"]'),
+      type: (words) => { note.value = words; note.dispatchEvent(new window.Event('input', { bubbles: true })); } };
+  };
+  const same = await open();
+  same.type('Skip the docs');
+  same.type('');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), setupDlg()], [null, null], 'typed and taken back, on the loaded rows: nothing to lose');
+  for (const [what, edit, undo] of [
+    ['a model', (d) => change(d.model, 'claude-opus-5-5'), (d) => change(d.model, '')],
+    ['its harness', (d) => { d.model.dataset.engine = 'codex'; change(d.model, d.model.value); }, (d) => { d.model.dataset.engine = ''; change(d.model, d.model.value); }],
+    ['the note', (d) => d.type('Skip the docs'), (d) => d.type('')],
+  ]) {
+    const d = await open();
+    edit(d);
+    pressEscape(window);
+    assert.ok(discardPrompt(document) && setupDlg(), `${what}: Escape asks`);
+    keepEditing(document);
+    await tick();
+    undo(d);
+    pressEscape(window);
+    assert.deepEqual([discardPrompt(document), setupDlg()], [null, null], `${what} put back: Escape closes`);
+  }
+  host.remove();
+});
+
+test('a dialog with nothing typed in it closes on a click outside: a run already going (nothing starts), the costs', async () => {
+  const f = feature({ ...DONE, state: 'started', readiness: ALL_OK(), changedSinceStart: [{ kind: 'goal', field: 'measure', before: '', after: 'Fewer calls' }],
+    starts: [{ version: 1, runId: 'r1', ready: true, failing: [], reason: null, workflowId: 'wf_auto', sourceBranch: null,
+      run: { status: 'running', phase: 'implement', costUsd: 1, href: '#running/r1' } }] });
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
+    'GET /api/requirements/4/costs': { rows: [], billedUsd: 0.42, estimatedUsd: 0, unknownSteps: 0, totalUsd: 0.42, anyEstimated: false, limitUsd: null, resetPeriod: 'none' } });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  for (const ui of ['start-again', 'cost-btn']) {
+    host.querySelector(`[data-ui="${ui}"]`).click();
+    for (let i = 0; i < 6; i++) await tick();
+    const wrap = document.querySelector('.req-dlg-wrap');
+    assert.ok(wrap, `${ui} opens it`);
+    backdropClick(window, wrap);
+    for (let i = 0; i < 6; i++) await tick();
+    assert.equal(document.querySelector('.req-dlg-wrap'), null, `${ui}: closed, and nothing opens after it`);
+  }
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+  host.remove();
+});
+
 test('Review Focus 4: in the setup dialog the picker keeps its own Tab and Escape', async () => {
   fakeApi({ ...BASE, ...BUILD, ...SETUP, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
   const { host, view } = make();
@@ -1188,6 +1247,9 @@ test('Review Focus 4: in the setup dialog the picker keeps its own Tab and Escap
   const tab = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
   document.activeElement.dispatchEvent(tab);
   assert.equal(tab.defaultPrevented, false, 'the dialog\'s trap lets Tab through');
+  const onPage = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  document.dispatchEvent(onPage);
+  assert.equal(onPage.defaultPrevented, false, 'also one the picker did not take itself');
   assert.ok(document.querySelector('.mdl-cols-pop'));
   document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.equal(document.querySelector('.mdl-cols-pop'), null);
@@ -1513,12 +1575,22 @@ test('NOT_READY opens the dialog: the failing checks, a required reason, sent wi
   assert.equal(document.activeElement, area());
   area().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
   assert.equal(document.activeElement, primary());
-  // a click on the scrim leaves the focus on <body>: Tab still lands inside, Escape still closes
+  // a click on the scrim leaves the focus on <body>: Tab still lands inside, Escape still answers
   document.activeElement.blur();
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
   assert.ok(dlg().contains(document.activeElement), 'Tab from <body> goes into the dialog');
   document.activeElement.blur();
-  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  pressEscape(window);
+  assert.ok(discardPrompt(document) && dlg(), 'a typed reason: Escape asks first');
+  const keep = document.activeElement;
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  assert.equal(document.activeElement, keep, 'behind the question the dialog takes no Tab');
+  keepEditing(document);
+  await tick();
+  assert.deepEqual([discardPrompt(document), area().value], [null, 'Sprint today']);
+  pressEscape(window);
+  discardChanges(document);
+  await tick();
   assert.equal(dlg(), null);
   assert.ok(!host.hasAttribute('inert'), 'the page is live again');
   assert.equal(document.activeElement, go());
@@ -1536,6 +1608,31 @@ test('NOT_READY opens the dialog: the failing checks, a required reason, sent wi
   assert.equal(dlg(), null, 'closed after the start');
   assert.deepEqual(opened, ['r9'], 'the run page opens');
   assert.ok(host.querySelector('.req-runs'));
+  host.remove();
+});
+
+test("Start before it's Ready…: a reason the feature kept is no change: after a start that failed, Escape closes at once", async () => {
+  const f = readyFeature();
+  let n = 0;
+  fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
+    'PUT /api/requirements/4/early-start-reason': { earlyStartReason: 'Demo' },
+    'POST /api/requirements/4/start': () => ({ __status: 409, body: n++ ? { error: 'Worca is still working on this feature.' }
+      : { error: 'Not Ready.', failing: ['assumptions'] } }) });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  host.querySelector('[data-ui="start-go"]').click();
+  for (let i = 0; i < 6; i++) await tick();
+  setupGo().click();
+  for (let i = 0; i < 6; i++) await tick();
+  const area = document.getElementById('req-dlg-reason');
+  area.value = 'Demo';
+  area.dispatchEvent(new window.Event('input'));
+  document.querySelector('.req-dialog .btn-primary').click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(document.querySelector('.req-dialog .req-dlg-msg').textContent, 'Worca is still working on this feature.');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), document.querySelector('.req-dialog')], [null, null]);
   host.remove();
 });
 

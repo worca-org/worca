@@ -9,6 +9,7 @@ import { createBrowserKind, classifyUrl, logicalFromProxy, readRecentUrls, RECEN
 import { createFilesKind } from '../ui/public/tool-files.mjs';
 import { createChangesKind } from '../ui/public/tool-changes.mjs';
 import { chatPageKeyAction } from '../ui/public/list-keys.mjs';
+import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
 const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const PK = 'app-0000aaaa';
@@ -200,7 +201,7 @@ test('while a new address mints its token, the old page\'s reports are ignored',
 test('Worca not answering says so; Worca\'s own address never frames in Worca\'s origin', async () => {
   const h = harness({}, { fail: true });
   await h.mount({ url: 'localhost:5173' });
-  assert.equal(h.host.querySelector('.tool-browser-note .tool-note').textContent, 'Worca did not answer. Try again in a moment.');
+  assert.equal(h.host.querySelector('.tool-browser-note .tool-note').textContent, UNREACHABLE_READ);
   assert.equal(h.host.querySelector('.tool-browser-note .tool-note').getAttribute('role'), 'status');
   const hosted = harness({}, { url: 'https://worca.example.com/' });
   await hosted.mount({ url: 'https://worca.example.com/api/runs' });
@@ -282,6 +283,16 @@ test('an empty tab lists its scope\'s running services and offers the dev server
   await h.setServices([{ instanceId: 'act:run-9:app:dev', kind: 'service', member: PK, runId: 'run-9', status: 'ready', url: 'http://localhost:4401' }]);
   assert.equal(tab.state.url, 'http://localhost:4401/');
   assert.equal(h.frame().getAttribute('src'), '/preview/4401/tok/');
+});
+
+test('Use this: the Action is saved and Worca goes away before the start answers: it says both, and claims no more', async () => {
+  const h = harness({ [`GET /api/projects/${PK}/dev-server`]: { suggestion: { command: 'npm run dev', port: 5173 } },
+    [`POST /api/projects/${PK}/dev-server`]: { __status: 201, action: { id: 'dev', label: 'Dev server' } },
+    [`POST /api/projects/${PK}/actions/dev/try`]: () => { throw new TypeError('Failed to fetch'); } });
+  await h.mount();
+  h.host.querySelector('.tool-browser-offer button').click();
+  await tick();
+  assert.equal(h.host.querySelector('.tool-browser-status').textContent, "Saved, but it may not have started: Worca's server could not be reached.");
 });
 
 test('a dev server pinned to its own port names it; a ready check that fails says why and stays said', async () => {
@@ -704,7 +715,10 @@ test('in the real app: the globe in the rail flyout closes the flyout before the
 
 test('Pick element: aria-disabled with a reason off local previews; on a preview it asks the frame, then sends files to the composer', async () => {
   const sent = [];
-  const pickRoute = { 'POST /api/tools/browser/pick': (b) => (b.selector === '#gone' ? { __status: 409, error: 'The element is not on a fresh load of this page', code: 'NOT_FOUND' } : { png: Buffer.from('PNGDATA').toString('base64'), width: 10, height: 10 }) };
+  const pickRoute = { 'POST /api/tools/browser/pick': (b) => {
+    if (b.selector === '#lost') throw new TypeError('Failed to fetch');
+    return b.selector === '#gone' ? { __status: 409, error: 'The element is not on a fresh load of this page', code: 'NOT_FOUND' } : { png: Buffer.from('PNGDATA').toString('base64'), width: 10, height: 10 };
+  } };
   const ext = harness({}, { onPick: (files, o) => sent.push([files, o]) });
   await ext.mount({ url: 'https://example.com/' });
   const pb = () => ext.host.querySelector('button[aria-label="Pick an element"]');
@@ -737,6 +751,10 @@ test('Pick element: aria-disabled with a reason off local previews; on a preview
   const [only, o2] = sent.at(-1);
   assert.deepEqual(only.map((f) => f.type), ['text/markdown'], 'no screenshot: the selector still goes');
   assert.match(o2.note, /fresh load/);
+  btn.click();
+  h.post({ type: 'worca-preview:picked', selector: '#lost' });
+  await tick();
+  assert.match(sent.at(-1)[1].note, /could not be reached\. Try again once the connection is back/, 'a screenshot leaves nothing to check');
   btn.click();
   h.post({ type: 'worca-preview:pick-cancel' });
   assert.equal(btn.getAttribute('aria-pressed'), 'false');

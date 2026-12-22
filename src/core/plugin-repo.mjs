@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { pluginsRoot, pluginVersionDir, readPluginsLock } from './plugins-lock.mjs';
 import { normalizeManifest, findEscapingSymlinks } from './plugin-manifest.mjs';
-import { githubEnv } from './github-credentials.mjs';
+import { githubOnlyEnv } from './host-credentials.mjs';
 import { withAzureToken, readAzureCredentials } from './azure-credentials.mjs';
 import { withBitbucketToken, readBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { mcpUpdatePreview } from './mcp/plugin-lifecycle.mjs';
@@ -29,9 +29,9 @@ const httpsRepo = () => import('./git-free/plugin-repo.mjs');
 
 const execFileP = promisify(execFile);
 
-/** worca's own read credential for plugin repo git calls: GitHub (helper answers github.com) + Azure (dev.azure.com, *.visualstudio.com) + Bitbucket (bitbucket.org). */
+/** worca's own read credential for plugin repo git calls: GitHub (helper answers github.com) + Azure (dev.azure.com, *.visualstudio.com) + Bitbucket (bitbucket.org). Nothing else: no write token, no tracker's or backend's key. */
 export async function pluginGitEnv() {
-  const { env } = await githubEnv('read');
+  const { env } = await githubOnlyEnv('read');
   const bb = readBitbucketCredentials();
   return withBitbucketToken(withAzureToken(env, readAzureCredentials().read), bb.read, bb.kind || undefined);
 }

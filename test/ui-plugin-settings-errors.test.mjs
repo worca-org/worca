@@ -11,6 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
+import { discardPrompt, pressEscape } from './helpers/popups.mjs';
+import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -113,6 +115,225 @@ test('a rejected Save keeps the Settings modal open and shows the error inside i
   assert.equal(lastToast(doc).title, 'Settings saved.');
   assert.equal(doc.getElementById('plugins-msg').textContent, '');
   assert.equal(puts.at(-1).values.sampleUrl, 'https://tracker.example.com/browse/PROJ-1');
+});
+
+test('a Save whose second form got no answer says to check what was changed, not that nothing was', async () => {
+  const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
+  const puts = [];
+  const { window } = await boot({
+    '/api/plugins/two/config': (u, opts) => {
+      if ((opts.method || 'GET') !== 'PUT') return json({ sources: [src('a'), src('b')], channels: [] });
+      puts.push(JSON.parse(opts.body).sourceId);
+      return puts.length === 1 ? json({ ok: true }) : Promise.reject(new TypeError('Failed to fetch'));
+    },
+  });
+  const doc = window.document;
+  openSettings(doc, 'two');
+  await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Save'), 'the settings modal');
+  actionBtn(doc, 'Save').click();
+  const err = await waitFor(() => doc.querySelector('#plugin-modal-body .pl-settings-err:not([hidden])'), 'the in-modal error');
+  assert.deepEqual([puts, err.textContent], [['a', 'b'], UNREACHABLE_DETAIL]);
+  assert.doesNotMatch(err.textContent, /Nothing/, 'the first form is saved');
+});
+
+test('Escape or Cancel while Save or Connect is out stops it: no question, the next form is not written, no source is connected', async () => {
+  const puts = [];
+  const releases = [];
+  const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
+  let connects = 0;
+  const { window } = await boot({
+    '/api/plugins/two/config': (u, opts) => {
+      if ((opts.method || 'GET') !== 'PUT') return json({ sources: [src('a'), src('b')], channels: [] });
+      puts.push(JSON.parse(opts.body).sourceId);
+      return new Promise((r) => { releases.push(r); }).then(() => json({ ok: true }));
+    },
+    '/api/sources/call': () => { connects += 1; return json({ ok: true, result: { ok: true } }); },
+  });
+  const doc = window.document;
+  const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  for (const [label, leave] of [['Save', () => pressEscape(window)], ['Connect', () => pressEscape(window)], ['Save', () => actionBtn(doc, 'Cancel').click()]]) {
+    puts.length = 0;
+    openSettings(doc, 'two');
+    await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Save'), 'the settings modal');
+    const input = doc.querySelector('#plugin-modal-body input[data-key="url"]');
+    input.value = 'https://a.example';
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    actionBtn(doc, label).click();
+    await ticks();
+    assert.deepEqual(puts, ['a'], `${label}: the first form is being saved`);
+    leave();
+    assert.equal(discardPrompt(doc), null, `${label}: a question would let the rest go out behind it`);
+    assert.equal(modalOpen(doc, 'plugin-modal'), false);
+    releases.shift()();
+    await ticks();
+    assert.deepEqual(puts, ['a'], `${label}: the second form was never written`);
+    assert.equal(connects, 0);
+  }
+  assert.doesNotMatch(doc.getElementById('toasts')?.textContent || '', /Settings saved/, 'half a save is not called saved');
+});
+
+test('Save or Connect pressed while the settings are being saved does nothing: each form is written once, one toast', async () => {
+  const puts = [];
+  const releases = [];
+  const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
+  let connects = 0;
+  const { window } = await boot({
+    '/api/plugins/two/config': (u, opts) => {
+      if ((opts.method || 'GET') !== 'PUT') return json({ sources: [src('a'), src('b')], channels: [] });
+      puts.push(JSON.parse(opts.body).sourceId);
+      return new Promise((r) => { releases.push(r); }).then(() => json({ ok: true }));
+    },
+    '/api/sources/call': () => { connects += 1; return json({ ok: true, result: { ok: true } }); },
+  });
+  const doc = window.document;
+  const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  openSettings(doc, 'two');
+  await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Save'), 'the settings modal');
+  for (const label of ['Save', 'Save', 'Connect']) actionBtn(doc, label).click();
+  await ticks();
+  assert.deepEqual(puts, ['a']);
+  while (releases.length) { releases.shift()(); await ticks(); }
+  assert.deepEqual([puts, connects, modalOpen(doc, 'plugin-modal')], [['a', 'b'], 0, false]);
+  assert.deepEqual([...doc.querySelectorAll('#toasts .toast .tt')].map((t) => t.textContent), ['Settings saved.']);
+});
+
+// The dialog is gone, so its error line is too: what a Save or a Connect did after that is a toast.
+test('a Save or Connect whose dialog was closed says what became of it: saved in part, refused, or saved', async () => {
+  const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
+  const saved = { ok: true };
+  const refused = { error: 'url must be an http(s) URL' };
+  for (const { label, sources = ['a', 'b'], leave = 'Escape', answers, sent, toast } of [
+    { label: 'Save', answers: [saved], sent: ['a'], toast: ['warn', 'Settings of two were saved in part', '1 of 2 groups was saved before the dialog closed.'] },
+    { label: 'Save', leave: 'Cancel', answers: [saved], sent: ['a'], toast: ['warn', 'Settings of two were saved in part', '1 of 2 groups was saved before the dialog closed.'] },
+    { label: 'Connect', answers: [saved], sent: ['a'], toast: ['warn', 'Settings of two were saved in part', '1 of 2 groups was saved before the dialog closed.'] },
+    { label: 'Save', answers: [refused], sent: ['a'], toast: ['err', 'Settings of two were not saved', refused.error] },
+    { label: 'Connect', sources: ['a'], answers: [refused], sent: ['a'], toast: ['err', 'Settings of two were not saved', refused.error] },
+    { label: 'Save', sources: ['a'], answers: [null], sent: ['a'], toast: ['err', 'Settings of two may not have been saved', UNREACHABLE_DETAIL] },
+    { label: 'Save', sources: ['a'], answers: [saved], sent: ['a'], toast: ['ok', 'Settings saved.', ''] },
+    { label: 'Connect', sources: ['a'], answers: [saved], sent: ['a'], toast: ['ok', 'Settings saved.', ''] },
+    // The first form went through while the dialog stood; the second one's refusal came after it closed.
+    { label: 'Save', leaveAt: 1, answers: [saved, refused], sent: ['a', 'b'], toast: ['err', 'Settings of two were saved in part', `1 of 2 groups was saved. ${refused.error}`] },
+  ].map((row) => ({ ...row, answers: row.answers.map((a, i) => ({ a, leaves: i === (row.leaveAt || 0) })) }))) {
+    const puts = [];
+    const releases = [];
+    let connects = 0;
+    const { window } = await boot({
+      '/api/plugins/two/config': (u, opts) => {
+        if ((opts.method || 'GET') !== 'PUT') return json({ sources: sources.map(src), channels: [] });
+        puts.push(JSON.parse(opts.body).sourceId);
+        return new Promise((r) => { releases.push(r); });
+      },
+      '/api/sources/call': () => { connects += 1; return json({ ok: true, result: { ok: true } }); },
+    });
+    const doc = window.document;
+    const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+    openSettings(doc, 'two');
+    await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Save'), 'the settings modal');
+    actionBtn(doc, label).click();
+    await ticks();
+    for (const { a, leaves } of answers) {
+      if (leaves) { if (leave === 'Cancel') actionBtn(doc, 'Cancel').click(); else pressEscape(window); }
+      releases.shift()(a ? json(a, a === saved ? 200 : 400) : Promise.reject(new TypeError('Failed to fetch')));
+      await ticks();
+    }
+    const name = `${label}, ${leave}, ${sources.length} form(s): ${toast[1]}`;
+    assert.equal(modalOpen(doc, 'plugin-modal'), false, name);
+    assert.deepEqual([puts, connects], [sent, 0], name);
+    const t = lastToast(doc);
+    assert.deepEqual([t?.tone, t?.title, t?.detail || ''], toast, name);
+    assert.equal(doc.querySelectorAll('#toasts .toast').length, 1, name);
+  }
+});
+
+test('an edit made while Connect waits for a sign-in is asked about, not dropped', async () => {
+  const { window } = await boot({
+    '/api/plugins/jira/config': (u, opts) => ((opts.method || 'GET') === 'PUT' ? json({ ok: true })
+      : json({ sources: [{ id: 'jira', schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} }], channels: [] })),
+    '/api/sources/call': () => json({ ok: true, result: { ok: false, pending: true, message: 'Finish the sign-in in your browser' } }),
+  });
+  const doc = window.document;
+  openSettings(doc, 'jira');
+  await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Connect'), 'the settings modal');
+  actionBtn(doc, 'Connect').click();
+  await waitFor(() => /Finish the sign-in/.test(doc.querySelector('.pl-connect-slot').textContent), 'the sign-in line');
+  const input = doc.querySelector('#plugin-modal-body input[data-key="url"]');
+  input.value = 'https://late.example';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  pressEscape(window);
+  assert.ok(discardPrompt(doc), 'nothing is being written: the edit is the person\'s to give up');
+  assert.equal(modalOpen(doc, 'plugin-modal'), true);
+});
+
+test('Connect of a closed dialog stops asking; a check that got no answer says to try again', async () => {
+  const asked = [];
+  let answer = null;
+  const { window } = await boot({
+    '/api/plugins/two/config': (u, opts) => ((opts.method || 'GET') === 'PUT' ? json({ ok: true })
+      : json({ sources: ['a', 'b'].map((id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} })), channels: [] })),
+    '/api/sources/call': (u, opts) => { asked.push(JSON.parse(opts.body).sourceId); return new Promise((done, lost) => { answer = { done, lost }; }); },
+  });
+  const doc = window.document;
+  const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  const connect = async () => {
+    openSettings(doc, 'two');
+    await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Connect'), 'the settings modal');
+    actionBtn(doc, 'Connect').click();
+    await waitFor(() => asked.length, 'the first check');
+  };
+  await connect();
+  const slot = doc.querySelector('.pl-connect-slot');
+  answer.lost(new TypeError('Failed to fetch'));
+  await ticks();
+  assert.ok(slot.textContent.includes(UNREACHABLE_READ), slot.textContent);
+  pressEscape(window);
+  answer.done(json({ ok: true, result: { ok: true } }));
+  await ticks();
+  asked.length = 0;
+  await connect();
+  pressEscape(window);
+  assert.equal(modalOpen(doc, 'plugin-modal'), false);
+  answer.done(json({ ok: true, result: { ok: true } }));
+  await ticks();
+  assert.deepEqual(asked, ['a'], 'the next source is never asked for a dialog nobody sees');
+});
+
+test('a profile being added or removed holds the Settings modal: no way out until the answer, and one request', async () => {
+  for (const { opener, answer, refusal } of [
+    { opener: '.pl-profile-add', answer: async (doc) => { type(doc, 'confirm-f-id', 'home'); }, refusal: null },
+    { opener: '.pl-profile-del', answer: async () => {}, refusal: 'profile is locked by the team policy' },
+  ]) {
+    const calls = [];
+    let release;
+    const { window } = await boot({
+      '/api/plugins/jira/profiles': (u, opts) => { calls.push(opts.method); return new Promise((r) => { release = r; }); },
+      '/api/plugins/jira/config': () => multiProfileConfig(),
+    });
+    const doc = window.document;
+    const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+    openSettings(doc, 'jira');
+    await waitFor(() => modalOpen(doc, 'plugin-modal') && doc.querySelector(opener), 'the settings modal');
+    const typed = doc.querySelector('#plugin-modal-body input[data-key="sampleUrl"]');
+    typed.value = 'https://typed.example';
+    typed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    doc.querySelector(opener).click();
+    await waitFor(() => modalOpen(doc, 'confirm-modal'), 'the question');
+    await answer(doc);
+    doc.getElementById('confirm-ok').click();
+    await waitFor(() => calls.length === 1, 'the request');
+    await ticks();
+    for (const leave of [() => pressEscape(window), () => doc.getElementById('plugin-modal-close').click(), () => actionBtn(doc, 'Cancel').click(), () => doc.querySelector(opener).click()]) {
+      leave();
+      await ticks();
+      assert.deepEqual([discardPrompt(doc), modalOpen(doc, 'plugin-modal'), modalOpen(doc, 'confirm-modal')], [null, true, false], opener);
+    }
+    assert.equal(calls.length, 1, opener);
+    release(refusal ? json({ error: refusal }, 409) : json({ ok: true, profile: { id: 'home' } }));
+    await ticks();
+    assert.equal(modalOpen(doc, 'plugin-modal'), true, 'the Settings modal stays, or opens on the new profile');
+    if (refusal) assert.equal(doc.querySelector('.pl-settings-err').textContent, refusal);
+    actionBtn(doc, 'Cancel').click();
+    assert.equal(modalOpen(doc, 'plugin-modal'), false, 'the answer frees the way out');
+  }
 });
 
 // The prompt's required-field guard listens for `input`; a bare .value write

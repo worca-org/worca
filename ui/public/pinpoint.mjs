@@ -11,6 +11,7 @@ import {
   PINPOINT_ACTIONS, DISAGREE_REASONS, normText, shortText, clipQuote, contextAround, lineRect, placeBar, placePop,
   normalizeAlternatives, disagreeText, useAltText,
 } from './pinpoint-model.mjs';
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
 /**
  * @typedef {object} PinpointSel
@@ -53,8 +54,6 @@ const SVG = {
   x: 'M18 6L6 18 M6 6l12 12',
 };
 const NARROW = 470;
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 const icon = (k, size = 15) => `<svg class="pp-i" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"${k === 'more' ? ' style="stroke-width:3"' : ''}><path d="${SVG[k]}"/></svg>`;
 /** Inline code and bold in an answer; everything else escaped. */
 const inlineMd = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');

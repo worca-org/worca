@@ -4,6 +4,7 @@
 // enforcement on (Settings › Tags or team policy runs.enforceTags) a start is refused while a mandatory
 // tag has no value after pre-fill (prefillTags).
 import { parseTag, formatTag, normaliseTags, TAG_KEY_RE } from './run-tags.mjs';
+import { andList } from './text.mjs';
 
 export const MAX_DIMENSIONS = 10;
 export const MAX_DIMENSION_VALUES = 50;
@@ -93,8 +94,6 @@ export function tagProblems(dims, tags) {
   }
   return { missing, outside };
 }
-
-const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /** The one-line reason a start is refused (D12), or null. */
 export function tagsProblemText(dims, tags) {

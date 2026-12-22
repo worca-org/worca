@@ -4,17 +4,11 @@
 // (`anchor` may be a function that re-queries the button, since the report repaints it).
 import { placeFlyout } from './side-flyout.mjs';
 import { filterDimensionOptions } from '../../src/shared/cost/allocation.mjs';
+import { h } from './dom.mjs';
 
 export const PICKER_GROUPS = Object.freeze({ policy: 'Policy keys', builtin: 'Built-in', other: 'Other keys' });
 const open = new WeakMap();   // doc → { el, close }
 const FOCUSABLE = 'button, a[href], input, select, textarea, summary, label, [contenteditable], [tabindex]';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 export function closeDimensionPicker(doc) { open.get(doc)?.close(); }
 

@@ -1,11 +1,12 @@
 // test/metrics-prs.test.mjs
 // Timeline PR states (src/core/metrics/prs.mjs): Action event files on the metrics branch, the
 // batched gh lookup + its cache, the local pipelines table, and graceful degradation when gh is
-// missing or signed out. gh is never spawned for real: every call goes through the test runner.
+// missing or signed out. gh is never spawned for real: every call goes through the test runner, or a stand-in on PATH.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { worktreePath, azureCoordsForSlug } from '../src/core/metrics/sync.mjs';
@@ -146,6 +147,16 @@ test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repo
   _testing.setRunner(fakeGh({}));
   const noAccess = await resolveRunPrs({ runs: [{ id: 'na', repos: ['acme/private'], branch: 'no-access' }], sinks: [] });
   assert.equal(noAccess.prs.na, null, 'a repo gh could not read stays unknown and is asked again');
+});
+
+test('gh gets the GitHub credential only, no other host\'s and no tracker\'s', { skip: process.platform === 'win32' && 'a POSIX shell script stands in for gh' }, async (t) => {
+  const bin = tmpDir('worca-metrics-prs-gh-');
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, 'log');
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$GH_TOKEN|$WORCA_ADO_TOKEN|$WORCA_BB_TOKEN|$WORCA_JIRA_TOKEN" >> '${log}'\nexit 1\n`, { mode: 0o755 });
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, GH_TOKEN: 'ghp_x', WORCA_ADO_TOKEN: 'ado-pat', WORCA_BB_TOKEN: 'bb-tok', WORCA_JIRA_TOKEN: 'jira-tok' },
+    () => resolveRunPrs({ runs: [{ id: 'env1', repos: ['acme/env-check'], branch: 'x' }], sinks: [] }));
+  assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], ['ghp_x|||']);
 });
 
 test('the local pipelines table answers for this machine\'s own runs without gh', async () => {

@@ -317,6 +317,67 @@ test('edit 400 (errors array) surfaces in .grv-msg and stays dirty for retry', a
   assert.ok(!modal.classList.contains('hidden'), 'stays open on error');
 });
 
+test('while a save is out the wizard waits: Escape, Close, Cancel and Discard do nothing and Save sends nothing more; an answer after the wizard was left closes no other one', async () => {
+  const puts = [];
+  const releases = [];
+  const { window } = await boot({ fetchHandler: (u, opts) => {
+    if (opts.method !== 'PUT') return undefined;
+    puts.push(JSON.parse(opts.body).settings.envScrub);
+    return new Promise((r) => { releases.push(r); }).then((refusal) => ({ ok: !refusal, status: refusal ? 500 : 200, json: async () => refusal || {} }));
+  } });
+  const doc = window.document;
+  const modal = doc.querySelector('#plugin-modal');
+  const open = () => !modal.classList.contains('hidden');
+  const save = async () => {
+    await openGuardrails(window, 'gr_org');
+    click(window, modal.querySelector('.gr-scrub'));
+    await tick();
+    click(window, modal.querySelector('.grv-save'));
+    await tick();
+  };
+  await save();
+  assert.deepEqual(puts, [false]);
+  for (const leave of [() => pressEscape(window), () => click(window, doc.getElementById('plugin-modal-close')), () => click(window, modal.querySelector('.grv-cancel'))]) {
+    leave();
+    await tick();
+    assert.deepEqual([discardPrompt(doc), open()], [null, true]);
+  }
+  click(window, modal.querySelector('.grv-discard'));
+  click(window, modal.querySelector('.grv-save'));
+  await tick();
+  assert.equal(puts.length, 1);
+  assert.equal(modal.querySelector('.gr-scrub').getAttribute('aria-checked'), 'false', 'what is being saved stays as it was sent');
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), false);
+
+  await save();
+  await openGuardrails(window);   // left by the address bar: the wizard goes, its save is still out
+  assert.equal(open(), false);
+  await openGuardrails(window, 'gr_org');
+  assert.equal(open(), true);
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), true, 'the old answer is not this wizard\'s');
+
+  // Refused: the wizard is the person's again, with a way out and another try.
+  await save();
+  releases.shift()({ error: 'the disk is full' });
+  await tick(); await tick();
+  assert.match(modal.textContent, /the disk is full/);
+  pressEscape(window);
+  assert.ok(discardPrompt(doc), 'the change is not saved: it is asked about');
+  keepEditing(doc);
+  await tick();
+  const before = puts.length;
+  click(window, modal.querySelector('.grv-save'));
+  await tick();
+  assert.equal(puts.length, before + 1);
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), false);
+});
+
 test('create wizard Back: same source keeps edits, a different source re-seeds', async () => {
   await checkRows([
     { name: 'create wizard: Back after editing, then Next on the SAME source, keeps the edits', run: async () => {

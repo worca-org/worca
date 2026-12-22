@@ -20,8 +20,8 @@ import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl } from './run-sequences.mjs';
 import { RETAIN_REASONS } from './run-manifest.mjs';
 import { memberRunNumber } from '../shared/run-sequence-words.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 
-const SETTLED = new Set(['done', 'error', 'stopped']);
 const NOT_OPENED = 'Pull request not opened';
 const SEQUENCE_CANCELED = 'the run sequence was canceled';
 /** C15: the outcome a growing sequence's planning run records when its sequence ends. */
@@ -204,7 +204,7 @@ export function createPrAutoFinisher(deps = {}) {
   }
 
   async function settle(settled) {
-    if (!settled?.id || !SETTLED.has(settled.status)) return null;
+    if (!settled?.id || !ENDED_SET.has(settled.status)) return null;
     const pa = d.readRunPrAuto(settled.id);
     if (!pa || pa.outcome?.final) return null;
     // The settled state, with the starter the row holds when a resumed run's in-memory state has none.

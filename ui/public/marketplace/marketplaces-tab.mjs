@@ -5,6 +5,7 @@ import { createDialog } from './layers.mjs';
 import { kindTile } from './kinds.mjs';
 import { renderNoMarketplaces } from './browse.mjs';
 import { renderMarketplaceCards, repoWebUrl } from './marketplaces-view.mjs';
+import { button, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 
 const enc = encodeURIComponent;
@@ -15,13 +16,7 @@ export function createMarketplacesTab({ doc, win, deps, page }) {
   let pending = null;          // focus(id) asked for a card the page has not painted yet
   let removing = null;         // the open remove dialog
 
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const button = (cls, text) => { const b = make('button', cls, text); b.type = 'button'; return b; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const busy = (b, on) => {
     if (on) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-busy', 'true'); }
     else { b.removeAttribute('aria-disabled'); b.removeAttribute('aria-busy'); }
@@ -86,7 +81,7 @@ export function createMarketplacesTab({ doc, win, deps, page }) {
     dlg.panel.setAttribute('aria-labelledby', 'mk-rm-title');
     const title = make('h2', 'section-title', `Remove ${name}?`);
     title.id = 'mk-rm-title';
-    const close = button('btn btn-quiet btn-icon mk-dlg-close');
+    const close = button(doc, null, { variant: 'quiet', cls: 'btn-icon mk-dlg-close' });
     close.setAttribute('aria-label', 'Close');
     close.append(icon(doc, 'x', 16));
     close.addEventListener('click', () => dlg.close());
@@ -95,9 +90,9 @@ export function createMarketplacesTab({ doc, win, deps, page }) {
     err.hidden = true;
     const body = make('div', 'mk-dlg-body');
     body.append(make('p', 'mk-meta mk-consequence', 'Installed plugins keep working.'), err);
-    const cancel = button('btn btn-quiet', 'Cancel');
+    const cancel = button(doc, 'Cancel', { variant: 'quiet' });
     cancel.addEventListener('click', () => dlg.close());
-    const confirm = button('btn btn-danger mk-confirm', 'Remove');
+    const confirm = button(doc, 'Remove', { variant: 'danger', cls: 'mk-confirm' });
     // A browser drops the focus from a button that turns disabled (to <body>, and Tab then leaves the dialog): the
     // panel holds it while the DELETE runs.
     const hold = (on) => { if (on && dlg.panel.contains(doc.activeElement)) dlg.panel.focus(); dlg.setBusy(on); cancel.disabled = on; confirm.disabled = on; };
@@ -151,12 +146,12 @@ export function createMarketplacesTab({ doc, win, deps, page }) {
   }
 
   function header(state, el) {
-    const all = button('btn mk-refresh-all');
+    const all = button(doc, null, { cls: 'btn mk-refresh-all' });
     all.dataset.focusKey = 'refresh-all';
     all.append(icon(doc, 'refresh', 16), 'Refresh all');
     if (state.refreshing) busy(all, true);   // P3's Refresh pattern: keep the focus, refuse the click (never `disabled`)
     all.addEventListener('click', () => { if (!page.state.refreshing) void page.load({ refresh: true }); });
-    const add = button('btn btn-primary mk-add-mkt');
+    const add = button(doc, null, { variant: 'primary', cls: 'mk-add-mkt' });
     add.dataset.focusKey = 'add-mkt';
     add.append(icon(doc, 'plus', 16), 'Add marketplace');
     add.addEventListener('click', () => page.act('openAddMarketplace', { opener: add }));

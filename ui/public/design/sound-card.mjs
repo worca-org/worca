@@ -7,6 +7,8 @@
 import { icon } from '../icons.mjs';
 import { buildChatReceipt } from '../chat/question.mjs';
 import { MUSIC_KINDS, MUSIC_STYLES, musicLabel } from '../../../src/shared/sound-services.mjs';
+import { h as make } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 const KEY_HELP = "worca makes the voice and the music with ElevenLabs. The key is saved in worca's settings on this machine. Agents never see it.";
 const SOUND_TILES = [
@@ -19,7 +21,6 @@ const MUSIC_TILES = MUSIC_KINDS.map((kind) => {
   if (kind === 'custom') return { value: kind, label: 'Something else' };
   return { value: kind, label: MUSIC_STYLES[kind].label };
 });
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
 
 /**
@@ -40,12 +41,7 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
   const pickStep = card.step === 'pick';
   const id = `chat-q-${str(b.id)}`;
 
-  const h = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const tileOf = (o) => {
     const btn = h('button', 'qopt');
     btn.type = 'button';

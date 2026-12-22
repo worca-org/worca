@@ -6,6 +6,7 @@
 // facts.mjs: RunFacts for 'run', StepFacts for 'steps', FileFacts for 'files', GroupFacts for 'group'.
 // No text of a record is parsed: `text` and `end` are copied as given, and the painter draws them as text.
 import { CHAT_WIDGET_LIMITS, CELL_STATES } from './check.mjs';
+import { plural } from '../text.mjs';
 
 /** README S6's one word table (W24): a run, a step, an item and a sequence member. */
 const MARKS = Object.freeze({
@@ -175,8 +176,6 @@ function boundRows(row, b, f) {
   });
 }
 
-const plural = (n, one, many) => (n === 1 ? one : many);
-
 /** More rows than this draw no line of segments under the count (the checker's most cells in a row's picture). */
 const HERO_SEGS_MAX = 24;
 /** A row's mark → its segment: done, at work now (it works or asks), failed; every other mark is still to do. */
@@ -234,10 +233,10 @@ function subLine(records, rows, facts) {
     // Not loaded yet, or gone: no count to say (a gone run's row already reads Removed).
     if (!lists.every(Array.isArray)) return '';
     const n = lists.reduce((sum, f) => sum + f.length, 0);
-    return n === 0 ? 'No files' : `${n} ${plural(n, 'file', 'files')}`;
+    return n === 0 ? 'No files' : plural(n, 'file');
   }
   const files = rows.filter((r) => r.opens && r.opens.file).length;
-  if (files) return `${files} ${plural(files, 'file', 'files')}`;
+  if (files) return plural(files, 'file');
   return '';
 }
 

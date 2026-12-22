@@ -1,14 +1,13 @@
 // ui/public/workflows/version-dialogs.mjs — Save version and Use dialogs + the top-bar status line
 // (plans/workflow-tests-plan.md Task 7; canvas boards 7 and 8). Pure DOM on the shared dialog layout.
 import { createDialog } from '../marketplace/layers.mjs';
+import { h as el } from '../dom.mjs';
 
 /** The top-bar line next to the name (D10 words). */
 export function statusText(o) {
   if (!o || !Number.isInteger(o.liveVersionNo)) return '';
   return o.draft && o.draft.changed ? `Draft · new runs use v${o.liveVersionNo}` : `v${o.liveVersionNo} in use`;
 }
-
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
 function changesList(doc, changes, none) {
   if (!Array.isArray(changes) || !changes.length) return el(doc, 'p', 'hint wfv-changes-none', none);

@@ -67,6 +67,7 @@ async function gitOut(dir, args, deadline, { input, maxBuffer = 64 * 1024 * 1024
       if (!err) return done({ ok: true, out, timedOut: false });
       done({ ok: false, out: '', timedOut: err.killed === true || err.signal === 'SIGTERM' || err.code === 'ETIMEDOUT' });
     });
+    child.stdin?.on('error', () => {});   // git ended without reading its input: the callback answers
     child.stdin?.end(input);
   });
 }

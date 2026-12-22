@@ -9,6 +9,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 
 import { join } from 'node:path';
 import { worcaHome } from './projects.mjs';
 import { processAlive } from './ui-instance.mjs';
+import { sleep } from './async-util.mjs';
 
 const slotDir = () => join(worcaHome(), 'run-slots');
 const POLL_MS = 2000;
@@ -27,12 +28,6 @@ export function liveRunSlots() {
   }
   return live.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
-
-const sleep = (ms, signal) => new Promise((resolve) => {
-  const t = setTimeout(done, ms);
-  function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
-  signal?.addEventListener('abort', done, { once: true });
-});
 
 /**
  * Wait for a free run slot, then hold it until release().

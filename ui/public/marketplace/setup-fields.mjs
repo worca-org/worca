@@ -6,6 +6,7 @@ import { icon } from '../icons.mjs';
 import { fieldError } from '../feedback.mjs';
 import { chip } from './kinds.mjs';
 import { addVaultNote } from '../settings/secret-vault-note.mjs';
+import { h as make } from '../dom.mjs';
 
 const LETTER = { source: 's', channel: 'c', modelSecrets: 'm' };
 const MONO = /(?:ChatIds|Allowlist)$/;
@@ -13,13 +14,6 @@ const DOTS = '•'.repeat(10);
 const part = (s) => String(s ?? '').replace(/[^A-Za-z0-9_-]/g, '-');
 const base = (section) => `${LETTER[section.kind] ?? 's'}-${part(section.id)}`;
 const fieldId = (section, key) => `mk-f-${base(section)}-${part(key)}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 function labelFor(doc, text, id, required) {
   const label = make(doc, 'label');

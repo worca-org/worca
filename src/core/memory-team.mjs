@@ -4,9 +4,9 @@
 // `.worca-memory/notes/`. Layers, the more specific winning a name clash: local (memory-store.mjs) > team (here) > repo
 // (phase 2). Global memory never leaves the machine. Off — the default — is exactly the behaviour before this module:
 // nothing here fetches, mounts or pushes.
-// The branch machinery (one-ref fetch, detached worktree, cross-process lock, push-with-retry, orphan commit, worca's
-// own credential, hooks off) is metrics/sync.mjs's — reused, not copied. Every path is computed per call: ui/server.mjs
-// imports this module, and its test files import the server before WORCA_HOME is set.
+// The branch machinery is not here: one-ref fetch, detached worktree, cross-process lock, worca's own credential and
+// hooks off are team-branch.mjs's, push-with-retry and the orphan commit metrics/sync.mjs's. Every path is computed per
+// call: ui/server.mjs imports this module, and its test files import the server before WORCA_HOME is set.
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile, writeFile, readdir, mkdir, rm, rename, link, lstat, realpath } from 'node:fs/promises';
@@ -23,11 +23,12 @@ import {
   TEAM_MARKER_KEY, MemoryError,
 } from './memory-store.mjs';
 import { withStoreLock } from './memory-sync.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
 import { inRealFolder } from './real-folder.mjs';
+import { orphanCommit, identityArgs, gitUserName, isNonFastForward, commitToTeamBranch } from './metrics/sync.mjs';
 import {
-  runGit, orphanCommit, identityArgs, gitUserName, isNonFastForward, pushHint, MISSING_REMOTE_REF,
-  withQueuedLock, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, commitToTeamBranch,
-} from './metrics/sync.mjs';
+  runTeamGit, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, withQueuedLock, pushHint, MISSING_REMOTE_REF,
+} from './team-branch.mjs';
 import { scanSecrets, describeFindings } from './secret-scan.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 
@@ -231,19 +232,12 @@ async function projectDirFor(key, explicit = null) {
  * is an ordinary change. Off ⇒ a no-op that touches no file.
  * @returns {Promise<{queued:string[], blocked:Array<{name:string, reason:string}>, skipped?:'disabled'}>}
  */
-const _queueTails = new Map();
+const _turns = createKeyedQueue();
 /** One call at a time per project in this process — queueTeamChanges AND deleteTeamNote: two quick writes of one note
  *  (two saves, a save and an Ask remember, a save and a team delete) must not interleave their reads and writes — an
  *  older verdict would overwrite or delete the newer intent. Nothing in a turn takes the store lock: the restore route
  *  queues while it holds that lock. */
-function inTurn(projectKey, fn) {
-  const prev = _queueTails.get(projectKey) || Promise.resolve();
-  const run = prev.then(fn);
-  const tail = run.catch(() => {});
-  _queueTails.set(projectKey, tail);
-  tail.then(() => { if (_queueTails.get(projectKey) === tail) _queueTails.delete(projectKey); });
-  return run;
-}
+function inTurn(projectKey, fn) { return _turns.run(projectKey, fn); }
 export async function queueTeamChanges(projectKey, names, opts = {}) {
   if (!isTeamMemoryOn(projectKey)) return { queued: [], blocked: [], skipped: 'disabled' };
   return inTurn(projectKey, () => queueNow(projectKey, names, opts));
@@ -542,14 +536,14 @@ async function applyOps(dir, ops, author) {
   // stages nothing, so the push fails, or marks a note shared that never landed. An op therefore replaces every case
   // variant of its name on the branch — last write wins, as for any edit. Deletions first: a case-only rename in one
   // flush (`deploy` removed, `Deploy` written) must not unlink the file it has just written.
-  const ls = await runGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
+  const ls = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   if (!ls.ok) return { code: 'COMMIT_FAILED', stderr: ls.stderr };
   const onBranch = ls.stdout.split('\0').filter(Boolean);
   for (const op of [...ops].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'delete' ? -1 : 1))) {
     const file = join(notes, `${op.name}.md`);
     const rel = `${TEAM_NOTES_REL}/${op.name}.md`;
     for (const twin of onBranch.filter((p) => p !== rel && p.toLowerCase() === rel.toLowerCase())) {
-      const t = await runGit(dir, ['rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', twin]);
+      const t = await runTeamGit(dir, ['rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', twin]);
       if (!t.ok) return { code: 'COMMIT_FAILED', stderr: t.stderr };
       await rm(join(dir, ...twin.split('/')), { force: true, recursive: true });
     }
@@ -557,15 +551,15 @@ async function applyOps(dir, ops, author) {
     // -f: info/exclude (shared by every worktree) or a global excludes file must never drop a note silently. -r: a
     // directory hand-pushed at a note's path goes too — without it git refuses, and every later flush with it.
     const r = op.kind === 'delete'
-      ? await runGit(dir, ['rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', rel])
-      : (await writeFile(file, teamNoteText(op.meta, op.body, { author }), 'utf8'), await runGit(dir, ['add', '-f', '--', rel]));
+      ? await runTeamGit(dir, ['rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', rel])
+      : (await writeFile(file, teamNoteText(op.meta, op.body, { author }), 'utf8'), await runTeamGit(dir, ['add', '-f', '--', rel]));
     if (!r.ok) return { code: 'COMMIT_FAILED', stderr: r.stderr };
   }
   return null;
 }
 async function verifyOps(dir, ops) {
   for (const op of ops) {
-    const inHead = await runGit(dir, ['cat-file', '-e', `HEAD:${TEAM_NOTES_REL}/${op.name}.md`]);
+    const inHead = await runTeamGit(dir, ['cat-file', '-e', `HEAD:${TEAM_NOTES_REL}/${op.name}.md`]);
     if ((op.kind === 'upsert') !== inHead.ok) return `${TEAM_MEMORY_BRANCH} does not hold the expected state of ${op.name}.md`;
   }
   return null;
@@ -621,7 +615,7 @@ async function createTeamBranch(projectDir) {
     sha = await orphanCommit(projectDir, { 'README.md': README_TEXT, [`${TEAM_MEMORY_DIR}/config.json`]: `${JSON.stringify({ schema: 1 }, null, 2)}\n` },
       `memory: start ${TEAM_MEMORY_BRANCH}`, 'git-user');
   } catch (err) { return { ok: false, code: err?.code || 'COMMIT_FAILED', stderr: String(err?.stderr || err?.message || err) }; }
-  const push = await runGit(projectDir, ['push', '--no-verify', 'origin', `${sha}:refs/heads/${TEAM_MEMORY_BRANCH}`], { timeoutMs: 120_000 });
+  const push = await runTeamGit(projectDir, ['push', '--no-verify', 'origin', `${sha}:refs/heads/${TEAM_MEMORY_BRANCH}`], { timeoutMs: 120_000 });
   if (push.ok || isNonFastForward(push.stderr)) return { ok: true, created: push.ok };
   return { ok: false, code: 'PUSH_REJECTED', stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) };
 }
@@ -860,7 +854,7 @@ async function readTeamNotes(dir, { maxFiles = MAX_TEAM_READ_FILES, maxBytes = M
 }
 /** The lower-cased note names the branch's HEAD holds under more than one spelling. Empty when git cannot tell. */
 async function caseTwinsOnBranch(dir) {
-  const ls = await runGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
+  const ls = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   const seen = new Set(), twins = new Set();
   if (!ls.ok) return twins;
   for (const p of ls.stdout.split('\0').filter(Boolean)) {
@@ -877,19 +871,19 @@ async function deletedOnBranch(dir, prevHead = null) {
   // only deletions after it count. No common history (the branch started again): the new history, as always.
   let range = 'HEAD';
   let forkUnknown = false;
-  if (prevHead && !(await runGit(dir, ['merge-base', '--is-ancestor', prevHead, 'HEAD'])).ok) {
+  if (prevHead && !(await runTeamGit(dir, ['merge-base', '--is-ancestor', prevHead, 'HEAD'])).ok) {
     // The head it last saw may be unknown here (the checkout cloned again, its objects pruned): then where the two
     // histories fork cannot be known, and no removal is proven — an absent copy is untracked and kept, never removed.
-    const known = (await runGit(dir, ['cat-file', '-e', `${prevHead}^{commit}`])).ok;
-    const base = known ? await runGit(dir, ['merge-base', prevHead, 'HEAD']) : null;
+    const known = (await runTeamGit(dir, ['cat-file', '-e', `${prevHead}^{commit}`])).ok;
+    const base = known ? await runTeamGit(dir, ['merge-base', prevHead, 'HEAD']) : null;
     if (base?.ok && base.stdout.trim()) range = `${base.stdout.trim()}..HEAD`;
     forkUnknown = !known;
   }
   // --no-renames: a note removed in the same commit that adds a similar one is still a deletion.
-  const r = await runGit(dir, ['log', '--no-renames', '--diff-filter=D', '--name-only', '--format=', range, '--', `${TEAM_NOTES_REL}/`]);
+  const r = await runTeamGit(dir, ['log', '--no-renames', '--diff-filter=D', '--name-only', '--format=', range, '--', `${TEAM_NOTES_REL}/`]);
   // A note still on the branch (added again later) is not deleted, even when this machine cannot read its file (a
   // teammate's version over the reader cap): only a name absent from HEAD after a removal is a deletion.
-  const head = await runGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
+  const head = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   if (!r.ok || !head.ok) return null;
   if (forkUnknown) return [];
   const present = new Set(head.stdout.split('\0').filter(Boolean));
@@ -903,7 +897,7 @@ async function deletedOnBranch(dir, prevHead = null) {
   return [...names].sort();
 }
 async function snapshotFromWorktree(dir, at, prevHead = null) {
-  const head = await runGit(dir, ['rev-parse', 'HEAD']);
+  const head = await runTeamGit(dir, ['rev-parse', 'HEAD']);
   return { schema: 1, branch: TEAM_MEMORY_BRANCH, headSha: head.ok ? head.stdout.trim() : null, fetchedAt: at, missing: false,
     notes: await readTeamNotes(dir), deleted: await deletedOnBranch(dir, prevHead) };
 }
@@ -951,9 +945,9 @@ async function refreshLocked(projectKey, { projectDir, now, idle, fresh }) {
       await writeSyncState(projectKey, { projectDir: dir0, lastFetchError: error, lastFetchErrorAt: at });
       return idle(prev, { error });
     }
-    const reset = await runGit(dir, ['reset', '--hard', TEAM_REMOTE_REF]);
+    const reset = await runTeamGit(dir, ['reset', '--hard', TEAM_REMOTE_REF]);
     if (!reset.ok) { await removeWorktreeDir(dir, dir0); return idle(prev, { error: firstLine(reset.stderr) || 'git reset failed' }); }   // recreated on the next refresh
-    await runGit(dir, ['clean', '-fdq']);
+    await runTeamGit(dir, ['clean', '-fdq']);
     snapshot = await snapshotFromWorktree(dir, at, prev?.headSha);
   } else if (MISSING_REMOTE_REF.test(f.stderr)) {
     snapshot = { schema: 1, branch: TEAM_MEMORY_BRANCH, headSha: null, fetchedAt: at, missing: true, notes: {} };
@@ -1403,14 +1397,14 @@ export function teamMemoryAvailability(projectKey) {
   return { branchOnOrigin, checkedAt: a?.checkedAt || null, state, offer: branchOnOrigin === true && state === 'pending' && !isTeamMemoryOn(projectKey) };
 }
 /** After a project is registered (Add, Clone, the bulk import, `worca add`): does `origin` have the team branch? One
- *  `git ls-remote --heads` with worca's own credential and hooks off (runGit), bounded by `timeoutMs`. Skipped where
+ *  `git ls-remote --heads` with worca's own credential and hooks off (runTeamGit), bounded by `timeoutMs`. Skipped where
  *  the switch could not turn on (no git, a Folder project, no origin). Never throws: an unreachable origin keeps the
  *  last verdict. @returns {Promise<boolean|null>} null when skipped or failed */
 export async function detectTeamMemory(projectDir, { timeoutMs = TEAM_DETECT_TIMEOUT_MS, now = new Date().toISOString() } = {}) {
   try {
     const p = projectDir ? getProjectByPath(projectDir) : null;
     if (!p || !isKey(p.key) || await teamMemoryStartError(p.path)) return null;
-    const r = await runGit(p.path, ['ls-remote', '--heads', 'origin', TEAM_MEMORY_BRANCH], { timeoutMs });
+    const r = await runTeamGit(p.path, ['ls-remote', '--heads', 'origin', TEAM_MEMORY_BRANCH], { timeoutMs });
     if (!r.ok) return null;
     const found = r.stdout.split('\n').some((l) => l.trim().split(/\s+/)[1] === `refs/heads/${TEAM_MEMORY_BRANCH}`);
     writeAvailable(p.key, { branchOnOrigin: found, checkedAt: now });

@@ -22,6 +22,7 @@ import { readPolicyState } from '../policy/state.mjs';
 import { readRegularText } from '../regular-file.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
 import { normaliseTags, parseTag } from '../../shared/run-tags.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
 export const RECORD_VERSION = 1;
 export const TEXT_MAX = 200;
@@ -263,8 +264,6 @@ function buildTags(list) {
   return tags.length ? tags : null;
 }
 
-const TERMINAL = new Set(['done', 'error', 'stopped']);
-
 export function isMockRun(harness) {
   return !!harness?.claude?.mock || isMockEnv();
 }
@@ -482,7 +481,7 @@ export async function recordRunMetrics(harness, opts = {}) {
 }
 
 async function recordImpl(harness, { status, error = null, now = new Date() }) {
-  if (!TERMINAL.has(status)) return { recorded: false, reason: 'non-terminal' };
+  if (!ENDED_SET.has(status)) return { recorded: false, reason: 'non-terminal' };
   if (!harness?.pipeline?.id) return { recorded: false, reason: 'no-pipeline' }; // preflight-only: nothing started
   if (isMockRun(harness)) return { recorded: false, reason: 'mock' };
   const runId = harness.pipeline.id;

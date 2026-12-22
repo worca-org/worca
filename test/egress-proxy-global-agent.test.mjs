@@ -10,6 +10,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { createProxy } from '../src/core/egress-proxy.mjs';
 import { useEnvProxy } from '../src/core/env-proxy.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const listen = (server, host) => new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -90,6 +91,33 @@ test('the policy still refuses a host that is not allowed, with the global agent
     http.globalAgent = before;
     trap.destroy();
     await closeAll(proxy.server, broker.server);
+  }
+});
+
+test('an upload the upstream refuses early holds no later request of that connection', async () => {
+  // Answers before the body is read and closes, as the broker does when it is busy.
+  const broker = http.createServer((req, res) => {
+    if (req.method !== 'POST') { res.end('next'); return; }
+    res.writeHead(503, { connection: 'close' }).end('busy');
+  });
+  const port = await listen(broker, '127.0.0.1');
+  const proxy = await policyProxy(['127.0.0.1']);
+  const client = net.connect(proxy.port, '127.0.0.1');
+  let got = '';
+  client.setEncoding('utf8');
+  client.on('data', (d) => { got += d; });
+  client.on('error', () => {});
+  const head = (method, length) => `${method} http://127.0.0.1:${port}/x HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncontent-length: ${length}\r\n\r\n`;
+  const half = 'x'.repeat(500_000);
+  try {
+    client.write(head('POST', 2 * half.length) + half);
+    await waitFor(() => got.includes('busy'));
+    client.write(half + head('GET', 0));
+    await waitFor(() => got.includes('next'), { timeout: 3_000 });
+    assert.deepEqual(got.match(/HTTP\/1\.1 \d+/g), ['HTTP/1.1 503', 'HTTP/1.1 200']);
+  } finally {
+    client.destroy();
+    await closeAll(proxy.server, broker);
   }
 });
 

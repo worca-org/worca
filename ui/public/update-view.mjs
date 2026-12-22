@@ -226,7 +226,7 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     try {
       r = await fetchImpl('/api/app/update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version }) });
       j = await r.json().catch(() => null);
-    } catch { report('Could not reach Worca. Nothing was changed.', 'err'); return; }
+    } catch { report('Could not reach Worca. The update may have started: check the version before you try again.', 'err'); return; }
     if (r.status !== 202) { report(j?.error || 'Worca refused the update.', 'err'); return; }
     closeModal();
     showOverlay(j);

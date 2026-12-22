@@ -20,6 +20,8 @@ import { runCheck, judgeTry, wordCount, checkLabel, TEXT_KINDS, SCOPE_KINDS, SOU
 import { exampleSourcesText } from './sources-text.mjs';
 import { checkLinks as realCheckLinks } from './link-check.mjs';
 import { readRegularText } from '../regular-file.mjs';
+import { parseJsonOr } from '../json-file.mjs';
+import { sleep } from '../async-util.mjs';
 import { createTestOutputParser } from './test-output.mjs';
 import { beforeAfter, commandMet } from '../../shared/workflow-tests/before-after.mjs';
 
@@ -33,11 +35,9 @@ export const SCRIPT_CHECK_MARGIN_MS = 60 * 1000;
 const NONE = Object.freeze({ name: null, text: null, source: null });
 const isText = (p) => TEXT_EXTS.has(extname(String(p || '')).toLowerCase());
 const clip = (t) => (typeof t === 'string' && t.length > RESULT_TEXT_MAX ? t.slice(0, RESULT_TEXT_MAX) : t);
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const parseJson = (t) => { try { return JSON.parse(t); } catch { return null; } };
 /** 3a: a git try (it ran in Worca's copy of a project): its branch record has the commit it started from. */
 export function isProjectRow(row) {
-  const br = row && typeof row.branch === 'string' ? parseJson(row.branch) : null;
+  const br = row && typeof row.branch === 'string' ? parseJsonOr(row.branch, null) : null;
   return !!(br && typeof br.baseSha === 'string' && br.baseSha);
 }
 
@@ -62,8 +62,8 @@ export function projectChanges(results, { max = 50 } = {}) {
 
 /** D47: what a project try changed and where its checkout is (kept until its checks have run, D43). */
 async function projectOutcome(row, dir) {
-  const br = parseJson(row.branch) || {};
-  const results = dir ? parseJson(await readRegularText(join(dir, RESULTS_FILE)).catch(() => 'null')) : null;
+  const br = parseJsonOr(row.branch, null) || {};
+  const results = dir ? parseJsonOr(await readRegularText(join(dir, RESULTS_FILE)).catch(() => ''), null) : null;
   const wt = typeof br.worktreeDir === 'string' && br.worktreeDir && existsSync(br.worktreeDir) ? br.worktreeDir : null;
   return { key: row.project_key, base: br.baseSha || null, branch: br.feature || null, ...projectChanges(results),
     // results.json unreadable: the change list is unknown, never "nothing changed" (the scope checks then say Worca could not count).
@@ -171,7 +171,7 @@ export function runScriptCheck(check, { pipelineId, cwdDir = null, logFile = nul
           const met = !!r && r.status === 'clean';
           return { met, value: met ? 'Met' : String((r && (r.summary || r.status)) || 'Not met').split('\n')[0].slice(0, 120) };
         } catch (err) {
-          if (err && err.code === 'BUSY' && attempt < BUSY_RETRIES && !state.timedOut) { await wait(waitMs); continue; }
+          if (err && err.code === 'BUSY' && attempt < BUSY_RETRIES && !state.timedOut) { await sleep(waitMs); continue; }
           // The script was deleted from the Library: the person's doing, a normal Not met check (not Worca's problem).
           if (err && err.code === 'NOT_FOUND') return { met: false, value: 'The script is no longer in the Library.' };
           return notRun(err && err.message ? err.message : String(err));

@@ -15,8 +15,9 @@ import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../src/core/config.
 import {
   enableTeamMetrics, discoverProject, resolveProjectSink, writeOutbox, listOutbox, listOutboxSlugs, flushSlug,
   outboxDir, worktreePath, slugDirName, slugFromDirName, metricsEvents, isNonFastForward, backoffMs, routeWorkspaceMembers,
-  metricsSlugFromUrl, keepProjectRecord, workspaceMetricsStatus, metricsGitEnv, _testing,
+  metricsSlugFromUrl, keepProjectRecord, workspaceMetricsStatus, _testing,
 } from '../src/core/metrics/sync.mjs';
+import { metricsGitEnv, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../src/shared/team-metrics/slug.mjs';
 import { readRunLedger } from '../src/core/metrics/ledger.mjs';
 import { withEnv } from './helpers/with-env.mjs';
@@ -34,7 +35,7 @@ const homeB = tmpDir('worca-home-b-');
 useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL (§5.12)
 useTempHome(after);
 after(() => { if (root) rmSync(root, { recursive: true, force: true }); rmSync(homeB, { recursive: true, force: true }); });
-afterEach(() => { _testing.reset(); metricsEvents.removeAllListeners('changed'); });
+afterEach(() => { teamGit.reset(); _testing.reset(); metricsEvents.removeAllListeners('changed'); });
 
 const rec = (id, startedAt = '2026-09-15T14:30:12Z', project = 'billing-api') => ({
   v: 1, id, worca: '1.2.0', recordedAt: startedAt, startedAt, endedAt: startedAt, wallMs: 1, activeMs: 1,
@@ -234,7 +235,7 @@ test('rewriteDelegation retries after a concurrent non-fast-forward push on the 
   git(other, 'fetch', '-q', 'origin', 'worca-metrics');
 
   let raced = false;
-  _testing.setGit(async (cwd, args, opts) => {
+  teamGit.setGit(async (cwd, args, opts) => {
     if (args[0] === 'push' && !raced) {
       raced = true;
       git(other, 'fetch', '-q', 'origin', 'worca-metrics');
@@ -243,7 +244,7 @@ test('rewriteDelegation retries after a concurrent non-fast-forward push on the 
       git(other, 'add', '-A'); git(other, 'commit', '-qm', 'concurrent');
       git(other, 'push', '-q', 'origin', 'HEAD:refs/heads/worca-metrics');
     }
-    return _testing.defaultGit(cwd, args, opts);
+    return teamGit.defaultGit(cwd, args, opts);
   });
   const res = await enableTeamMetrics(rt, { mode: 'delegate', delegateTo: 'sink-two', change: true });
   assert.equal(res.action, 'changed');
@@ -301,14 +302,14 @@ test('a branch whose config.json could not be fetched is never routed to (a mark
   const mk = cloneAs(root, 'machineA', mkBare, 'marker-offline');
   await addProject({ name: 'marker-offline', path: mk });
   pushRawMarker(root, mkBare, { schema: 1, delegateTo: 'billing-api' });
-  _testing.setGit(async (cwd, args, opts) => (args[0] === 'fetch'
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch'
     ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access origin' }
-    : _testing.defaultGit(cwd, args, opts)));
+    : teamGit.defaultGit(cwd, args, opts)));
   let prefs = await discoverProject(mk, { force: true });
   assert.deepEqual([prefs.enabled, prefs.configKnown], [true, false]);
   const sink = await resolveProjectSink(mk, { discover: false });
   assert.deepEqual([sink.ok, sink.code], [false, 'CONFIG_UNKNOWN'], 'enabled:true + config:null must not read as "records locally"');
-  _testing.setGit(_testing.defaultGit);
+  teamGit.setGit(teamGit.defaultGit);
   prefs = await discoverProject(mk, { force: true });              // same head: the unread config is fetched now
   assert.deepEqual([prefs.configKnown, prefs.config.delegateTo], [true, 'billing-api']);
 });
@@ -337,14 +338,14 @@ test('a record already on the branch (an earlier push whose outbox cleanup faile
 test('a failing reset removes the worktree and reports WORKTREE_FAILED; the next flush recreates it and lands the record', { skip }, async () => {
   await writeOutbox('billing-api', rec('runX0001', '2026-11-04T10:00:00Z'));
   let failed = 0;
-  _testing.setGit(async (cwd, args, opts) => (args[0] === 'reset' && !failed++
-    ? { ok: false, code: 128, stdout: '', stderr: 'fatal: simulated reset failure' } : _testing.defaultGit(cwd, args, opts)));
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'reset' && !failed++
+    ? { ok: false, code: 128, stdout: '', stderr: 'fatal: simulated reset failure' } : teamGit.defaultGit(cwd, args, opts)));
   const res = await flushSlug('billing-api', { sleep: async () => {} });
   assert.equal(res.code, 'WORKTREE_FAILED');
   assert.match(res.stderr, /simulated reset failure/);
   assert.equal(existsSync(worktreePath('billing-api')), false, 'removed: recreated on the next trigger');
   assert.deepEqual(await listOutbox('billing-api'), ['20261104T100000Z-runX0001.jsonl']);
-  _testing.reset();
+  teamGit.reset();
   const again = await flushSlug('billing-api', { sleep: async () => {} });
   assert.equal(again.ok, true, JSON.stringify(again));
   assert.equal(again.pushed, 1);

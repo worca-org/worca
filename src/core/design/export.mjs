@@ -31,6 +31,8 @@ import { designWorkDir, distDir } from './paths.mjs';
 import { validatePlan } from './plan.mjs';
 import { exportStem, PDF_KINDS } from '../../shared/design-names.mjs';
 import { isDeckKind, isDocKind } from './kinds.mjs';
+import { abortError } from '../async-util.mjs';
+import { plural } from '../../shared/text.mjs';
 
 /** A refusal the route answers as `{error, code, ...data}` with `status`. */
 export class ExportRefusal extends Error {
@@ -165,11 +167,7 @@ export function snapshotDist(dist) {
 const STORED = /\.(png|jpe?g|gif|webp|avif|woff2?|mp3|m4a|ogg|mp4|webm|zip|gz|br)$/i;
 const READ_CHUNK = 64 * 1024;
 
-function abortError() {
-  const e = new Error('the export was stopped');
-  e.name = 'AbortError';
-  return e;
-}
+const stopError = () => abortError('the export was stopped');
 
 /**
  * Streams `dist` as a zip whose entries sit under `root/`. Each chunk goes to `write`, which is awaited before the
@@ -186,7 +184,7 @@ export async function zipDist({ dist, root, write, signal = null }) {
   });
   const check = () => {
     if (failure) throw failure;
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
   };
   const drain = async () => {
     while (queue.length) {
@@ -265,7 +263,6 @@ const FOLDER_TEXT = {
 
 const isGitName = (name) => GIT_NAME.test(name) || GIT_SHORT_NAME.test(name);
 const hasControlChar = (name) => [...name].some((c) => c.charCodeAt(0) < 32);
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * The project folder an export is copied into, as `/`-joined segments relative to the project root (`''` is the root).

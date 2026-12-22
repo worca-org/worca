@@ -1,10 +1,10 @@
 // src/shared/workflow-tests/exact-checks.mjs — Part 4 exact checks (plans/workflow-tests-part4-plan.md D93, D94): what can be
 // counted in a result without AI. Pure and browser-safe. Every scan is bounded (MAX_SCAN) and its regexes cannot backtrack
 // badly on a try's own text (3a's final review I1).
+import { clip, plural } from '../text.mjs';
+
 const MAX_SCAN = 2 * 1024 * 1024;
-const clip = (s, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const more = (n) => (n > 0 ? ` and ${n} more` : '');
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** D89's normal form (quotes, proofs): NFKC, straight quotes and dashes, no markdown marks, single spaces, lower case. */
 export function normLoose(s) {
@@ -204,7 +204,7 @@ export function quotesCheck(text, sources) {
     const parts = normLoose(q).split(/\s*[[(]?(?:\.\.\.|…)[\])]?\s*/).map((p) => p.replace(/^[\s,.;:!?'"-]+|[\s,.;:!?'"-]+$/g, '')).filter((p) => p.length >= 3);
     return !parts.length || !parts.every((p) => hay.includes(p));
   });
-  return bad.length ? { met: false, value: `Not in the files: "${clip(bad[0])}"${more(bad.length - 1)}` } : { met: true, value: 'Met' };
+  return bad.length ? { met: false, value: `Not in the files: "${clip(bad[0], 60)}"${more(bad.length - 1)}` } : { met: true, value: 'Met' };
 }
 
 const NUM_RE = /(?<![\p{L}\p{N}_.,])(\d{1,3}(?:[,  ]\d{3})+|\d+)(?:[.,](\d+))?(\s?%)?/gu;

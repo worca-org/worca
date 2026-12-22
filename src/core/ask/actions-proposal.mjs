@@ -4,18 +4,16 @@
 // are injected (actions-deps.mjs binds the real ones), so the MCP child validates for the model's
 // self-correction and the parent turn re-validates authoritatively and mints the card — the
 // workspace-proposal.mjs split. Nothing here writes and nothing here runs: the card is applied by
-// ui/server.mjs's cards route behind the user's click, and an action still only ever starts from a
+// the cards route (ui/routes/chat/thread-cards.mjs) behind the user's click, and an action still only ever starts from a
 // person's Start button. Every command the card would store is shown on it word for word.
 import { normalizeProjectActions, normalizeAction, normalizeStacks, memberAliases } from '../actions/model.mjs';
 import { defDigest } from '../mcp/definitions.mjs';
 import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 export const ACTIONS_CHANGE_KINDS = Object.freeze(['project', 'stacks']);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 const basename = (p) => String(p).split('/').filter(Boolean).pop() || String(p);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const RUNS_AS = 'Commands run on this machine as the user worca runs as, only when a person clicks Start (or Check out, for the setup command). Chat never starts them';
@@ -156,28 +154,17 @@ export function createActionsChangeValidator(r) {
   };
 }
 
-/** The pinned project / workspace fills a missing target — the tool's own default (tools.mjs), replayed by turn.mjs. */
-export function actionsProposalInput(input, pin) {
+/** The chat's project or workspace as the target of a change that names none. The tool (tools.mjs) and the turn that
+ *  mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
+export function pin(input, pinnedScope) {
   const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-  if (str(inp.kind) === 'project' && !str(inp.projectKey) && pin?.projectKey) return { ...inp, projectKey: pin.projectKey };
-  if (str(inp.kind) === 'stacks' && !str(inp.workspaceId) && pin?.workspaceId) return { ...inp, workspaceId: pin.workspaceId };
+  if (str(inp.kind) === 'project' && !str(inp.projectKey) && pinnedScope?.projectKey) return { ...inp, projectKey: pinnedScope.projectKey };
+  if (str(inp.kind) === 'stacks' && !str(inp.workspaceId) && pinnedScope?.workspaceId) return { ...inp, workspaceId: pinnedScope.workspaceId };
   return inp;
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on an actions card. */
-export function actionsEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] actions card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] actions card ${cardId} failed: ${eventText(result?.error || 'unknown error', 300)}; "${summary}"`;
-  return `[worca event] actions card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
+export const actionsEventPrompt = (answer) => cardEventPrompt('actions', answer, { summary: 200, error: 300, detail: 300 });
 
 /** The user-row notice above the event turn. */
-export function actionsNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const actionsNoticeText = (answer) => cardNoticeText(answer, { summary: 160 });

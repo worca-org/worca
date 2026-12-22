@@ -10,6 +10,7 @@
 // message carries one, and is capped so three retries stay within ~2 minutes.
 // WORCA_RECOVERY_BACKOFF_MS overrides the base for every class (tests pin it to 0).
 import { classifyError } from './recoverable-error.mjs';
+import { sleep } from './async-util.mjs';
 
 export const RATE_LIMIT_BACKOFF_BASE_MS = 5_000;
 export const NETWORK_BACKOFF_BASE_MS = 1_000;
@@ -47,16 +48,7 @@ export function recoveryDelayMs({ cls, attempt = 1, err = null, env = process.en
 }
 
 /** Wait `ms`, resolving early (never rejecting) when `signal` aborts. */
-export function sleepAbortable(ms, signal) {
-  if (!ms || ms <= 0 || signal?.aborted) return Promise.resolve();
-  return new Promise((res) => {
-    // Not unref'd: a helper call waiting out a 429 is real pending work — an
-    // unref'd timer would let a headless CLI process exit mid-wait.
-    const t = setTimeout(done, ms);
-    function done() { clearTimeout(t); signal?.removeEventListener?.('abort', done); res(); }
-    signal?.addEventListener?.('abort', done, { once: true });
-  });
-}
+export { sleep as sleepAbortable };
 
 /**
  * Run `fn`, retrying it on a retryable class (rate_limit / network) with the
@@ -77,7 +69,7 @@ export async function withRecoveryRetry(fn, { attempts = HELPER_RETRY_ATTEMPTS, 
       if (attempt > attempts || !classes.includes(cls) || signal?.aborted || err?.name === 'AbortError') throw err;
       const delayMs = recoveryDelayMs({ cls, attempt, err, env });
       try { onRetry?.({ attempt, cls, delayMs, err }); } catch { /* a logger must not break the retry */ }
-      await sleepAbortable(delayMs, signal);
+      await sleep(delayMs, signal);
       if (signal?.aborted) throw err;
     }
   }

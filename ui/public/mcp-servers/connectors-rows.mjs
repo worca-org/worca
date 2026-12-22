@@ -3,9 +3,11 @@
 // `.card.drows` (design-system.css); state is `.mdl-st`, chips are `.mk-chip-*`. The controller's helpers arrive in `ctx`
 // ({ st, now, stateText, skillStateText, skillCountsText, hasShellScripts, hooksText, mcpRoute }) so this module holds no state.
 import { icon } from '../icons.mjs';
+import { bareReason } from '../action-errors.mjs';
 import { relTime } from '../plugins-view.mjs';
 import { chip, glyphTile } from '../marketplace/kinds.mjs';
 import { emptyLine, renderLoadError } from './connectors-shell.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
@@ -20,7 +22,6 @@ function button(doc, cls, label, data = {}) {
   return b;
 }
 export const addBtn = (doc, label, data) => { const b = button(doc, 'btn btn-sm', label, data); b.prepend(icon(doc, 'plus', 14)); return b; };
-const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const TONE = { ok: 'ok', warn: 'need', err: 'fail', '': 'off' };
 /** One dot and one word. `testing…` is a "need" state. */
 export function stateWord(doc, { text, tone }) {
@@ -442,7 +443,7 @@ export function renderSkillSheetBody(doc, ctx, x, got) {
     const p = emptyLine(doc, 'Loading SKILL.md…');
     p.setAttribute('aria-busy', 'true');
     file.appendChild(p);
-  } else if (got.error) file.appendChild(renderLoadError(doc, { what: 'SKILL.md', cause: /[.!]$/.test(got.error) ? got.error : `${got.error}.`, retryAct: 'retry-md' }));
+  } else if (got.error) file.appendChild(renderLoadError(doc, { what: 'SKILL.md', cause: `${bareReason(got.error)}.`, retryAct: 'retry-md' }));
   else file.appendChild(h(doc, 'pre', 'code-block cx-md', got.text));
   body.appendChild(file);
   return body;

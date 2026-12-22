@@ -15,12 +15,13 @@ import { runHeadlineMs } from './run-elapsed.mjs';
 import { growStopText, sequenceStopHead } from './run-sequence-words.mjs';
 import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
 import { RUN_RECORD_KINDS, readsLikeDocument } from './artifact-kinds.mjs';
-import { PAUSE_WORD } from './run-model.mjs';
+import { pauseWord } from './pause-words.mjs';
+import { ENDED_SET } from './run-status.mjs';
+import { isObj } from './is.mjs';
+import { clip, plural } from './text.mjs';
 
 const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
 const WORK_KINDS = new Set(KEYED_KINDS);
-/** Run statuses of a run that has ended (run-model's ENDED). */
-const ENDED_STATUS = new Set(['done', 'stopped', 'error']);
 /** Run statuses in which steps run, so their rows' clocks run too (a draining pause still runs its steps). */
 const TICKING = new Set(['starting', 'running', 'pausing']);
 /** activityWords' length, and the error line's. */
@@ -37,7 +38,6 @@ const STRIP_MAX = 12;
 const PLAN_STOPS_MAX = 20;
 const SLOT_WAIT = 'Waiting for a free run slot';
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
 /** A pull request's address as a link: only http(s), as the old card's isWebUrl (the forge's URL, defence in depth). */
 const webUrl = (v) => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : '');
@@ -59,8 +59,6 @@ const anchorOf = (v) => {
   }
   return null;
 };
-const clip = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const OPEN = Object.freeze({ id: 'open', label: 'Open' });
 const open = () => ({ ...OPEN });
 
@@ -148,7 +146,7 @@ function sourceOf(run) {
  */
 export function lineEndFor({ run, model } = {}) {
   const r = isObj(run) ? run : {};
-  if (!ENDED_STATUS.has(str(r.status))) return null;
+  if (!ENDED_SET.has(str(r.status))) return null;
   const m = isObj(model) ? model : {};
   const pr = isObj(m.pr) ? m.pr : null;
   const key = pr && pr.id === 'merged' ? 'merged' : pr && pr.id === 'conflicts' ? 'conflicts'
@@ -177,15 +175,6 @@ function resetText(iso, now) {
   const at = clockText(t, now);
   return !Number.isFinite(now) || t > now ? `It resets at ${at}` : `It reset at ${at}`;
 }
-
-/** Why a run paused, as the pause row's text (chat widgets fixes C5): one sentence per reason the run model names
- *  (`PAUSE_WORD`); any other reason (`model_confirm`, an error, a person's own pause) says the default. */
-export const PAUSE_TEXT = Object.freeze({
-  usage_limit: 'Usage limit reached', cost_pipeline: 'Cost limit reached', cost_total: 'Total budget reached',
-  cost_pipeline_policy: 'Team cap reached', cost_total_policy: 'Team total reached', drain: 'Paused for a restart',
-});
-const pauseText = (reason) => (typeof reason === 'string' && Object.hasOwn(PAUSE_WORD, reason)
-  && Object.hasOwn(PAUSE_TEXT, reason) ? PAUSE_TEXT[reason] : '');
 
 /** How big an ended run's change is (chat widgets fixes C5), from its results (src/core/ask/run-card-extras.mjs
  *  `runCardResults`: `filesChanged`, `additions`, `deletions`); null while it runs, and for no file changed. */
@@ -325,7 +314,7 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
   const m = isObj(model) ? model : {};
   const l = isObj(line) ? line : null;
   const status = str(r.status);
-  const ended = ENDED_STATUS.has(status);
+  const ended = ENDED_SET.has(status);
   const state = str(m.state);
   const parked = state === 'paused';
   const pr = isObj(m.pr) ? m.pr : null;
@@ -358,7 +347,7 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
     const resumes = Array.isArray(m.actions) && m.actions.includes('resume');
     wait = { kind: 'pause', title: byYou ? 'Paused by you' : 'Paused',
       // When it resets, else why it paused, else the default (a model to confirm waits for the resume itself).
-      text: resumes ? resetText(r.limitResetAt, now) || pauseText(r.pauseReason) || 'Nothing runs until you resume'
+      text: resumes ? resetText(r.limitResetAt, now) || pauseWord(r.pauseReason, 'sentence') || 'Nothing runs until you resume'
         : 'It cannot be resumed',
       act: resumes ? { id: 'resume', label: 'Resume' } : open() };
   } else if (state === 'failed') {
@@ -448,7 +437,7 @@ function toolLine(text) {
  */
 export function workingAgentsOf({ run, line = null, activity = {} } = {}) {
   const r = isObj(run) ? run : {};
-  const pq = isObj(r.pendingQuestion) && !ENDED_STATUS.has(str(r.status)) ? r.pendingQuestion : null;
+  const pq = isObj(r.pendingQuestion) && !ENDED_SET.has(str(r.status)) ? r.pendingQuestion : null;
   const acts = isObj(activity) ? activity : {};
   return workersOf(r, isObj(line) ? line : null, activity, pq).map((w) => {
     const id = String(w.x.executionId);

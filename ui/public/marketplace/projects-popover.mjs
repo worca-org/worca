@@ -4,6 +4,7 @@
 // The focus stays in the search box (§11 listbox model): ↑ ↓ Home End move the active row (aria-activedescendant), Enter or a
 // click toggles it; Space stays a typed character. Each row is the option (aria-selected); its tick is decorative. Pure DOM.
 import { placeFlyout } from '../side-flyout.mjs';
+import { h } from '../dom.mjs';
 
 export const FALLBACK_ERROR = 'Worca could not finish that. Try again.';
 let seq = 0;
@@ -17,7 +18,7 @@ const nameOf = (p) => String(p.name || p.label || p.value);
  */
 export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tracker, isPicked, pickedCount, loadProjects, onToggle, onClose = () => {} }) {
   const uid = `mk-tu-pp${++seq}`;
-  const mk = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const mk = (tag, cls, text) => h(doc, tag, cls, text);
   let all = null;
   let failure = null;
   let active = null;

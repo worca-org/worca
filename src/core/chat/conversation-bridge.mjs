@@ -6,6 +6,7 @@ import { createAllowlistGuard, parseIdList, parseChatMembers } from './allowlist
 import { TokenBucket } from './rate-limiter.mjs';
 import * as conv from './conversations.mjs';
 import { renderMessageParts, runBodyFromCard, isNativeRunCard, NO_LINK_HINT } from './card-render.mjs';
+import { createKeyedQueue } from '../keyed-queue.mjs';
 import { redactAskText } from '../ask/redact.mjs';
 import { WORKING, INTERRUPTED, DONE_EMPTY, STATUS_TICK_MS, activityOf, statusText, statusMessage } from './live-status.mjs';
 
@@ -718,13 +719,8 @@ export function createConversationBridge(deps) {
    *  stops this pass and the next trigger retries from there; a permanent one skips just that part (skipPart). */
   // One reconcile per conversation at a time (refine cycle 1): the server already runs every caller on the chat's
   // queue, but a direct caller (tests, a future path) must not race it into double posts.
-  const reconciling = new Map();
-  function reconcile(c) {
-    const run = (reconciling.get(c.id) || Promise.resolve()).catch(() => {}).then(() => reconcileOnce(c));
-    reconciling.set(c.id, run);
-    run.finally(() => { if (reconciling.get(c.id) === run) reconciling.delete(c.id); }).catch(() => {});
-    return run;
-  }
+  const reconciling = createKeyedQueue();
+  function reconcile(c) { return reconciling.run(c.id, () => reconcileOnce(c)); }
 
   async function reconcileOnce(c) {
     try {

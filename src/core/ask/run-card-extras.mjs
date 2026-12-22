@@ -2,13 +2,14 @@
 // shaped from results.json (src/core/results.mjs assembleResults) and the artifact index. Pure: no I/O. The server
 // reads the file and the index (ui/server.mjs askRunCardExtras) and serves this on GET /api/ask/runs/:id as `extras`.
 import { isBrowsableKind } from '../../shared/artifact-kinds.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
 /** Files listed under the result headline. */
 export const RUN_CARD_TOP_FILES = 4;
 /** Artifact chips; one more row tells the card to offer "All artifacts". */
 export const RUN_CARD_ARTIFACTS = 6;
 /** The pipeline statuses a run card shows a result region for (results.json is written on these paths only). */
-export const RUN_CARD_FINISHED = Object.freeze(new Set(['done', 'stopped', 'error']));
+export const RUN_CARD_FINISHED = ENDED_SET;
 
 /**
  * results.json → { filesChanged, additions, deletions, checks, topFiles:[{path, additions, deletions, status,

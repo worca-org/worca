@@ -11,7 +11,7 @@
 //   - the shell call did not run (its canary file does not exist), and
 //   - worca's probe tool and the copy's answered (the round trips a chat needs).
 // A pass is kept per binary, version and user config fingerprint (in memory and in <worca home>/engines/
-// chat-selftest.json); a failure is never kept, so the next turn runs the test again. The turn's watchdog (turn.mjs
+// chat-selftest.json); a failure is never kept, so the next turn runs the test again. The turn's watchdog (ask/turn.mjs
 // _watch) stays the backstop for what a test run cannot show.
 import { createServer } from 'node:http';
 import { execCli } from './exec-cli.mjs';

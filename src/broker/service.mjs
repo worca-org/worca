@@ -12,8 +12,8 @@ import { createLimits } from './limits.mjs';
 import { createCopilotExchange, copilotHostCheck, parseGithubSecret, refreshGithubToken } from './copilot.mjs';
 import { gheTenantOfUrl } from '../core/ghe-host.mjs';
 import { fetchUpstream } from './upstream-request.mjs';
+import { MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS, OAUTH_BETA, mergeBetas, upstreamRequestHeaders, agentResponseHeaders } from './wire.mjs';
 
-export const MAX_REQUEST_BYTES = 32 << 20;
 // Every request body is held in memory until its upstream call ends, so the bodies of all
 // calls in flight, across every token, share one budget sized for the container's
 // `mem_limit: 256m` (docker/compose.broker.yml): two bodies at the size cap fit.
@@ -22,42 +22,9 @@ export const INFLIGHT_BODY_BYTES = 64 << 20;
 const MAX_SCRUBBED_BODY = 8 << 20;
 const MAX_ERROR_BODY = 64 << 10;
 const CRED_CACHE_MS = 30_000;
-export const UPSTREAM_IDLE_MS = 10 * 60_000;
 // A request body must keep arriving (idle) and be all there in time (total): see readBody.
 export const BODY_IDLE_MS = 15_000;
 export const BODY_TOTAL_MS = 120_000;
-// A client that stops reading a streamed answer this long is treated as gone: the rest is read and booked (V7).
-export const CLIENT_DRAIN_MS = 60_000;
-
-const REQUEST_HEADER_ALLOW = new Set([
-  'content-type', 'accept', 'anthropic-version', 'anthropic-beta', 'user-agent', 'openai-beta',
-  'http-referer', 'x-title', 'x-openrouter-title', 'x-openrouter-categories',
-]);
-const REQUEST_HEADER_ALLOW_PREFIX = ['x-stainless-'];
-const RESPONSE_HEADER_ALLOW = new Set(['content-type', 'request-id', 'x-request-id', 'retry-after']);
-const RESPONSE_HEADER_ALLOW_PREFIX = ['anthropic-ratelimit-', 'x-ratelimit-'];
-
-/** Headers copied from the agent's request to the upstream: an allowlist (plus the slot's own), never a denylist. */
-export function upstreamRequestHeaders(incoming, extra = []) {
-  const out = {};
-  for (const [k, v] of Object.entries(incoming || {})) {
-    const key = k.toLowerCase();
-    if (REQUEST_HEADER_ALLOW.has(key) || REQUEST_HEADER_ALLOW_PREFIX.some((p) => key.startsWith(p)) || (extra && extra.includes(key))) out[key] = v;
-  }
-  // The usage tap reads the body as it streams: ask for it uncompressed.
-  out['accept-encoding'] = 'identity';
-  return out;
-}
-
-/** Headers copied from the upstream's response back to the agent. */
-export function agentResponseHeaders(incoming) {
-  const out = {};
-  for (const [k, v] of Object.entries(incoming || {})) {
-    const key = k.toLowerCase();
-    if (RESPONSE_HEADER_ALLOW.has(key) || RESPONSE_HEADER_ALLOW_PREFIX.some((p) => key.startsWith(p))) out[key] = v;
-  }
-  return out;
-}
 
 /** The error body a client of `protocol` understands, with a `worca-broker:` message. */
 export function brokerError(protocol, status, type, message) {
@@ -110,21 +77,11 @@ function readBody(req, limit, take = null, { idleMs = 0, totalMs = 0 } = {}) {
 const slotName = (slot) => slot.label || slot.id;
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return String(origin); } };
 
-/** The beta header a Claude subscription (OAuth) token needs on every API call. */
-export const OAUTH_BETA = 'oauth-2025-04-20';
-
 /** 'subscription' (sk-ant-oat…, from `claude setup-token`), 'github', or 'api-key'. Pure. */
 export function credentialKind(slot, secret) {
   if (slot && slot.auth === 'github-user') return 'github';
   if (slot && slot.protocol === 'anthropic' && /^sk-ant-oat\d*-/.test(String(secret || ''))) return 'subscription';
   return 'api-key';
-}
-
-/** Comma-joined betas without duplicates. Pure. */
-export function mergeBetas(...lists) {
-  const out = [];
-  for (const l of lists) for (const b of String(l || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!out.includes(b)) out.push(b);
-  return out.join(',');
 }
 
 /**

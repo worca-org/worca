@@ -3,8 +3,8 @@
 // helpers every run-root consumer needs: the §8.13 removal guard, the §8.11 stray
 // scan, the §8.20 modified-mount rescue, and the §5.2 durability copy.
 //
-// LEAF MODULE by design: node builtins, fs-atomic.mjs, regular-file.mjs, real-folder.mjs, mount-folder.mjs and
-// shared/error-text.mjs (leaves themselves) only. worktree.mjs (sweepRunRoots),
+// LEAF MODULE by design: node builtins, fs-atomic.mjs, fs-scope.mjs, json-file.mjs, keyed-queue.mjs, regular-file.mjs,
+// real-folder.mjs, mount-folder.mjs and shared/error-text.mjs (leaves themselves) only. worktree.mjs (sweepRunRoots),
 // orchestrator.mjs (_teardownRunRoot), and pipeline-delete.mjs all import it, so
 // it must never reach back into the DB layer or the orchestrator.
 //
@@ -16,11 +16,14 @@
 // from either phase parses.
 
 import { mkdir, rm, rmdir, readdir, lstat, readlink, stat, symlink } from 'node:fs/promises';
-import { join, resolve, sep, basename, dirname, relative, isAbsolute } from 'node:path';
+import { join, resolve, sep, basename, dirname } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { pathInside } from './fs-scope.mjs';
+import { parseJsonOr } from './json-file.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
 import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
 import { copyTreeEntry, inRealFolder, removeFolderTree, removeTreeEntry } from './real-folder.mjs';
 import { mountFolder } from './mount-folder.mjs';
@@ -135,20 +138,43 @@ export function liveRetainMembers(retain) {
 export async function readRunManifest(runRoot) {
   if (!runRoot) return null;
   try {
-    const data = JSON.parse(await readRegularText(runManifestPath(runRoot), { maxBytes: RUN_MANIFEST_MAX_BYTES }));
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+    return parseJsonOr(await readRegularText(runManifestPath(runRoot), { maxBytes: RUN_MANIFEST_MAX_BYTES }), null, { accept: 'record' });
   } catch {
     return null;
   }
 }
 
+// Every change of a manifest reads it and writes it whole, and a run changes its own from many places at once (parallel
+// steps, an MCP server reporting its state, a warning), so the changes of one run root take turns.
+const manifestQueue = createKeyedQueue();
+const inTurn = (runRoot, fn) => (runRoot ? manifestQueue.run(resolve(runRoot), fn) : Promise.resolve(false));
+
 /**
  * Merge `patch` into an existing manifest (or create one). Used by Phase 3's
  * assembly and by teardown when it appends warnings. Never throws.
  */
-export async function updateRunManifest(runRoot, patch) {
-  const cur = (await readRunManifest(runRoot)) || {};
-  return writeRunManifest(runRoot, { ...cur, ...(patch || {}) });
+export function updateRunManifest(runRoot, patch) {
+  return inTurn(runRoot, async () => writeRunManifest(runRoot, { ...await readRunManifest(runRoot), ...patch }));
+}
+
+/**
+ * Add `lines` to the manifest's warnings, each once: a line it already has is dropped. `patch` is merged in the same
+ * write; a key given as `undefined` is removed. Nothing new and nothing to remove writes nothing, so a run that has no
+ * manifest gets none for it. Never throws. It takes the same turns as updateRunManifest, so it must not call that.
+ * @param {string} runRoot
+ * @param {string[]} lines
+ * @param {object} [patch]
+ * @returns {Promise<boolean>} false when the write was needed and did not land
+ */
+export function appendRunManifestWarnings(runRoot, lines, patch = {}) {
+  return inTurn(runRoot, async () => {
+    const cur = (await readRunManifest(runRoot)) || {};
+    const had = Array.isArray(cur.warnings) ? cur.warnings : [];
+    const fresh = [...new Set(lines)].filter((line) => !had.includes(line));
+    const next = { ...cur, ...patch, ...(fresh.length ? { warnings: [...had, ...fresh] } : {}) };
+    // As text: that is what stands in the file, and a key that is undefined is no part of it.
+    return JSON.stringify(next) === JSON.stringify(cur) || writeRunManifest(runRoot, next);
+  });
 }
 
 /**
@@ -274,12 +300,6 @@ export function stripClaudeMdFence(text, pipelineId) {
   return after ? `${before}${before && !before.endsWith('\n') ? '\n' : ''}${after}` : before;
 }
 
-/** `target` lies strictly inside `root` — lexically, so no `..` or absolute path escapes it. */
-function pathInside(root, target) {
-  const rel = relative(resolve(root), resolve(target));
-  return !!rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
 /** The text of a regular file at `p`, a link the project keeps there followed; null when there is none. */
 const textAt = (p) => readRegularText(p, { follow: true }).catch(() => null);
 const named = (list) => `${list.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
@@ -313,7 +333,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
   const warnings = [];
   if (!baseDir || !Array.isArray(entries) || !entries.length) return warnings;
   // The scope is a run.json key too: a rescue copy never lands outside <pipelineDir>/stray.
-  if (pipelineDir && !pathInside(join(pipelineDir, 'stray'), join(pipelineDir, 'stray', scope || 'runRoot'))) return warnings;
+  if (pipelineDir && !pathInside(join(pipelineDir, 'stray'), join(pipelineDir, 'stray', scope || 'runRoot'), { strict: true, fold: process.platform === 'win32' })) return warnings;
   for (const e of entries) {
     const kind = e?.kind;
     if (!e?.path || kind === 'link' || e?.mount === 'symlink') continue;

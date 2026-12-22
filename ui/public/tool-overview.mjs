@@ -7,6 +7,7 @@ import { icon } from './icons.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { viewKey as keyOfView } from './tool-tabs.mjs';
 import { ctxRing, paintCtxRing } from './ask-context-view.mjs';
+import { h } from './dom.mjs';
 
 const FOCUSABLE = '.tov-head, .tov-row, .tov-stop, .tov-more';
 let idSeq = 0;
@@ -23,7 +24,7 @@ export function createOverview({ doc, win, source }) {
   let m = null;                  // the mount: { gen, ac, host, key, root, empty, slots, unsubs, timers }
   let gen = 0;
 
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const isCollapsed = (sec) => (collapsed.has(sec.id) ? collapsed.get(sec.id) : sec.collapsed === true);
 
   function unmount() {

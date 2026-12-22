@@ -4,20 +4,15 @@
 // decision dialog that names what goes and opens on Cancel. Esc, the scrim, focus trap and focus return are the layers'.
 import { createDialog, createSheet } from '../marketplace/layers.mjs';
 import { icon } from '../icons.mjs';
+import { h as make } from '../dom.mjs';
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function actionButtons(doc, actions) {
+/** The foot's buttons. `run(fn)` runs one: the layer counts what is out. */
+function actionButtons(doc, actions, run) {
   return actions.map(([label, cls, fn]) => {
     // Dialog actions are 32px (docs/design-system.md › Sizes): the layer drops the callers' btn-sm.
     const b = make(doc, 'button', cls.split(' ').filter((c) => c !== 'btn-sm').join(' '), label);
     b.type = 'button';
-    b.addEventListener('click', fn);
+    b.addEventListener('click', (e) => { void run(() => fn(e)); });
     return b;
   });
 }
@@ -52,13 +47,17 @@ export function createConnectorLayers({ doc, win }) {
         take();
         if (replacing) { hooks = new Set(); after = null; }
         const opener = doc.activeElement;
+        // Actions still out (a read, then a write; a check, then a save): Escape is Cancel, never a question they go on behind.
+        let out = 0;
+        const run = async (fn) => { out += 1; try { await fn(); } finally { out -= 1; } };
+        const stops = () => out > 0;
         const own = kindOfLayer === 'dialog'
-          ? createDialog({ doc, win, width, kind, onClose: dismissed })
-          : createSheet({ doc, win, kind, onClose: dismissed });
+          ? createDialog({ doc, win, width, kind, onClose: dismissed, stops })
+          : createSheet({ doc, win, kind, onClose: dismissed, stops });
         layer = own;
         const t = make(doc, 'h2', kindOfLayer === 'dialog' ? 'section-title' : 'subpage-title', title);
         t.id = kindOfLayer === 'dialog' ? 'mk-dialog-title' : 'mk-sheet-title';
-        const foot = actionButtons(doc, actions);
+        const foot = actionButtons(doc, actions, run);
         if (kindOfLayer === 'dialog') {
           const x = make(doc, 'button', 'btn btn-sm btn-quiet btn-icon mk-dlg-close');
           x.type = 'button';

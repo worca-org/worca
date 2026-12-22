@@ -1,7 +1,8 @@
 // src/core/design/film-capture.mjs
 // The child's side of a video's MP4 export (film-mp4-cli.mjs runs it; film-mp4.mjs is the server's side). It mixes
 // the sound, then hands the capture page to the promo kit's exporter: headless Chromes seek the film frame by frame
-// and ffmpeg encodes what they shoot. It imports the kit and Node only: nothing of the server's.
+// and ffmpeg encodes what they shoot. It imports the kit, Node and async-util.mjs (which imports nothing)
+// only: nothing of the server's.
 //
 // The capture page runs the film's own scripts, which a model wrote, so every Chrome that opens it is held to that one
 // page (test/design-film-mp4-real.test.mjs tries each way out):
@@ -14,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { exportFilm } from '../../../assets/promo-kit/tools/export.mjs';
+import { abortError } from '../async-util.mjs';
 
 /** Every host name, and every IP literal, maps to nothing. */
 const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND';
@@ -21,11 +23,7 @@ const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND';
 /** How the promo kit's `launch()` starts a Chrome for the capture page. */
 export const CAPTURE_CHROME = Object.freeze({ fileAccess: false, args: Object.freeze([NO_DNS]) });
 
-function abortError() {
-  const e = new Error('the video was stopped');
-  e.name = 'AbortError';
-  return e;
-}
+const stopError = () => abortError('the video was stopped');
 
 /**
  * Holds `browser` (the promo kit's `launch()`) to the capture page at `htmlPath`: every request of its page is paused
@@ -65,16 +63,16 @@ export async function guardCapture(browser, htmlPath) {
 /** One ffmpeg run to its end. An aborted `signal` kills it and rejects with an `AbortError`. */
 function runFfmpeg(ffmpeg, args, signal) {
   return new Promise((res, rej) => {
-    if (signal?.aborted) { rej(abortError()); return; }
+    if (signal?.aborted) { rej(stopError()); return; }
     const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = '';
     const onAbort = () => { try { p.kill('SIGKILL'); } catch { /* gone */ } };
     signal?.addEventListener('abort', onAbort, { once: true });
-    p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    p.stderr?.on('data', (d) => { err = (err + d).slice(-2000); });
     p.on('error', (e) => { signal?.removeEventListener('abort', onAbort); rej(e); });
     p.on('close', (code) => {
       signal?.removeEventListener('abort', onAbort);
-      if (signal?.aborted) rej(abortError());
+      if (signal?.aborted) rej(stopError());
       else if (code === 0) res();
       else rej(new Error(`ffmpeg could not mix the sound: ${err.trim().split('\n').at(-1) || `exit ${code}`}`));
     });

@@ -120,7 +120,7 @@ test('ask-panel-render: agent row — name · model · tokens · ≈$ · status,
       assert.match(row.textContent, /count runs/);
       assert.match(row.textContent, /claude-haiku-4-5/);
       assert.match(row.textContent, /5\.3k tok/);
-      assert.match(row.textContent, /≈\$0\.00/);
+      assert.match(row.textContent, /≈<\$0\.01/);
       assert.match(row.textContent, /done/);
       assert.equal(ctx.doc.querySelector('.ask-agent-log'), null, 'collapsed by default');
       row.click();

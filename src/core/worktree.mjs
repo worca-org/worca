@@ -13,7 +13,6 @@
 // OR the orchestrator derives one via suggestBranchName(). sanitizeBranchName is the
 // single source of truth for what reaches `git branch`.
 
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, rm, realpath, readdir, rename, stat, unlink } from 'node:fs/promises';
@@ -35,8 +34,13 @@ import { removeRunScratch } from './run-manifest.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
 import { canonicalProjectRoot, testCopyKeyOf } from './store.mjs';
 import { tryGitEnv } from './workflow-tests/try-guard-env.mjs';
-import { guardedGitEnv, guardedWorktreeAdd } from './git-guard.mjs';
+import { guardedWorktreeAdd } from './git-guard.mjs';
+import { runGit } from './git-run.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
+import { abortError } from './async-util.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
+import { sanitizeBranchName, branchWithSuffix } from '../shared/branch-name.mjs';
+export { sanitizeBranchName, branchWithSuffix };
 
 /** Round 4: Worca's git in its workflow-test copy of a project always runs under the try env (the guard; no hook, fsmonitor
  *  or signing program of the copy), whoever calls: a try's teardown, an archive of a try, the boot sweep of a try's run. */
@@ -44,7 +48,6 @@ const copyEnvOr = (projectDir, gitEnv) => gitEnv || (projectDir && testCopyKeyOf
 
 const WORKTREES_DIRNAME = join('.worca-cc', 'worktrees');
 const BRANCH_PREFIX = 'worca-cc/';
-const MAX_BRANCH_LEN = 80;
 // Keep branch names short and readable: at most this many significant words
 // survive into the slug (the shortId is appended after).
 const MAX_BRANCH_WORDS = 6;
@@ -72,93 +75,20 @@ export function worktreeAdd(projectDir, dir, commitish, { branch, detach = false
   return guardedWorktreeAdd(projectDir, dir, commitish, { branch, detach, signal, timeout: SLOW_GIT_TIMEOUT_MS, ...(env ? { env } : {}) });
 }
 
-/** Run git and resolve to { ok, stdout, stderr, code }. Never throws.
+/** runGit for this module: { ok, stdout, stderr, code }, never throws, repository-local hooks and config commands never
+ *  run (security G2).
  *  `env` is MERGED OVER process.env (never a replacement): the git binary and the
  *  credential helper need PATH/HOME. Only the Ask Worca callers pass it.
  *  `fullEnv` REPLACES process.env instead (a workflow-test try's guarded env, workflow tests 3a: what it dropped must stay dropped).
- *  Repository-local hooks and config commands never run (git-guard.mjs, security G2): the guard lists config over the
- *  base env (fullEnv, or process.env + env); `hooks: true` (Apply to branch's commit) keeps the project's hooks, with
- *  every host credential stripped (a try's env keeps its own no-hooks settings either way). */
+ *  `hooks: true` (Apply to branch's commit) keeps the project's hooks, with every host credential stripped (a try's env
+ *  keeps its own no-hooks settings either way).
+ *  `maxBytes` caps the CAPTURE (review of PR #376): the Ask `git` tool re-runs a command per `offset` page, so
+ *  `log -p --all` on a big repo accumulated the whole history in memory every page. Past the cap the result is `ok` with
+ *  `truncated: true`: the caller says so and pages within what it got. */
 async function git(cwd, args, { signal, timeout = 30_000, env, fullEnv = null, maxBytes = 0, hooks = false } = {}) {
-  if (!gitAvailable()) return gitMissingResult();
-  const base = fullEnv
-    ? (hooks ? stripHostCredentials(fullEnv) : { ...fullEnv })
-    : { ...(hooks ? stripHostCredentials(process.env) : process.env), ...env };
-  let guarded;
-  // `timeout` bounds the guard's config listing too, so a slow git gives up within the caller's budget.
-  try {
-    guarded = await guardedGitEnv(cwd, { hooks, timeout, env: base });
-  } catch (err) { return { ok: false, stdout: '', stderr: err.message, code: -1 }; }
-  return new Promise((res) => {
-    let child;
-    try {
-      child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], signal, env: guarded });
-    } catch (err) {
-      res({ ok: false, stdout: '', stderr: err.message, code: -1 });
-      return;
-    }
-    let stdout = '', stderr = '';
-    let settled = false;
-    const done = (val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      res(val);
-    };
-    const timer = timeout > 0
-      ? setTimeout(() => {
-          try { child.kill('SIGKILL'); } catch {}
-          done({ ok: false, stdout, stderr: stderr ? `git timed out: ${stderr}` : 'git timed out', code: -1 });
-        }, timeout)
-      : null;
-    // `maxBytes` caps the CAPTURE (review of PR #376): the Ask `git` tool re-runs a
-    // command per `offset` page, so `log -p --all` on a big repo accumulated the
-    // whole history in memory every page. Past the cap the child is killed and
-    // the result is `ok` with `truncated: true` — the caller says so and pages
-    // within what it got.
-    let captured = 0;
-    let truncated = false;
-    child.stdout?.on('data', (b) => {
-      if (truncated) return;
-      captured += b.length;
-      stdout += b.toString();
-      if (maxBytes > 0 && captured > maxBytes) {
-        truncated = true;
-        stdout = Buffer.from(stdout, 'utf8').subarray(0, maxBytes).toString('utf8');
-        try { child.kill('SIGKILL'); } catch { /* gone */ }
-        done({ ok: true, stdout, stderr, code: 0, truncated: true });
-      }
-    });
-    child.stderr?.on('data', (b) => (stderr += b.toString()));
-    child.on('error', (err) => done({ ok: false, stdout, stderr: stderr || err.message, code: -1 }));
-    child.on('close', (code) => done({ ok: code === 0, stdout, stderr, code: code ?? -1 }));
-  });
-}
-
-/**
- * Reduce arbitrary text to a git-safe branch name fragment.
- */
-export function sanitizeBranchName(raw) {
-  const s = String(raw ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9/_-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/\/{2,}/g, '/')
-    .replace(/^[-/_.]+|[-/_.]+$/g, '');
-  return s.slice(0, MAX_BRANCH_LEN).replace(/[-/_.]+$/, '');
-}
-
-/**
- * Join a distinguishing suffix (series stamp, run id, collision id) onto a branch name. The base is cut to
- * make room, the suffix never, so two names that differ only by suffix stay distinct under MAX_BRANCH_LEN.
- */
-export function branchWithSuffix(base, suffix) {
-  const s = sanitizeBranchName(suffix);
-  const b = sanitizeBranchName(base);
-  if (!s) return b;
-  if (!b) return s;
-  const head = b.slice(0, Math.max(MAX_BRANCH_LEN - s.length - 1, 0)).replace(/[-/_]+$/, '');
-  return head ? `${head}-${s}` : s;
+  const base = !hooks ? fullEnv : fullEnv ? stripHostCredentials(fullEnv) : { ...stripHostCredentials(process.env), ...env };
+  const r = await runGit(cwd, args, { signal, timeout, env, fullEnv: base, maxBytes, hooks });
+  return r.timedOut ? { ...r, stderr: r.stderr ? `git timed out: ${r.stderr}` : 'git timed out' } : r;
 }
 
 /**
@@ -584,12 +514,6 @@ export async function createDetachedWorktree({ projectDir, worktreeDir, ref, sig
   return { worktreeDir, commit: head.ok ? head.stdout.trim() : null };
 }
 
-function abortError(message) {
-  const err = new Error(message);
-  err.name = 'AbortError';
-  return err;
-}
-
 /** HEAD commit sha of any checkout (worktree or repo), or null. */
 export async function worktreeHead(dir) {
   const r = await git(dir, ['rev-parse', 'HEAD']);
@@ -931,7 +855,7 @@ function firstLine(text) {
 // that made it resumable (_commitWork runs only at teardown; _buildResults only on
 // the done path — there is no patch artifact to fall back on).
 export const RUN_ROOT_KEEP = new Set(['running', 'pausing', 'paused', 'interrupted']);
-export const RUN_ROOT_REMOVE = new Set(['done', 'stopped', 'error']);
+export const RUN_ROOT_REMOVE = ENDED_SET;
 
 /**
  * Sweep `<worcaHome>/runs/*`: keep active run roots, reclaim terminal ones,

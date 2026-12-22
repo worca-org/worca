@@ -9,7 +9,7 @@ import * as askDom from '../ui/public/ask/dom.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>');
 const doc = window.document;
-const { h, attrs, hx, svg, setText, setAttr, setHidden } = dom;
+const { h, attrs, hx, svg, button, setText, setAttr, setHidden } = dom;
 
 /** How many DOM writes `fn` makes on `node`: a write of an equal value still counts as one. */
 function writes(node, fn) {
@@ -86,6 +86,43 @@ test('svg: an SVG element under the same attribute and kid rule', () => {
   assert.equal(path.namespaceURI, s.namespaceURI);
   assert.equal(s.outerHTML, '<svg class="ico" width="16" aria-hidden="true"><path d="M0 0h1"></path></svg>');
   assert.equal(svg(doc, 'g').attributes.length, 0);
+});
+
+test('button: btn, then the size, the variant and the extra classes, and always type="button"', () => {
+  const cls = (opts) => button(doc, 'Go', opts).className;
+  assert.equal(cls({ size: 'sm', variant: 'primary', cls: 'x-save wide' }), 'btn btn-sm btn-primary x-save wide');
+  assert.equal(cls({ size: 'lg' }), 'btn btn-lg');
+  assert.equal(cls({ variant: 'quiet' }), 'btn btn-quiet');
+  assert.equal(cls({ variant: 'danger', cls: 'x' }), 'btn btn-danger x');
+  assert.equal(cls({ size: null, variant: '', cls: 'chip on' }), 'chip on', 'with neither a size nor a variant the class goes in as it is');
+  assert.equal(button(doc, 'Go').outerHTML, '<button type="button">Go</button>', 'no options: no class at all');
+  for (const opts of [{}, { size: 'sm' }, { cls: 'x' }]) assert.equal(button(doc, 'Go', opts).getAttribute('type'), 'button');
+});
+
+test('button: the icon goes first, the label is the aria-label, and nothing leaves no trace', () => {
+  const glyph = svg(doc, 'svg');
+  const b = button(doc, 'Open <b>', { icon: glyph, title: 'Open it', label: 'Open the file' });
+  assert.equal(b.firstChild, glyph, 'the ready node itself');
+  assert.equal(b.innerHTML, '<svg></svg>Open &lt;b&gt;');
+  assert.deepEqual([b.title, b.getAttribute('aria-label')], ['Open it', 'Open the file']);
+  for (const none of [null, undefined, '']) {
+    assert.equal(button(doc, none, { cls: none, icon: null, title: none, label: none }).outerHTML, '<button type="button"></button>', JSON.stringify(none));
+  }
+  assert.equal(button(doc, 0).textContent, '0');
+  assert.equal(button(doc, null, { icon: svg(doc, 'svg') }).childNodes.length, 1, 'an icon button holds no empty text');
+});
+
+test('button: data goes onto the dataset, null and undefined are left out, the empty value stays', () => {
+  const b = button(doc, 'Go', { data: { act: 'save', rowId: 7, on: '', off: null, gone: undefined } });
+  assert.deepEqual([...b.attributes].map((a) => [a.name, a.value]), [['type', 'button'], ['data-act', 'save'], ['data-row-id', '7'], ['data-on', '']]);
+});
+
+test('button: onClick hears a click with its event; without one a click does nothing', () => {
+  const seen = [];
+  const b = button(doc, 'Go', { onClick: (e) => seen.push(e.type, e.currentTarget === b) });
+  b.click();
+  assert.deepEqual(seen, ['click', true]);
+  button(doc, 'Go', { onClick: null }).click();
 });
 
 test('setText: writes a new text once, an unchanged one never; nothing is the empty text', () => {

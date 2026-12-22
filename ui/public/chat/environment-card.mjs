@@ -4,6 +4,7 @@
 // grammar of the other applied-change cards (the proxy card: .ask-mcard, a before → after list, Keep as is / Apply) and
 // answers `{ state: 'applied' | 'declined' }` on the existing card route. The route flips the block; this card re-renders.
 import { registerChatCard } from './extensions.mjs';
+import { button, h } from '../dom.mjs';
 
 export const ENV_CARD_TYPE = 'environment';
 
@@ -12,12 +13,7 @@ const TITLES = Object.freeze({ spec: 'Change the environment spec?', build: 'Bui
 /** build(block, ctx) for the chat card registry (CONTRACT §2) → { el }. */
 export function buildEnvironmentCard(block, ctx) {
   const doc = ctx.doc;
-  const make = (tag, cls, text) => {
-    const el = doc.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = String(text);
-    return el;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const card = (block && block.card) || {};
   const summary = card.summary || 'Environment change';
   if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
@@ -58,9 +54,8 @@ export function buildEnvironmentCard(block, ctx) {
   rootEl.appendChild(err);
   if (block.state === 'proposed') {
     const actions = make('div', 'ask-mcard-actions');
-    const btn = (cls, text, attr) => { const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, ''); return b; };
-    const keep = btn('btn btn-sm btn-quiet ask-card-not-now', 'Keep as is', 'data-ask-env-decline');
-    const apply = btn('btn btn-sm btn-primary', card.kind === 'build' ? 'Build' : 'Apply', 'data-ask-env-apply');
+    const keep = button(doc, 'Keep as is', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now', data: { askEnvDecline: '' } });
+    const apply = button(doc, card.kind === 'build' ? 'Build' : 'Apply', { size: 'sm', variant: 'primary', data: { askEnvApply: '' } });
     // The flip frame rebuilds the card on success; a refusal keeps it and says why (as the built-in cards' postCard).
     const post = async (state) => {
       err.textContent = '';

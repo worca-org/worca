@@ -13,6 +13,7 @@ import { paintPiece, PIECE_KINDS } from './widget-pieces.mjs';
 import { icon } from '../icons.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { splitBranchTail } from '../../../src/shared/run-card-words.mjs';
+import { h as make, setText, setAttr } from '../dom.mjs';
 
 /** A view row's mark → the shared status dot's model. RUN_STATES entries hold no `state`; paintStatusDot writes
  *  `data-state` from it, so each carries its own (as ask-command-card.mjs does). Exported: the run sequence's stop card
@@ -79,20 +80,6 @@ let idSeq = 0;
 /** el → { parts, view, handlers }: the nodes of a card this module built, and what its listeners answer with. */
 const cards = new WeakMap();
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-/** Writes only a change, so an equal repaint leaves the text node alone. */
-function setText(n, text) {
-  const t = String(text ?? '');
-  if (n.textContent !== t) n.textContent = t;
-}
-function setAttr(n, name, value) {
-  if (n.getAttribute(name) !== value) n.setAttribute(name, value);
-}
 function flag(n, name, on) {
   if (on && !n.hasAttribute(name)) n.setAttribute(name, '');
   else if (!on && n.hasAttribute(name)) n.removeAttribute(name);

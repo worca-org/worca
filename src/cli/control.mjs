@@ -15,6 +15,7 @@
 // Ctrl+C controls too.
 
 import { resolve } from 'node:path';
+import { sleep } from '../core/async-util.mjs';
 import { listProjects } from '../core/projects.mjs';
 import { projectKey } from '../core/store.mjs';
 import { getDb } from '../core/db.mjs';
@@ -38,8 +39,6 @@ already-stopped run succeeds (idempotent, for scripts). A stop that cannot confi
 run is still finishing its pause exits 1 (still-pausing): run the stop again. An interrupted or finished run
 is not controllable; resume an interrupted one with: worca resume <id>.
 `;
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Statuses with no live orchestrator: once the run is in one, a command can no longer act. */
 const SETTLED = new Set(['done', 'stopped', 'paused', 'interrupted']);

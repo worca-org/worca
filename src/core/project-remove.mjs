@@ -11,9 +11,10 @@ import { samePath } from './project-kind.mjs';
 import { getProjectByName, ownsProjectFolder, removeProject, removeProjectAndFolder } from './projects.mjs';
 import { cancelForTarget } from './scheduler.mjs';
 import { projectKey } from './store.mjs';
+import { LIVE } from '../shared/run-status.mjs';
 
 /** The run statuses that hold a project. 'interrupted' never does: it cannot be stopped. */
-export const PROJECT_HOLD_STATUSES = Object.freeze(['created', 'starting', 'running', 'pausing', 'paused']);
+export const PROJECT_HOLD_STATUSES = Object.freeze([...LIVE, 'paused']);
 
 /**
  * The run that holds `project` — one that is starting, running, pausing, paused or still tearing down — or null.

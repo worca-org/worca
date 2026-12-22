@@ -80,7 +80,7 @@ test('a synchronous read never waits on a pipe an agent put in its place', POSIX
   const code = `
     const pipe = ${JSON.stringify(pipe)}, repo = ${JSON.stringify(join(dir, 'repo'))};
     const say = async (name, fn) => { let r; try { r = await fn(); } catch (err) { r = 'threw'; } console.log(name + ':' + JSON.stringify(r)); };
-    const { readMcpServers } = await import(${src('engines/gemini-family.mjs')});
+    const { readMcpServers } = await import(${src('engines/turn.mjs')});
     const { projectFileOwned } = await import(${src('engines/project-files.mjs')});
     const { worktreeIsOwnCheckout } = await import(${src('git-guard.mjs')});
     const { gitMarkerTargetOk } = await import(${src('store.mjs')});

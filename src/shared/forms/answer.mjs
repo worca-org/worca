@@ -6,15 +6,15 @@ import { validate, resolveAnswerSchema } from './schema.mjs';
 import { resolvePath } from './paths.mjs';
 import { walkLayout, visibleFields } from './layout.mjs';
 import { widgetClass } from './catalog.mjs';
+import { isObj } from '../is.mjs';
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isMissing = (v) => v === undefined || v === null || v === '';
 /** Star-slash-star, spelled without the literal: that sequence would close a block comment. */
 const ANY_MIME = ['*', '*'].join('/');
 const rowsOf = (item, data) => {
   const rows = typeof item.bind === 'string' ? resolvePath(item.bind, { data }) : [];
-  return Array.isArray(rows) ? rows.filter(isObject) : [];
+  return Array.isArray(rows) ? rows.filter(isObj) : [];
 };
 /** The ids a row widget can answer with. Gate 1 makes `id` a required text where it can see the
  *  row schema; opaque rows (C3) arrive unchecked, and a row with no text id is nobody's item. */
@@ -72,7 +72,7 @@ export function autoAnswer(def, data) {
   const required = new Set(schema.required || []);
   const values = {};
   for (const [field, item] of inputItems(def.layout)) {
-    const s = isObject(schema.properties) && Object.hasOwn(schema.properties, field) ? schema.properties[field] : null;
+    const s = isObj(schema.properties) && Object.hasOwn(schema.properties, field) ? schema.properties[field] : null;
     if (!s) continue;
     const v = candidate(item, s, data, required.has(field));
     if (!isMissing(v)) values[field] = v;
@@ -82,7 +82,7 @@ export function autoAnswer(def, data) {
 
 function stripItem(schema, v) {
   if (schema.type === 'array' && Array.isArray(v) && schema.items) return v.map((x) => stripItem(schema.items, x));
-  if (schema.type === 'object' && isObject(v) && isObject(schema.properties)) {
+  if (schema.type === 'object' && isObj(v) && isObj(schema.properties)) {
     return Object.fromEntries(Object.entries(v).filter(([k, x]) => Object.hasOwn(schema.properties, k) && !isMissing(x)).map(([k, x]) => [k, stripItem(schema.properties[k], x)]));
   }
   return v;
@@ -92,14 +92,14 @@ function stripItem(schema, v) {
  *  `required` apply only to visible fields, then validates. `resolvedSchema` is
  *  `resolveAnswerSchema(def.answer, data)`. → { values, errors } */
 export function collectAnswer(def, resolvedSchema, rawValues) {
-  const props = isObject(resolvedSchema) && isObject(resolvedSchema.properties) ? resolvedSchema.properties : {};
+  const props = isObj(resolvedSchema) && isObj(resolvedSchema.properties) ? resolvedSchema.properties : {};
   // Own declared keys only, and built with fromEntries: `known[k] = v` would turn a posted
   // "__proto__" into the object's prototype, and `when` would then read values nobody sent.
-  const known = Object.fromEntries(Object.entries(isObject(rawValues) ? rawValues : {})
+  const known = Object.fromEntries(Object.entries(isObj(rawValues) ? rawValues : {})
     .filter(([k, v]) => Object.hasOwn(props, k) && !isMissing(v))
     .map(([k, v]) => [k, stripItem(props[k], clone(v))]));
   const { values, visible } = settle(def.layout, known);
-  const required = isObject(resolvedSchema) && Array.isArray(resolvedSchema.required) ? resolvedSchema.required : [];
+  const required = isObj(resolvedSchema) && Array.isArray(resolvedSchema.required) ? resolvedSchema.required : [];
   const errors = validate({ ...resolvedSchema, required: required.filter((f) => visible.has(f)) }, values).errors;
   // A reorder and a per-item review name each item once. That is the widget's rule, and no
   // schema keyword can state it for rows: `uniqueItems` compares whole objects, so two verdicts
@@ -107,7 +107,7 @@ export function collectAnswer(def, resolvedSchema, rawValues) {
   for (const [field, item] of inputItems(def.layout)) {
     const v = Object.hasOwn(values, field) ? values[field] : undefined;
     if ((item.widget !== 'rank' && item.widget !== 'review-list') || !Array.isArray(v)) continue;
-    const ids = v.map((x) => (isObject(x) ? x.id : x));
+    const ids = v.map((x) => (isObj(x) ? x.id : x));
     if (new Set(ids).size !== ids.length && !errors.some((e) => e.path === field && e.code === 'unique')) {
       errors.push({ path: field, code: 'unique', message: 'Each item may appear only once.' });
     }
@@ -135,10 +135,10 @@ export function checkAskData(def, data) {
 export function fileRefs(dataSchema, data) {
   const out = [];
   (function walk(schema, v, path) {
-    if (!isObject(schema) || v === undefined || v === null) return;
+    if (!isObj(schema) || v === undefined || v === null) return;
     if (schema.type === 'file') { if (typeof v === 'string') out.push({ path, rel: v, accept: Array.isArray(schema.accept) ? schema.accept : [] }); return; }
     if (schema.type === 'array' && Array.isArray(v)) v.forEach((x, i) => walk(schema.items, x, `${path}[${i}]`));
-    if (schema.type === 'object' && isObject(v) && isObject(schema.properties)) {
+    if (schema.type === 'object' && isObj(v) && isObj(schema.properties)) {
       for (const [k, s] of Object.entries(schema.properties)) if (Object.hasOwn(v, k)) walk(s, v[k], `${path}.${k}`);
     }
   })(dataSchema, data, 'data');
@@ -151,14 +151,14 @@ export function fileRefs(dataSchema, data) {
 export function fileAccepts(dataSchema) {
   const out = new Set();
   (function walk(schema) {
-    if (!isObject(schema)) return;
+    if (!isObj(schema)) return;
     if (schema.type === 'file') {
       const accept = Array.isArray(schema.accept) && schema.accept.length ? schema.accept : [ANY_MIME];
       for (const a of accept) out.add(a);
       return;
     }
     if (schema.items) walk(schema.items);
-    if (isObject(schema.properties)) for (const s of Object.values(schema.properties)) walk(s);
+    if (isObj(schema.properties)) for (const s of Object.values(schema.properties)) walk(s);
   })(dataSchema);
   return [...out].sort();
 }

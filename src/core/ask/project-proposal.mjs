@@ -1,18 +1,16 @@
 // src/core/ask/project-proposal.mjs
 // The ONE validator behind mcp__worca__propose_project_change, and the event/notice text of the
-// project card (P2: New by name, or add a folder that already exists). Pure: createProject and
+// project card (New by name, or add a folder that already exists). Pure: createProject and
 // addProjectFolder are injected (project-deps.mjs binds the real ones from ../project-create.mjs),
 // so the MCP child validates for the model's self-correction and the parent turn re-validates
 // authoritatively and mints the card — the clone-proposal.mjs split. Nothing here creates or
-// registers anything: both calls are dry runs; applying the card (ui/server.mjs) does it, behind
-// the user's click.
+// registers anything: both calls are dry runs; applying the card does it
+// (ui/routes/chat/thread-cards.mjs), behind the user's click.
 
 import { isAbsolute } from 'node:path';
+import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 const str =(v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 // A name the model types for `add` is what the user confirms on the card and what the registry stores: one line,
 // no bidirectional controls that reorder what the card shows, at most 100 characters (New's limit).
 // eslint-disable-next-line no-control-regex
@@ -65,27 +63,18 @@ export function createProjectChangeValidator(r) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a project card. */
-export function projectEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 200);
-  if (state === 'declined') return `[worca event] project card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') {
-    return `[worca event] project card ${cardId} failed${result?.code ? ` (${eventText(result.code, 40)})` : ''}: ${eventText(result?.error || 'unknown error', 300)}; "${summary}"`;
-  }
-  const done = card.kind === 'add' ? 'registered' : 'created and registered';
+export function projectEventPrompt(answer) {
+  const { card, result } = answer;
   const p = result?.project;
   const where = p ? `; project ${eventText(p.name, 100)} at ${eventText(p.path, 300)}` : '';
-  const scope = p && result?.scope ? `; this chat now works in ${eventText(p.name, 100)}` : '';
-  return `[worca event] project card ${cardId} applied: ${done}${where}${scope}; "${summary}"`;
+  const scope = p && result.scope ? `; this chat now works in ${eventText(p.name, 100)}` : '';
+  return cardEventPrompt('project', answer, { summary: 200, error: 300, code: true,
+    applied: `: ${card?.kind === 'add' ? 'registered' : 'created and registered'}${where}${scope}` });
 }
 
 /** The user-row notice above the event turn. */
-export function projectNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 160);
-  const add = card.kind === 'add';
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not ${add ? 'add' : 'create'} (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `${add ? 'Added' : 'Created'}: ${s}${result?.project?.path ? ` · ${clip(result.project.path, 200)}` : ''}`;
+export function projectNoticeText(answer) {
+  const add = answer.card?.kind === 'add';
+  return cardNoticeText(answer, { summary: 160, verb: add ? 'add' : 'create', done: add ? 'Added' : 'Created', more: (r) => r?.project?.path });
 }

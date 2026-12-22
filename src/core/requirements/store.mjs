@@ -4,13 +4,13 @@
 // touches the req_* tables, except the spend ledger (cost-budget.mjs).
 import { randomBytes } from 'node:crypto';
 import { getDb, prepare, tx } from '../db.mjs';
+import { parseJsonOr as json } from '../json-file.mjs';
 import { REQ_ATT_ID_RE } from './attachments.mjs';
 import {
   RequirementsError, SCOPE_TYPES, STATUSES, TURN_KINDS, LIMITS, emptySpec, featureId, clip,
 } from './spec.mjs';
 
 const iso = () => new Date().toISOString();
-const json = (t, d) => { try { return t ? JSON.parse(t) : d; } catch { return d; } };
 
 function checkScope(scopeType, scopeKey) {
   if (!SCOPE_TYPES.includes(scopeType)) throw new RequirementsError('BAD_REQUEST', 'scopeType must be "project" or "workspace"');

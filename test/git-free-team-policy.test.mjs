@@ -10,7 +10,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { discoverPolicy, enableTeamPolicy, publishPolicy, listPolicyScopes, projectPolicyStatus, resolveProjectPolicy, worktreePath, PROTECTION_HINT } from '../src/core/policy/sync.mjs';
 import { normalizePolicyDoc, emptyPolicyDoc, serializePolicyDoc } from '../src/core/policy/registry.mjs';
-import { DISCOVERY_RETRY_MS, _testing as syncTesting } from '../src/core/metrics/sync.mjs';
+import { DISCOVERY_RETRY_MS, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
@@ -362,7 +362,7 @@ test('with git installed a failed discovery is asked again by the next unforced 
   await addProject({ name: 'git-pol', path: real });
   writeTeamPolicyPrefs(projectKey(real), { hasOrigin: true, slug: 'acme/git-pol', lastDiscoveryError: 'fatal: stubbed', lastDiscoveryAt: new Date().toISOString() });
   const calls = [];
-  syncTesting.setGit(async (_cwd, args) => { calls.push(args[0]); return { ok: false, code: 128, stdout: '', stderr: 'fatal: stubbed' }; });
-  try { await discoverPolicy(real); } finally { syncTesting.reset(); }
+  teamGit.setGit(async (_cwd, args) => { calls.push(args[0]); return { ok: false, code: 128, stdout: '', stderr: 'fatal: stubbed' }; });
+  try { await discoverPolicy(real); } finally { teamGit.reset(); }
   assert.deepEqual(calls, ['ls-remote']);
 });

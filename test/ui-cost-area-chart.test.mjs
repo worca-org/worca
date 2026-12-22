@@ -31,6 +31,8 @@ test('Unallocated is hatched; its legend item offers Tag 2 runs; areas are kept 
   assert.ok(c.el.querySelector(`pattern#${none.getAttribute('fill').slice(5, -1)}`));
   c.el.querySelector('.cr-tag-runs').click();
   assert.deepEqual(tagged, [['p4', 'p5']]);
+  assert.deepEqual([...c.el.querySelectorAll('.lg-item')].map((n) => n.textContent), ['acme', 'UnallocatedTag 2 runs']);
+  assert.deepEqual([...c.el.querySelectorAll('table.sr-only th')].map((n) => n.textContent), ['Period', 'acme', 'Unallocated'], 'the table a screen reader gets');
   c.update(SPEC([5, 1, 2]));
   assert.equal(c.el.querySelector('.cr-area[data-key="none"]'), none, 'the same path element morphs');
   assert.equal(c.el.querySelectorAll('.ch-hit').length, 3);

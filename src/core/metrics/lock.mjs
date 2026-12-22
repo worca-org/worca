@@ -21,12 +21,11 @@
 import { open, readFile, writeFile, rm, stat, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { sleep } from '../async-util.mjs';
 
 export const LOCK_STALE_MS = 2 * 60_000;
 export const LOCK_HEARTBEAT_MS = 20_000;
 const BREAK_STALE_MS = 30_000;
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }

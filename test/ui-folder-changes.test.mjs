@@ -5,11 +5,14 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { backdropClick, dragOut, pressEscape } from './helpers/popups.mjs';
 import {
   filesWord, changesCounts, folderDoneWords, applyBarModel, renderCountsNode, renderApplyBar, paintApplyBar,
   runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD,
 } from '../ui/public/folder-changes.mjs';
+import { dialogOpen } from '../ui/public/modal-guard.mjs';
 import { doneHeadline } from '../ui/public/run-glance.mjs';
+import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -153,9 +156,9 @@ test('Apply to folder dialog (board 10): the folder, Add / Update / Delete, the 
 
 test('Apply to folder dialog: keyboard, scrim and every error stay inside the dialog', async () => {
   await checkRows([
-    { name: 'Escape is the dialog\'s alone: a document capture listener (the run pages\' Escape) never sees it', run: async () => {
+    { name: 'one Escape closes the dialog and nothing else: the run pages\' capture listener still sees it open and stands down', run: async () => {
       const win = mkDoc().window; const doc = win.document; const page = [];
-      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') page.push('back'); }, true);
+      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dialogOpen(doc)) page.push('back'); }, true);
       const done = openApplyDialog({ doc, fetch: planFetch([]), pipelineId: 'p1' });
       await tick(); await tick();
       keydown(win, doc.querySelector('.fc-cancel'), 'Escape');
@@ -177,11 +180,27 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
       assert.equal(doc.querySelector('.fc-modal'), null);
       assert.deepEqual(calls.map((c) => c[0]), ['GET']);
     } },
-    { name: 'a scrim click cancels', run: async () => {
+    { name: 'a press and release on the scrim cancels; a selection dragged out of the card does not', run: async () => {
       const win = mkDoc().window; const doc = win.document;
       const done = openApplyDialog({ doc, fetch: planFetch([]), pipelineId: 'p1' });
-      doc.querySelector('.fc-modal').dispatchEvent(new win.Event('click', { bubbles: true }));
+      const modal = doc.querySelector('.fc-modal');
+      dragOut(win, modal.querySelector('.fc-dlg-title'), modal);
+      assert.ok(doc.querySelector('.fc-modal'));
+      backdropClick(win, modal);
       assert.equal(await done, null);
+    } },
+    { name: 'while the files are being written neither Escape nor the scrim closes it', run: async () => {
+      const win = mkDoc().window; const doc = win.document;
+      let answer;
+      const done = openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => new Promise((r) => { answer = r; }) }) });
+      await tick(); await tick();
+      doc.querySelector('.fc-go').click();
+      await tick();
+      pressEscape(win);
+      backdropClick(win, doc.querySelector('.fc-modal'));
+      assert.ok(doc.querySelector('.fc-modal'));
+      answer(json(200, { applied: 13, skipped: [] }));
+      assert.deepEqual(await done, { applied: 13, skipped: [] });
     } },
     { name: 'a refused apply says why inside the dialog and lets the person try again', run: async () => {
       const win = mkDoc().window; const doc = win.document;
@@ -198,6 +217,19 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
       assert.equal(settled, false, 'the dialog stays open');
       doc.querySelector('.fc-cancel').click();
       assert.equal(await done, null);
+    } },
+    { name: 'an apply whose answer is lost does not say that nothing was changed; a plan that is lost has nothing to check', run: async () => {
+      const win = mkDoc().window; const doc = win.document;
+      openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => Promise.reject(new TypeError('Failed to fetch')) }) });
+      await tick(); await tick();
+      doc.querySelector('.fc-go').click();
+      await tick(); await tick();
+      assert.equal(doc.querySelector('.fc-err').textContent, UNREACHABLE_DETAIL);
+      assert.doesNotMatch(doc.querySelector('.fc-err').textContent, /Nothing/);
+      doc.querySelector('.fc-cancel').click();
+      openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { plan: () => Promise.reject(new TypeError('Failed to fetch')) }) });
+      await tick(); await tick();
+      assert.equal(doc.querySelector('.fc-err').textContent, UNREACHABLE_READ);
     } },
     { name: 'a refusal a retry cannot fix (already settled, copy gone, changes gone) keeps Apply disabled', run: async () => {
       for (const [code, error] of [['CHANGES_SETTLED', 'These changes were already applied to the folder.'], ['COPY_MISSING', 'The run\'s copy is gone.'],
@@ -271,7 +303,7 @@ test('discardChanges: POST discard; the server\'s reason when it refuses', async
   assert.deepEqual(seen, [['POST', '/api/runs/fcec04e8/discard']]);
   assert.deepEqual(await discardChanges({ fetch: () => json(409, { error: 'The run has not finished.', code: 'RUN_NOT_FINISHED' }), pipelineId: 'x' }), { error: 'The run has not finished.' });
   assert.deepEqual(await discardChanges({ fetch: () => json(500, {}), pipelineId: 'x' }), { error: 'The server answered 500.' });
-  assert.deepEqual(await discardChanges({ fetch: () => Promise.reject(new Error('offline')), pipelineId: 'x' }), { error: 'offline' });
+  assert.deepEqual(await discardChanges({ fetch: () => Promise.reject(new Error('offline')), pipelineId: 'x' }), { error: UNREACHABLE_DETAIL });
 });
 
 test('folder CSS: the bar and dialog use theme tokens, no amber wash, no accent edge', () => {

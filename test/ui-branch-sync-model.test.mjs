@@ -7,10 +7,9 @@ import assert from 'node:assert/strict';
 import {
   ago, syncPillModel, chipState, worstChip, sourceRefNote,
   fetchFailureCopy, ffRefusalCopy, syncStageLabel, syncStageTitle, cssEscape,
-  isSyncableBranchName, fetchedAgo, syncPrefsModel, syncPrefsPatch,
+  fetchedAgo, syncPrefsModel, syncPrefsPatch,
   runOutcomeModel, listRowModel, projectBarModel, wsRollupModel, NO_COMMITS_HINT,
 } from '../ui/public/branch-sync.mjs';
-import { isSafeBranchName } from '../src/core/git-sync.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { backdropClick } from './helpers/popups.mjs';
 
@@ -343,13 +342,6 @@ test('chooseSyncRefusal: diverged → origin; forbidden → Cancel only; fetch-f
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(await p, null);
   assert.equal(w.document.querySelector('.sync-modal'), null);
-});
-
-test('isSyncableBranchName is the twin of git-sync isSafeBranchName (the UI skips the 400)', () => {
-  const names = ['dev', 'main', 'feat/x', 'release/1.0', 'a.b-c_d', 'plus+branch', 'with space', '', '-x', '/x', 'x/', 'x.',
-    'x.lock', 'a/b.lock/c', 'a..b', 'a//b', '.hidden', 'a/.b', 'a'.repeat(256), 'a'.repeat(255), '0123456789abcdef0123456789abcdef01234567',
-    'ümlaut', 'x~1', 'x^', 'x:y', 'x?', 'x*', 'x[', 'x\\y', null, undefined, 7];
-  for (const n of names) assert.equal(isSyncableBranchName(n), isSafeBranchName(n), JSON.stringify(n));
 });
 
 test('syncPrefsModel / syncPrefsPatch: "" follows the instance default (named in the option); a value overrides it', () => {

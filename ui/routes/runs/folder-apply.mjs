@@ -9,6 +9,7 @@ import { actorOf } from '../../../src/core/identity.mjs';
 import { displayPath, worcaHome } from '../../../src/core/projects.mjs';
 import { emitChanged, isFinishingRun, stopMemberServices } from '../../server.mjs';
 import { sendError } from '../http.mjs';
+import { ENDED_SET } from '../../../src/shared/run-status.mjs';
 
 export function register(app) {
 
@@ -16,7 +17,6 @@ export function register(app) {
 // Folder runs (P1 Task 9): Changes, the apply plan, Apply to folder and Discard. The 8-hex pipeline id, no key; every
 // route resolves the member target first (S27). Not in P0's GIT_ONLY_ROUTES: none of them runs git.
 // ---------------------------------------------------------------------------
-const FOLDER_FINISHED = ['done', 'stopped', 'error'];
 function sendFolderError(res, e) {
   if (e instanceof FolderApplyError) return res.status(e.status).json({ error: e.message, code: e.code, ...(e.state ? { state: e.state } : {}) });
   return sendError(res, e);
@@ -28,7 +28,7 @@ async function folderRouteTarget(req, res, { finished = false } = {}) {
   if (!row || row.archived_at) { res.status(404).json({ error: 'pipeline not found' }); return null; }
   const pipelineDir = await runDirForRow(row);
   const t = folderMemberTarget(readPipelineStateById(row.id), req.query.memberKey || null, pipelineDir);
-  if (finished && (isFinishingRun(row.id) || !FOLDER_FINISHED.includes(row.status))) {
+  if (finished && (isFinishingRun(row.id) || !ENDED_SET.has(row.status))) {
     res.status(409).json({ error: 'The run has not finished.', code: 'RUN_NOT_FINISHED' });
     return null;
   }

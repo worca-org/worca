@@ -4,6 +4,7 @@
 import { ledgerRows } from './graph/run-decor.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../src/shared/graph/constants.mjs';
 import { folderDoneWords } from './folder-changes.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 
 /** Node kinds that do work. Flow nodes (and/or/combine/end/task) are free and instant. */
 const WORK_KINDS = new Set(['agent', 'script']);
@@ -95,5 +96,5 @@ export function doneHeadline({ pr = null, checks = null, files = null, changes =
   // A pull request could exist and its status was never read: never "Ready to ship", never "no PR".
   if (p === 'UNKNOWN') return 'PR status unknown';
   if (files === 0 || p === 'PENDING' || p === 'UNAVAILABLE' || checks == null) return 'Finished';
-  return checks === 0 ? 'Ready to ship' : 'Ready to review';
+  return checks === 0 ? doneStatusWord('ready') : 'Ready to review';
 }

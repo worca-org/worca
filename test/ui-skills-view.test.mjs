@@ -12,6 +12,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -217,6 +218,12 @@ test('View SKILL.md opens a read-only sheet (fetched once per entry); a failed r
   const err = failed.sheet.opened.body.querySelector('.empty-line.is-err');
   assert.match(err.textContent, /Could not load SKILL\.md.*SKILL\.md not found.*Nothing changed\./);
   assert.ok(err.querySelector('[data-act="retry-md"]'));
+  failed.sheet.close();
+  const offline = mount({ over: { [`GET /api/skills/${encodeURIComponent(id)}/skill-md`]: { ok: false, status: 0, data: { error: UNREACHABLE_READ } } } });
+  await offline.ctl.show('skills');
+  click(rowOf(offline.host, id).querySelector('[data-skill-md]'));
+  await settle();
+  assert.match(offline.sheet.opened.body.querySelector('.empty-line.is-err').textContent, /SKILL\.mdWorca's server could not be reached\. Nothing changed\./);
 });
 
 test('the hooks words are the library\'s (P1 SKILL_HOOKS_TEXT): one wording on every surface', () => {
@@ -419,6 +426,31 @@ test('Check for updates → what changed → Update applies the stage; nothing n
   await afterClose();
   assert.deepEqual(shut.writes().at(-1), ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined]);
   assert.equal(shut.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/skills').length, 2, 'the row\'s badge is read again');
+  // Closed while the Update is out: the stage is being moved, so it is not discarded, unless the Update is refused.
+  for (const { name, answer, ended } of [
+    { name: 'applied', answer: { ok: true, status: 200, data: { ok: true } }, ended: ['POST', P, { stage: 'abcdefabcdefabcd' }] },
+    { name: 'refused', answer: { ok: false, status: 500, data: { error: 'the disk is full' } }, ended: ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined] },
+  ]) {
+    let release;
+    const mid = mount({ over: { [`POST ${P}/preview`]: { ok: true, status: 200, data: diff }, [`POST ${P}`]: new Promise((r) => { release = r; }) } });
+    let closed = null;
+    mid.modal.afterClose = (fn) => { closed = fn; };
+    mid.modal.shows = (n) => !!mid.modal.opened && mid.modal.opened.body.contains(n);
+    await mid.ctl.show('skills');
+    click(rowOf(mid.host, id).querySelector('[data-skill-update]'));
+    await settle();
+    const updating = action(mid.modal, 'Update')();
+    assert.equal(mid.modal.opened.body.querySelector('.form-msg').textContent, 'Updating release-notes…', 'why Cancel waits');
+    await settle();
+    mid.modal.close();
+    await closed();
+    assert.deepEqual(mid.writes().at(-1), ['POST', P, { stage: 'abcdefabcdefabcd' }], `${name}: the stage an Update is moving stays`);
+    release(answer);
+    await updating;
+    assert.deepEqual(mid.writes().at(-1), ended, name);
+    assert.equal(mid.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/skills').length, 2, `${name}: the catalog is read again`);
+    if (name === 'refused') assert.match(mid.host.querySelector('.form-msg').textContent, /the disk is full/, 'the page says it: the dialog is gone');
+  }
   const bad = mount({ over: { [`POST ${P}/preview`]: { ok: true, status: 200, data: { ...diff, inspection: { ...ins, problems: ['more than 300 files'] } } } } });
   await bad.ctl.show('skills');
   click(rowOf(bad.host, id).querySelector('[data-skill-update]'));

@@ -3,6 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { discardPrompt, keepEditing } from './helpers/popups.mjs';
 import { createConnectorLayers } from '../ui/public/mcp-servers/connectors-layers.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -56,6 +57,32 @@ test('the Close button is a dismissal', async () => {
   doc.querySelector('.mk-dlg-close').click();
   await tick();
   assert.equal(n, 1);
+});
+
+test('Escape while an action is out is Cancel: a changed dialog or sheet closes unasked; once it answered, Escape asks again', async () => {
+  for (const [kind, id] of [['modal', 'mk-dialog'], ['sheet', 'mk-sheet']]) {
+    const { window, doc, [kind]: layer } = world();
+    const b = body(doc, '');
+    const inp = b.appendChild(doc.createElement('input'));
+    const releases = [];
+    const answer = () => new Promise((r) => releases.push(r));
+    const edit = () => { inp.value += 'x'; inp.dispatchEvent(new window.Event('input', { bubbles: true })); };
+    layer.open('A', b, [['Cancel', 'btn', () => layer.close()], ['Save', 'btn btn-primary', answer]]);
+    edit();
+    const save = [...doc.querySelectorAll(`.${id}-foot button`)][1];
+    save.click();
+    releases.shift()();
+    await tick();
+    esc(doc, id);
+    assert.ok(discardPrompt(doc), `${kind}: the action answered and it stayed open: its edit is asked about`);
+    keepEditing(doc);
+    await tick();
+    save.click();
+    esc(doc, id);
+    assert.equal(discardPrompt(doc), null, `${kind}: the steps after it would go on behind a question`);
+    assert.equal(layer.shows(b), false, `${kind}: closed`);
+    releases.shift()();
+  }
 });
 
 test('shows(node) is true only while open; a second open replaces the first without its afterClose', () => {

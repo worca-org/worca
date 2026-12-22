@@ -4,15 +4,15 @@
 // renderer, the projection, answer collection — walks through here so they agree on
 // which items exist and which fields are live.
 import { ASK_CATALOG_VERSION, isKnownWidget } from './catalog.mjs';
+import { isObj } from '../is.mjs';
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
 /** The item that actually renders on a host with this catalog: the item itself, its
  *  `fallback` (recursively), or null when neither is renderable. */
 export function effectiveItem(item, catalogVersion = ASK_CATALOG_VERSION) {
-  for (let cur = item, hops = 0; isObject(cur) && hops < 4; cur = cur.fallback, hops += 1) {
-    const needs = isObject(cur.requires) && Number.isInteger(cur.requires.askCatalog) ? cur.requires.askCatalog : 1;
+  for (let cur = item, hops = 0; isObj(cur) && hops < 4; cur = cur.fallback, hops += 1) {
+    const needs = isObj(cur.requires) && Number.isInteger(cur.requires.askCatalog) ? cur.requires.askCatalog : 1;
     if (isKnownWidget(cur.widget) && needs <= catalogVersion) return cur;
   }
   return null;
@@ -20,7 +20,7 @@ export function effectiveItem(item, catalogVersion = ASK_CATALOG_VERSION) {
 
 /** Child item arrays of a layout widget; [] for everything else. */
 export function childrenOf(item) {
-  if (!isObject(item)) return [];
+  if (!isObj(item)) return [];
   if (item.widget === 'group') return [list(item.children)];
   if (item.widget === 'columns') return list(item.columns).map(list);
   if (item.widget === 'tabs') return list(item.tabs).map((t) => list(t && t.children));
@@ -38,9 +38,9 @@ export function walkLayout(layout, fn, parents = []) {
 
 /** `{ field: value }` or `{ field: [v1, v2] }`, equality only, all keys must hold. */
 export function whenOk(when, values) {
-  if (!isObject(when)) return true;
+  if (!isObj(when)) return true;
   // own values only: an inherited `constructor` is not something the human answered
-  const got = (field) => (isObject(values) && Object.hasOwn(values, field) ? values[field] : undefined);
+  const got = (field) => (isObj(values) && Object.hasOwn(values, field) ? values[field] : undefined);
   return Object.entries(when).every(([field, want]) => (
     Array.isArray(want) ? want.includes(got(field)) : got(field) === want));
 }

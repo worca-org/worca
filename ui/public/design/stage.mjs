@@ -18,6 +18,8 @@ import { createHud } from './hud.mjs';
 import { createAgentsPanel, createDotTip } from './agents-panel.mjs';
 import { icon } from '../icons.mjs';
 import { createDotOrbs } from '../dot-orb.mjs';
+import { h } from '../dom.mjs';
+import { jsonFetch } from '../http.mjs';
 
 // L4.9: the desktop page width before a plan names its canvas. A deck or a video is always 1920×1080 (a video at 60
 // fps), so its first `hello` has a height too.
@@ -138,12 +140,7 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   let pendingView = null;
   let reclamp = null;
 
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   // The head: the state word, the viewport switch (web only), and the slot P6's Export menu takes.
   const head = make('div', 'dz-stage-head');
@@ -199,18 +196,7 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   wrap.append(frameBox, empty, standby, lost);
   host.append(head, wrap);
 
-  async function post(url, body) {
-    const res = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
-    if (!res.ok) {
-      const err = new Error(typeof data?.error === 'string' && data.error ? data.error : `Request failed (${res.status})`);
-      if (typeof data?.code === 'string') err.code = data.code;
-      err.status = res.status;
-      throw err;
-    }
-    return data;
-  }
+  const post = (url, body) => jsonFetch('POST', url, body, { fetch: fetchFn });
 
   // Every frame host mint goes to the route; the answer is kept for the stage's own fetches of draft files.
   async function mint() {

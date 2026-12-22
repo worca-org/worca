@@ -13,6 +13,8 @@ import { brokerEnabled } from './broker-client.mjs';
 import { sniffMime } from './ask-files.mjs';
 import { imageSize } from './ask/show-files.mjs';
 import { readBodyCapped } from './http-body.mjs';
+import { abortError } from './async-util.mjs';
+import { isMaskedEcho } from '../shared/is.mjs';
 import { IMAGE_SERVICES, IMAGE_SHAPES, IMAGE_SIZE, IMAGE_ASPECT, IMAGES_MAX_PROMPT, originOf } from '../shared/image-services.mjs';
 
 export { IMAGES_MAX_PROMPT };
@@ -46,7 +48,7 @@ export class ImagesError extends Error {
 }
 
 /** What a caller's stop rejects with: never an ImagesError, never the words of a §7 reason. */
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+const stopError = () => abortError('This operation was aborted');
 
 /** Ready = an address, a model, a price (0 counts), and a key that resolves, or no key on a local or private address. */
 function readyOf(c) {
@@ -133,7 +135,7 @@ function endpoint(typed) {
   let apiKey = '';
   let varRefused = false;
   let fromStored = false;
-  if (typeof t.apiKey === 'string' && t.apiKey.trim() && !t.apiKey.startsWith('••')) {
+  if (typeof t.apiKey === 'string' && t.apiKey.trim() && !isMaskedEcho(t.apiKey)) {
     const typedKey = t.apiKey.trim();
     const mayRead = !brokerEnabled() && ((typedKey === stored.apiKey && sameOrigin(c.baseUrl, stored.baseUrl))
       || sameOrigin(c.baseUrl, IMAGE_SERVICES[c.service].baseUrl) || isLoopback(c.baseUrl));
@@ -199,7 +201,7 @@ async function mockPicture({ prompt, shape, signal, c, t0 }) {
   const delay = /\bMOCK_DELAY_MS=(\d+)\b/.exec(prompt);
   const n = delay ? Number(delay[1]) : 0;
   if (n > 0 && n <= MOCK_DELAY_MAX_MS) {
-    try { await sleep(n, undefined, { signal }); } catch { throw abortError(); }
+    try { await sleep(n, undefined, { signal }); } catch { throw stopError(); }
   }
   if (/\bMOCK_REFUSE\b/.test(prompt)) throw new ImagesError('the image service refused this description: mock', 502);
   const [w, h] = MOCK_SIZE[shape];
@@ -215,7 +217,7 @@ async function mockPicture({ prompt, shape, signal, c, t0 }) {
 export async function generatePicture({ prompt, shape, fetch, signal, typed, timeoutMs = IMAGES_TIMEOUT_MS, mock } = {}) {
   const t0 = performance.now();
   // (0) A stop before the start: nothing is called.
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw stopError();
   // (1) The ask itself.
   const problem = pictureAskProblem({ shape, prompt });
   if (problem) throw new ImagesError(problem, 400);
@@ -290,7 +292,7 @@ export async function generatePicture({ prompt, shape, fetch, signal, typed, tim
     return { bytes, ext: size.ext, w: size.w, h: size.h, model: c.model, ms: Math.round(performance.now() - t0), costUsd };
   } catch (err) {
     // (10) The one place a throw is classified: the caller's stop, then the deadline, then the reasons.
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     if (deadlineFired) throw new ImagesError(`the image service did not answer in ${Math.max(1, Math.round(timeoutMs / 1000))} s`, 504);
     if (err instanceof ImagesError) throw err;
     throw new ImagesError(UNREACHABLE);

@@ -1,7 +1,7 @@
 // ui/public/graph/save-dialog.mjs
 // The composer's save modal — a real <dialog>, never window.prompt. Pure
 // renderer: it returns a DETACHED dialog; composer.mjs mounts it and owns the POST.
-function h(doc, tag, cls, text) { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+import { h } from '../dom.mjs';
 
 export function renderSaveDialog({ name = '', domain = '', domains = [], title = 'Save pipeline', note = '', doc = globalThis.document } = {}) {
   const dlg = doc.createElement('dialog');

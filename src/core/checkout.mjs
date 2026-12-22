@@ -4,11 +4,13 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { dirname, basename, join, resolve, sep } from 'node:path';
+import { dirname, basename, join, resolve } from 'node:path';
 import { getDb, tx } from './db.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { worcaHome } from './projects.mjs';
 import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, runGitCapture } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
   readStoreMeta, runRootSweepLookups, projectDirOfRow as projectDirOfSavedRow } from './artifacts.mjs';
@@ -20,25 +22,17 @@ import { terminalPidFile } from './terminal/paths.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { fastForwardTo } from './git-sync.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 
 const execFileP = promisify(execFile);
-const FINISHED = new Set(['done', 'stopped', 'error']);
-const locks = new Map();                           // runId -> Promise (double-click safe, per process)
-const withLock = (id, fn) => {
-  const prev = locks.get(id) || Promise.resolve();
-  const next = prev.catch(() => {}).then(fn);
-  // The stored tail swallows the rejection (the caller gets it from `next`), so a refusal is never unhandled.
-  const tail = next.catch(() => {}).finally(() => { if (locks.get(id) === tail) locks.delete(id); });
-  locks.set(id, tail);
-  return next;
-};
-/** #620: the same per-run lock, so Update branch never races a Check out / Discard of the run. */
-export const withRunLock = withLock;
+const runLocks = createKeyedQueue();
+/** One job per run at a time in this process: a double click is safe, and Update branch (#620) never races a Check out or
+ *  a Discard of the run. */
+export const withRunLock = (id, fn) => runLocks.run(id, fn);
 const cerr = (msg, code, extra = {}) => Object.assign(new Error(msg), { code, ...extra });
 const parse = (t) => { if (t && typeof t === 'object') return t; try { return JSON.parse(t); } catch { return null; } };
 /** D27: git prints realpaths; the Worca home or a temp dir may sit behind a symlink (/var → /private/var). */
 export const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
-const isUnder = (child, parent) => { const c = canon(child); const p = canon(parent); return c === p || c.startsWith(p + sep); };
 
 /** Runs with a live action process or an open terminal (#573): the cap and until-pr never touch their checkout. */
 export const busyRunIds = (extra = []) => new Set([
@@ -87,7 +81,7 @@ export function checkoutPathFor(row, member) {
 function assertEligible(row, isLive) {
   if (!row || row.archived_at) throw cerr('pipeline not found', 'NOT_FOUND');
   assertNotTestRow(row);
-  if (isLive(row.id) || !FINISHED.has(row.status)) throw cerr('Check out is available once the run has finished.', 'NOT_FINISHED');
+  if (isLive(row.id) || !ENDED_SET.has(row.status)) throw cerr('Check out is available once the run has finished.', 'NOT_FINISHED');
   if (retainedWorkFor(row)) throw cerr('This run kept uncommitted work in its worktree. Recover or discard it first.', 'RETAINED');
 }
 
@@ -106,7 +100,7 @@ async function pruneWorktrees(projectDir) {
  * br.worktreeDir, which teardown and the run-root sweep may delete), and Discard only unlinks it.
  */
 export function checkoutRun(opts) {
-  return withLock(opts.id, () => checkoutRunUnderLock(opts));
+  return withRunLock(opts.id, () => checkoutRunUnderLock(opts));
 }
 
 /** Checkout implementation for callers that already hold `withRunLock(id)`; never call it unlocked. */
@@ -166,7 +160,7 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       stampCheckout(row, dirOf, { at: new Date().toISOString(), by, policy, fresh: kept.filter((k) => k.fresh).map((k) => k.m.projectKey),
         external: kept.filter((k) => k.external).map((k) => k.m.projectKey) });
       const own = kept.filter((k) => !k.external);
-      if (own.some((k) => isUnder(k.target, join(worcaHome(), 'runs', row.id)))) await writeCheckoutManifest(row, own, policy);
+      if (own.some((k) => pathInside(canon(join(worcaHome(), 'runs', row.id)), canon(k.target)))) await writeCheckoutManifest(row, own, policy);
       if (own.length) appendAuditById(row.id, `Checked out ${own.map((k) => `\`${k.feature}\``).join(', ')} (${policy}).`, { actor: by });
       for (const k of kept.filter((x) => x.external)) appendAuditById(row.id, `Linked ${k.target} as the checkout of \`${k.feature}\` (the branch was already checked out there).`, { actor: by });
     }
@@ -260,7 +254,7 @@ async function patchDirFor(id) {
 
 /** Stop services (callback), snapshot dirty work, remove the checkout, clear the marker. Branch kept. */
 export function discardCheckout({ id, members = null, force = false, stopServices = async () => {}, by = null }) {
-  return withLock(id, async () => {
+  return withRunLock(id, async () => {
     const row = findPipelineRowById(id);
     if (!row) throw cerr('pipeline not found', 'NOT_FOUND');
     const recs = (checkoutRecordsFor(row)?.members || []).filter((m) => !members || members.includes(m.projectKey));
@@ -362,7 +356,7 @@ export async function fastForwardSource({ projectDir, base, to, message = null, 
   if ((busy || busyRunIds()).has(id)) {
     return { ...r, holder: id, error: `${base} is checked out in the local copy of run ${id}, which has a running action or an open terminal` };
   }
-  return withLock(id, async () => {
+  return withRunLock(id, async () => {
     // A Discard that took the lock first removed the checkout: the branch is free, so the plain fast-forward runs.
     if (ownedCheckoutsAt({ projectDir, branch: base, holder }).length !== 1) return fastForwardTo(projectDir, { base, to, message });
     const inCopy = await fastForwardTo(holder, { base, to, message });
@@ -392,7 +386,7 @@ export async function freeBranchCheckout({ projectDir, branch, busy = new Set(),
 export async function releaseCheckoutForArchive({ id, stopServices = async () => {}, by = null }) {
   const row = findPipelineRowById(id);
   // A live or test row is left to archivePipeline's own refusal; nothing is touched first.
-  if (!row || isTestRow(row) || retainedWorkFor(row) || !FINISHED.has(String(row.status || '').toLowerCase())) return { released: [] };
+  if (!row || isTestRow(row) || retainedWorkFor(row) || !ENDED_SET.has(String(row.status || '').toLowerCase())) return { released: [] };
   const recs = checkoutRecordsFor(row)?.members || [];
   if (!recs.length) return { released: [] };
   for (const rec of recs) {

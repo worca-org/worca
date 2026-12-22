@@ -8,10 +8,10 @@
 // R7's fallback (tools/spikes/design-stage-r7-r20/RESULTS.md): WebKit trails a sandboxed frame's scroll by a 50 ms
 // frame, so the marks hide while the scroll moves and come back once it rests. The cursors stay.
 
+import { svg } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { guideSpan } from './kind-view.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 // The mock's `_arrow`, drawn 16 by 17 by `.dz-cursor > svg` (scale 1.14).
 const ARROW = 'M0 0L4.4 14.6L7.2 8.6L13.8 6.2Z';
 
@@ -138,16 +138,12 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
   function makeCursor(id, crew) {
     const el = doc.createElement('div');
     el.className = 'dz-cursor';
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 14 15');
-    const path = doc.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', ARROW);
-    svg.append(path);
+    const arrow = svg(doc, 'svg', { viewBox: '0 0 14 15' }, svg(doc, 'path', { d: ARROW }));
     const label = doc.createElement('span');
     label.className = 'dz-cursor-label';
     const text = doc.createTextNode('');
     label.append(text);
-    el.append(svg, label);
+    el.append(arrow, label);
     agentOf.set(el, id);
     const cur = { id, el, label, text, icon: null, parked: 0, crew: null, x: 0, y: 0, entering: null, tx: 0, ty: 0 };
     setCrew(cur, crew);

@@ -7,8 +7,9 @@
 // garbage JSON degrades to an empty valid document. Only an unwritable output path throws.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { readJsonFile } from './json-file.mjs';
+import { isObj } from '../shared/is.mjs';
 
-const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** The value of the `<!-- worca:<name>=<value> -->` line of a brief, or null. LF or CRLF. */
 export function briefMarker(text, name) {
@@ -22,15 +23,6 @@ export function briefMarker(text, name) {
 
 async function readText(path) {
   try { return await readFile(path, 'utf8'); } catch { return ''; }
-}
-
-/** `text` without a leading byte-order mark — compared by code point, so the source holds neither an
- *  escape sequence nor the invisible character itself. */
-const noBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-
-async function readJson(path) {
-  if (!path) return null;
-  try { return JSON.parse(noBom(await readFile(path, 'utf8'))); } catch { return null; }
 }
 
 async function writeJson(path, doc) {
@@ -49,7 +41,7 @@ function surveyMember(status, role) {
  *  with the role "Mock role for <key>" and no facts; every other member is `skipped`.
  *  @returns {Promise<{doc:object, investigated:number, skipped:number}>} */
 export async function writeMockSurvey({ briefPath, outPath }) {
-  const extract = await readJson(briefMarker(await readText(briefPath), 'extract'));
+  const extract = await readJsonFile(briefMarker(await readText(briefPath), 'extract'), null);
   const members = isObj(extract?.members) ? extract.members : {};
   const doc = { version: 1, members: {} };
   let investigated = 0;
@@ -70,7 +62,7 @@ export async function writeMockSurvey({ briefPath, outPath }) {
  *  of it confirmed as a use (entry, file, line, match), nothing rejected, no other relations.
  *  @returns {Promise<{doc:object, uses:number}>} */
 export async function writeMockUsage({ briefPath, outPath }) {
-  const catalog = await readJson(briefMarker(await readText(briefPath), 'catalog'));
+  const catalog = await readJsonFile(briefMarker(await readText(briefPath), 'catalog'), null);
   const keys = isObj(catalog?.members) ? Object.keys(catalog.members).sort() : [];
   const candidates = isObj(catalog?.candidates) ? catalog.candidates : {};
   const doc = { version: 1, members: {} };
@@ -94,7 +86,7 @@ export async function writeMockUsage({ briefPath, outPath }) {
  *  member whose role is missing or blank, no coordination notes, no order notes.
  *  @returns {Promise<{doc:object}>} */
 export async function writeMockSynthesis({ briefPath, outPath }) {
-  const map = await readJson(briefMarker(await readText(briefPath), 'map'));
+  const map = await readJsonFile(briefMarker(await readText(briefPath), 'map'), null);
   const members = (Array.isArray(map?.members) ? map.members : []).filter((m) => isObj(m) && typeof m.key === 'string' && m.key);
   const roles = {};
   for (const m of members) if (!(typeof m.role === 'string' && m.role.trim())) roles[m.key] = `Mock role for ${m.key}`;

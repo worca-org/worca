@@ -2,12 +2,15 @@
 // slice 3): New group (Select › Group N, or Add to group… › New group) and Rename group (a chat group row's ⋯). The
 // shared dialog anatomy (dialog-layout.mjs), built the way keys-sheet.mjs builds its sheet. While smartRunNaming is on,
 // the name field takes Smart run naming's states (smart-naming.mjs createSuggestedName: shimmer, Suggested chip, Suggest
-// again ⌥R, Clear); off, a plain field. ⌘↵ saves, Esc closes and hands the focus back. `adapter` is the list's routes:
+// again ⌥R, Clear); off, a plain field. ⌘↵ saves, Esc closes (a typed name asks first) and hands the focus back.
+// `adapter` is the list's routes:
 // { suggest(signal), create({ name, nameSource }), rename?(id, { name, nameSource }) }, each answering parsed JSON,
 // { error } on a refusal or { aborted: true }. Its classes and ids keep the .chat-group-* names it had in the Chats column.
 import { layoutDialog } from './dialog-layout.mjs';
 import { createSuggestedName } from './smart-naming.mjs';
 import { keyHint, isMac } from './list-keys.mjs';
+import { button, h } from './dom.mjs';
+import { openModal } from './modal-guard.mjs';
 
 export const GROUP_NAME_MAX = 120;   // the stores' group name limit (CHAT_GROUP_NAME_MAX, run-groups.mjs)
 
@@ -15,8 +18,7 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
   opener = null, fallback = null, onDone = () => {} }) {
   const win = doc.defaultView;
   const mac = isMac(win);
-  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
+  const el = (tag, cls, text) => h(doc, tag, cls, text);
   const rename = mode === 'rename';
 
   const modal = el('div', 'viewer-modal chat-group-modal');
@@ -41,10 +43,10 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
   let retry = null, clear = null;
   if (suggestOn) {
     const acts = el('span', 'sn-actions');
-    retry = btn('sn-btn');
+    retry = button(doc, null, { cls: 'sn-btn' });
     retry.setAttribute('aria-label', 'Suggest again');
     retry.title = `Suggest again (${keyHint(['alt', 'R'], mac)})`;
-    clear = btn('sn-btn');
+    clear = button(doc, null, { cls: 'sn-btn' });
     clear.setAttribute('aria-label', 'Clear suggestion');
     clear.title = 'Clear suggestion';
     acts.append(retry, clear);
@@ -56,14 +58,13 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
   err.setAttribute('role', 'alert');
   err.hidden = true;
   const actions = el('div', 'chat-group-foot');
-  const cancel = btn('btn btn-quiet', 'Cancel');
-  const ok = btn('btn btn-primary', rename ? 'Rename' : 'Create group');
+  const cancel = button(doc, 'Cancel', { variant: 'quiet' });
+  const ok = button(doc, rename ? 'Rename' : 'Create group', { variant: 'primary' });
   ok.title = keyHint(['mod', 'Enter'], mac);
   actions.append(cancel, ok);
   card.append(...[title, sub, label, adorn, hint, err, actions].filter(Boolean));
   layoutDialog(card, { head: [title], foot: [err, actions] });
   modal.append(card);
-  doc.body.append(modal);
 
   const field = suggestOn ? createSuggestedName({ doc, input, chipSlot, hint, retry, clear, icon,
     suggest: (signal) => adapter.suggest(signal) }) : null;
@@ -93,32 +94,23 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     done();
     onDone(r.group, r);
   }
+  // Only a typed name is a change: a suggested one, or the empty field a new suggestion waits in, is nobody's typing.
+  const { guard, done: leave } = openModal(doc, { kind: 'form', modal, card, close: done, opener, fallback, first: input,
+    busy: () => busy, isDirty: () => guard.changed() && (!field || field.state() === 'edited') });
   function done() {
     win.removeEventListener('keydown', onKey, true);
     field?.dispose();
-    modal.remove();
-    const back = opener && opener.isConnected ? opener : (typeof fallback === 'function' ? fallback() : null);
-    if (back && typeof back.focus === 'function') back.focus();
+    leave();
   }
   function onKey(e) {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); return; }
-    if (e.key === 'Tab') {   // aria-modal: Tab and ⇧Tab cycle inside the card
-      const stops = [...card.querySelectorAll('input, button')].filter((n) => !n.disabled && !n.hidden);
-      const i = stops.indexOf(doc.activeElement);
-      const next = e.shiftKey ? (i <= 0 ? stops.length - 1 : i - 1) : (i < 0 || i === stops.length - 1 ? 0 : i + 1);
-      e.preventDefault();
-      stops[next]?.focus();
-      return;
-    }
+    if (!guard.isTop()) return;   // the "Discard changes?" question has the keys
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing) { e.preventDefault(); void save(); return; }
     if (field && e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyR') { e.preventDefault(); void field.run(); }
   }
   win.addEventListener('keydown', onKey, true);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.isComposing) { e.preventDefault(); void save(); } });
   input.addEventListener('input', () => { err.hidden = true; });
-  modal.addEventListener('click', (e) => { if (e.target === modal) done(); });
-  cancel.addEventListener('click', done);
+  cancel.addEventListener('click', () => guard.cancel());
   ok.addEventListener('click', () => { void save(); });
-  input.focus();
   return { el: modal, close: done };
 }

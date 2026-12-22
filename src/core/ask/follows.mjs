@@ -10,14 +10,13 @@
 // link's or a member's alike; a restored run comes back on the next read. Live ones come first, oldest first; then the
 // newest ended ones (a gone run takes none of their places).
 // Pure: the route hands the links (listRunLinks), the sequences (sequencesOfThread) and the two probes in.
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
 /** How many ended runs the column keeps, newest first. */
 export const FOLLOWS_ENDED_KEPT = 3;
 /** The most cards the column holds. */
 export const FOLLOWS_MAX = 12;
 
-/** A stored run status that means the run has ended (run-model's ENDED, which it does not export). */
-const ENDED_STATUS = new Set(['done', 'stopped', 'error']);
 /** A sequence that has ended (a stopped one waits on an answer). */
 const ENDED_SEQUENCE = new Set(['done', 'canceled']);
 /** A sequence member whose run has ended, or that never runs. */
@@ -58,7 +57,7 @@ export function followsOf({ links = [], sequences = [], runOf = () => null, isLi
     const live = !!isLive({ id: liveId, pipelineId: run });
     // With a row, the run ended when it is not live and its stored status says so. With no row yet, the link's own
     // status decides; and a link with no row, no live run and no ended status is ended too: its run is gone.
-    const ended = row ? !live && ENDED_STATUS.has(str(row.status)) : ENDED_STATUS.has(str(l.status)) || !live;
+    const ended = row ? !live && ENDED_SET.has(str(row.status)) : ENDED_SET.has(str(l.status)) || !live;
     out.push({ key, kind: 'run', run, liveId, sequence: null, title: str(row && row.title) || 'Run',
       project: (row && str(row.project)) || null, origin: str(l.origin) || 'track', cardId, ended, at: str(l.createdAt) });
   }

@@ -16,14 +16,14 @@
 // with test hooks mirroring plugin-shim.mjs setMockSourceResponses.
 
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { PluginOpError, pluginChildSpawn, killPluginChild, warnWithheldProxy } from '../plugin-shim.mjs';
-import { normalizeManifest, negotiatedApi } from '../plugin-manifest.mjs';
+import { negotiatedApi } from '../plugin-manifest.mjs';
+import { pluginManifest } from '../plugin-manifest-read.mjs';
 import { WORCA_PLUGIN_API } from '../plugin-api.mjs';
-import { readPluginsLock, pluginCurrentDir } from '../plugins-lock.mjs';
+import { enabledPlugins, pluginCurrentDir } from '../plugins-lock.mjs';
 import { readPluginConfig, readPluginState, writePluginState } from '../plugin-config.mjs';
 import { encodeFrame, decodeFrame, isValidMessage, isValidSendOptions, isValidHistory, CONTROL_LIMITS, MAX_FRAME_BYTES, INBOUND_LIMITS, FILE_REF_RE, FILE_LIMITS } from './channel-protocol.mjs';
 import { redactMessengerTokens } from './redact.mjs';
@@ -91,19 +91,12 @@ export function withoutControls(message) {
  * the supervisor needs to spawn and what the UI needs to display.
  */
 export function discoverChannels() {
-  let lock;
-  try { lock = readPluginsLock(); } catch { return []; }
   const out = [];
-  for (const name of Object.keys(lock).sort()) {
-    if (lock[name]?.enabled === false) continue;
+  for (const name of enabledPlugins({ blank: true })) {
     const dir = pluginCurrentDir(name);
-    let manifest;
-    try {
-      const norm = normalizeManifest(JSON.parse(readFileSync(join(dir, 'worca-cc-plugin.json'), 'utf8')), { dir });
-      if (!norm.ok) continue;
-      manifest = norm.manifest;
-    } catch { continue; }
-    for (const ch of manifest.chatChannels || []) {
+    const { manifest } = pluginManifest(name);
+    if (!manifest) continue;
+    for (const ch of manifest.chatChannels) {
       const missing = (ch.configSchema || [])
         .filter((f) => f.required)
         .filter((f) => {
@@ -185,7 +178,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
   // Bounded outbound frame queue: drop-oldest at MAX_OUT_QUEUE, counted; a
   // dropped send RPC rejects immediately instead of hanging to timeout.
   const writeFrame = (w, frame) => {
-    if (!w.proc || w.proc.killed) throw new PluginOpError('plugin', 'worker is not running');
+    if (!w.proc?.stdin || w.proc.killed) throw new PluginOpError('plugin', 'worker is not running');
     if (w.backpressured || w.outQueue.length) {
       w.outQueue.push(frame);
       while (w.outQueue.length > MAX_OUT_QUEUE) {
@@ -286,13 +279,14 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.spawnedAt = Date.now();
     w.statusSinceSpawn = false;
 
-    proc.stdin.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
+    // Out of file handles, the child has no streams and only its 'error' comes (heard below).
+    proc.stdin?.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
     let stderrTail = '';
-    proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d).slice(-32_000); });
+    proc.stderr?.setEncoding('utf8');
+    proc.stderr?.on('data', (d) => { stderrTail = (stderrTail + d).slice(-32_000); });
 
-    const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
-    rl.on('line', (line) => {
+    const rl = proc.stdout ? createInterface({ input: proc.stdout, crlfDelay: Infinity }) : null;
+    rl?.on('line', (line) => {
       if (Buffer.byteLength(line, 'utf8') > MAX_FRAME_BYTES) {
         log('error', `[chat:${w.key}] oversize frame; protocol violation, restarting worker`);
         kill();
@@ -719,8 +713,8 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         let settled = false;
         const timer = setTimeout(() => { settled = true; killPluginChild(proc, run.user); rejectCheck(new PluginOpError('timeout', `validateConfig timed out after ${timeoutMs}ms`)); }, timeoutMs);
         timer.unref?.();
-        proc.stdout.setEncoding('utf8');
-        proc.stdout.on('data', (d) => { stdout += d; });
+        proc.stdout?.setEncoding('utf8');
+        proc.stdout?.on('data', (d) => { stdout += d; });
         proc.on('exit', () => {
           if (settled) return;
           clearTimeout(timer);
@@ -734,9 +728,9 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
           clearTimeout(timer);
           rejectCheck(new PluginOpError('plugin', `validateConfig child failed: ${err?.message || err}`));
         });
-        proc.stdin.on('error', () => { /* EPIPE on dying child: exit/error handlers own it */ });
+        proc.stdin?.on('error', () => { /* EPIPE on dying child: exit/error handlers own it */ });
         try {
-          proc.stdin.write(encodeFrame({
+          proc.stdin?.write(encodeFrame({
             type: 'hello',
             apiVersion: entry.apiVersion,
             plugin, channelId,

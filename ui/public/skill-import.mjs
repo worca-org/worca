@@ -5,6 +5,7 @@
 // stages and commits (POST /api/skills/import/preview, POST /api/skills/import); a stage left by Back, Cancel or the
 // dialog's own Close is discarded (DELETE /api/skills/import/<stage>). A hosted Worca offers only Git URL and Paste.
 // `modal` is app.js's #plugin-modal shell (`afterClose`: its header Close runs the step's Cancel).
+import { button, h } from './dom.mjs';
 
 export const SKILL_CONSENT = 'Worca copies these files into its library. Agents may read them and run the scripts where their guardrails allow.';
 // Honest copy for what no guardrail stops (user decision U2; the hooks line, U1, is the library's own `hooks` finding text).
@@ -21,18 +22,6 @@ const FLAGS = {
 };
 
 const enc = encodeURIComponent;
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function button(doc, cls, label, data = {}) {
-  const b = h(doc, 'button', cls, label);
-  b.type = 'button';
-  Object.assign(b.dataset, data);
-  return b;
-}
 const kB = (n) => `${(n / 1024).toFixed(1)} kB`;
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 // A link that stays inside the folder is imported as a copy of its target (P1 lists it among the files); only a link
@@ -111,10 +100,11 @@ export function sourceOf(form) {
   return form.home ? { kind: 'home', name: form.home } : 'pick one of your Claude Code skills';
 }
 
-/** Open the Import skill modal. `onDone({ id, name })` runs after a successful Import (the modal is closed).
+/** Open the Import skill modal. `onDone({ id, name })` runs after a successful Import (the modal is closed);
+ *  `onRefused(text)` after one refused once the modal was closed.
  *  `folderImports: false` (a hosted Worca, GET /api/skills) offers only Git URL and Paste. `modal.shows(node)`, when the
  *  shell has it (app.js), says whether `node` is still on screen: the modal's own Close or a tab switch closed it. */
-export function openSkillImport({ api, modal, onDone = () => {}, doc = globalThis.document, folderImports = true }) {
+export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () => {}, doc = globalThis.document, folderImports = true }) {
   const sources = folderImports ? SOURCES : SOURCES.filter(([k]) => k === 'git' || k === 'paste');
   const form = { src: sources[0][0], path: '', url: '', ref: '', subdir: '', pname: '', content: '', home: '' };
   let homeList = null;   // GET /api/skills/home, read when that source is first shown
@@ -165,7 +155,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, doc = globalThi
     if (form.src === 'dir') {
       const row = h(doc, 'div', 'sk-row-input');
       const path = input('path', 'Folder', { placeholder: 'the folder that holds SKILL.md' });
-      const browse = button(doc, 'btn btn-sm', 'Browse…', { impBrowse: '' });
+      const browse = button(doc, 'Browse…', { size: 'sm', data: { impBrowse: '' } });
       browse.addEventListener('click', async () => {
         const r = await api('POST', '/api/fs/pick-folder', {});
         const d = r.ok ? r.data : null;
@@ -225,7 +215,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, doc = globalThi
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Source');
     for (const [k, label] of sources) {
-      const b = button(doc, form.src === k ? 'on' : '', label, { impSrc: k });
+      const b = button(doc, label, { cls: form.src === k ? 'on' : '', data: { impSrc: k } });
       b.setAttribute('aria-pressed', String(form.src === k));
       b.addEventListener('click', () => {
         form.src = k;
@@ -258,7 +248,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, doc = globalThi
     previewing = msg;
     const { src } = form;
     tell(msg, src === 'git' ? 'Fetching…' : 'Reading…', '');
-    const r = await api('POST', '/api/skills/import/preview', { source });
+    const r = await api('POST', '/api/skills/import/preview', { source }, { asks: true });
     if (previewing === msg) previewing = null;
     if (!onScreen(msg)) {   // cancelled, closed, or another source or step shown while it read
       if (r.ok && r.data && r.data.stage) await api('DELETE', `/api/skills/import/${enc(r.data.stage)}`);
@@ -325,6 +315,10 @@ export function openSkillImport({ api, modal, onDone = () => {}, doc = globalThi
     // A template literal: test/shared-graph-purity.test.mjs reads a quoted string ending in `import` as a module specifier.
     const r = await api('POST', `/api/skills/import`, { stage: staged.stage, name });
     busy = false;
+    if (!r.ok && !onScreen(msg)) {   // its Cancel left the stage to this Import, and nobody is left to try it again
+      onRefused((r.data && r.data.error) || `HTTP ${r.status}`);
+      return discard();
+    }
     // The name advice only for a taken name: a 409 also means a library.json that is damaged or from a newer Worca.
     if (r.status === 409 && /already in the library/.test((r.data && r.data.error) || '')) {
       return tell(msg, `${r.data.error}. Remove the existing one in Connectors › Skills first, or change the name in its SKILL.md.`);

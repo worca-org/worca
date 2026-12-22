@@ -41,6 +41,7 @@ import { formatFormErrors, FORM_REPROMPT_MAX } from './render.mjs';
 import { projectForm } from '../shared/forms/project.mjs';
 import { createFormAsker } from './forms.mjs';
 import { kindLabel } from '../shared/away-mode/labels.mjs';
+import { fmtUsd } from '../shared/format.mjs';
 import { pauseExitCode, describePauseReason, promptOptions, REASON } from '../core/failure-policy.mjs';
 import { sigtermGraceMs } from '../core/drain.mjs';
 import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag, readinessIgnore, tightenSettingsFileMode } from '../core/settings.mjs';
@@ -309,7 +310,7 @@ function budgetRefusalDetail(b) {
   const days = Math.floor(b.msUntilReset / 86400000);
   const hours = Math.floor((b.msUntilReset % 86400000) / 3600000);
   const periodWord = b.resetPeriod === 'weekly' ? 'week' : 'month';
-  return `$${b.windowSpendUsd.toFixed(2)} of $${b.totalLimitUsd.toFixed(2)} spent this ${periodWord}; `
+  return `${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of $${b.totalLimitUsd.toFixed(2)} spent this ${periodWord}; `
     + `resets ${when} (in ${days}d ${hours}h)`;
 }
 
@@ -1584,7 +1585,6 @@ async function cmdConfig(argv) {
     const v = KEYS[k].read();
     return v === null || v === undefined ? '(unset)' : String(v);
   };
-  const fmtUsd2 = (n) => `$${n.toFixed(2)}`;
   const fmtLocal = (ms) => {
     const d = new Date(ms);
     const p = (x) => String(x).padStart(2, '0');
@@ -1602,7 +1602,7 @@ async function cmdConfig(argv) {
     const b = budgetStatus();
     if (b.totalLimitUsd != null) {
       const periodWord = b.resetPeriod === 'weekly' ? 'week' : 'month';
-      out(`window\t${fmtUsd2(b.windowSpendUsd)} of ${fmtUsd2(b.totalLimitUsd)} spent this ${periodWord}; `
+      out(`window\t${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of $${b.totalLimitUsd.toFixed(2)} spent this ${periodWord}; `
         + `resets ${fmtLocal(b.windowEndMs)} (in ${fmtIn(b.msUntilReset)})`);
     }
     return 0;
@@ -1768,7 +1768,7 @@ async function cmdResume(argv) {
   const spentSoFar = Number(saved.row.total_cost_usd || 0);
   if (budget.pipelineLimitUsd != null && spentSoFar >= budget.pipelineLimitUsd
       && !ignoreCap && !readCostCapOverride(id)) {
-    process.stderr.write(`worca: pipeline cost limit reached: $${spentSoFar.toFixed(2)} spent `
+    process.stderr.write(`worca: pipeline cost limit reached: ${fmtUsd(spentSoFar, { round: 'fixed' })} spent `
       + `>= $${budget.pipelineLimitUsd.toFixed(2)} cap. Resume anyway: worca resume ${id} --ignore-cost-cap\n`);
     return 1;
   }

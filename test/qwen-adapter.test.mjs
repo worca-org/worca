@@ -8,9 +8,8 @@ import { join } from 'node:path';
 import {
   buildQwenArgs, createQwenNormalizer, classifyQwenError, QWEN_SESSION_PREFIX, qwenRulePlan, qwenSystemSettings,
   qwenCapabilities, qwenPreflight, runQwenProcess, QWEN_ASK_LOCKDOWN, QWEN_RESUME_NOT_FOUND_RE, qwenSignedIn,
-  qwenEnvPrefixes,
+  qwenEnvPrefixes, NO_MCP_SERVER,
 } from '../src/core/engines/qwen.mjs';
-import { NO_MCP_SERVER } from '../src/core/engines/gemini-family.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeQwen, qwenReplyLines } from './helpers/fake-gemini-family.mjs';

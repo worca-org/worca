@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { cardAlertOf } from './helpers/feedback.mjs';
-import { backdropClick, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
+import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
+import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -330,8 +330,17 @@ test('partial failure: per-repo error, success kept, retry re-POSTs ONLY the fai
   assert.match(webRow.querySelector('.shipit-repo-status').textContent, /Could not create PR: git push failed: denied/);
   assert.equal(modal.querySelector('.shipit-ok').textContent, 'Retry 1 failed');
   assert.match(cardAlertOf(modal.querySelector('.shipit-card')).detail, /1 of 2 PRs could not be created/);
+  assert.equal(lastToast(ctx.window.document), null, 'said once, in the dialog');
   assert.equal(crossPosts(ctx).length, 1, 'cross-linked after the round that opened api');
   assert.equal(hdRepos(ctx.window).querySelector('.hd-pr-repo-link').href, 'https://x/api-00000001/pull/1', 'header in step');
+  const pick = webRow.querySelector('.shipit-repo-pick');
+  const tick = (on) => { pick.checked = on; pick.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
+  tick(false);
+  pressEscape(ctx.window);
+  assert.ok(discardPrompt(ctx.window.document), 'the batch is over: a change made now is asked about');
+  keepEditing(ctx.window.document);
+  await settle(ctx.window, 2);
+  tick(true);
 
   webFails = false;
   click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 10);
@@ -420,6 +429,46 @@ test('workspace Ship it is a form: a backdrop click keeps it and its picks; Esca
   click(ctx.window, modal.querySelector('.shipit-cancel'));
   assert.equal(isOpen(ctx.window), false, 'Cancel closes at once');
   assert.equal(prPosts(ctx).length, 0);
+});
+
+test('workspace Ship it: Escape while the PRs are created is Cancel, even with an edited dialog: no question, the next repo is not asked', async () => {
+  let release;
+  const arms = (url, opts) => (url.endsWith('/api/pr') && opts.method === 'POST'
+    ? new Promise((r) => { release = r; }).then(() => ok({ ok: true, url: 'https://x/pull/1', mergeable: 'MERGEABLE', existed: false })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  const modal = modalOf(ctx.window);
+  const pick = modal.querySelectorAll('#shipit-repos .shipit-repo-pick')[1];
+  for (const on of [false, true]) { pick.checked = on; pick.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); }
+  const base = modal.querySelector('#shipit-repos select');
+  base.append(new ctx.window.Option('other', 'other', false, true));
+  base.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+  click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 2);
+  assert.equal(prPosts(ctx).length, 1, 'the first repo is being asked');
+  pressEscape(ctx.window);
+  assert.equal(discardPrompt(ctx.window.document), null, 'a question would let the next repo go out behind it');
+  assert.equal(isOpen(ctx.window), false);
+  release();
+  await settle(ctx.window, 10);
+  assert.equal(prPosts(ctx).length, 1, 'the second repo was never asked');
+});
+
+test('workspace Ship it: a PR refused after the dialog was closed says so in a toast, with the repository', async () => {
+  let release;
+  const arms = (url, opts) => (url.endsWith('/api/pr') && opts.method === 'POST'
+    ? new Promise((r) => { release = r; }).then(() => fail(422, { error: 'no commits between dev and the branch' })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  click(ctx.window, modalOf(ctx.window).querySelector('.shipit-ok')); await settle(ctx.window, 2);
+  pressEscape(ctx.window);
+  assert.equal(isOpen(ctx.window), false);
+  release();
+  await settle(ctx.window, 10);
+  const t = lastToast(ctx.window.document);
+  assert.deepEqual([t?.tone, t?.title, t?.detail], ['err', 'Could not create PR for api', 'no commits between dev and the branch. Fix the cause and create the PR again.']);
+  assert.equal(prPosts(ctx).length, 1);
 });
 
 const memberChecks = (watch) => ({ checks: { state: 'passing', total: 3, failed: 0, pending: 0, skipped: 0 }, mergeable: 'MERGEABLE',

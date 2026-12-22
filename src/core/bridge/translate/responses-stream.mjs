@@ -15,7 +15,7 @@
 // responses-request.mjs replays it as a `reasoning` input item.
 
 import { newMessageId, newToolUseId, parsesAsJson, truncatedToolNote } from './stream.mjs';
-import { encodeReasoningMarker } from './common.mjs';
+import { encodeReasoningMarker, messageStart } from './common.mjs';
 import { isFailedResponseOverflow, PROMPT_TOO_LONG, sayEmptyAccount } from '../errors.mjs';
 
 /** Responses usage -> Anthropic usage. */
@@ -56,17 +56,7 @@ export class ResponsesStreamTranslator {
   _start() {
     if (this.started) return [];
     this.started = true;
-    return [{
-      event: 'message_start',
-      data: {
-        type: 'message_start',
-        message: {
-          id: this.id, type: 'message', role: 'assistant', model: this.model, content: [],
-          stop_reason: null, stop_sequence: null,
-          usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-        },
-      },
-    }];
+    return [messageStart(this.id, this.model)];
   }
 
   _slot(i) {

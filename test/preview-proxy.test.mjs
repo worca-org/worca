@@ -14,6 +14,7 @@ import { cssSelector } from '../src/shared/element-snippet.mjs';
 import { nextDevRefusal, startNextDevStub } from './helpers/next-dev-rule.mjs';
 import { createPageCapture } from '../src/core/page-capture.mjs';
 import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
 const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
 
@@ -289,6 +290,83 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   const bare = await get(r.port, base.slice(0, -1) + '?a=1');
   assert.equal(bare.status, 308);
   assert.equal(bare.headers.location, `${base}?a=1`);
+});
+
+/**
+ * A dev server that answers an upload with `answer` before it reads it, the preview proxy before it, and a raw client that
+ * has sent the first half of `size` bytes. `isWorca`: see createPreviewProxy.
+ */
+async function earlyUpload(answer, { isWorca, headers = '', size = 1_000_000 } = {}) {
+  const got = { bytes: 0, whole: false, requests: 0, text: '' };
+  const app = http.createServer((req, res) => {
+    got.requests += 1;
+    req.on('data', (d) => { got.bytes += d.length; });
+    req.on('end', () => { got.whole = true; });
+    req.on('error', () => {});
+    answer(res);
+  });
+  app.keepAliveTimeout = 0;   // it never closes an idle connection by itself: who does is what the rows ask
+  const target = await listen(app);
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [target] }), isWorca });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  const url = previewPrefix(target, tokens.issue(target)) + 'up';
+  const half = 'x'.repeat(size / 2);
+  const client = net.connect(port, '127.0.0.1');
+  client.on('data', (d) => { got.text += d; });
+  client.on('error', () => {});
+  client.write(`POST ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n${headers}content-length: ${size}\r\n\r\n${half}`);
+  const count = (server) => new Promise((r) => { server.getConnections((_e, n) => r(n)); });
+  return { got, client, half, url, open: () => count(app), clients: () => count(front) };
+}
+
+test('proxy: an upload whose answer comes first reaches the dev server whole', async () => {
+  const { got, client, half } = await earlyUpload((res) => res.writeHead(202).end('later'));
+  try {
+    await waitFor(() => got.text.includes('later'));
+    await sleep(50);   // the answer is over: now the rest of the upload
+    client.write(half);
+    await waitFor(() => got.whole);
+    assert.equal(got.bytes, 1_000_000);
+  } finally { client.destroy(); }
+});
+
+test('proxy: an upload the dev server refuses before it was read holds no later request of that connection', async () => {
+  const { got, client, half, url } = await earlyUpload((res) => res.writeHead(503, { connection: 'close' }).end('busy'));
+  try {
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got.text));   // the server closes with bytes unread: its reset may overtake the 503
+    await sleep(50);
+    client.write(`${half}GET ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n`);
+    await waitFor(() => got.text.match(/HTTP\/1\.1 \d+/g).length === 2);
+  } finally { client.destroy(); }
+});
+
+// The second answer is one the proxy does not pass on: its note is over while the dev server still sends.
+for (const [what, answer, opts, shown] of [
+  ['half sent', (res) => res.writeHead(202).end('later'), {}, 'later'],
+  ['half sent, whose page is refused in a frame,', (res) => { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); res.write('<p>'); }, { headers: 'sec-fetch-dest: iframe\r\n' }, 'FRAME_REFUSED'],
+]) {
+  test(`proxy: a client that leaves an answered upload ${what} leaves no connection to the dev server behind`, async () => {
+    const { got, client, open } = await earlyUpload(answer, opts);
+    await waitFor(() => got.text.includes(shown));
+    await sleep(50);   // the answer is over
+    client.destroy();
+    await waitFor(async () => (await open()) === 0, { timeout: 3000 });
+  });
+}
+
+test('proxy: a client that left while its port was checked opens no connection to the dev server', async () => {
+  let checked = null;
+  const { got, client, open, clients } = await earlyUpload((res) => res.end('later'), { isWorca: () => new Promise((r) => { checked = r; }),
+    size: 1000 });   // a few bytes: a full buffer would hide that the client left
+  await waitFor(() => checked);
+  client.destroy();
+  await waitFor(async () => (await clients()) === 0);
+  checked(false);
+  await sleep(100);   // nothing shows that no connection comes
+  assert.equal(got.requests, 0);
+  assert.equal(await open(), 0);
 });
 
 test('proxy: a frame-refusing page shows the note, only when it is the framed document', async () => {

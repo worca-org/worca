@@ -65,6 +65,7 @@ import {
   requireDesign, updateAgent, updateBuild,
 } from './store.mjs';
 import { createWorkWatcher } from './watch.mjs';
+import { abortError } from '../async-util.mjs';
 import { errText } from '../../shared/error-text.mjs';
 
 /** The most errors one plan gate hands the lead, as `validatePlan` caps its own. */
@@ -110,9 +111,7 @@ function copySound(f) {
 
 /** What the picture desk's `generate` throws when the round halted or a spend limit is reached before the call: the
  *  desk answers the ask `the round stopped` and books nothing. */
-function abortError() {
-  return Object.assign(new Error('a spend limit is reached'), { name: 'AbortError' });
-}
+const stopError = () => abortError('a spend limit is reached');
 
 /** A refused request: `status` is the HTTP status a route answers with (M10). */
 export class DesignRefusal extends Error {
@@ -917,10 +916,10 @@ export class DesignBuild extends EventEmitter {
         allowed,
         generate: async (o) => {
           const open = await this._spendOpen();
-          if (o.signal.aborted) throw abortError();
+          if (o.signal.aborted) throw stopError();
           if (!open) {
             this._halt('paused', 'total-limit');
-            throw abortError();
+            throw stopError();
           }
           return this._deps.generatePicture({ ...o, timeoutMs: PICTURE_CALL_MS, mock: this._deps.mock });
         },
@@ -1109,10 +1108,10 @@ export class DesignBuild extends EventEmitter {
   _soundCall(name) {
     return async (o) => {
       const open = await this._spendOpen();
-      if (o.signal?.aborted) throw abortError();
+      if (o.signal?.aborted) throw stopError();
       if (!open) {
         this._halt('paused', 'total-limit');
-        throw abortError();
+        throw stopError();
       }
       return this._deps[name]({ ...o, mock: this._deps.mock });
     };

@@ -6,6 +6,7 @@
 import { existsSync, rmSync } from 'node:fs';
 import { getDb, prepare, tx } from '../db.mjs';
 import { roundUsd } from '../cost-budget.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 import {
   DesignError, DESIGN_KINDS, DESIGN_ID_RE, BUILD_ID_RE, newDesignId, newBuildId, newAgentId, sectionIdProblem,
 } from './ids.mjs';
@@ -13,6 +14,7 @@ import { designDir, ensureDesignFolders } from './paths.mjs';
 import { DESIGN_FAST_DEFAULT, DESIGN_PICTURES_DEFAULT, DESIGN_PICTURE_NAME_RE } from '../../shared/design-names.mjs';
 import { IMAGE_SHAPES, IMAGES_MAX_PROMPT } from '../../shared/image-services.mjs';
 import { MUSIC_KINDS, SOUND_LIMITS } from '../../shared/sound-services.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 /** C-5 `design-build.status`. */
 export const BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused', 'done', 'stopped', 'error', 'interrupted']);
@@ -59,7 +61,6 @@ function toDesign(r) {
 /** The design's own agents' picks: `{lead?, builder?}`, each `{model, effort?}`. */
 export const DESIGN_MODEL_ROLES = Object.freeze(['lead', 'builder']);
 const MODEL_ID_MAX = 200;
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** A stored models_json as `{lead?, builder?}`; anything unreadable is no pick (`{}`), never a throw. */
 function readModels(text) {
@@ -306,15 +307,9 @@ export function deleteDesign(id) {
 
 const given = (patch, key) => Object.hasOwn(patch, key) && patch[key] !== undefined;
 
-/** A JSON column read back; a missing or malformed value reads as `fallback`. */
-function parseJson(text, fallback) {
-  if (text == null) return fallback;
-  try { return JSON.parse(text); } catch { return fallback; }
-}
-
 function toBuild(r) {
   if (!r) return null;
-  const sections = parseJson(r.sections_json, []);
+  const sections = parseJsonOr(r.sections_json, []);
   return {
     id: r.id, designId: r.design_id, round: Number(r.round), kind: r.kind, status: r.status, brief: r.brief,
     fast: !!r.fast, reason: r.reason ?? null, sections: Array.isArray(sections) ? sections : [],
@@ -325,7 +320,7 @@ function toBuild(r) {
 
 function toAgent(r) {
   if (!r) return null;
-  const tokens = parseJson(r.tokens, null);
+  const tokens = parseJsonOr(r.tokens, null);
   return {
     id: r.id, buildId: r.build_id, role: r.role, sectionId: r.section_id ?? null, job: r.job, engine: r.engine,
     model: r.model ?? null, effort: r.effort ?? null, sessionId: r.session_id ?? null, status: r.status,

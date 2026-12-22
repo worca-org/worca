@@ -13,9 +13,13 @@
 import { gitOn, onGitChange, GIT_MISSING_TEXT } from './git-gate.mjs';
 import { makeSwitch } from './switch.mjs';
 import { icon as sharedIcon, runIcon } from './icons.mjs';
+import { jsonFetch } from './http.mjs';
+import { guardModal, trapTabKey } from './modal-guard.mjs';
 import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.mjs';
 import { STATE, READY_CHECKS, RUN_LIVE, START_AGAIN_TEXT, liveStart, readyText } from './feature-pull/labels.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { fmtUsd, sizeLabel } from '../../src/shared/format.mjs';
+import { andList, plural } from '../../src/shared/text.mjs';
 import { whoInterviews, recommendationNote, defaultLine, fallbackLine, harnessLine, otherHarnessPrivacy, modelButton, modelDialog, switchConfirm, choiceBox,
   briefRefreshDialog, stepMeta, stepNotices, costDialog, costWord, totalCostWord } from './requirements-model.mjs';
 import {
@@ -101,15 +105,11 @@ function icon(shapes, { size = 16, label = null, width = 2, fill = 'none', strok
   return svg;
 }
 
-async function api(method, url, body, signal) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}) });
-  let data = {};
-  try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) { const err = new Error(data.error || `HTTP ${res.status}`); err.status = res.status; err.data = data; throw err; }
-  return data;
-}
+const api = (method, url, body, signal) => jsonFetch(method, url, body, { signal });
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
+/** "$0.05–0.12"; a high end under a cent leaves nothing to span, so it stands alone. */
+const usdSpan = (lo, hi) => (hi < 0.01 ? usd(hi) : `${usd(lo)}–${usd(hi).slice(1)}`);
 /** How old `iso` is, in words (A7 §6): "today", "yesterday", "<n> days", "<n> weeks" (up to 8), "<n> months";
  *  by calendar day in local time; '' for something that is not a date. */
 export function age(iso, now = Date.now()) {
@@ -140,13 +140,7 @@ const CAP_BYTES_UI = "Picked files are at 100 MB, a new feature's limit. Add mor
 // test/shared-graph-purity reads the word in quotes followed by a quote as a dynamic import.
 const IMPORT_ORIGIN = `import`;
 const READ_RANGE = '$0.05–0.20';   // a read's cost before any read has been made
-/** 640 B, 9 KB, 2.1 MB (the server's sizeLabel). */
-export function sizeText(bytes) {
-  const v = Number(bytes) || 0;
-  if (v < 1024) return `${v} B`;
-  if (v < 1024 * 1024) return `${Math.round(v / 1024)} KB`;
-  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { sizeLabel as sizeText };
 /** A picked file's label before upload: an extension off Ask's lists is a "File" (the server decides text or generic). */
 const nameTitle = (name) => { const e = extOf(name); return ATTACH_TEXT_EXT.includes(e) || ATTACH_BINARY[e] ? KIND_TITLE[kindOfName(name)] : KIND_TITLE.file; };
 const kindOfName = (name) => { const m = ATTACH_BINARY[extOf(name)]; return m ? (m.startsWith('image/') ? 'image' : 'binary') : 'text'; };
@@ -170,7 +164,7 @@ function readRange(kinds, estimates) {
   if (!known.length) return READ_RANGE;
   const lo = Math.min(...known);
   const hi = Math.max(...known);
-  return lo === hi ? usd(lo) : `${usd(lo)}–${usd(hi).slice(1)}`;
+  return lo === hi ? usd(lo) : usdSpan(lo, hi);
 }
 /** D15: the privacy note, naming the interview model. Claude keeps its exact words; another harness (9c) says who gets the files and
  *  what is skipped. `interview` is a feature's { label, model, engine? } or the list's { default: { engine, label, model } }. */
@@ -187,7 +181,6 @@ function refusalLine(message) {
   return h('span', { class: 'req-file-refusal' }, ...(m ? [h('b', { text: m[1] }), ` ${m[2]}`] : [message]));
 }
 /** "a", "a and b", "a, b and c". */
-const joinAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 /** A brief frame's key, split on its FIRST ':' (a workspace id may hold ':' itself); null when it is not one. */
 function briefScope(key) {
   const k = typeof key === 'string' ? key : '';
@@ -198,7 +191,6 @@ const scopeId = (s) => `${s.scopeType}:${s.scopeKey}`;
 const briefPath = (scopeType, scopeKey) => `brief/${scopeType}/${encodeURIComponent(scopeKey)}`;
 const decodeKey = (k) => { try { return decodeURIComponent(k); } catch { return k; } };
 const sentence = (s) => { const t = String(s || '').replace(/[_-]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** A moment as the thread says it (9c board 5): "9 Nov, 14:02", in local time; '' for something that is not a date. */
 function when(iso) {
@@ -541,7 +533,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   // (replaceChildren would render it as the text "null").
   // A3 (board 25): at 900 px and narrower Feature chat is a full-screen sheet; while it is open the page behind it (every sibling along
   // the sheet's ancestors, up to <body>) is inert, so Tab cannot leave it. Beside the page (desktop) nothing is inert. Re-synced on
-  // every paint, so closing, Back, and a change of feature or page put the page back; a dialog stays as it is.
+  // every paint, so closing, Back, and a change of feature or page put the page back; a dialog, and the question over it, stay as they are.
   const sheetQuery = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width:900px)') : null);
   let sheetInert = [];
   function syncSheetInert() {
@@ -556,7 +548,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const live = (el) => el === msgEl || el === subEl;
     const holdsLive = (el) => (msgEl && el.contains(msgEl)) || (subEl && el.contains(subEl));
     const hold = (el) => {
-      if (live(el) || el.inert || el.classList.contains('req-dlg-wrap')) return;
+      if (live(el) || el.inert || el.matches('.req-dlg-wrap, dialog[open]')) return;
       if (holdsLive(el)) { for (const kid of el.children) hold(kid); return; }
       el.inert = true; el.setAttribute('inert', '');
       sheetInert.push(el);
@@ -639,7 +631,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'card req-rows' }, g.items.map(listRow)))),
       spend && typeof spend.windowUsd === 'number'
         ? h('p', { class: 'hint req-spend', text: `Spent on requirements this ${spend.resetPeriod === 'weekly' ? 'week' : 'month'}: ${usd(spend.windowUsd)}${
-          typeof spend.totalLimitUsd === 'number' ? ` of your ${usd(spend.totalLimitUsd)} limit` : ''}${
+          typeof spend.totalLimitUsd === 'number' ? ` of your $${spend.totalLimitUsd.toFixed(2)} limit` : ''}${
           spend.unknownSteps > 0 ? ` plus ${plural(spend.unknownSteps, 'step')} with cost unknown` : ''}.` })
         : null,
     );
@@ -748,7 +740,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('p', { class: 'hint', text: 'They start the spec as your criteria. Edit or remove them on the feature page.' }));
       ticketChips.replaceChildren(...ticketFiles().map((x) => h('span', { class: 'req-new-chip' },
         icon(x.kind === 'image' ? ICONS.image : ICONS.file, { size: 16 }), h('span', { class: 'req-new-chip-name', text: x.name }),
-        h('span', { class: 'hint', text: `${KIND_TITLE[x.kind] || 'Text'} · ${sizeText(x.bytes)}` }), h('span', { class: 'req-import-tchip', text: imp.key }),
+        h('span', { class: 'hint', text: `${KIND_TITLE[x.kind] || 'Text'} · ${sizeLabel(x.bytes)}` }), h('span', { class: 'req-import-tchip', text: imp.key }),
         icoBtn('remove', `Remove ${x.name}`, () => removeTicketFile(x.key), { cls: 'req-new-chip-x req-import-chip-x', 'data-ui': `import-x-${x.key}` }))));
       ticketNote.textContent = `Worca gets the ${imp.key} files from ${imp.tracker} when you start the interview.`;
     }
@@ -960,7 +952,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         return h('span', { class: 'req-new-chip' },
           icon(kind === 'image' ? ICONS.image : ICONS.file, { size: 16 }),
           h('span', { class: 'req-new-chip-name', text: file.name }),
-          h('span', { class: 'hint', text: `${nameTitle(file.name)} · ${sizeText(file.size)}` }),
+          h('span', { class: 'hint', text: `${nameTitle(file.name)} · ${sizeLabel(file.size)}` }),
           icoBtn('remove', `Remove ${file.name}`, () => removePicked(file), { cls: 'req-new-chip-x' }));
       }));
       note.hidden = !picked.length && !ticketFiles().length;
@@ -1246,9 +1238,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('span', { class: 'req-brief-facts' }, ...facts),
         // a 9c page (it names the brief's default pick) waits for the models, never A7's line; a page without the pick keeps that line
         picker ? briefBoxRef.el : !data.briefDefault && est.model && est.model.label ? h('span', { class: 'hint req-brief-model', text: `${est.model.label} · counts toward your limit` }) : null,
-        slow ? h('span', { class: 'hint req-brief-slow', text: `Worca could not read ${joinAnd(t.slow)} in time; Create tries again.` }) : null,
+        slow ? h('span', { class: 'hint req-brief-slow', text: `Worca could not read ${andList(t.slow)} in time; Create tries again.` }) : null,
         leftOut ? h('span', { class: 'hint req-brief-left-out',
-          text: `Worca reads at most 8 projects of a workspace: ${joinAnd(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out.` }) : null,
+          text: `Worca reads at most 8 projects of a workspace: ${andList(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out.` }) : null,
         failed ? h('p', { class: 'form-msg err req-brief-failed', role: 'status', text: failed }) : null,
         h('button', { type: 'button', class: 'btn btn-primary req-brief-create', 'data-ui': 'brief-create', 'data-brief-go': true, disabled: creating || !!whyNot,
           onclick: () => createBrief(briefBoxRef ? briefBoxRef.value() : undefined) },
@@ -1395,7 +1387,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const ids = ((briefData && briefData.usedBy) || []).map((u) => u && (u.id || (u.seq != null ? `FEAT-${u.seq}` : null))).filter(Boolean);
       const who = !ids.length ? 'No feature uses this brief yet.'
         : ids.length === 1 ? `${ids[0]} uses this brief; it goes back to doing its own code look when asked.`
-          : `${joinAnd(ids)} use this brief; they go back to doing their own code look when asked.`;
+          : `${andList(ids)} use this brief; they go back to doing their own code look when asked.`;
       // A8 (design §6): the brief's documents go with it
       const nDocs = docsOf(briefData).length;
       const docsWord = nDocs === 1 ? ' Its 1 document is deleted too.' : nDocs ? ` Its ${nDocs} documents are deleted too.` : '';
@@ -1439,8 +1431,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const unknown = ws && Array.isArray(st.unknown) ? st.unknown.filter(Boolean) : [];
     const added = ws && Array.isArray(st.added) ? st.added.filter(Boolean) : [];
     const members = [
-      unknown.length ? h('p', { class: 'req-brief-stale-unknown', text: `Not checked: ${joinAnd(unknown)}.` }) : null,
-      added.length ? h('p', { class: 'req-brief-stale-added', text: `${joinAnd(added)} joined after this brief; refresh to include them.` }) : null,
+      unknown.length ? h('p', { class: 'req-brief-stale-unknown', text: `Not checked: ${andList(unknown)}.` }) : null,
+      added.length ? h('p', { class: 'req-brief-stale-added', text: `${andList(added)} joined after this brief; refresh to include them.` }) : null,
     ];
     // Nothing moved on: a workspace still says which members the brief does not cover, as a small note.
     const small = () => (unknown.length || added.length ? h('div', { class: 'hint req-brief-members', role: 'note' }, ...members,
@@ -1846,7 +1838,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     // One follow-up covers both (POST …/follow-up): "Ask about A-4 and b.pdf"; without files, A2's "Done, ask about A-4".
     const askItems = [...waitingIds, ...fileNames];
     const askLabel = fileNames.length
-      ? `Ask about ${askItems.length <= 2 ? joinAnd(askItems) : `${askItems[0]} and ${askItems.length - 1} more`}`
+      ? `Ask about ${askItems.length <= 2 ? andList(askItems) : `${askItems[0]} and ${askItems.length - 1} more`}`
       : `Done, ask about ${waitingIds[0]}${waitingIds.length > 1 ? ` and ${waitingIds.length - 1} more` : ''}`;
     const askBtn = askItems.length ? h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'follow-up', onclick: () => post('follow-up', {}) }, askLabel) : null;
     if (!all.length) {
@@ -1906,11 +1898,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const workflowName = (id) => (id === AUTO_WORKFLOW ? 'Auto' : (Array.isArray(workflows) && workflows.find((w) => w.id === id)?.name) || id);
   // Repaint for a list that just arrived, only while the Ready to build card is on screen.
   const redrawBuild = () => { if (current && host.querySelector('.req-build')) redraw(); };
-  // The workflow list, loaded once; the promise lets a Start pressed while it loads wait for the answer.
+  // The workflow list, loaded once; the promise lets a Start pressed while it loads wait for the answer. An answer that
+  // holds no list throws here, so it counts as a failed list.
   function loadWorkflows() {
     if (workflows == null) {
       workflows = 'loading';
-      workflowsP = api('GET', '/api/workflows').then((d) => { workflows = (d.workflows || []).filter((w) => w && w.id && !NOT_FOR_BUILDS.includes(w.id)); workflowsFailed = false; })
+      workflowsP = api('GET', '/api/workflows').then((d) => { workflows = d.workflows.filter((w) => w && w.id && !NOT_FOR_BUILDS.includes(w.id)); workflowsFailed = false; })
         .catch(() => { workflows = []; workflowsFailed = true; }).finally(() => { workflowsP = null; redrawBuild(); });
     }
     return workflowsP || Promise.resolve();
@@ -2007,7 +2000,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       docs.length ? h('div', { class: 'req-fpicks' }, h('span', { class: 'req-fpick-group', text: 'From the brief' }), ...docs.map((a) => chip(a, true))) : null,
       ...bad,
       h('p', { class: 'hint req-build-files-note' }, 'Left out, a file still shaped the spec through what Worca took from it.',
-        told.length ? ` The spec mentions ${joinAnd(told)}.` : null));
+        told.length ? ` The spec mentions ${andList(told)}.` : null));
   }
   function buildCard(f) {
     const c = choiceOf(f);
@@ -2319,6 +2312,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       try {
         const reason = area.value.trim();
         await putReason(f, reason);
+        dlg.markClean();   // kept on the feature: closing now loses nothing
         if (!carry) { starting = false; if (seqShown === f.seq) void openRunSetup(f, { trigger, reason }); return; }
         const data = await postStart(f, { reason, ...carry });
         closeDialog(false);
@@ -2344,7 +2338,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       msg,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', onclick: () => { if (!busy) closeDialog(true); } }, 'Keep deciding'), go));
-    openModal(card, { trigger, first: area, canClose: () => !busy });
+    const dlg = openModal(card, { trigger, first: area, canClose: () => !busy });
   }
   // The run setup overlay (FEAT-9): the card's workflow is fixed (Auto shows the note and Start only); the person applies a preset,
   // changes agents and loops for this run only, and may add a note (checked against the spec). A live run asks first. Confirm starts
@@ -2357,7 +2351,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       openModal(h('section', { class: 'card req-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'req-run-title' },
         h('h2', { id: 'req-run-title', text: 'A run is already going' }), h('p', { text: RUN_IN_PROGRESS_TEXT }),
         h('div', { class: 'req-dlg-btns' }, cancel, button('run-confirm-go', 'Start another', true, ' btn-primary'))),
-      { trigger, first: cancel, onClose: () => resolve(false) });
+      { kind: 'decision', trigger, first: cancel, onClose: () => resolve(false) });
     });
   }
   async function openRunSetup(f, { trigger = null, reason = '' } = {}) {
@@ -2416,57 +2410,50 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       engines: deps.engineRows || (() => null),
     });
   }
-  /** A modal on the page (the start dialog's pattern): Escape closes it when `canClose()`, Tab stays inside, the page
-   *  behind is inert; `first` takes the focus, and `closeDialog(true)` hands it back to `trigger`. A6 (`page`): an export
-   *  dialog — a full-screen sheet on a phone — makes every other child of <body> inert too, released on close. */
-  function openModal(card, { trigger = null, first = null, canClose = () => true, page = false, onClose = null } = {}) {
+  /** A modal on the page (the start dialog's pattern) under modal-guard's rules: `kind` is the guard's, and `canClose()`
+   *  false holds it open. Tab stays inside, the page behind is inert; `first` takes the focus, and `closeDialog(true)` hands it
+   *  back to `trigger`. A form asks before Escape drops an edit: `state()` (a string) adds what the guard's check cannot see (a
+   *  model pick, labels drawn as chips), `isDirty` replaces the check, and while `stops()` (the guard's) Escape closes it unasked.
+   *  A6 (`page`): an export dialog — a full-screen sheet on a phone — makes every other child of <body> inert too, released on close.
+   *  Returns markClean() (what it holds now is no change) and refill(fn): fn draws what a load brought, which is no change
+   *  either, unless the person had edited by then. */
+  function openModal(card, { kind = 'form', trigger = null, first = null, canClose = () => true, page = false, onClose = null, state = () => '', isDirty = null, stops = () => false } = {}) {
     const wrap = h('div', { class: `viewer-modal req-dlg-wrap${page ? ' req-dlg-sheet' : ''}` }, card);
     const triggerUi = trigger && trigger.getAttribute ? trigger.getAttribute('data-ui') : null;
-    // On the document, in the capture phase: Escape and Tab work wherever the focus is, even after a click
-    // on the scrim left it on <body>. Removed on close.
+    let clean = state();   // at the last clean point
+    const dirty = isDirty || (() => guard.changed() || state() !== clean);
+    const guard = guardModal(wrap, { kind, close: () => closeDialog(true), busy: () => !canClose(), isDirty: dirty, stops });
+    const markClean = () => { guard.markClean(); clean = state(); };
+    const refill = (fn) => { const edited = dirty(); fn(); if (!edited) markClean(); };
+    // On the document: Tab works wherever the focus is, even after a click on the scrim left it on <body>. Removed on close.
     const onKey = (e) => {
-      // the app's confirm (the model switch asks it over its dialog) owns Escape and Tab while it is up
-      const cm = document.getElementById('confirm-modal');
-      if (cm && !cm.classList.contains('hidden')) return;
-      if (e.key === 'Escape') {
-        if (e.isComposing) return;   // Escape that ends an IME composition is the input method's, not the dialog's
-        e.preventDefault(); e.stopPropagation(); if (canClose()) closeDialog(true); return;
-      }
-      // a model picker open over the dialog (on <body>, outside the card) keeps its own Tab
-      if (e.key === 'Tab' && document.activeElement && document.activeElement.closest('.mdl-cols-pop')) return;
-      if (e.key !== 'Tab') return;
-      // a radio group is one stop: its checked radio. A control hidden by CSS (the sheet's ← FEAT-7 on a desktop) is no stop;
-      // checkVisibility is Chrome's (jsdom has none, so there every control counts).
-      const shown = (el) => typeof el.checkVisibility !== 'function' || el.checkVisibility();
-      const all = [...card.querySelectorAll('button, textarea, input, select, a[href], [tabindex="0"]')]
-        .filter((el) => !el.disabled && !el.hidden && !(el.type === 'radio' && !el.checked) && shown(el));
-      if (!all.length) return;
-      const head = all[0], last = all[all.length - 1];
-      const at = document.activeElement;
-      // the title (tabindex=-1, where an export dialog starts) is before every stop: Shift+Tab from it wraps to the last one
-      const atTitle = !!at && at.tagName === 'H2' && card.contains(at);
-      if (e.shiftKey && (at === head || atTitle || !card.contains(at))) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && (at === last || !card.contains(at))) { e.preventDefault(); head.focus(); }
+      if (!guard.isTop()) return;   // a question over it (Discard changes?, the app's confirm) has the keys
+      // the title (tabindex=-1, where an export dialog starts) is before every stop; a model picker open over the dialog
+      // (on <body>, outside the card) keeps its own Tab
+      trapTabKey(card, e, { radioGroups: true, wrapFrom: (n) => n.tagName === 'H2', yields: (n) => !!n.closest('.mdl-cols-pop') });
     };
-    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', onKey);
     document.body.append(wrap);
     // the page behind cannot be reached while the dialog is open
     host.inert = true; host.setAttribute('inert', '');
     dlgGen += 1;
-    dialog = { wrap, trigger, triggerUi, onKey, canClose, page, onClose };
+    dialog = { wrap, trigger, triggerUi, onKey, guard, canClose, page, onClose };
+    guard.opened();
     syncExportInert();
     if (first) first.focus();
+    return { markClean, refill };
   }
   // A6 (D20): an export dialog (openModal's `page`; a full-screen sheet at 900 px and narrower, board 31) is modal at every
-  // width: while it is open every other child of <body> is inert. Re-synced on open, close, show() and leave(): closing, Back,
-  // a change of feature and leaving the view put the app back; nothing is applied while the view is hidden.
+  // width: while it is open every other child of <body> is inert, but for a question asked over it. Re-synced on open, close,
+  // show() and leave(): closing, Back, a change of feature and leaving the view put the app back; nothing is applied while the
+  // view is hidden.
   let exportInert = [];
   function syncExportInert() {
     for (const el of exportInert) { el.inert = false; el.removeAttribute('inert'); }
     exportInert = [];
     if (!dialog || !dialog.page || host.closest('.hidden, [hidden]')) return;
     for (const el of document.body.children) {
-      if (el === dialog.wrap || el.hasAttribute('inert')) continue;
+      if (el === dialog.wrap || el.hasAttribute('inert') || el.matches('dialog[open]')) continue;
       el.inert = true; el.setAttribute('inert', '');
       exportInert.push(el);
     }
@@ -2480,10 +2467,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
   function closeDialog(restore = true) {
     if (!dialog) return;
-    const { wrap, trigger, triggerUi, onKey, onClose } = dialog;
+    const { wrap, trigger, triggerUi, onKey, guard, onClose } = dialog;
     dialog = null;
     dlgGen += 1;
-    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keydown', onKey);
+    guard.release();
     host.inert = false; host.removeAttribute('inert');
     syncExportInert();
     wrap.remove();
@@ -2743,13 +2731,13 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const card = h('section', { class: 'card req-dialog req-replace', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'req-dlg-title', 'aria-describedby': 'req-dlg-desc' },
       h('h2', { id: 'req-dlg-title', text: `Replace ${a.name}` }),
       h('p', { class: 'req-dlg-lead req-replace-lead', id: 'req-dlg-desc' }, 'New file: ', h('b', { text: file.name }),
-        ` · ${nameTitle(file.name)} · ${sizeText(file.size)}. Worca reads it again (about ${est}); ${ctx.doc ? '“Send with every run”' : '“Send with the run”'} stays ${on ? 'on' : 'off'}.`),
+        ` · ${nameTitle(file.name)} · ${sizeLabel(file.size)}. Worca reads it again (about ${est}); ${ctx.doc ? '“Send with every run”' : '“Send with the run”'} stays ${on ? 'on' : 'off'}.`),
       choice,
       h('p', { class: 'hint req-replace-hint', text: ctx.doc ? "Interviews use the new version right away; the brief's sections change only when you Refresh it."
         : 'The next round uses the new version. A Ready feature gets one short follow-up round; after the start it counts as a change since the start.' }),
       msg,
       h('div', { class: 'req-dlg-btns' }, h('button', { type: 'button', class: 'btn', onclick: () => { if (!busy) closeDialog(true); } }, 'Cancel'), go));
-    openModal(card, { trigger: host.querySelector(`[data-ui="${moreUi(a)}"]`), first: choice ? choice.querySelector('input:checked') : go, canClose: () => !busy });
+    openModal(card, { kind: choice ? 'form' : 'decision', trigger: host.querySelector(`[data-ui="${moreUi(a)}"]`), first: choice ? choice.querySelector('input:checked') : go, canClose: () => !busy });
   }
 
   /** D13: an item's source as a tag after its text: a link to the file while a feature file or brief document of that name
@@ -2861,7 +2849,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const replace = filePicker((files) => openReplace(a, ctx, files[0]), { multiple: false });
     const sendKey = ctx.doc ? 'sendWithEveryRun' : 'sendWithRun';
     const usesIt = ctx.doc ? 'Interviews use it once it is read.' : 'The next round uses it.';
-    const meta = [`${rowTitle(a)} · ${sizeText(a.bytes)}`, a.from ? `from ${a.from.key}` : null,
+    const meta = [`${rowTitle(a)} · ${sizeLabel(a.bytes)}`, a.from ? `from ${a.from.key}` : null,
       a.costUsd > 0 ? `read for ${usd(a.costUsd)}` : null].filter(Boolean).join(' · ');
     const top = h('div', { class: 'req-file-top' },
       // no body yet: the name is text, with the same data-ui and a tabindex, so ctx.focus('file-name-…') still lands
@@ -3070,7 +3058,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       // the brief's own names (areas first, then terms), at most 3, and how many more matched (A7 §5)
       const names = (Array.isArray(b.matches) ? b.matches : []).filter((m) => typeof m === 'string' && m);
       const more = names.length && Number.isInteger(b.matchesMore) && b.matchesMore > 0 ? b.matchesMore : 0;
-      const subject = names.length ? (more ? `${names.join(', ')} and ${more} more` : joinAnd(names)) : '';
+      const subject = names.length ? (more ? `${names.join(', ')} and ${more} more` : andList(names)) : '';
       const isAre = names.length + more === 1 ? 'is' : 'are';
       const said = (f.attachments || []).length
         // A8 (board 16): the feature's files are part of what Worca works from
@@ -3158,9 +3146,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   /** D13: "$L–H" from the last helper calls (one value when they agree); "$0.05" before any. */
   function helpRange(est) {
     if (!est || typeof est.low !== 'number' || typeof est.high !== 'number') return '$0.05';
-    const lo = est.low.toFixed(2);
-    const hi = est.high.toFixed(2);
-    return lo === hi ? `$${lo}` : `$${lo}–${hi}`;
+    return usd(est.low) === usd(est.high) ? usd(est.low) : usdSpan(est.low, est.high);
   }
   const helpChat = (f) => helperData || { messages: [], answering: !!(f.helper && f.helper.answering), estimate: null };
   /** A chat read from the server. A reply that started, or rows that are new since the last one, mean the cause of a spent
@@ -3661,7 +3647,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     if (dlgGen !== gen || seqShown !== f.seq) return;   // another dialog or page came first
     if (!data || !Array.isArray(data.rows)) { say('The costs could not be loaded. Try again.', 'err'); return; }
     const dlg = costDialog(document, { data, onClose: () => closeDialog(true) });
-    openModal(dlg.card, { trigger, first: dlg.first });
+    openModal(dlg.card, { kind: 'viewer', trigger, first: dlg.first });
   }
 
   function header(f) {
@@ -3767,7 +3753,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('button', { type: 'button', class: 'btn', 'data-ui': 'connect-market', 'data-min-level': 'advanced',
           onclick: () => { closeDialog(false); location.hash = '#marketplace'; } }, 'Open the Marketplace page'),
         close));
-    openModal(card, { trigger, first: close, page: true });
+    openModal(card, { kind: 'viewer', trigger, first: close, page: true });
   }
 
   /** A select's options as they were last drawn (syncSelect compares against it). */
@@ -3865,7 +3851,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       body, alertEl,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'setup-cancel', onclick: () => { if (!st.busy) closeDialog(true); } }, 'Cancel'), save));
-    openModal(card, { trigger, first: title, canClose: () => !st.busy, page: true });
+    const dlg = openModal(card, { trigger, first: title, canClose: () => !st.busy, page: true, state: () => JSON.stringify(st.labels) });
     const g = dlgGen;
     const nameIn = (list, v) => (list.find((x) => x.value === v) || {}).label || v;
     const trackerNow = () => st.trackers.find((t) => st.conn && t.plugin === st.conn.plugin && t.sourceId === st.conn.sourceId) || null;
@@ -3976,11 +3962,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         }
         if (st.tooOld) alertEl.textContent = `This ${(trackerNow() || {}).name || 'tracker'} is too old for export setup.`;
         st.ready = !!(st.project && st.type) && !st.tooOld;
-        sync();
+        dlg.refill(sync);
       } catch (err) {
         if (!live(g) || n !== st.loads) return;
         alertEl.textContent = errText(err);
-        sync();
+        dlg.refill(sync);
       }
     }
 
@@ -4013,9 +3999,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const s = r.setup;
       st.conn = s ? { plugin: s.plugin, sourceId: s.sourceId, profile: s.profile } : (r.defaultProfile || null);
       if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [], crit: s.criteria || { target: 'description' } });
-      build();
-      // the focus goes on to the Connection only while it is still where the dialog put it (never taken from the user)
-      sync(document.activeElement === title ? 'setup-conn' : null);
+      dlg.refill(() => {
+        build();
+        // the focus goes on to the Connection only while it is still where the dialog put it (never taken from the user)
+        sync(document.activeElement === title ? 'setup-conn' : null);
+      });
       if (connKnown()) await load('projects');
     } catch (err) {
       if (live(g)) { alertEl.textContent = errText(err); sync(); }
@@ -4187,7 +4175,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         : done
           ? `${lead}, and moves the ticket to ${done} (the status named in the ${name} connection; without one, it only comments).`
           : `${lead}. The ${name} connection names no status to move the ticket to, so it only comments.`;
-    return h('div', { class: 'req-report' }, row,
+    // the switch is kept on the feature as it moves: a dialog holding it has nothing to lose with it
+    return h('div', { class: 'req-report', 'data-dirty-ignore': '' }, row,
       h('p', { class: 'hint req-report-hint', id: hintId, text: hintText }));
   }
   /** A send that failed (D9–D13): the edited race (`onEdited`, the preview's), a ticket an earlier export made that was found
@@ -4201,10 +4190,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   /** A preview or send refused NOT_READY { failing } (the feature stopped being Ready while the dialog was open, D5): the
    *  feature is fetched again (the dialog's copy is from before the change), then the Not Ready dialog for those checks, and
    *  `ctx.notReady(reason, now)` goes on in the same mode. Anything else: showFailure. Answers true when Not Ready takes over
-   *  (the caller leaves its dialog alone). */
+   *  (the caller leaves its dialog alone). While "Discard changes?" is up over the dialog nothing replaces what the
+   *  question asks about: the dialog says it, and its Try again asks for the reason. */
   function failed(box, err, ctx) {
     const failing = err && err.data && Array.isArray(err.data.failing) ? err.data.failing : null;
-    if (!failing || !ctx.notReady) { showFailure(box, err, ctx); return false; }
+    if (!failing || !ctx.notReady || (dialog && !dialog.guard.isTop())) { showFailure(box, err, ctx); return false; }
     void (async () => {
       ctx.setBusy(true);
       if (ctx.wait) ctx.wait(true);   // the buttons wait (a send re-enabled them) until Not Ready opens
@@ -4284,7 +4274,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const line = (c) => {
       if (c.key === 'openQuestions' && openQ.length) return [h('b', { text: `${openQ.length} open question${openQ.length === 1 ? '' : 's'}.` }), ` ${openQ[0]}`];
       if (c.key === 'assumptions' && openA.length) {
-        return [h('b', { text: `${joinAnd(openA)} ${openA.length === 1 ? 'is' : 'are'} not decided.` }), ' The ticket lists confirmed assumptions only.'];
+        return [h('b', { text: `${andList(openA)} ${openA.length === 1 ? 'is' : 'are'} not decided.` }), ' The ticket lists confirmed assumptions only.'];
       }
       return [h('b', { text: c.label || sentence(c.key) }), c.hint ? `: ${c.hint}` : ''];
     };
@@ -4319,6 +4309,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const st = { issueType: undefined, issueTypeName: null, labels: null, priority: undefined, priorityName: null,
       types: null, prios: null, choicesFor: null, labDraft: labelDraft() };
     let data = null; let busy = false; let n = 0; let choicesN = 0; let forceNow = force;
+    let ownLabels = [];   // the preview's labels without Worca's own, which stays
     const lead = h('p', { class: 'req-dlg-lead' });
     const fieldsEl = h('div', { class: 'req-export-fields' });
     const desc = h('div', { class: 'req-export-desc folded', id: 'req-exp-desc', tabindex: '0', role: 'region', 'aria-label': 'Description preview' });
@@ -4349,7 +4340,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       ...box.top,
       h('div', { class: 'req-export-foot' }, onlyHint, statusEl,
         h('div', { class: 'req-dlg-btns' }, cancel, go), box.hint));   // board 29 (1): the note under Cancel and Try again
-    openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
+    const dlg = openModal(card, { trigger, first: title, canClose: () => !busy, page: true, state: () => JSON.stringify(st.labels || ownLabels) });
     const g = dlgGen;
     const key = () => (data && data.key) || (linkOf(f) || {}).key || '';
     const goLabel = () => (mode === 'update' ? `Update ${key()}` : `Create in ${name}`);
@@ -4391,7 +4382,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         go.hidden = false;
         go.textContent = goLabel();
         go.disabled = busy;
-        fill();
+        dlg.refill(fill);
         if (d.gone) { go.hidden = true; showFailure(box, goneError(key(), name), ctx); }
         else if (d.edited && mode === 'update' && !forceNow) showEdited();
         void loadChoices();
@@ -4461,7 +4452,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const sig = JSON.stringify(fl.labels);
       if (sig !== labSig) {
         labSig = sig;
-        const lab = labelsField({ id: 'req-exp-lab', ui: 'export-lab', labels: fl.labels.filter((l) => l !== fl.fixedLabel), fixed: fl.fixedLabel,
+        ownLabels = fl.labels.filter((l) => l !== fl.fixedLabel);
+        const lab = labelsField({ id: 'req-exp-lab', ui: 'export-lab', labels: ownLabels, fixed: fl.fixedLabel,
           draft: st.labDraft, onChange: (next) => { st.labels = next; void load(); } });
         c.lab.replaceWith(lab);
         c.lab = lab;
@@ -4515,7 +4507,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       backButton(f), title, desc, modes, changes, note, ...box.els,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'again-cancel', onclick: () => { if (!busy) closeDialog(true); } }, 'Cancel'), cont));
-    openModal(card, { trigger, first: title, canClose: () => !busy, page: true });   // the title until the choices load (D20)
+    const dlg = openModal(card, { trigger, first: title, canClose: () => !busy, page: true });   // the title until the choices load (D20)
     const g = dlgGen;
     const key = () => (data && data.link && data.link.key) || (linkOf(f) || {}).key || '';
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { cont.hidden = b; },
@@ -4592,7 +4584,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         // again this answer removes); never taken from the user. A gone ticket keeps it on the title (its alert is announced).
         const moveFocus = document.activeElement === title || document.activeElement === retry;
         data = d;
-        render();
+        dlg.refill(render);
         if (moveFocus && !d.gone && radios.update) radios.update.focus();
         else if (moveFocus) title.focus();   // gone: no choices; the title, as on open (a Try again focused is gone too)
         else if (d.gone) focusLost(title);   // gone with the focus lost: the title, never Forget the link first
@@ -4626,7 +4618,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       body, ...box.top,
       h('div', { class: 'req-export-foot' }, h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` }), statusEl,
         h('div', { class: 'req-dlg-btns' }, back, add), box.hint));   // board 29: the note under the buttons
-    openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
+    openModal(card, { kind: 'decision', trigger, first: title, canClose: () => !busy, page: true });
     const g = dlgGen;
     const ctx = { f, g, name, key: () => linkKey, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { add.hidden = b; },
       retryLabel: (t) => { add.textContent = t; add.disabled = false; }, reload: () => load({ keep: true }), reopen: () => openComment(f, { reason, trigger }),
@@ -4794,7 +4786,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       status, empty, failEl, note, retry, results, more,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'pick-cancel', onclick: () => closeDialog(true) }, 'Cancel'), cont));
-    openModal(card, { trigger: ctx.trigger, first: title, page: true });
+    openModal(card, { trigger: ctx.trigger, first: title, page: true, isDirty: () => false });   // a search and a picked ticket are quickly made again
     const g = dlgGen;
     let projFailed = false;   // the last projects call for this connection failed: Try again loads them again
     const where = () => st.project || null;
@@ -4982,7 +4974,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       box.els[0], note, ...box.els.slice(1), body,
       h('div', { class: 'req-export-foot' }, h('p', { class: 'hint', text: `Nothing is sent to ${name}.` }),
         h('div', { class: 'req-dlg-btns' }, h('button', { type: 'button', class: 'btn', 'data-ui': 'ipv-back', onclick: () => openPick(ctx, pick) }, 'Back'), use)));
-    openModal(card, { trigger: ctx.trigger, first: title, page: true });
+    const dlg = openModal(card, { trigger: ctx.trigger, first: title, page: true });
     const g = dlgGen;
     const ui = { crit: [], comments: new Map(), atts: new Map(), critHead: null, critHint: null, comHead: null, attHead: null };
 
@@ -5045,7 +5037,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         ui.atts.set(a.id, { cb, why, a });
         return h('li', { class: a.refused ? 'req-import-off' : null }, h('label', { class: 'req-import-check' }, cb,
           icon(a.kind === 'image' ? ICONS.image : ICONS.file, { size: 16 }), h('span', { class: 'req-import-aname', text: a.name }),
-          h('span', { class: 'hint', id: `req-ipv-ameta-${a.id}`, text: a.kind ? `${KIND_TITLE[a.kind]} · ${sizeText(a.bytes)}` : sizeText(a.bytes) })), why);
+          h('span', { class: 'hint', id: `req-ipv-ameta-${a.id}`, text: a.kind ? `${KIND_TITLE[a.kind]} · ${sizeLabel(a.bytes)}` : sizeLabel(a.bytes) })), why);
       });
       return h('section', { class: 'req-import-sec' }, ui.attHead,
         rows.length ? h('p', { class: 'hint', text: `Picked files become feature files. Worca gets them from ${name} when you start the interview and reads each once, like a file you add.` }) : null,
@@ -5127,7 +5119,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         data = answer;
         box.clear();
         note.hidden = true;
-        render();
+        dlg.refill(render);
         use.disabled = false;
         focusLost(title);   // Try again was the focus and is gone
       } catch (err) {

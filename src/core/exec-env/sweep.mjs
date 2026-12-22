@@ -7,8 +7,7 @@ import { mockEnabled } from '../claude-runner.mjs';
 import { instanceTag } from './policy.mjs';
 import { e2bClient } from './backends/e2b.mjs';
 import { getExecBackend, listExecBackends } from './registry.mjs';
-
-const TERMINAL = new Set(['done', 'error', 'stopped']);
+import { ENDED_SET } from '../../shared/run-status.mjs';
 
 export async function sweepOrphans({ client, instance, keepRun, dryRun = false, all = false }) {
   const killed = []; const kept = [];
@@ -27,7 +26,7 @@ export const countRunningSandboxes = (sdk, conn) => e2bClient(sdk, conn).countRu
 /** Keep a sandbox while its run row exists and is not terminal. */
 export function keepRunFromDb(runId) {
   const row = getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(runId);
-  return !!row && !TERMINAL.has(row.status);
+  return !!row && !ENDED_SET.has(row.status);
 }
 
 /** bootMaintenance (every backend) + `worca e2b sweep`. A no-op when the backend is not configured (never in mock). */

@@ -3,23 +3,12 @@
 // form itself — Name (read-only in Edit), Type, Command + Arguments or URL + one Bearer token tick,
 // Environment / Headers rows (key · value · per set · secret), `{name}` placeholders, the "Each set
 // fills in" list and live checks through POST /api/mcp/servers/validate.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function button(doc, cls, label, data = {}) {
-  const b = h(doc, 'button', cls, label);
-  b.type = 'button';
-  Object.assign(b.dataset, data);
-  return b;
-}
 // One "Add …" button: the shared plus icon, never a typed "+" (docs/design-system.md › Button).
-const addBtn = (doc, label, data) => { const b = button(doc, 'btn btn-sm', label, data); b.prepend(icon(doc, 'plus', 14)); return b; };
+const addBtn = (doc, label, data) => { const b = button(doc, label, { size: 'sm', data }); b.prepend(icon(doc, 'plus', 14)); return b; };
 
 const PLACEHOLDER_RE = /\{([A-Za-z][A-Za-z0-9_]{0,31})\}/g;
 // Mirrors QUERY_SECRET_RE in src/core/mcp-secrets.mjs (test/ui-mcp-definition-form.test.mjs pins the two).
@@ -184,7 +173,7 @@ export function createDefinitionForm(doc, api, form, { edit }) {
   }
   async function validate() {
     const { name, def, errors } = compileDefinition(form);
-    const r = await api('POST', `/api/mcp/servers/validate${edit ? '?edit=1' : ''}`, { name, ...def });
+    const r = await api('POST', `/api/mcp/servers/validate${edit ? '?edit=1' : ''}`, { name, ...def }, { asks: true });
     const all = [...errors, ...((r.data && r.data.errors) || (r.ok ? [] : [r.data?.error || `HTTP ${r.status}`]))];
     if (!name) all.unshift('a name is required');
     errorsEl.replaceChildren(...all.map((e) => h(doc, 'li', '', e)));
@@ -208,7 +197,7 @@ export function createDefinitionForm(doc, api, form, { edit }) {
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Type');
     for (const t of ['stdio', 'http', 'sse']) {
-      const b = button(doc, form.type === t ? 'on' : '', t, { defType: t });
+      const b = button(doc, t, { cls: form.type === t ? 'on' : '', data: { defType: t } });
       b.setAttribute('aria-pressed', String(form.type === t));
       seg.appendChild(b);
     }
@@ -239,7 +228,7 @@ export function createDefinitionForm(doc, api, form, { edit }) {
         sw.input.disabled = col === 'perSet' && r.secret;
         row.appendChild(sw.row);
       }
-      const rm = button(doc, 'btn btn-sm btn-quiet btn-icon', null, { removeRow: String(i) });
+      const rm = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon', data: { removeRow: String(i) } });
       rm.setAttribute('aria-label', 'Remove this row');
       rm.append(icon(doc, 'x', 14));
       row.appendChild(rm);

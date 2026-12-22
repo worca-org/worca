@@ -4,7 +4,6 @@
 // The person's repository is only ever read: clone and fetch use it as their source, everything else is rev-parse,
 // rev-list, ls-tree, cat-file, show, grep <tree>, for-each-ref, symbolic-ref and remote get-url, and uncommitted changes
 // are read with uncommittedPatch's scratch objects.
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
@@ -13,10 +12,12 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { testCopiesRoot, testCopyDirFor, testCopyKeyOf, PROJECT_KEY_RE } from '../store.mjs';
 import { uncommittedPatch } from '../git-info.mjs';
-import { guardedGitEnv } from '../git-guard.mjs';
+import { gitAvailable, GIT_MISSING } from '../git-available.mjs';
+import { runGit, GIT_ENV_DROP } from '../git-run.mjs';
 import { isSafeBranchName } from '../git-sync.mjs';
 import { rmGuarded } from '../run-manifest.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
+import { createKeyedQueue } from '../keyed-queue.mjs';
 import { readRegularBytes, readRegularText } from '../regular-file.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError, PIN_MAX_CHANGES } from './store.mjs';
@@ -27,7 +28,6 @@ const GIT_TIMEOUT_MS = 10 * 60_000;
 const firstLine = (s) => String(s || '').trim().split(/\r?\n/)[0].slice(0, 300) || 'git failed';
 /** Worca's commits in its copy (D53): one identity and the start commit's own date, so a start commit is the same every time. */
 const WORCA_ID = Object.freeze({ GIT_AUTHOR_NAME: 'Worca', GIT_AUTHOR_EMAIL: 'worca@localhost', GIT_COMMITTER_NAME: 'Worca', GIT_COMMITTER_EMAIL: 'worca@localhost' });
-const GIT_DIR_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX'];
 const RM = Object.freeze({ recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES']);
 /** Round 7: the realpath git agrees with. On Windows only the native one expands 8.3 short names (C:\USERS\ABC~1), as git
@@ -36,18 +36,13 @@ const realpathNative = process.platform === 'win32' ? realpathSync.native : real
 
 async function git(cwd, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
   const e = { ...(env || process.env) };
-  if (!env) for (const k of GIT_DIR_ENV) delete e[k];
+  if (!env) for (const k of GIT_ENV_DROP) delete e[k];
   // Security G2 (git-guard.mjs): repository-local config never picks a command here either, in the person's project or in
   // Worca's copy (whose config a try's setup and agent write). The guard lists config over this call's own env (copyGit's
   // try env included) and refuses a repository it cannot make safe; that refusal is a failed git call.
-  let guarded;
-  try { guarded = await guardedGitEnv(cwd, { env: e, timeout }); }
-  catch (err) { return { ok: false, code: -1, stdout: '', stderr: String(err?.message || err) }; }
-  return new Promise((done) => {
-    execFile('git', args, { cwd, env: guarded, timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      done({ ok: !err, code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
-    });
-  });
+  // kill 'close': a removal or a retry works on the folder next, so git must have let go of it.
+  const r = await runGit(cwd, args, { timeout, fullEnv: e, maxBytes: 64 * 1024 * 1024, kill: 'close' });
+  return r.truncated ? { ...r, ok: false, code: -1 } : r;   // half an answer is a failed call here
 }
 
 /**
@@ -57,7 +52,7 @@ async function git(cwd, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
 function copyGit(dir, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
   if (gitSeam) { const r = gitSeam(dir, args, { timeout }); if (r) return Promise.resolve(r); }   // tests only (_testing.seamGit)
   const e = { ...(env || process.env) };
-  if (!env) for (const k of GIT_DIR_ENV) delete e[k];
+  if (!env) for (const k of GIT_ENV_DROP) delete e[k];
   e.GIT_CEILING_DIRECTORIES = resolve(testCopiesRoot());
   // Final review I2: the copy's config is written by tries (a setup, an agent), so Worca's own git here runs none of its
   // hooks or fsmonitor and carries the try guard's env (no token, no sign-in).
@@ -316,20 +311,13 @@ async function restoreAsideAlternates(dir) {
 
 const notACopy = (dir) => `${dir} is not a usable copy of the project (no git repository of its own): skipped`;
 
-const LOCKS = new Map();
+const copyLocks = createKeyedQueue();
 /**
  * One job at a time writes a copy (a clone, a fetch, a start commit): three tries start at once (D36).
  * Not re-entrant: never call withKeyLock, ensureTestCopy or removeTryCheckout for the same key from inside `fn`, or both wait
  * for each other forever.
  */
-export function withKeyLock(key, fn) {
-  const prev = LOCKS.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  const tail = next.catch(() => {});
-  LOCKS.set(key, tail);
-  tail.then(() => { if (LOCKS.get(key) === tail) LOCKS.delete(key); });
-  return next;
-}
+export function withKeyLock(key, fn) { return copyLocks.run(key, fn); }
 
 /** Rename, riding out a Windows lock on a folder git just let go of. */
 async function renameRetry(from, to, attempts = 10) {
@@ -352,6 +340,8 @@ async function renameRetry(from, to, attempts = 10) {
  * still pointing at the person's repository).
  */
 async function ensureTestCopyLocked(key, { projectDir, reset = true }) {
+  // Without git no folder reads as a repository, and a good copy, with the pinned starts, would be removed as a broken one.
+  if (!gitAvailable()) throw testError(`Worca could not set up its copy of the project: ${GIT_MISSING.message}`, 'NOT_READY');
   const dir = testCopyDirFor(key);
   const setUp = async (at, steps) => {
     for (const args of steps) {
@@ -483,7 +473,7 @@ async function commitChanges(dir, base, patch, at) {
   const tmp = await mkdtemp(join(tmpdir(), 'worca-wft-start-'));
   try {
     const env = { ...process.env, ...WORCA_ID, GIT_INDEX_FILE: join(tmp, 'index'), GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at };
-    for (const k of GIT_DIR_ENV) if (k !== 'GIT_INDEX_FILE') delete env[k];
+    for (const k of GIT_ENV_DROP) if (k !== 'GIT_INDEX_FILE') delete env[k];
     env.GIT_CEILING_DIRECTORIES = resolve(testCopiesRoot());
     const file = join(tmp, 'changes.patch');
     await writeFile(file, patch);
@@ -859,7 +849,7 @@ export async function copyStamp(key) {
 /** git in a before run's clone, or in beforeRoot to make one: its walk up stops at beforeRoot; the try's safe args and env. */
 function beforeGit(cwd, args) {
   const e = { ...process.env };
-  for (const k of GIT_DIR_ENV) delete e[k];
+  for (const k of GIT_ENV_DROP) delete e[k];
   e.GIT_CEILING_DIRECTORIES = resolve(beforeRoot());
   return git(cwd, withSafeGitArgs(args), { env: tryGitEnv({ env: e }) });
 }

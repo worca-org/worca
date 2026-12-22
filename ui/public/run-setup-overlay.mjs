@@ -13,6 +13,7 @@ import { effortsOn, pickEffortsOn } from '../../src/shared/connections.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
 import { setRunButton } from './icons.mjs';
+import { jsonFetch } from './http.mjs';
 
 export const LOAD_FAILED_TEXT = "Could not load this workflow's settings.";
 export const PRESETS_UNAVAILABLE_TEXT = 'Saved presets are unavailable.';
@@ -66,23 +67,18 @@ export function computeOverlay(shownRows, shownLoops, presetOverlay = null) {
   return Object.keys(overlay).length ? overlay : null;
 }
 
-async function getJson(fetchFn, url) {
-  const res = await fetchFn(url);
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error((data && data.error) || `HTTP ${res.status}`), { status: res.status });
-  return data;
-}
+const getJson = (fetchFn, url) => jsonFetch('GET', url, null, { fetch: fetchFn });
 const withDir = (path, projectDir) => (projectDir ? `${path}?projectDir=${encodeURIComponent(projectDir)}` : path);
 
 /** The overlay's loads over `fetch`; tests inject their own. */
 export function defaultFetchers(fetchFn = (...a) => globalThis.fetch(...a)) {
   return {
-    workflow: async (id) => { const d = await getJson(fetchFn, `/api/workflows/${encodeURIComponent(id)}`); return (d && d.workflow) || d; },
-    agents: async () => { const d = await getJson(fetchFn, '/api/agents?all=1'); return Array.isArray(d) ? d : (d && d.agents) || []; },
-    scripts: async () => { const d = await getJson(fetchFn, '/api/scripts'); return (d && d.scripts) || []; },
+    workflow: async (id) => { const d = await getJson(fetchFn, `/api/workflows/${encodeURIComponent(id)}`); return d.workflow || d; },
+    agents: async () => { const d = await getJson(fetchFn, '/api/agents?all=1'); return Array.isArray(d) ? d : d.agents || []; },
+    scripts: async () => { const d = await getJson(fetchFn, '/api/scripts'); return d.scripts || []; },
     config: (projectDir) => getJson(fetchFn, withDir('/api/config', projectDir)),
     runDefaults: (projectDir) => getJson(fetchFn, withDir('/api/run-defaults', projectDir)),
-    presets: async () => { const d = await getJson(fetchFn, '/api/presets'); return (d && d.presets) || []; },
+    presets: async () => { const d = await getJson(fetchFn, '/api/presets'); return d.presets || []; },
   };
 }
 
@@ -102,9 +98,11 @@ const validCycles = (n) => Number.isInteger(n) && n >= MIN_CYCLES && n <= MAX_CY
 const catalogEntry = (models, id) => (id ? (models || []).find((m) => m && String(m.id).toLowerCase() === String(id).toLowerCase()) || null : null);
 
 /**
- * Open the overlay on `modal` (an adapter over the page's own modal: open(card, { trigger, first, canClose, onClose }),
- * close(restore); `onClose` runs however the modal closes). `onConfirm(overlay)` resolves `{ error? }`: an error stays in the
- * overlay, anything else ends it (the caller navigates). Cancel and Escape call `onCancel()` and send nothing.
+ * Open the overlay on `modal` (an adapter over the page's own modal: open(card, { trigger, first, canClose, stops, onClose, state }),
+ * close(restore); `onClose` runs however the modal closes; `state()` is the model picks, as a string; open() may answer
+ * { refill(fn) }, which runs fn, the first drawing of the loaded rows, as no change of the person's).
+ * `onConfirm(overlay)` resolves `{ error? }`: an error stays in the overlay, anything else ends it (the caller navigates).
+ * Cancel and Escape call `onCancel()` and send nothing.
  * Options: `note` adds an empty, never-stored note box; `checkNote(note, signal)` → `{ conflicts:[{quote,why}] }` (or `{ skipped }`,
  * or a throw: both start the run) is asked before Start when the note is not blank, and a conflict offers Edit note / Start anyway
  * (`onConfirm(overlay, { note, noteOverrides })`); `copy` overrides `{ title, otherWorkflowText }`. `workflowId === 'wf_auto'` shows the
@@ -287,8 +285,8 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
         config: (cfg && cfg.config) || {}, models: (cfg && Array.isArray(cfg.models) ? cfg.models : []), engine,
         slotDefaults: (defaults && defaults.steps && defaults.steps[engine]) || null, presets };
       if (!workflowName && typeof workflow.name === 'string' && workflow.name) workflowLabel.textContent = workflow.name;
-      derive();
-      paint();
+      const draw = () => { derive(); paint(); };
+      if (opened?.refill) opened.refill(draw); else draw();
     } catch {
       if (mine !== gen) return;
       showLoadFailure();
@@ -374,7 +372,11 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     await confirm(overlay, note, false);
   });
 
-  modal.open(card, { trigger, first: cancel, canClose: () => !busy || !!checking, onClose: () => { if (dispose()) onCancel(); } });
+  // the model triggers are buttons, which the modal's own check for changes does not read
+  const picks = () => JSON.stringify([...body.querySelectorAll('.mdl-pick')].map((b) => [b.value, b.dataset.engine || '']));
+  // while the note is checked, closing stops the check and with it the start: Escape is Cancel, never a question over it
+  const opened = modal.open(card, { trigger, first: cancel, canClose: () => !busy || !!checking, stops: () => !!checking, state: picks,
+    onClose: () => { if (dispose()) onCancel(); } });
   if (auto) sync(); else void loadAll();
   return handle;
 }

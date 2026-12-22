@@ -11,7 +11,7 @@ import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { e2bClient } from '../src/core/exec-env/backends/e2b.mjs';
 import { ModelRelay, createByteScrubber, createByteBudget, MAX_LINE } from '../src/core/exec-env/model-relay.mjs';
 import { createRouteMeter } from '../src/core/exec-env/relay-usage.mjs';
-import { MAX_REQUEST_BYTES } from '../src/broker/service.mjs';
+import { MAX_REQUEST_BYTES } from '../src/broker/wire.mjs';
 import { REMOVED } from '../src/broker/scrub.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

@@ -1,5 +1,5 @@
 // test/model-env.test.mjs
-// The zero-import leaf shared by settings.mjs (write-time validation) and
+// The leaf (it imports only src/shared) shared by settings.mjs (write-time validation) and
 // claude-runner.mjs (spawn-time filter): effort vocabulary, reserved-key
 // policy, whole-value ${VAR} refs (configurable-models-design.md §4.1/§4.4).
 import { test } from 'node:test';

@@ -10,6 +10,7 @@ import { createWorkspace, updateWorkspace } from '../src/core/workspaces.mjs';
 import {
   enableTeamMetrics, writeOutbox, flushSlug, worktreePath, metricsEvents, findLocalProjectBySlug, findLocalRepoBySlug, _testing as syncTesting,
 } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import { readScope, readRecordsFromDir, fetchDecision, noteFetch, parseScopeParam, viewerIdentityDir, _testing as readTesting } from '../src/core/metrics/read.mjs';
 import { writeTeamMetricsPrefs } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
@@ -24,7 +25,7 @@ useTempHome(after);
 // flushSlug/readScope. Registered FIRST — see useGitSandbox in §5.12.
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { readTesting.reset(); syncTesting.reset(); });
+afterEach(() => { readTesting.reset(); syncTesting.reset(); teamGit.reset(); });
 
 test('malformed lines and unknown v are counted and skipped', async () => {
   const dir = join(root, 'wt');
@@ -114,9 +115,9 @@ test('refresh=1 is rate limited to one forced fetch per 60 s', { skip }, async (
   let t = 1_000_000;
   readTesting.setNow(() => t);
   let fetches = 0;
-  syncTesting.setGit(async (cwd, args, opts) => {
+  teamGit.setGit(async (cwd, args, opts) => {
     if (args[0] === 'fetch') fetches++;
-    return syncTesting.defaultGit(cwd, args, opts);
+    return teamGit.defaultGit(cwd, args, opts);
   });
   const p = (await listProjects()).find((x) => x.name === 'gateway');
   await readScope({ kind: 'project', id: p.key });                       // implicit fetch #1
@@ -162,7 +163,7 @@ test('defer: no worktree → "pending" now and the clone afterwards; a due fetch
     assert.deepEqual(events.slice(1).map((e) => [e.action, e.updated]), [['fetched', false]], 'nothing new on origin: still one event, not updated');
 
     // Offline: the deferred fetch fails; the event says so and the next deferred read carries the stderr.
-    syncTesting.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, stdout: '', stderr: 'fatal: unable to access origin: offline' } : syncTesting.defaultGit(cwd, args, opts)));
+    teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, stdout: '', stderr: 'fatal: unable to access origin: offline' } : teamGit.defaultGit(cwd, args, opts)));
     t += 60_001;
     const fourth = await readScope(scope, { defer: true });
     assert.deepEqual([fourth.records.map((r) => r.id), fourth.refresh.pending], [['d1'], true]);

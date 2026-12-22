@@ -15,13 +15,14 @@ import { getDb } from '../core/db.mjs';
 import { listAllPipelines, readPipelineByKey, readStoreMeta, rowElapsedMs } from '../core/artifacts.mjs';
 import { readRunTags } from '../core/run-tags-store.mjs';
 import { readUiInstance } from '../core/ui-instance.mjs';
-import { fmtDur, executionCount, loopDeliveries, formatResumeHints } from './render.mjs';
+import { fmtDur, pauseReasonWords, executionCount, loopDeliveries, formatResumeHints } from './render.mjs';
 import { formatInstant } from '../shared/schedule/recurrence.mjs';
 import { runCostLabel, engineLabel } from '../shared/engine-switch.mjs';
 import { parseTag, hasTag } from '../shared/run-tags.mjs';
 import { runStatusLine } from '../core/run-status.mjs';
 import { liveFeature } from '../core/workspace-prs.mjs';
 import { reviewReasonShown } from '../shared/reviewer-stop-words.mjs';
+import { fmtUsd } from '../shared/format.mjs';
 
 export const RUNS_HELP = `worca runs: list and inspect pipeline runs
 
@@ -46,7 +47,7 @@ const STATUSES = ['created', 'running', 'paused', 'stopped', 'interrupted', 'don
 
 const STATUS_COLOR = { running: 'cyan', paused: 'yellow', interrupted: 'yellow', done: 'green', stopped: 'red' };
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
 
 /** "just now" / "5m ago" / "2h ago" / "3d ago" — the list's time column. */
 function ago(iso) {
@@ -167,7 +168,7 @@ async function runsList(rest, { out, c, fail }) {
   const rows = [];
   for (const r of runs) {
     const st = r.pauseReason
-      ? `${r.status} (${String(r.pauseReason).replace(/_/g, ' ')})`
+      ? `${r.status} (${pauseReasonWords(r.pauseReason)})`
       : String(r.status || 'unknown');
     rows.push({ id: r.id, status: st, color: STATUS_COLOR[r.status] || '', engine: engineLabel(r.runEngine), started: ago(r.startedAt), project: oneLine(r.projectName || r.projectKey || '—', 24), title: oneLine(r.title) });
   }
@@ -269,7 +270,7 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   out(`  id       ${row.id}`);
   out(`  project  ${projectLabel(row)}${row.target === 'workspace' ? `  (${basename(String(row.workspace_key || ''))})` : ''}`);
   const where = row.pause_detail ? `: ${row.pause_detail}` : '';
-  out(`  status   ${row.status}${row.pause_reason ? ` (${String(row.pause_reason).replace(/_/g, ' ')})${where}` : ''}`);
+  out(`  status   ${row.status}${row.pause_reason ? ` (${pauseReasonWords(row.pause_reason)})${where}` : ''}`);
   if (statusLine) out(`  state    ${statusLine}`);
   if (row.status === 'stopped' && st.reviewStop) out(`  reason   stopped by the reviewer: ${reviewReasonShown(st.reviewStop.reason)}`);
   // The cycle scalar is harness-local (run-harness _phase) — the UI never shows

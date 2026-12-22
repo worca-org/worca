@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { sealBrokerSecret, resetBrokerClient, brokerInfo, mintSpawnToken } from '../src/core/broker-client.mjs';
+import { sealBrokerSecret, resetBrokerClient, brokerConfig, brokerInfo, mintSpawnToken, sealedSecretFileMode } from '../src/core/broker-client.mjs';
+import { recordedSecretFile, _resetSecretFiles } from '../src/core/secret-files.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { scriptBaseEnv } from '../src/core/graph/script-runner.mjs';
 import { MODEL_CREDENTIAL_ENV_KEYS } from '../src/core/broker-guard.mjs';
@@ -136,6 +137,37 @@ test('X2: WORCA_BROKER_SECRET_FILE is read once and both variables leave process
   rmSync(file);   // read once: gone from disk, worca still signs with it
   await brokerInfo({ force: true });
   assert.deepEqual(auth, [`Bearer ${SECRET}`]);
+});
+
+test('a secret file that is empty or cannot be read says which file and why, sealed or read from the caller\'s env', async () => {
+  delete process.env.WORCA_BROKER_SECRET;
+  const file = join(home, 'broker-secret');
+  const cases = [[() => writeFileSync(file, ' \n', { mode: 0o600 }), `WORCA_BROKER_SECRET_FILE (${file}) is empty`],
+    [() => rmSync(file), `WORCA_BROKER_SECRET_FILE (${file}) cannot be read: ENOENT`]];
+  for (const [prepare, message] of cases) {
+    prepare();
+    assert.deepEqual(brokerConfig({ WORCA_BROKER_URL: url, WORCA_BROKER_SECRET_FILE: file, WORCA_BROKER_SECRET: SECRET }),
+      { url, secret: null, error: message }, 'the caller\'s env');
+    process.env.WORCA_BROKER_SECRET_FILE = file;
+    process.env.WORCA_BROKER_SECRET = SECRET;   // never used instead of the file
+    _resetSecretFiles();
+    sealBrokerSecret();
+    assert.equal(process.env.WORCA_BROKER_SECRET_FILE, undefined);
+    assert.equal(process.env.WORCA_BROKER_SECRET, undefined);
+    await assert.rejects(brokerInfo({ force: true }), { message }, 'sealed');
+    assert.deepEqual((await checkBrokerAtBoot({ waitMs: 0, log: () => {} })).fatal, [message], 'Worca refuses to start with it');
+    assert.equal(recordedSecretFile('WORCA_BROKER_SECRET_FILE'), null, 'a file that gave no secret is not recorded');
+    assert.equal(sealedSecretFileMode(), null);
+  }
+  assert.deepEqual(auth, [], 'nothing was sent to the broker');
+  // A good file afterwards replaces the failed one, and is recorded with its mode.
+  writeFileSync(file, SECRET, { mode: 0o600 });
+  process.env.WORCA_BROKER_SECRET_FILE = file;
+  sealBrokerSecret();
+  await brokerInfo({ force: true });
+  assert.deepEqual(auth, [`Bearer ${SECRET}`]);
+  assert.equal(recordedSecretFile('WORCA_BROKER_SECRET_FILE').path, file);
+  if (process.platform !== 'win32') assert.equal(sealedSecretFileMode(), 0o600);
 });
 
 test('X2: with agents under their own users, a secret file its group or others may read refuses to boot', { skip: process.platform === 'win32' ? 'POSIX modes' : false }, async () => {

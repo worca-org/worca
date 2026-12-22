@@ -14,6 +14,7 @@ import {
   getProjectByPath, normalizeProjectPath, worcaHome, enclosingRepoOf, worcaNestedRepoOf, worcaNestedRepoHint,
 } from './projects.mjs';
 import { isWithin } from './fs-scope.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
 import { gitAvailable as realGitAvailable, GIT_MISSING } from './git-available.mjs';
 import { isNoProjectWorkDir } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
@@ -121,20 +122,7 @@ const removeQuietly = (p) => rm(p, { recursive: true, force: true, maxRetries: 3
 // One add per folder at a time in this process (the dialog's route and the chat card): a second add of the same folder
 // waits, then is refused as registered before any git init. Two git inits at once collide, and the losing call's
 // cleanup would remove the .git of the project the other call registered as Git.
-const folderAdds = new Map();
-async function oneAddAtATime(key, fn) {
-  const prev = folderAdds.get(key);
-  let release;
-  const mine = new Promise((r) => { release = r; });
-  folderAdds.set(key, mine);
-  try {
-    if (prev) await prev;
-    return await fn();
-  } finally {
-    release();
-    if (folderAdds.get(key) === mine) folderAdds.delete(key);
-  }
-}
+const folderAdds = createKeyedQueue();
 const lastLine = (text) => String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
 
 function nestedError(enc) {
@@ -311,7 +299,7 @@ export async function createProject({ name, useGit = false, dryRun = false } = {
 export async function addProjectFolder(input = {}, deps = {}) {
   if (input.dryRun) return addFolderNow(input, deps);
   const dir = normalizeProjectPath(input.path);
-  return oneAddAtATime(dir ? realOnDisk(dir) : '', () => addFolderNow(input, deps));
+  return folderAdds.run(dir ? realOnDisk(dir) : '', () => addFolderNow(input, deps));
 }
 
 async function addFolderNow({ name, path, useGit = false, dryRun = false } = {}, deps = {}) {
@@ -365,7 +353,7 @@ export async function makeGitProject({ key, remoteUrl = null } = {}, deps = {}) 
   const d = withDeps(deps);
   const p = (await d.listProjects()).find((x) => x.key === key);
   if (!p) throw new ProjectAddError('NOT_FOUND', 'project not found');
-  return oneAddAtATime(realOnDisk(p.path), () => makeGitNow(p, remoteUrl, d));
+  return folderAdds.run(realOnDisk(p.path), () => makeGitNow(p, remoteUrl, d));
 }
 
 async function makeGitNow(p, remoteUrl, d) {

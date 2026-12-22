@@ -12,8 +12,9 @@
 import { flagOn } from './flags.mjs';
 import { teamCapPauseWords, POLICY_PAUSE_REASONS } from './team-policy-view.mjs';
 import { rowsToCsv } from '../../src/shared/csv.mjs';
+import { fmtUsd, fmtUsd4, fmtDuration } from '../../src/shared/format.mjs';
+import { h, svg as s } from './dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Spend meter turns amber at 80% of the total limit (display-only). */
 export const BUDGET_WARN_AT = 0.8;
@@ -21,50 +22,20 @@ export const BUDGET_WARN_AT = 0.8;
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// en-US grouping ($10,456.12), the same shape Team metrics prints (TM_FMT.usd); app.js's fmtUsd matches.
-const USD_2DP = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-const USD_4DP = { minimumFractionDigits: 4, maximumFractionDigits: 4 };
-
 export const DEFAULT_FMT = {
-  usd: (n) => `$${(Math.round(((n || 0) + Number.EPSILON) * 100) / 100).toLocaleString('en-US', USD_2DP)}`,
-  usd4: (n) => `$${(n || 0).toLocaleString('en-US', USD_4DP)}`,
-  duration: (ms) => {
-    const s = Math.floor((ms || 0) / 1000);
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    if (m < 60) return `${m}m ${s % 60}s`;
-    return `${Math.floor(m / 60)}h ${m % 60}m`;
-  },
+  usd: (n) => fmtUsd(n, { empty: '$0.00' }),
+  usd4: (n) => fmtUsd4(n || 0),
+  duration: (ms) => fmtDuration(ms, { empty: '0s', round: 'floor' }),
   hours: (h) => {
     const v = Math.round(((h || 0) + Number.EPSILON) * 10) / 10;
     return `${v.toLocaleString('en-US', { maximumFractionDigits: 1 })} h`;
   },
-  estTitle: (n) => `Estimated cost $${(n || 0).toLocaleString('en-US', USD_4DP)}. Claude Code client-side estimate (total_cost_usd), not authoritative billing`,
+  estTitle: (n) => `Estimated cost ${fmtUsd4(n || 0)}. Claude Code client-side estimate (total_cost_usd), not authoritative billing`,
 };
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function s(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
-
 /** 16px stroke icon matching the app's nav glyph style. */
-function icon(doc, d) {
-  const svg = s(doc, 'svg', {
-    class: 'stat-ico', viewBox: '0 0 24 24', fill: 'none',
-    stroke: 'currentColor', 'stroke-width': '1.9',
-    'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-  });
-  svg.appendChild(s(doc, 'path', { d }));
-  return svg;
-}
+const icon = (doc, d) => s(doc, 'svg', { class: 'stat-ico', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s(doc, 'path', { d }));
 
 const ICONS = {
   spent: 'M12 4v16M16 6.8c-.8-1-2.2-1.6-4-1.6-2.2 0-3.8 1-3.8 2.7 0 3.6 7.8 1.7 7.8 5.4 0 1.7-1.7 2.9-4 2.9-1.9 0-3.4-.7-4.2-1.8',

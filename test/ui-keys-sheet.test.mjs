@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { sheetSections, openKeysSheet, RESERVED } from '../ui/public/keys-sheet.mjs';
 import { listKeyAction, chatPageKeyAction } from '../ui/public/list-keys.mjs';
 import { momentKeyAction } from '../ui/public/chat/moments.mjs';
+import { backdropClick, dragOut, pressEscape } from './helpers/popups.mjs';
 
 const dom = (platform = 'MacIntel') => {
   const { window } = new JSDOM('<!doctype html><body><button id="opener">View</button></body>', { pretendToBeVisual: true });
@@ -39,7 +40,7 @@ test('open: title, Mac glyphs, Esc closes and hands focus back', () => {
   assert.equal(doc.activeElement.textContent, 'Close');
   openKeysSheet({ doc, opener });
   assert.equal(doc.querySelectorAll('.keys-modal').length, 1, 'a second open does not stack');
-  window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  pressEscape(window);
   assert.equal(doc.querySelector('.keys-modal'), null);
   assert.equal(doc.activeElement, opener);
 });
@@ -55,7 +56,9 @@ test('Windows / Linux: Ctrl and Backspace chips, no "⌘ is Ctrl" sentence; Clos
   assert.equal(doc.querySelector('.keys-modal'), null);
   openKeysSheet({ doc });
   const m = doc.querySelector('.keys-modal');
-  m.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  dragOut(window, m.querySelector('.keys-note'), m);
+  assert.ok(doc.querySelector('.keys-modal'), 'a selection dragged out of the sheet is no click on the backdrop');
+  backdropClick(window, m);
   assert.equal(doc.querySelector('.keys-modal'), null);
 });
 
@@ -122,7 +125,7 @@ test('Chat page sheet: no combo the browser keeps; it opens with "New chat" and 
   opener.focus();
   openKeysSheet({ doc, opener, page: 'chat' });
   assert.ok([...doc.querySelectorAll('.keys-modal .keys-label')].some((n) => n.textContent === 'New chat'));
-  window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  pressEscape(window);
   assert.equal(doc.querySelector('.keys-modal'), null);
   assert.equal(doc.activeElement, opener);
 });

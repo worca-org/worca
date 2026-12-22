@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { scrubbedEnv } from '../plugin-shim.mjs';
 import { assembleDesign, eachStandaloneRef } from './assemble.mjs';
 import { DesignError } from './ids.mjs';
+import { abortError } from '../async-util.mjs';
 import { isDeckKind } from './kinds.mjs';
 
 /** The deck kit's bundler, from the package (L7.3). */
@@ -244,11 +245,7 @@ const countOf = (text, part) => text.split(part).length - 1;
 /** The page's HTML comments, as the bundler finds them (build-standalone.mjs `commentRanges`): a tag in one is never inlined. */
 const commentsOf = (html) => htmlComments(html).map((c) => html.slice(c.index, c.end)).join('\n');
 
-function abortError() {
-  const e = new Error('the export was stopped');
-  e.name = 'AbortError';
-  return e;
-}
+const stopError = () => abortError('the export was stopped');
 
 /** The last non-empty line of the bundler's stderr, without its `[build] ` tag and a leading `✗ `. */
 function lastLine(stderr) {
@@ -276,7 +273,7 @@ function runBundler({ tmp, timeoutMs, signal, spawnImpl }) {
       if (typeof child?.kill === 'function') {
         try { child.kill('SIGKILL'); } catch { /* already gone */ }
       }
-      settle(abortError());
+      settle(stopError());
     }
     try {
       child = spawnImpl(process.execPath, [BUILD_STANDALONE, join(tmp, INPUT), '--out', join(tmp, OUTPUT)], {
@@ -289,16 +286,16 @@ function runBundler({ tmp, timeoutMs, signal, spawnImpl }) {
         signal: signal ?? undefined, // spawn refuses null
       });
     } catch (e) {
-      settle(signal?.aborted ? abortError() : bundleError(e?.message ?? String(e)));
+      settle(signal?.aborted ? stopError() : bundleError(e?.message ?? String(e)));
       return;
     }
     child.stderr?.on('data', (chunk) => {
       tail = Buffer.concat([tail, Buffer.from(chunk)]);
       if (tail.length > STDERR_KEEP_BYTES) tail = tail.subarray(tail.length - STDERR_KEEP_BYTES);
     });
-    child.on('error', (e) => settle(signal?.aborted ? abortError() : bundleError(e?.message ?? String(e))));
+    child.on('error', (e) => settle(signal?.aborted ? stopError() : bundleError(e?.message ?? String(e))));
     child.on('close', (code, sig) => {
-      if (signal?.aborted) settle(abortError());
+      if (signal?.aborted) settle(stopError());
       else if (sig) settle(bundleError('timed out'));
       else if (code !== 0) settle(bundleError(lastLine(tail.toString('utf8')) || `exit ${code}`));
       else settle(null);
@@ -328,7 +325,7 @@ export async function assembleDeckStandalone({
 } = {}) {
   if (!isDeckKind(plan?.kind)) throw new DesignError('BAD_REQUEST', 'only a deck is bundled by the deck kit');
   const r = assembleDesign({ workDir, plan, mode: 'standalone', scriptFiles: true });
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw stopError();
   const page = bundlerSafe(r.html);
   const tmp = await mkdtemp(join(tmpRoot, 'worca-deck-'));
   try {

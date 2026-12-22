@@ -39,6 +39,20 @@ export function isWithin(p, root) {
   return p.startsWith(base);
 }
 
+/**
+ * True when `p` is `root` or lies below it. Both sides are resolved first, so a `..` never leads out of `root`; an empty
+ * or missing side is never inside (resolved, it would mean the current folder). Links are the caller's: where one could
+ * lead out, both sides are given as real paths.
+ * @param {string} root
+ * @param {string} p
+ * @param {{ strict?: boolean, fold?: boolean }} [opts] `strict`: `root` itself is not inside; `fold`: letter case is ignored
+ */
+export function pathInside(root, p, { strict = false, fold = false } = {}) {
+  if (typeof root !== 'string' || !root || typeof p !== 'string' || !p) return false;
+  const [base, path] = [resolve(root), resolve(p)].map((x) => (fold ? x.toLowerCase() : x));
+  return path === base ? !strict : isWithin(path, base);
+}
+
 /** The path's segments, a Windows drive (C:) or UNC host/share not counted. */
 function segments(p) {
   const parts = String(p).replace(/^\\\\[^\\/]+[\\/][^\\/]+/, '').split(/[\\/]+/).filter(Boolean);

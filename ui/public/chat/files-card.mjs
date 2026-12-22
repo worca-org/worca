@@ -8,6 +8,8 @@ import { registerFileRenderer, fileRendererFor, filePreviewOf } from './file-ren
 import { langForPath } from '../syntax-highlight.mjs';
 import { formatBytes } from '../artifacts/common.mjs';
 import { fileCardAction } from '../chat-link-route.mjs';
+import { h as make } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
 
 export const FILES_CARD_TYPE = 'files';
 
@@ -28,8 +30,6 @@ export function fileViewerUrls(threadId) {
   return { raw: at, download: at, text: (rel) => `${at(rel)}?as=text`, pdf: (rel) => `${at(rel)}?as=pdf` };
 }
 
-const make = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-
 /** The run artifacts browser's glyphs (artifacts/browser.mjs): the same icon buttons on a card's files. */
 const GLYPH = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>',
@@ -38,10 +38,7 @@ const GLYPH = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75"/>',
 };
 function glyph(doc, body) {
-  const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-  s.setAttribute('aria-hidden', 'true');
+  const s = strokeSvg(doc, []);
   s.innerHTML = body;                                       // repo-shipped glyphs only
   return s;
 }

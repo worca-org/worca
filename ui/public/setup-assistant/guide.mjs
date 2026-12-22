@@ -6,8 +6,8 @@
 // body comes from its own painter module (step-*.mjs, screen-apply.mjs). The answers themselves (diff, gates, resets) are answers.mjs. Pure DOM; `doc`, `fetchJson` and
 // `timers` are injected for jsdom.
 import { layoutDialog } from '../dialog-layout.mjs';
-import { guardModal, askDiscard } from '../modal-guard.mjs';
-import { fetchJson as sharedFetchJson } from '../settings-network-proxy.mjs';
+import { guardModal, askDiscard, focusables, trapTabKey } from '../modal-guard.mjs';
+import { fetchJson as cardFetchJson } from '../settings-network-proxy.mjs';
 import { copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { ROLE_LABELS } from '../../../src/shared/model-roles.mjs';
 import {
@@ -25,6 +25,7 @@ import { paintRoles } from './step-roles.mjs';
 import { paintPreferences } from './step-preferences.mjs';
 import { paintReview } from './step-review.mjs';
 import { paintApplying, paintReady } from './screen-apply.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 export { teamNotice, TEAM_SEEN_KEY } from './answers.mjs';
 
@@ -55,19 +56,9 @@ const LOST = 'Worca lost track of this setup. Check the rows, then go back to re
 const RETRY_PASSWORD = 'Type the proxy password again to retry';
 const KEPT_LINE = 'What ran before the failed step stays saved.';
 const REFUSED_LINE = 'A refused step is not an error: the rest is saved.';
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
 /** Steps whose second button (Skip step / Use saved values) shows: Network to Preferences. */
 const SECOND_STEPS = Object.freeze(['network', 'harness', 'models', 'roles', 'prefs']);
 
-/** The house fetchJson, plus request headers (an endpoint key rides in a header, never the URL). */
-async function guideFetchJson(url, { method = 'GET', body, headers } = {}) {
-  if (!headers) return sharedFetchJson(url, { method, body });
-  const r = await fetch(url, { method, headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  let data = {};
-  try { data = await r.json(); } catch { /* an empty body */ }
-  return { ok: r.ok, status: r.status, data };
-}
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** The Copilot account and tenant host answers a saved providers payload stands for. */
 const savedCopilotAnswers = (pv) => ({ copilotAccount: pv?.copilot?.accountType || 'individual', copilotHost: pv?.copilot?.enterpriseHost || '' });
 /** The GitHub host the Copilot answers name. */
@@ -86,7 +77,7 @@ const copilotConnectedIn = (pv) => !!pv?.copilot?.connected || pv?.broker?.provi
  * Returns { onFrame(msg), goTo(step), close() }; goTo is ignored on Applying and Ready, while applying and during a
  * login retype, and its 'models' (or 'access') switches Copilot on.
  */
-export function openSetupAssistant({ doc = globalThis.document, fetchJson = guideFetchJson, entry = 'first', step = 'welcome', team: teamHome = null, teamLabel = null,
+export function openSetupAssistant({ doc = globalThis.document, fetchJson = cardFetchJson, entry = 'first', step = 'welcome', team: teamHome = null, teamLabel = null,
   onClose = () => {}, now = () => Date.now(), deps = {},
   timers = { setTimeout: (f, ms) => doc.defaultView.setTimeout(f, ms), clearTimeout: (t) => doc.defaultView.clearTimeout(t) } } = {}) {
   const finishSetup = typeof deps?.finishSetup === 'function' ? deps.finishSetup : async () => null;
@@ -152,17 +143,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
   // Any input clears a shown error, so the status line returns to the gate reason (ux-1-5), and the field markField
   // tagged stops reading as invalid.
   card.addEventListener('input', () => { if (S.error || S.errField) { clearError(); paintFoot(); } });
-  // Tab and Shift+Tab wrap inside the dialog (marketplace/layers.mjs trapTab).
+  // Tab and Shift+Tab wrap inside the dialog.
   card.tabIndex = -1;
-  const focusables = () => [...card.querySelectorAll(FOCUSABLE)].filter((n) => n.tabIndex >= 0 && n.checkVisibility?.() !== false);
-  modal.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    const list = focusables(); const active = doc.activeElement;
-    if (!list.length) { e.preventDefault(); card.focus(); return; }
-    if (!card.contains(active) || active === card) { e.preventDefault(); (e.shiftKey ? list[list.length - 1] : list[0]).focus(); }
-    else if (e.shiftKey && active === list[0]) { e.preventDefault(); list[list.length - 1].focus(); }
-    else if (!e.shiftKey && active === list[list.length - 1]) { e.preventDefault(); list[0].focus(); }
-  });
+  modal.addEventListener('keydown', (e) => { trapTabKey(card, e); });
   // A repaint that removed the focused control (a step change, a seg pick) moves focus into the new step, else to the
   // primary button. Focus held anywhere else (the Discard prompt) is left alone.
   function keepFocus() {
@@ -172,7 +155,8 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
     const primary = foot.querySelector('.sg-primary:not([disabled])');
     // preventScroll: paintBody owns the body's scroll position (kept on a repaint, the top on a new step).
     // Never an ⓘ: a focused tip opens its bubble, which would greet every step it leads (Welcome's Harnesses).
-    (focusables().find((n) => body.contains(n) && !n.classList.contains('info-tip')) || primary || focusables()[0] || card).focus({ preventScroll: true });
+    const stops = focusables(card);
+    (stops.find((n) => body.contains(n) && !n.classList.contains('info-tip')) || primary || stops[0] || card).focus({ preventScroll: true });
   }
 
   const opener = doc.activeElement; let closed = false;
@@ -655,7 +639,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = guid
   async function savePictures(patch) {
     const r = await call('/api/providers/images', { method: 'PATCH', body: patch });
     if (closed) return r;
-    if (r.ok && isRecord(r.data)) { S.provSeq++; S.saved.providers = r.data; S.picturesSaved = true; }
+    if (r.ok && isObj(r.data)) { S.provSeq++; S.saved.providers = r.data; S.picturesSaved = true; }
     paint();
     return r;
   }

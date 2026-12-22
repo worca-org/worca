@@ -11,6 +11,7 @@ import { fakeClock } from './helpers/design-clock.mjs';
 import { DID, BID, A1, build, plan, agent, snapshot } from './helpers/design-stage-frames.mjs';
 import { createDesignStudio } from '../ui/public/design/studio.mjs';
 import { keepStart } from '../ui/public/design/library.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { createDesignMemory, DESIGN_KEY } from '../ui/public/design/design-memory.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -33,7 +34,7 @@ const ROW = { id: BID, designId: DID, round: 1, kind: 'first', status: 'building
  *   `attach` (default true) mounts the Design tab at once; `showStage` attaches it on demand otherwise.
  */
 function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], confirmAnswers = [], pictures, attach = true, designId = DID, setComposer, onCards,
-  designs, onSwitch, memory } = {}) {
+  designs, onSwitch, memory, lost = false } = {}) {
   // `hold.on` makes every GET of the design's detail wait for `hold.release()`.
   const hold = { on: false, p: null, release: () => {} };
   hold.p = new Promise((res) => { hold.release = res; });
@@ -45,12 +46,13 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
   Object.assign(win, { setTimeout: clock.set, clearTimeout: clock.clear, requestAnimationFrame: clock.raf, cancelAnimationFrame: clock.cancelRaf });
   Object.defineProperty(win, 'performance', { configurable: true, value: { now: () => clock.now, timeOrigin: 0 } });
   win.matchMedia = (query) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} });
-  const posts = []; const gets = []; const sent = []; const ws = []; const nav = []; const titles = []; let shown = 0;
+  const asked = []; const posts = []; const gets = []; const sent = []; const ws = []; const nav = []; const titles = []; let shown = 0;
   async function fetch(url, init = {}) {
     const method = String(init.method ?? 'GET').toUpperCase();
     if (method === 'PATCH' || method === 'DELETE') {
       const body = init.body == null ? null : JSON.parse(init.body);
       sent.push({ method, url, ...(body ? { body } : {}) });
+      if (lost) throw new TypeError('Failed to fetch');
       return method === 'PATCH' ? reply(200, { ...detail?.design, ...body }) : reply(200, { ok: true });
     }
     if (method === 'POST') {
@@ -73,8 +75,8 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
     ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m), ...(designs ? { designs } : {}), ...(onSwitch ? { onSwitch } : {}), ...(memory ? { memory } : {}),
     // The real dock puts the plan list in its column; the stand-in does the same.
     createChat: createChat || ((o) => { o.host.append(o.planList.el); return { destroy() {} }; }),
-    prompt: () => Promise.resolve(promptAnswers.shift() ?? null),
-    confirm: () => Promise.resolve(confirmAnswers.shift() ?? false),
+    prompt: (o) => { asked.push(o); return Promise.resolve(promptAnswers.shift() ?? null); },
+    confirm: (o) => { asked.push(o); return Promise.resolve(confirmAnswers.shift() ?? false); },
     showStage: () => { shown += 1; return studio.attachStage(tab); },
     setTitle: (t) => titles.push(t),
   });
@@ -95,7 +97,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
     post(f, { ...fields, ns: NS, v: 1, n, t });
   };
   const settle = async () => { await studio.ready; for (let i = 0; i < 6; i += 1) await flush(); };
-  return { hold, studio, win, doc, clock, q, qa, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
+  return { hold, studio, win, doc, clock, q, qa, asked, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
 }
 
 test('one head row: the kind and ⋯ sit beside the title, ⋯ leads to All designs; the dock is made with P5\'s names', async () => {
@@ -194,6 +196,20 @@ test('More: Rename PATCHes and repaints the Chat head; Delete is off while the b
   assert.deepEqual(sent.at(-1), { method: 'DELETE', url: `/api/design/${DID}` });
   assert.equal(nav.at(-1), '#design');
 });
+test('Rename and Delete that get no answer ask again without saying that nothing changed', async () => {
+  const { q, qa, settle, tick, asked } = rig({ detail: FINISHED, promptAnswers: [{ title: 'Ship radar' }], confirmAnswers: [true], lost: true });
+  await settle();
+  for (const [i, label] of [[1, 'Rename'], [2, 'Delete']]) {
+    asked.length = 0;
+    q('#hs [data-dz-more]').click();
+    const item = [...qa('.menu.dz-more .menu-item')][i];
+    assert.match(item.textContent, new RegExp(label));
+    item.click(); await tick(); await tick(); await tick();
+    assert.equal(asked.length, 2, label);
+    assert.ok(asked[1].message.startsWith(UNREACHABLE_DETAIL), asked[1].message);
+  }
+});
+
 test('the Plan list\'s Retry posts continue once and shows the refusal', async () => {
   const { studio, win, q, posts, settle, tick, paint } = rig({ detail: { ...DETAIL, build: ROW } });
   await settle();

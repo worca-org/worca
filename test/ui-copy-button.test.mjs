@@ -92,6 +92,8 @@ test('a second click inside the window never makes a flash the resting title', (
 // The scan: a button whose visible words are "Copy…" must be a .copy-btn. Menu items and these labelled dialog
 // footer actions are not copy buttons (design-system.md › Copy button, item 4).
 const LABELLED_ACTIONS = ['report-copy', 'tp-copy-json'];
+// The same kind of button without a class of its own to name it by: its file and its call.
+const DIALOG_ACTIONS = [['design/export-dialog.mjs', "button(doc, 'Copy', { variant: 'primary'"]];   // copies the design's files into a project
 function sources() {
   const out = [];
   const walk = (dir) => {
@@ -112,7 +114,20 @@ const TYPED_COPY = [
   /classList\.(?:toggle|add)\(\s*'copied'/g,                              // a hand-rolled tick outside copy-button.mjs
   /\bbtn\(\s*doc\s*,\s*'copy\b[^']*'/gi,                                  // a view's btn(doc, 'Copy…', …) (label first)
   /setAttribute\(\s*'aria-label'\s*,\s*'copy\b[^']*'/gi,                    // a hand-built icon copy (Run Actions had one)
+  // The shared button(doc, 'Copy…', { … }) and a file's wrapper over it: the match runs through its options, so a class
+  // that names a labelled action counts.
+  /\b(?:button|btn|iconButton)\(\s*(?:[\w.]+\s*,\s*)?(['"`])copy\b[^'"`]*\1(?:\s*,\s*\{[^{}]*\})?/gi,
+  /\b(?:button|btn|iconButton)\([^;]*?\b(?:label|title)\s*:\s*(['"`])copy\b[^'"`]*\1[^{}]*\}?/gi,   // …or its icon-only form
 ];
+
+test('the scan knows a copy button built by button()', () => {
+  const caught = (line) => TYPED_COPY.some((re) => [...line.matchAll(re)].some((m) => !LABELLED_ACTIONS.some((c) => m[0].includes(c))));
+  for (const line of ["button(doc, 'Copy', { size: 'sm' })", "btn(doc, 'Copy path')", 'button(document, "Copy path", {\n  size: \'sm\' })',
+    "button('Copy link', { cls: 'x' })", "button(doc, null, { size: 'sm', icon: icon(doc, 'copy', 14), label: 'Copy path' })",
+    "button(doc, '', { title: 'Copy command', cls: 'x' })"]) assert.ok(caught(line), line);
+  for (const line of ["button(doc, 'Copy JSON', { size: 'sm', cls: 'tp-copy-json' })", "button(doc, 'Save', { size: 'sm' }); say({ title: 'Copy it by hand' })",
+    "button(doc, 'Photocopy', {})"]) assert.equal(caught(line), false, line);
+});
 
 test('every Copy-labelled button is the one copy button', () => {
   const hits = [];
@@ -121,7 +136,7 @@ test('every Copy-labelled button is the one copy button', () => {
     const src = readFileSync(f, 'utf8');
     for (const re of TYPED_COPY) {
       for (const m of src.matchAll(re)) {
-        if (LABELLED_ACTIONS.some((c) => m[0].includes(c))) continue;
+        if (LABELLED_ACTIONS.some((c) => m[0].includes(c)) || DIALOG_ACTIONS.some(([file, call]) => f.endsWith(file) && src.startsWith(call, m.index))) continue;
         hits.push(`${f.slice(ROOT.length)}:${src.slice(0, m.index).split('\n').length} ${m[0].slice(0, 90)}`);
       }
     }

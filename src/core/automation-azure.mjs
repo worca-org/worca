@@ -9,6 +9,7 @@
 // A rule's repository is the remote slug `dev.azure.com/<org>/<project>/<repo>`. REST 7.1 over adoFetch: the Code PAT
 // (WORCA_ADO_TOKEN, or the read/write pair) for repositories, WORCA_ADO_BOARDS_TOKEN (else the Code PAT) for work items.
 import { adoFetch } from './pr/azure.mjs';
+import { watchFailure } from './pr/rest.mjs';
 import { azurePrUrl } from '../shared/azure-remote.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
 import { createHash } from 'node:crypto';
@@ -84,8 +85,7 @@ export function azurePull(c, pr) {
   };
 }
 
-const failure = (e) => ({ ok: false, status: e?.status || null, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed',
-  error: e?.message || String(e) });
+const failure = (e) => ({ ...watchFailure(e), status: e?.status || null });
 
 /**
  * The automations host adapter for Azure DevOps (the GitHub one's contract, see createAutomationEngine).

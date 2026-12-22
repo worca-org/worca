@@ -5,6 +5,7 @@ import { PERSPECTIVE_ROLE_CHECKLIST, REQUIREMENTS_ROLE_CHECKLIST } from '../revi
 import { REQUIREMENTS_COVERAGE_CHECKLIST, COVERAGE_ROLE } from '../review/requirements-coverage.mjs';
 import { dispositionsBlock } from '../review/findings.mjs';
 import { MODEL_ENGINE_NAMES } from '../engine-switch.mjs';
+import { isObj } from '../is.mjs';
 
 const BLOCKING = new Set(['critical', 'major']);
 const SEVERITIES = new Set(['critical', 'major', 'minor', 'suggestion']);
@@ -57,7 +58,6 @@ export const ROLE_CHECKLISTS = Object.freeze({
 });
 
 const specOf = (config) => (config === true ? true : (config && typeof config === 'object' ? config.roleReview : undefined));
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const quote = (v) => JSON.stringify(typeof v === 'string' ? v.slice(0, 64) : v);
 
 /** Every problem with a node config's roleReview, one message each. [] for none, `true` or a valid spec. */

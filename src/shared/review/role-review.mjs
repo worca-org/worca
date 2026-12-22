@@ -8,6 +8,8 @@ import { extractChecklist } from './checklist.mjs';
 import { rolesForRound as engineRolesForRound, roleTaskId } from '../graph/role-review-step.mjs';
 import { roleCounts } from './findings.mjs';
 import { criteriaList, CRITERIA_MAX_PER_PREFIX } from './coverage.mjs';
+import { ENDED_SET } from '../run-status.mjs';
+import { andList } from '../text.mjs';
 
 export const ROLE_REVIEW_MAX_ROUNDS = 2;
 const BLOCKING = new Set(['critical', 'major']);
@@ -150,7 +152,6 @@ export function reviewedLine(roleReviews, scope = {}) {
 const TERMINAL = new Set(['done', 'error', 'stopped', 'paused']);
 /** The run-progress stages whose role reviews show live rows: Plan (the plan roles) and Review (the code roles). */
 export const LIVE_ROLE_STAGES = Object.freeze(['plan', 'review']);
-const joinLabels = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /** "no findings" or the worst severity with its count ("1 major"), spec §4a live rows. */
 export function worstText(findings) {
@@ -164,7 +165,7 @@ export function worstText(findings) {
 function roleContext(run, stage) {
   const r = run || {};
   const fact = r.progressFacts && r.progressFacts.roleReview;
-  if (!fact || !fact.nodeId || !LIVE_ROLE_STAGES.includes(stage) || ['done', 'error', 'stopped'].includes(String(r.status || ''))) return null;
+  if (!fact || !fact.nodeId || !LIVE_ROLE_STAGES.includes(stage) || ENDED_SET.has(String(r.status || ''))) return null;
   const steps = Array.isArray(r.steps) ? r.steps : [];
   const ended = (exec) => steps.some((s) => s && s.executionId === exec && TERMINAL.has(s.status));
   const active = (Array.isArray(r.active) ? r.active : []).filter((a) => a && a.nodeId && !ended(a.executionId));
@@ -206,7 +207,7 @@ export function liveRoleRows(run, { stage = null, labels } = {}) {
   if (!roleExec) {
     if (!record) return null;
     const fix = fixingOf(ctx, labels);
-    if (fix) return { rows: [], refine: `Fixing ${fix.count} finding${fix.count === 1 ? '' : 's'} from ${joinLabels(fix.by)}` };
+    if (fix) return { rows: [], refine: `Fixing ${fix.count} finding${fix.count === 1 ? '' : 's'} from ${andList(fix.by)}` };
     return { rows: record.roles.map((x) => ({ key: x.key, label: shown(x.key, x.label || label(x.key), labels),
       state: x.skipped ? 'skipped: nothing open' : worstText(x.findings), live: false })), refine: '' };
   }

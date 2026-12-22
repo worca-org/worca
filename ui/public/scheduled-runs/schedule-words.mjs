@@ -4,6 +4,7 @@
 // "HH:MM" the app already prints (formatInstant). schedule-model.mjs builds the page from these; the view draws it.
 
 import { zonedParts, zonedToUtc, describeRule, isSubDaily } from '../../../src/shared/schedule/recurrence.mjs';
+import { pauseWord } from '../../../src/shared/pause-words.mjs';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -206,11 +207,8 @@ export const afterWord = (a, { waiting = false } = {}) => (a && a.status
   ? (waiting && a.status === 'interrupted' ? 'interrupted, waits for a Resume' : (AFTER_WORD[a.status] || a.status))
   : 'waiting');
 
-/** Run 4 (D22): the pause reasons the server names (src/core/failure-policy.mjs REASON, "_" as spaces), in plain words. */
-const PAUSED_WHY = Object.freeze({ drain: 'worca was stopping', 'usage limit': 'usage limit reached',
-  'cost pipeline': 'its cost limit was reached', 'cost total': 'the total budget was reached',
-  'cost pipeline policy': 'the team cost cap was reached', 'cost total policy': 'the team cost cap was reached',
-  'night guardrail': 'an Away mode limit was reached', error: 'it hit an error', recoverable: 'it hit an error' });
+/** Why a run paused, from the reason the server's text names with spaces for "_". */
+const pausedWhy = (words) => pauseWord(words.replace(/ /g, '_'), 'feed');
 const RESUME_ON = /\s*[;—]?\s*resume on (.+?) to continue now\.$/;
 
 /** A feed message as plain words ("paused · worca was stopping") and its raw detail, for the row's tooltip. The server's
@@ -220,7 +218,7 @@ export function plainFeedMessage(message) {
   const p = /^paused \(([^)]+)\)(?::\s*|\.)?([\s\S]*)$/.exec(s);
   if (p) {
     const resume = RESUME_ON.exec(p[2]);
-    const why = PAUSED_WHY[p[1]];
+    const why = pausedWhy(p[1]);
     return { text: `paused${why ? ` · ${why}` : ''}${resume ? `. Resume on ${resume[1]} to continue now.` : ''}`,
       detail: p[2].replace(RESUME_ON, '').trim() };
   }

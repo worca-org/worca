@@ -4,7 +4,6 @@
 // export"; each plugin maps the tool-neutral ticket (ticket.mjs) to its own format. Every call runs here, server-side,
 // through callSource (D18): the browser never drives one, and no config value leaves the plugin.
 import { randomBytes } from 'node:crypto';
-import { callSource as shimCallSource } from '../plugin-shim.mjs';
 import { DEFAULT_PROFILE } from '../plugin-config.mjs';
 import { projectFilter, filterProjects, moveFor, describeMove } from '../ticket-updates.mjs';
 import { actorLabel } from '../identity.mjs';
@@ -21,7 +20,7 @@ import { isBusy } from './interview.mjs';
 import { REASON_MAX } from './start.mjs';
 import { reachReason, reachSentence } from '../source-reach.mjs';
 import { isStarting, STARTING_MESSAGE, markExporting, unmarkExporting, isExporting } from './starting.mjs';
-import { trackersWith, defaultConnection, bindingsOf, sourceName, connectionLabel, sameConn, firstLine, heardMove, trackerTimeoutMs, _resetTrackerCaches } from './trackers.mjs';
+import { trackersWith, defaultConnection, bindingsOf, sourceName, connectionLabel, sameConn, heardMove, connectionFrom, options, text, trackerCall as callTracker, _resetTrackerCaches } from './trackers.mjs';
 import { buildTicket, exportChanges, changeSummary, renderExportComment, ticketHash, exportDate, exportTime, exportLabel, normalizeLabels } from './ticket.mjs';
 
 export { isExporting };
@@ -31,9 +30,6 @@ export { reachReason, reachSentence };
 /** Every export op's time limit (D14), or the source's longer `timeoutMs`: a create makes up to three tracker calls;
  *  exportOptions pages through projects. */
 export const EXPORT_TIMEOUT_MS = 60_000;
-
-/** The shim, or a test's stand-in (d.callSource). */
-const callOf = (d) => (d && typeof d.callSource === 'function' ? d.callSource : shimCallSource);
 
 // exportOptions' last doneStatus per connection (saveSetup stores it on the setup).
 const lastDone = new Map();
@@ -59,7 +55,6 @@ export const PENDING_SEARCH_GRACE_MS = 120_000;
  *  it does not have). After any other kind (a timeout, a protocol failure, a network failure that may have come after the
  *  request was sent, an error the tracker answered with) the outcome is unknown and the search grace applies. */
 const CERTAIN_NO_TICKET = new Set(['auth', 'rate-limit', 'unimplemented']);
-const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 /** A one-line field in the ticket (the Export anyway reason, a file name): its line breaks cannot make Markdown structure. */
 const oneLine = (v) => String(v).replace(/\s+/g, ' ').trim();
 const connOf = (x) => ({ plugin: x.plugin, sourceId: x.sourceId, profile: x.profile || null });
@@ -68,20 +63,8 @@ const nowOf = (d) => (d && typeof d.now === 'function' ? d.now() : new Date());
 const mintMarker = () => `rexp_${randomBytes(6).toString('hex')}`;
 /** A ticket URL from the connector is a link only when it is http(s) (a javascript: or data: URL would be a live link). */
 const webUrl = (u) => (typeof u === 'string' && /^\s*https?:\/\//i.test(u) ? u.trim() : null);
-const options = (v) => (Array.isArray(v) ? v.filter((x) => x && x.value != null).map((x) => ({ value: String(x.value), label: String(x.label ?? x.value) })) : []);
 
-/** One op through the connection, in EXPORT_TIMEOUT_MS (trackerTimeoutMs); any failure is D11's sentence (TRACKER, 502). An op the connector
- *  no longer has (a cached "yes", then a downgrade) says so instead of "connector does not implement op …". */
-async function trackerCall(d, name, conn, op, args) {
-  try {
-    return await callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined, op, args, timeoutMs: trackerTimeoutMs(d, conn, EXPORT_TIMEOUT_MS) });
-  } catch (err) {
-    const kind = (err && err.kind) || 'plugin';
-    console.error(`requirements: export op ${op} via ${conn.plugin}/${conn.sourceId} failed (${kind}):`, firstLine(err));
-    if (kind === 'unimplemented') throw new RequirementsError('TRACKER', `${name || 'The tracker'} cannot export any more.`, { kind: 'unimplemented' });
-    throw new RequirementsError('TRACKER', reachSentence(name, { kind, message: err && err.message }), { kind });
-  }
-}
+const trackerCall = (d, name, conn, op, args) => callTracker(d, name, conn, op, args, { floorMs: EXPORT_TIMEOUT_MS, verb: 'export' });
 const goneError = (key, name) => new RequirementsError('CONFLICT', `${key} no longer exists in ${name}.`, { gone: true });
 const editedError = (key, name) => new RequirementsError('CONFLICT', `${key} was edited in ${name} since your last export. Updating replaces its description.`,
   { edited: true });
@@ -106,12 +89,7 @@ export async function exportSetupView(scope, { memberKeys = [] } = {}, d = {}) {
 }
 
 /** The connection a request names, when it is one of a listed tracker's (else BAD_REQUEST); its tracker. */
-async function trackerFor(body, d) {
-  const conn = { plugin: text(body.plugin, 64), sourceId: text(body.sourceId, 64), profile: text(body.profile, 64) || null };
-  const t = (await exportTrackers(d)).find((x) => x.plugin === conn.plugin && x.sourceId === conn.sourceId);
-  if (!t || !t.profiles.some((p) => (p.id || null) === conn.profile)) throw new RequirementsError('BAD_REQUEST', 'Choose a connection from the list.');
-  return { conn, t };
-}
+const trackerFor = async (body, d) => connectionFrom(body, await exportTrackers(d));
 
 /** The setup's selects (D16), each loaded as the one before it changes. Caches doneStatus per connection and refreshes the
  *  setup's when it is the setup's own connection (D15). */

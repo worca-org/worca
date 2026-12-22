@@ -296,14 +296,14 @@ test('P5: a Folder primary\'s record takes the actor from a Git member, never gi
   const { join } = await import('node:path');
   const { fakeHarness } = await import('./helpers/metrics-git.mjs');
   const { _testing: gitInfoTesting } = await import('../src/core/git-info.mjs');
-  const { _testing: syncTesting } = await import('../src/core/metrics/sync.mjs');
+  const { _testing: teamGit } = await import('../src/core/team-branch.mjs');
   const outer = repo();
   const notes = join(outer, 'notes');
   mkdirSync(notes);
   const g = repo();
   const cwds = [];
   gitInfoTesting.setRunner((cmd, args, o = {}) => { if (cmd === 'git') cwds.push(o.cwd); return gitInfoTesting.defaultRun(cmd, args, o); });
-  syncTesting.setGit((cwd, args, o) => { cwds.push(cwd); return syncTesting.defaultGit(cwd, args, o); });
+  teamGit.setGit((cwd, args, o) => { cwds.push(cwd); return teamGit.defaultGit(cwd, args, o); });
   try {
     const h = fakeHarness({ projectDir: notes, runId: 'p5slug2', workspace: { id: 'wks-x-00000000', name: 'X' },
       members: [{ projectKey: 'a-notes-0000abcd', projectDir: notes, workMode: 'folder' }, { projectKey: 'g-00000001', projectDir: g }] });
@@ -311,7 +311,7 @@ test('P5: a Folder primary\'s record takes the actor from a Git member, never gi
     assert.equal(snap.actor, 't', 'the Git member\'s git user');
     assert.ok(!cwds.includes(notes), 'no git ran in the Folder member');
     assert.ok(cwds.includes(g), 'the spy is live: the Git member was asked');
-  } finally { gitInfoTesting.reset(); syncTesting.reset(); }
+  } finally { gitInfoTesting.reset(); teamGit.reset(); }
 });
 
 // Team metrics name a signed-in person by a one-way key: `HASH@shared` + actorKey, only for a gate source.

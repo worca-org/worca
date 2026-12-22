@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { pin as metricsPin } from '../src/core/ask/metrics-proposal.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { aggregate } from '../src/shared/team-metrics/aggregate.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
@@ -53,7 +54,7 @@ const fakeMetrics = {
 const base = {
   buildCatalog: async () => ({ projects: [{ key: 'gw-00000001', name: 'gateway', path: '/p/gw' }, { key: 'cs-00000002', name: 'console', path: '/p/cs' }, { key: 'nb-00000003', name: 'notes', path: '/p/nb' }, { key: 'bl-00000004', name: 'billing', path: '/p/bl' }],
     workspaces: [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: ['gw-00000001', 'cs-00000002'] }], workflows: [] }),
-  pinnedScope: () => pin,
+  pinnedScope: () => pin, pins: { metrics: metricsPin },
   redact: redactAskText, limits: ASK_LIMITS,
 };
 const tools = createAskTools({ ...base, metrics: fakeMetrics });

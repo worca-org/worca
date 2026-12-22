@@ -323,3 +323,12 @@ test('a run the reviewer stopped prints its reason and has it in --json; a user 
   assert.ok((await run(['runs', 'fff60001'])).stdout.includes(`stopped by the reviewer: ${'m'.repeat(499)}…\n`));
   assert.equal(JSON.parse((await run(['runs', 'fff60001', '--json'])).stdout).reviewStop.reason, long);
 });
+
+test('a pause reason reads in the app\'s words, in the list and in show; one without a word keeps its own', async () => {
+  insertPipeline({ id: 'eee90001', projectKey: 'proj-pause', title: 'over its limit', status: 'paused', minutesAgo: 3, resumePoint: JSON.stringify({ pauseReason: 'cost_pipeline', pauseDetail: 'cost limit reached ($1.20 >= $1.00)' }) });
+  insertPipeline({ id: 'eee90002', projectKey: 'proj-pause', title: 'too slow', status: 'paused', minutesAgo: 4, resumePoint: JSON.stringify({ pauseReason: 'time_limit' }) });
+  const list = (await run(['runs', '--project', 'proj-pause'])).stdout;
+  assert.match(list, /eee90001\s+paused \(cost limit\)/);
+  assert.match(list, /eee90002\s+paused \(time limit\)/);
+  assert.match((await run(['runs', 'show', 'eee90001'])).stdout, /status +paused \(cost limit\): cost limit reached/);
+});

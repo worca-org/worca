@@ -12,7 +12,7 @@ import net from 'node:net';
 import http from 'node:http';
 import { inspect } from 'node:util';
 import { Buffer } from 'node:buffer';
-import { parseHostList, normalizeHost } from './egress-proxy.mjs';
+import { parseHostList, normalizeHost, endToEndHeaders, sendBody, KEEP_OPEN } from './egress-proxy.mjs';
 import { noProxyCovers } from './env-proxy.mjs';
 import { ntHash, type1Message, parseType2, type3Message, NtlmError } from './ntlm.mjs';
 import { parseChallenges, pickDigest, digestHa1, digestAuthorization, isStaleDigest, DigestError } from './http-digest.mjs';
@@ -703,7 +703,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       if (refusal) { ur.resume(); replyError(res, refusal); return; }
       up.setTimeout(T.idleMs);
       ur.on('error', () => res.destroy());
-      try { res.writeHead(ur.statusCode, ur.headers); } catch { res.destroy(); up.destroy(); return; }
+      try { res.writeHead(ur.statusCode, endToEndHeaders(ur.headers)); } catch { res.destroy(); up.destroy(); return; }
       ur.pipe(res);
     });
     // The upgrade headers are never forwarded, so a 101 is a proxy fault. It still answered the
@@ -728,17 +728,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       req.unpipe(up);
       up.setTimeout(T.authMs);
     });
-    if (body) req.pipe(up); else up.end();
-  }
-
-  /** Request headers that belong to this hop only (RFC 9110 §7.6.1), plus any named in Connection. */
-  function endToEndHeaders(reqHeaders) {
-    const headers = { ...reqHeaders };
-    const named = String(headers.connection || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
-    for (const h of ['proxy-authorization', 'proxy-connection', 'connection', 'upgrade', 'keep-alive', 'te', 'trailer', ...named]) {
-      delete headers[h];
-    }
-    return headers;
+    if (body) sendBody(req, up); else up.end();
   }
 
   const bodiless = (req) => !req.headers['transfer-encoding'] && Number(req.headers['content-length'] || 0) === 0;
@@ -791,7 +781,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
         const { ctx } = got;
         release = got.release;
         if (ctx.auth === 'none') {
-          relay(req, res, http.request({ ...base, agent: directAgent, headers }), { ctx, scheme: null, release });
+          relay(req, res, http.request({ ...base, agent: directAgent, headers: { ...headers, ...KEEP_OPEN } }), { ctx, scheme: null, release });
           return;
         }
         // Connect before any credentials exist on the wire: an unreachable proxy is a 502/504,
@@ -810,11 +800,14 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
         if (res.destroyed) { socket?.destroy(); release(); return; }   // the client left during the handshake
         const own = socket;
         // Never add `agent` (or agent: false) next to createConnection: Node then ignores
-        // createConnection and the request leaves on a new, unauthenticated socket. Without an
-        // agent Node sends Connection: close, so the authenticated socket ends with the response.
+        // createConnection and the request leaves on a new, unauthenticated socket. No agent takes the
+        // authenticated socket back either: it ends with this request, answer and body both over.
         const opts = own ? { createConnection: () => own } : { agent: directAgent };
         const authz = r.proxyAuthorization ? { 'proxy-authorization': r.proxyAuthorization } : {};
-        const up = http.request({ ...base, ...opts, headers: { ...headers, ...authz } });
+        const up = http.request({ ...base, ...opts, headers: { ...headers, ...authz, ...KEEP_OPEN } });
+        // Without an agent Node forgets KEEP_OPEN for a request with `Expect` (curl sends it for a large upload): it reads
+        // the headers first and then sets this back.
+        if (own) { up.shouldKeepAlive = true; up.once('close', () => own.destroy()); }
         // readResponseHead/drainBody left `own` paused; a paused socket handed to http.request
         // never delivers the response. 'socket' fires after Node's parser is attached.
         if (own) up.once('socket', (s) => s.resume());

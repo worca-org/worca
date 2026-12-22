@@ -8,8 +8,8 @@
 // the column (widgets-column.mjs) has no timer. A clock on a hidden page or card is not painted; a removed one is dropped,
 // and the timer stops with the last clock.
 import { clockWords } from './run-card-view.mjs';
+import { h as make, svg, setText, setAttr, setHidden } from '../dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The pieces this module paints (the checker's PIECE_KEYS, src/shared/chat-widgets/check.mjs). */
 export const PIECE_KINDS = Object.freeze(['cells', 'ring', 'changes', 'clock']);
 const KINDS = new Set(PIECE_KINDS);
@@ -31,27 +31,6 @@ const hosts = new WeakMap();
 const clocks = new Set();
 let timer = null;
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function svg(doc, tag, attrs) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-  return n;
-}
-function setText(n, text) {
-  const t = String(text ?? '');
-  if (n.textContent !== t) n.textContent = t;
-}
-function setAttr(n, name, value) {
-  if (n.getAttribute(name) !== value) n.setAttribute(name, value);
-}
-function setHidden(n, on) {
-  if (n.hidden !== on) n.hidden = on;
-}
 /** A count with its thousands grouped: `1,204` (the run card's change line writes its numbers so too). */
 export const grouped = (n) => Number(n).toLocaleString('en-US');
 

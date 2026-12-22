@@ -24,6 +24,7 @@ import { classifyLoops } from '../../shared/graph/loops.mjs';
 import { firedOutputs, resolveOrOutType } from '../../shared/graph/ports.mjs';
 import { blockingIssues, hasBlocking, isStopped, normalizeSeverity } from '../../shared/graph/verdict.mjs';
 import { roleReviewOf } from '../../shared/graph/role-review-step.mjs';
+import { isAbort } from '../async-util.mjs';
 
 /** Execution statuses that need no re-invocation on restore. */
 const TERMINAL = new Set(['done', 'error', 'skipped']);
@@ -66,10 +67,6 @@ const defaultAsk = async (ask) => (ask?.kind === 'gate' ? 'continue' : []);
 export function sliceExecutionId(parentExecutionId, taskId) {
   return `${parentExecutionId}:${taskId}`;
 }
-
-/** An abort rejection — a sibling cancelled by a phase-mate's failure, or the whole
- *  run going down. Never counted as the FIRST genuine failure. */
-const isAbortError = (err) => err?.name === 'AbortError';
 
 /**
  * Settle with the promise, or reject with the signal's reason the moment it aborts.
@@ -497,7 +494,8 @@ export function createScheduler(opts) {
       runSlice(h, portId, ph, task, index, phaseAbort).catch((err) => {
         // The slice already aborted its phase-mates (see runSlice); record the FIRST
         // genuine failure as the composite's error.
-        if (!firstError && !isAbortError(err)) firstError = { task, err };
+        // An abort is a sibling cancelled by a phase-mate's failure, or the whole run going down: never the first failure.
+        if (!firstError && !isAbort(err)) firstError = { task, err };
         throw err;
       })));
 
@@ -606,7 +604,7 @@ export function createScheduler(opts) {
       // Fail-fast: the FIRST genuine failure aborts its phase-mates HERE — before the
       // slot is handed on in `finally` — so a queued sibling wakes up already aborted
       // and never launches.
-      if (!isAbortError(err)) phaseAbort.abort();
+      if (!isAbort(err)) phaseAbort.abort();
       throw err;
     } finally {
       freeSlot('agent');

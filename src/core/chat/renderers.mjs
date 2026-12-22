@@ -16,6 +16,7 @@ import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, engineReportsCost, runCostLabel, runCostKnown } from '../../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../engines/ready-cache.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
+import { fmtUsd as usdText } from '../../shared/format.mjs';
 import { proseHead, redactAskText, redactProse } from '../ask/redact.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
@@ -35,9 +36,9 @@ export function fmtMs(ms) {
   return m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 
+/** A cost in a chat message; null for none, so the message drops its Cost line. */
 export function fmtUsd(usd) {
-  if (usd == null || !Number.isFinite(Number(usd))) return null;
-  return `$${Number(usd).toFixed(2)}`;
+  return usd == null ? null : usdText(usd, { empty: null, round: 'fixed' });
 }
 
 /** A run's cost: fmtUsd (null when unset), or "cost unknown" on an engine that reports no cost — never $0.00; "cost

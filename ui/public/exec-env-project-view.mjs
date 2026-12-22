@@ -5,8 +5,9 @@
 // template). Polls while a build runs.
 import { notify, cardAlert } from './feedback.mjs';
 import { renderSpecEditor } from './exec-env-spec-editor.mjs';
+import { h as el } from './dom.mjs';
+import { jsonFetch } from './http.mjs';
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const when = (iso) => { try { return new Date(iso).toLocaleString(); } catch { return iso; } };
 
 export function mountExecEnvPanel(host, { projectKey, fetchFn = (u, o) => fetch(u, o), pollMs = 2000, confirm = null,
@@ -14,7 +15,7 @@ export function mountExecEnvPanel(host, { projectKey, fetchFn = (u, o) => fetch(
   const doc = host.ownerDocument;
   const base = `/api/projects/${encodeURIComponent(projectKey)}/exec-env`;
   let timer = null; let stopped = false;
-  const call = async (url, opts) => { const r = await fetchFn(url, opts); let d = null; try { d = await r.json(); } catch { /* none */ } if (!r.ok) throw new Error(d?.error || `The server answered ${r.status}.`); return d; };
+  const call = (method, url, body) => jsonFetch(method, url, body, { fetch: fetchFn });
 
   let specForm = null; let specHash;   // kept across a build's polls while the spec is unchanged: typed edits survive
   const render = (view) => {
@@ -85,30 +86,29 @@ export function mountExecEnvPanel(host, { projectKey, fetchFn = (u, o) => fetch(
   const saveFields = async (b, box) => {
     cardAlert(box, null);
     const values = Object.fromEntries([...box.querySelectorAll('.exec-env-field')].map((i) => [i.dataset.field, i.value.trim() || null]));
-    try { render(await call(`${base}/config`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ backend: b.name, values }) })); notify({ tone: 'ok', title: 'Saved', detail: 'New runs of this project use it.' }, { doc }); }
+    try { render(await call('PATCH', `${base}/config`, { backend: b.name, values })); notify({ tone: 'ok', title: 'Saved', detail: 'New runs of this project use it.' }, { doc }); }
     catch (err) { cardAlert(box, { title: 'Not saved', detail: err.message }); }
   };
   // Save / Clear of the spec form: a refusal throws, and the form shows the server's message under it.
-  const json = { 'Content-Type': 'application/json' };
   const saveSpec = async (spec) => {
-    const v = await call(`${base}/spec`, { method: 'PUT', headers: json, body: JSON.stringify(spec) });
+    const v = await call('PUT', `${base}/spec`, spec);
     specForm = null;   // the saved spec repaints the form (sorted, deduplicated)
     render(v);
     notify({ tone: 'ok', title: 'Spec saved', detail: 'Build the environment to use it.' }, { doc });
   };
   const clearSpec = async () => {
     if (confirm && !(await confirm({ title: 'Clear the environment spec?', message: 'New builds start from the default environment. The last build stays in use until then.', confirmLabel: 'Clear' }))) return;
-    const v = await call(`${base}/spec`, { method: 'DELETE' });
+    const v = await call('DELETE', `${base}/spec`);
     specForm = null;
     render(v);
     notify({ tone: 'ok', title: 'Spec cleared' }, { doc });
   };
   const build = async (b, box) => {
     cardAlert(box, null);
-    try { await call(`${base}/build`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ backend: b.name }) }); await reload(); }
+    try { await call('POST', `${base}/build`, { backend: b.name }); await reload(); }
     catch (err) { cardAlert(box, { title: 'Build not started', detail: err.message }); }
   };
-  const reload = async () => { if (stopped) return; try { render(await call(base)); } catch { host.replaceChildren(); } };
+  const reload = async () => { if (stopped) return; try { render(await call('GET', base)); } catch { host.replaceChildren(); } };
   void reload();
   return { reload, stop: () => { stopped = true; cancel(timer); timer = null; } };
 }

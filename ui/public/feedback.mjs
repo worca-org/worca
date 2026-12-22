@@ -2,6 +2,7 @@
 // card alerts and dirty-state Save. Every helper reaches the DOM through its arguments
 // (or `document`), never through a cached node: app.js jsdom suites boot a fresh DOM per
 // test while this module stays cached by its (un-busted) URL.
+import { h as el, svg } from './dom.mjs';
 
 export const TOAST_MAX = 3;
 export const TOAST_AUTO_MS = 5000;
@@ -9,7 +10,6 @@ export const TOAST_ALERT_MS = 10000;
 export const TOAST_ALERT_ACTION_MS = 20000;
 export const BUTTON_DONE_MS = 2000;
 const TONES = new Set(['ok', 'err', 'warn', 'info']);
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // [tag, attrs] per glyph; drawn with currentColor so the tone colour comes from CSS.
 const GLYPHS = {
@@ -22,23 +22,9 @@ const GLYPHS = {
 
 /** An aria-hidden stroke icon for `name` (ok | err | warn | info | x). */
 export function feedbackIcon(doc, name, cls = '') {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2',
-    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v);
-  if (cls) svg.setAttribute('class', cls);
-  for (const [tag, attrs] of GLYPHS[name] || GLYPHS.info) {
-    const n = doc.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    svg.append(n);
-  }
-  return svg;
-}
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
+  return svg(doc, 'svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false', class: cls || null },
+  (GLYPHS[name] || GLYPHS.info).map(([tag, map]) => svg(doc, tag, map)));
 }
 
 // ---------------------------------------------------------------- toasts

@@ -9,6 +9,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, existsSync, writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import fsp from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
@@ -302,7 +303,7 @@ test('two saves of ONE script at once: no interleaved rename, and the tree is on
     updateScript('lint', { meta: { displayName: 'A' }, source: big('A'), by: 'ui' }),
     updateScript('lint', { meta: { displayName: 'B' }, source: big('B'), by: 'ui' }),
   ]);
-  assert.equal(userFiles().some((f) => f.includes('.tmp-')), false, 'no .tmp- left behind');
+  assert.equal(userFiles().some((f) => f.includes('.tmp')), false, 'no temp file left behind');
   const onDisk = await readScript('lint');
   const winner = rs.find((r) => r.meta.displayName === onDisk.meta.displayName);
   assert.ok(winner, 'the stored meta is one of the two saves');
@@ -324,11 +325,29 @@ test('two saves of ONE script at once: no interleaved rename, and the tree is on
   assert.deepEqual(twins.map((r) => r.reason?.code ?? r.status), ['fulfilled', 'DUPLICATE', 'DUPLICATE']);
   assert.equal((await readScript('twin')).source, 'a\n');
   const copies = await Promise.allSettled([duplicateScript('twin', 'copy', 'ui'), duplicateScript('lint', 'copy', 'ui')]);
-  assert.deepEqual([copies.map((r) => r.reason?.code ?? r.status), (await readScript('copy')).source], [['fulfilled', 'DUPLICATE'], 'a\n']);
+  // Each reads its script before it queues, so either can be the first one: the other finds it, and the file is the first one's.
+  const won = copies.findIndex((r) => r.status === 'fulfilled');
+  assert.equal(copies[1 - won]?.reason?.code, 'DUPLICATE');
+  assert.equal((await readScript('copy')).source, ['a\n', 'x\n'][won]);
   const cs = await Promise.all([writeCases('lint', mk(1)), writeCases('lint', mk(2))]);
   const stored = (await readScript('lint')).cases.map((c) => c.id);
   assert.ok(cs.some((r) => r.cases.map((c) => c.id).join() === stored.join()), 'the file holds one whole answered list');
   for (const key of ['lint', 'twin', 'copy']) await deleteScript(key);
+});
+
+test('a rename a scanner holds up for a moment is tried again, on every system; one that stays refused leaves no temp file', async () => {
+  const real = fsp.rename;
+  const refuse = (codes) => { fsp.rename = async (...a) => { const code = codes.shift(); if (code) throw Object.assign(new Error(code), { code }); return real(...a); }; };
+  try {
+    refuse(['EPERM', 'EBUSY']);
+    await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+    assert.equal((await readScript('lint')).source, SRC);
+    refuse(['EACCES']);
+    await assert.rejects(updateScript('lint', { source: 'v2\n', by: 'ui' }), { code: 'EACCES' });
+  } finally { fsp.rename = real; }
+  assert.equal((await readScript('lint')).source, SRC);
+  assert.equal(userFiles().some((f) => f.includes('.tmp')), false, 'no temp file left behind');
+  await deleteScript('lint');
 });
 
 test('a program the read had to cut at the cap is never written back (no silent truncation)', async () => {

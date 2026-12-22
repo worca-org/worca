@@ -12,6 +12,7 @@ import { reviewReasonText } from '../../../src/shared/reviewer-stop-words.mjs';
 import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { MARK_DOTS } from './widget-card.mjs';
+import { h as make } from '../dom.mjs';
 
 export const SEQUENCE_STOP_TYPE = 'sequence-stop';
 /** Left to right (D11): the quiet one alone at the left, Retry the primary at the right. */
@@ -21,13 +22,6 @@ const PLANNING_VERBS = Object.freeze([VERBS[0], VERBS[2]]);
 const growVerbs = (reason) => (reason === 'open-plans'
   ? [VERBS[0], ['retry', 'Plan again', 'btn btn-sm'], ['build', 'Build anyway', 'btn btn-sm btn-primary']]
   : [VERBS[0], ['retry', 'Plan again', 'btn btn-sm btn-primary']]);
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null) n.textContent = String(text);
-  return n;
-}
 
 /** The server's refusal words, else the error's own. */
 async function refusalOf(res) {

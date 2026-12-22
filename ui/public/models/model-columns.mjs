@@ -13,7 +13,9 @@ import { markTile } from './brand-marks.mjs';
 import { openPicker } from './open-picker.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
 import { icon } from '../icons.mjs';
+import { checkMark } from '../ask/composer-parts.mjs';
 import { notReadyWord } from './harness-state.mjs';
+import { h as make } from '../dom.mjs';
 
 /** @typedef {{ id: string, name: string, note: string, blocked: boolean, title: string }} ColumnModel */
 /** @typedef {{ key: string, name: string, status: { word: string, tone: 'ok'|'need'|'off', title: string } | null, models: ColumnModel[] }} ColumnProvider */
@@ -233,20 +235,6 @@ export function columnHeight({ viewportHeight, anchorTop, anchorBottom, chrome =
 const COLS = ['harness', 'provider', 'model'];
 const HEADS = { harness: 'Harness', provider: 'Provider', model: 'Model' };
 const PICK_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' ']);
-
-function make(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
-/** span.ask-model-check: the Chat picker's tick. */
-function checkMark(doc) {
-  const c = make(doc, 'span', 'ask-model-check');
-  c.append(icon(doc, 'check', 12));
-  return c;
-}
 
 /** An option row of one column. */
 function optionRow(doc, cls, key, { selected, stop, disabled = false, title = '' }) {

@@ -27,6 +27,7 @@ import { runsOn } from '../../shared/connections.mjs';
 import { lockedChatEngine } from '../model-env.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { chatModelRates } from './chat-price.mjs';
+import { quotable } from './card-event-text.mjs';
 
 const TUNABLE_KEYS = ['model', 'effort', 'fanOut', 'askQuestions'];
 const flat = (v, max) => cleanText(v, max);
@@ -151,9 +152,9 @@ export async function revalidateWorkflowProposal({ shape, projectKey = null, wor
 }
 
 /** `[worca event] …` — the synthetic turn's prompt (spec §8.4). Names are cleaned: they land in a prompt line. v7: the name sits
- *  inside double quotes that the mock's event regex (and the model) key on, so `"` becomes `'`, and a `[worca context]` /
- *  `[/worca context]` tag typed into a name is neutralised (prompt.mjs `flatten` does that only for header lines). */
-const eventName = (name) => flat(name, 60).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
+ *  inside double quotes that the mock's event regex (and the model) key on, so `"` becomes `'`, and one of Worca's own tags
+ *  typed into a name is neutralised (prompt.mjs `flatten` does that only for header lines). */
+const eventName = (name) => quotable(flat(name, 60));
 export function workflowEventPrompt({ cardId, state, workflowId = null, name = '', thenRun = false, projectKey = '', workspaceId = '' }) {
   // A workspace wins; never both. Ask's graph card proposed with nothing pinned names neither (rule 12: "no target").
   const tgt = workspaceId ? `workspace=${flat(workspaceId, 120)}` : projectKey ? `project=${flat(projectKey, 120)}` : 'no target';

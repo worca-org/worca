@@ -5,6 +5,7 @@
 // (WORCA_ASK_PROXY), the token the spawn env (ASK_PROXY_TOKEN), never disk. Relay mode passes in-process deps instead
 // (ui/server.mjs askAgentRelay), where Test is refused: relay mode is agent isolation.
 import { networkProxySettings, previewNetworkProxy, networkProxyEnabled } from '../settings.mjs';
+import { loopbackBridge } from './bridge-client.mjs';
 import { createProxyChangeValidator, createProxyFlagValidator, PROXY_LIVE_NOTE } from './proxy-proposal.mjs';
 
 const enabledNow = () => networkProxyEnabled();
@@ -38,19 +39,12 @@ export async function applyProxyChange(card, io = {}) {
 }
 
 export function defaultProxyDeps({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
-  let cfg = null;
-  try { cfg = JSON.parse(env.WORCA_ASK_PROXY || 'null'); } catch { cfg = null; }
-  const token = typeof env.ASK_PROXY_TOKEN === 'string' ? env.ASK_PROXY_TOKEN : '';
-  const bridged = !!(cfg && typeof cfg.url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\//.test(cfg.url) && token);
-  const call = (op) => async () => {
-    const res = await fetchImpl(cfg.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ask-proxy': token }, body: JSON.stringify({ op }) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error || `worca answered HTTP ${res.status}`);
-    return j.result;
-  };
+  const bridge = loopbackBridge({ env, cfgVar: 'WORCA_ASK_PROXY', tokenVar: 'ASK_PROXY_TOKEN', header: 'x-worca-ask-proxy', fetchImpl });
+  // A tool's input stays here: the server is asked by name only.
+  const call = (op) => (bridge ? () => bridge.call(op) : null);
   return { proxy: {
-    status: bridged ? call('status') : null,
-    test: bridged ? call('test') : null,
+    status: call('status'),
+    test: call('test'),
     testOff: null,
     validateChange: validateProxyChange,
     validateFlagOn: validateProxyFlagOn,

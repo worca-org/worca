@@ -3,6 +3,7 @@
 // It never draws chrome: the caller turns {state} into its own info view, error line or decoration.
 import { relOf, displayPath, previewKindFor, RAW_PREVIEW_KINDS, TEXT_PREVIEW_MAX_BYTES } from './common.mjs';
 import { renderPreview, PINNABLE_PREVIEW_KINDS } from './preview.mjs';
+import { safeJson } from '../http.mjs';
 
 export const NO_PREVIEW = 'No preview for this file type';
 export const OFFICE_NEEDS_LIBREOFFICE = 'Install LibreOffice to preview Office files';
@@ -11,10 +12,6 @@ const NUL = String.fromCharCode(0);
 /** The office branch's answers that mean "no preview here" (the info view + Download), not "it failed": the raw
  *  route's `?as=pdf` codes (D8). Only the office branch reads them, so a 501 or 422 anywhere else stays an error line. */
 const OFFICE_INFO = Object.freeze({ 413: 'Too large to preview', 415: NO_PREVIEW, 422: 'Could not convert this file', 501: OFFICE_NEEDS_LIBREOFFICE });
-
-export async function safeJson(res) {
-  try { return await res.json(); } catch { return {}; }
-}
 
 /** The words a failed load shows — worca's, never the server's own message (a 500 body can hold an absolute path). */
 export function errorText(err) {

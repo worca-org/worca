@@ -5,17 +5,11 @@ import { icon } from '../icons.mjs';
 import { renderNeedsGit } from '../plugins-view.mjs';
 import { errorWash } from './install-view.mjs';
 import { accessChip, deltaLines, parseDiffstat, needsTick, versionRange } from './update-model.mjs';
+import { h as make } from '../dom.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** The state chip(s) of a card: what it is doing, or what its preview asks for; a stale preview adds a second. */
 function stateChips(doc, card) {

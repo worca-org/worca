@@ -5,6 +5,7 @@
 // fetch, no listeners. app.js fetches, mounts and routes; every figure and name is painted as text.
 import { BUDGET_WARN_AT, DEFAULT_FMT, fmtResetAt, periodWord, windowSaved, signedUsd, SAVED_NOTE } from './stats-view.mjs';
 import { freeDailyRow } from './openrouter-free-view.mjs';
+import { button, h, svg } from './dom.mjs';
 import { ICONS, iconSvg } from './icons.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -15,13 +16,6 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 export const RING_R = 17.5;
 export const INNER_R = 14;
 export const MINI_R = 7.5;
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 const hasLimit = (b) => !!b && typeof b.totalLimitUsd === 'number' && Number.isFinite(b.totalLimitUsd);
 
@@ -57,20 +51,8 @@ export function spendPeriod(b) {
 
 /** A ring as an SVG: a track and an arc filling `ratio` of it. The one ring builder (usage-view.mjs draws with it). */
 export function ringSvg(doc, cls, size, r, ratio) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  svg.setAttribute('aria-hidden', 'true');
-  for (const part of ['trk', 'arc']) {
-    const c = doc.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('class', part);
-    c.setAttribute('cx', String(size / 2));
-    c.setAttribute('cy', String(size / 2));
-    c.setAttribute('r', String(r));
-    if (part === 'arc') c.setAttribute('stroke-dasharray', ringDash(ratio, r));
-    svg.appendChild(c);
-  }
-  return svg;
+  const circle = (part) => svg(doc, 'circle', { class: part, cx: size / 2, cy: size / 2, r, 'stroke-dasharray': part === 'arc' ? ringDash(ratio, r) : null });
+  return svg(doc, 'svg', { class: cls, viewBox: `0 0 ${size} ${size}`, 'aria-hidden': 'true' }, circle('trk'), circle('arc'));
 }
 
 /** The spend card at the top of the account menu (shown at every interface mode). Without a limit:
@@ -118,13 +100,9 @@ export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAU
     if (b.blocked) card.appendChild(h(doc, 'p', 'mc-note', `New runs are blocked until ${fmtResetAt(b.windowEndMs)}.`));
   }
   if (fr) {
-    const btn = h(doc, 'button', 'mi menu-item mc-free');
-    btn.type = 'button';
+    const btn = button(doc, null, { cls: 'mi menu-item mc-free', title: fr.title,
+      data: { nav: 'models', hash: 'models/providers/openrouter', tone: fr.tone || null } });
     btn.setAttribute('role', 'menuitem');
-    btn.dataset.nav = 'models';
-    btn.dataset.hash = 'models/providers/openrouter';
-    if (fr.tone) btn.dataset.tone = fr.tone;
-    btn.title = fr.title;
     btn.appendChild(h(doc, 'span', 'mi-lbl', 'Free requests today'));
     btn.appendChild(h(doc, 'span', 'mi-val', fr.text));
     card.appendChild(btn);
@@ -244,11 +222,7 @@ export function paintAwayRow(btn, row, { busy = false, err = '' } = {}) {
   const ic = btn.querySelector('.mi-ic');
   if (ic && !ic.firstChild) {
     const doc = btn.ownerDocument;
-    ic.replaceChildren(...AWAY_ICON_PATHS.map((d) => {
-      const p = doc.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', d);
-      return p;
-    }));
+    ic.replaceChildren(...AWAY_ICON_PATHS.map((d) => svg(doc, 'path', { d })));
   }
   const hint = btn.querySelector('.mi-hint');
   if (hint) hint.textContent = row.hint;

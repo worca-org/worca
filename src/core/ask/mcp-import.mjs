@@ -6,15 +6,16 @@
 // Everything here came from other programs' files: names are clipped and cleaned, no free text is passed on.
 import { validateMcpDefinition, SERVER_NAME_RE } from '../mcp/definitions.mjs';
 import { DISCOVER_TOOLS, DISCOVER_LIMITS } from '../mcp/discover.mjs';
-import { buildDefinition, defLines, effectsOf, cardLeaks, scrub, clip, MCP_ERRORS, MCP_PAGE, MASK } from './mcp-proposal.mjs';
+import { buildDefinition, defLines, effectsOf, cardLeaks, scrub, MCP_ERRORS, MCP_PAGE, MASK } from './mcp-proposal.mjs';
+import { clip, plainTags } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const MCP_IMPORT_MAX = 10;
 /** discover_mcp_servers lists at most this many servers; moreServers counts the rest (import still finds them by id). */
 export const MCP_VIEW_MAX = 100;
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-/** Text from another program's file, one line, no context markers. */
-const clean = (s, n) => clip(s, n).replace(/\[(\/?)worca context\]/gi, '($1worca context)');
+/** Text from another program's file: one line, none of Worca's own tags. */
+const clean = (s, n) => plainTags(clip(s, n));
 const idText = (v) => clean(v, 100);
 
 export const MCP_IMPORT_ERRORS = Object.freeze({

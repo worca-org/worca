@@ -3,6 +3,8 @@
 // or a project's or chat's uncommitted work (git diff HEAD plus new files). The server picks the source
 // (GET /api/tools/changes); app.js lends the Diff tab's renderer (paintDiffGrid), so both draw the same rows.
 import { scopeQuery } from './tool-tabs.mjs';
+import { h } from './dom.mjs';
+import { jsonFetch } from './http.mjs';
 
 const SOURCE_NOTE = Object.freeze({
   'run-live': 'Live: the run\'s worktree right now, against where the run started.',
@@ -15,7 +17,7 @@ const EMPTY = Object.freeze({ 'run-live': 'No changes yet.', 'run-final': 'No di
 export const DESIGN_NO_CHANGES = 'A design keeps versions, not git changes: its rounds are in Design.';
 
 export function createChangesKind({ doc, fetch, renderDiff }) {
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const epochs = new Map();
   /** `focus`: Refresh was used — the focus waits on the tool while it loads, then goes back to Refresh. */
   async function draw(tab, host, api, { focus = false } = {}) {
@@ -38,11 +40,7 @@ export function createChangesKind({ doc, fetch, renderDiff }) {
     if (focus) wrap.focus();
     let data;
     try {
-      const r = await fetch(`/api/tools/changes?${scopeQuery(api.scopeFor(tab))}`);
-      let j = null;
-      try { j = await r.json(); } catch { j = null; }
-      if (!r.ok) throw Object.assign(new Error((j && j.error) || `HTTP ${r.status}`), { code: j && j.code });
-      data = j;
+      data = await jsonFetch('GET', `/api/tools/changes?${scopeQuery(api.scopeFor(tab))}`, null, { fetch });
     } catch (e) {
       if (!live()) return;
       if (e.code === 'SCOPE_GONE') { api.close(tab.id); return; }

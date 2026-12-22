@@ -4,6 +4,7 @@
 // work items built by src/shared/team-metrics/timeline.mjs and returns detached elements; app.js
 // owns fetching, state and the delegated events (every control carries a data-tl-* attribute).
 // Calendar windows are in the viewer's LOCAL time — a PM reads "Thursday", not a UTC day.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { summarizeWindow, groupByPerson } from '../../src/shared/team-metrics/timeline.mjs';
@@ -88,18 +89,6 @@ export function fmtSpan(ms) {
 
 // ---- DOM helpers ---------------------------------------------------------------------------
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function btn(doc, cls, text, data = {}) {
-  const b = h(doc, 'button', cls, text);
-  b.type = 'button';
-  for (const [k, v] of Object.entries(data)) b.dataset[k] = String(v);
-  return b;
-}
 const px = (n) => `${Math.round(n * 10) / 10}px`;
 
 // ---- the page ------------------------------------------------------------------------------
@@ -118,7 +107,7 @@ function groupItems(items, mode, known) {
 function tiles(doc, sum, { filter }) {
   const row = h(doc, 'div', 'tl-tiles');
   const tile = ({ f, tone, label, value, sub }) => {
-    const t = f ? btn(doc, `card stat-tile tl-tile tl-t-${tone}`, null, { tlFilter: f }) : h(doc, 'div', 'card stat-tile tl-tile');
+    const t = f ? button(doc, null, { cls: `card stat-tile tl-tile tl-t-${tone}`, data: { tlFilter: f } }) : h(doc, 'div', 'card stat-tile tl-tile');
     if (f) t.setAttribute('aria-pressed', String(filter === f));
     const l = h(doc, 'div', 'stat-label');
     if (tone) l.append(h(doc, 'i', 'tl-dot'));
@@ -188,7 +177,7 @@ function crumbs(doc, zoom, anchor) {
   parts.forEach((p, i) => {
     if (i) nav.append(h(doc, 'span', 'tl-sep', '›'));
     if (i === parts.length - 1) { const cur = h(doc, 'span', 'tl-crumb-cur', p.label); cur.setAttribute('aria-current', 'true'); nav.append(cur); }
-    else nav.append(btn(doc, 'tl-crumb', p.label, { tlZoom: p.z }));
+    else nav.append(button(doc, p.label, { cls: 'tl-crumb', data: { tlZoom: p.z } }));
   });
   return nav;
 }
@@ -196,9 +185,9 @@ function crumbs(doc, zoom, anchor) {
 function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
   const bar = h(doc, 'div', 'tl-controls');
   const left = h(doc, 'div', 'tl-nav');
-  const prev = btn(doc, 'btn btn-sm tl-step', '‹', { tlShift: -1 }); prev.setAttribute('aria-label', `Previous ${zoom}`);
-  const next = btn(doc, 'btn btn-sm tl-step', '›', { tlShift: 1 }); next.setAttribute('aria-label', `Next ${zoom}`);
-  left.append(prev, next, btn(doc, 'btn btn-sm tl-today', 'Today', { tlToday: 1 }), crumbs(doc, zoom, anchor));
+  const prev = button(doc, '‹', { size: 'sm', cls: 'tl-step', data: { tlShift: -1 } }); prev.setAttribute('aria-label', `Previous ${zoom}`);
+  const next = button(doc, '›', { size: 'sm', cls: 'tl-step', data: { tlShift: 1 } }); next.setAttribute('aria-label', `Next ${zoom}`);
+  left.append(prev, next, button(doc, 'Today', { size: 'sm', cls: 'tl-today', data: { tlToday: 1 } }), crumbs(doc, zoom, anchor));
   const right = h(doc, 'div', 'tl-opts');
   if (hasOutside) {
     const { row: lbl, input: cb } = makeSwitch(doc, { label: 'PRs outside Worca', checked: !!outside, rowClass: 'tl-toggle', data: { tlOutside: '1' } });
@@ -210,7 +199,7 @@ function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
   const seg = h(doc, 'div', 'seg tl-mode');
   seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Group by');
   for (const [m, label] of [['items', 'Work items'], ['people', 'People']]) {
-    const b = btn(doc, m === mode ? 'on' : '', label, { tlMode: m });
+    const b = button(doc, label, { cls: m === mode ? 'on' : '', data: { tlMode: m } });
     b.setAttribute('aria-pressed', String(m === mode));
     seg.append(b);
   }
@@ -260,7 +249,7 @@ function header(doc, { zoom, win, X, items, now }) {
     const l = X(t); const w = X(next) - l;
     const we = d.getDay() === 0 || d.getDay() === 6;
     cols.push({ l, w, we });
-    const cell = btn(doc, `tl-hcell${t === today ? ' is-today' : ''}`, null, { tlDay: t });
+    const cell = button(doc, null, { cls: `tl-hcell${t === today ? ' is-today' : ''}`, data: { tlDay: t } });
     cell.title = `Zoom to ${fmtDay(t)}`;
     cell.style.left = px(l); cell.style.width = px(w);
     cell.append(h(doc, 'span', 'tl-wd', zoom === 'month' ? WD[d.getDay()][0] : WD[d.getDay()]),
@@ -269,7 +258,7 @@ function header(doc, { zoom, win, X, items, now }) {
     if (zoom === 'month' && (d.getDay() === 1 || t === win.s)) {
       const end = Math.min(addDays(weekStart(t), 7), win.e);
       const wl = X(t); const ww = X(end) - wl;
-      const wk = btn(doc, 'tl-hcell tl-week', ww > 60 ? `Week ${isoWeek(t)}` : String(isoWeek(t)), { tlWeek: t });
+      const wk = button(doc, ww > 60 ? `Week ${isoWeek(t)}` : String(isoWeek(t)), { cls: 'tl-hcell tl-week', data: { tlWeek: t } });
       wk.title = `Zoom to week ${isoWeek(t)}`;
       wk.style.left = px(wl); wk.style.width = px(ww);
       weeks.push(wk);
@@ -285,7 +274,7 @@ function bar(doc, it, { X, zoom, now }) {
   const width = Math.max(X(it.end) - left, 14);
   const rel = (t) => X(t) - left;
   const st = TL_STATUS[it.status];
-  const hit = btn(doc, 'tl-hit', null, { tlItem: it.key });
+  const hit = button(doc, null, { cls: 'tl-hit', data: { tlItem: it.key } });
   hit.style.left = px(left); hit.style.width = px(width);
   hit.setAttribute('aria-label', `${it.title}: ${st.label}`);
   if (it.kind === 'pr') {
@@ -443,7 +432,8 @@ export function renderTimelinePopover(it, { doc = globalThis.document, now = Dat
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', it.title);
   const top = h(doc, 'div', 'tl-pop-top');
-  const close = btn(doc, 'btn btn-sm btn-quiet btn-icon tl-pop-x', null, { tlClose: 1 }); close.setAttribute('aria-label', 'Close'); close.append(icon(doc, 'x', 14));
+  const close = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon tl-pop-x',
+    data: { tlClose: 1 } }); close.setAttribute('aria-label', 'Close'); close.append(icon(doc, 'x', 14));
   top.append(h(doc, 'span', 'tl-pill', it.status === 'done' && it.prKnown && !it.prs.length ? 'Done, no PR' : st.label), close);
   pop.append(top);
   const outside = it.kind === 'pr';

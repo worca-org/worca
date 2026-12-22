@@ -16,7 +16,8 @@ process.env.HOME = HOME; process.env.USERPROFILE = HOME;      // settings.json l
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';             // provider staging's node:test guard
 delete process.env.WORCA_BROKER_URL;
 
-const { planSetupApply, commitSetupPlan, runSetupSteps, SetupFieldError, SetupConflictError, sameValue, PROVIDER_LABELS, LOGIN_LABELS } = await import('../src/core/setup/apply.mjs');
+const { planSetupApply, commitSetupPlan, runSetupSteps, SetupFieldError, SetupConflictError, sameValue, LOGIN_LABELS } = await import('../src/core/setup/apply.mjs');
+const { PROVIDER_LABELS } = await import('../src/shared/connections.mjs');
 const settings = await import('../src/core/settings.mjs');
 const { createProxyHost } = await import('../src/core/proxy-host.mjs');
 const { brokerRefusal, copilotCatalogId } = await import('../src/core/bridge/provider-ops.mjs');

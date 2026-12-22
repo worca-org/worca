@@ -245,6 +245,35 @@ test('mountWorkspacePrSetting: a refusal is a card alert and keeps the pick', as
   assert.equal(host.querySelector('select').value, 'draft');
 });
 
+test('mountWorkspacePrSetting: a save that never reached Worca says so in the app\'s words', async () => {
+  const w = dom('<section id="h"></section>');
+  const host = w.document.getElementById('h');
+  const fetchFn = async (url, opts = {}) => {
+    if (opts.method === 'PATCH') throw new TypeError('Failed to fetch');
+    return { ok: true, status: 200, json: async () => ({ own: {}, effective: { 'pr.open': { value: 'none', source: 'default' } }, team: { 'pr.open': null } }) };
+  };
+  await mountWorkspacePrSetting(host, { workspaceId: 'wks-a-00000001', fetchFn });
+  host.querySelector('select').value = 'draft';
+  host.querySelector('button').click();
+  await tick(); await tick();
+  assert.match(text(host.querySelector('.card-alert')), /It may not have been saved.*Worca's server could not be reached\. .*check what was changed/);
+});
+
+test('mountWorkspacePrSetting: a save whose answer cannot be read keeps the row and says so', async () => {
+  for (const answer of [{}, { own: {} }, { effective: { 'pr.open': { value: 'draft', source: 'workspace' } } }]) {
+    const w = dom('<section id="h"></section>');
+    const host = w.document.getElementById('h');
+    const fetchFn = async (url, opts = {}) => ({ ok: true, status: 200, json: async () => (opts.method === 'PATCH' ? answer
+      : { own: {}, effective: { 'pr.open': { value: 'none', source: 'default' } }, team: { 'pr.open': null } }) });
+    await mountWorkspacePrSetting(host, { workspaceId: 'wks-a-00000001', fetchFn });
+    host.querySelector('select').value = 'draft';
+    host.querySelector('button').click();
+    await tick(); await tick();
+    assert.match(text(host.querySelector('.card-alert')), /It may not have been saved.*cannot be read/);
+    assert.equal(host.querySelector('select')?.value, 'draft');
+  }
+});
+
 const FORM = '<div id="pr-open-row" hidden><select id="prOpen"></select><small id="prOpenSource"></small></div>';
 
 test('createRunPrFields: prefilled from the scope with its source; only a change is sent', async () => {

@@ -14,9 +14,10 @@ export const CANVAS_BLOCK_END = '[/composer canvas]';
 // Every value in the block is the user's or the model's (names, ids, keys, ports, settings): one line, capped. C0,
 // DEL, C1 (U+0085) and U+2028/U+2029 all break a line somewhere downstream (prompt.mjs flattenBreaks).
 const one = (s, n = 80) => String(s ?? '').replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, n);
-// The markers are the one piece of syntax the block owns (and Ask's header beside it): a line spelling one — in a value,
-// or across two values side by side — gets it rewritten, so nothing inside can close the block or open another.
-export const MARKER_RE = /\[\/?(composer canvas|worca context)\]/gi;
+// The markers are the one piece of syntax the block owns (and Ask's header and event lines beside it): a line spelling
+// one — in a value, or across two values side by side — gets it rewritten, so nothing inside can close the block, open
+// another or pass for something that happened.
+export const MARKER_RE = /\[\/?(composer canvas|worca context|worca event)\]/gi;
 const line = (s) => s.replace(MARKER_RE, '($1)');
 
 /**

@@ -8,6 +8,7 @@ import { realpathSync } from 'node:fs';
 import { lstat, stat, readlink, symlink, unlink, rmdir, mkdir, chmod, rename, rm, readdir, writeFile, realpath } from 'node:fs/promises';
 import { join, dirname, basename, resolve, relative, sep } from 'node:path';
 import { folderFiles } from './project-kind.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { folderMemberFiles } from './folder-members.mjs';
 import {
   readFolderManifest, scanChanges, buildChangesPatch, writeChangesFiles, writeChangesJson, readChangesFile, rewriteLinkTarget,
@@ -140,9 +141,7 @@ async function copyRoots(t) { return [resolve(t.copyDir), await realpathOr(t.cop
 /** A path from changes.json / the scan: relative, no `..`, no NUL, no empty segment, and it stays inside realDir. */
 function validPath(t, p) {
   if (!safeRelPath(p)) return false;                             // c5b: a POSIX name may hold a backslash
-  const abs = resolve(real(t, p));
-  const root = resolve(t.realDir);
-  return abs.startsWith(root.endsWith(sep) ? root : root + sep);
+  return pathInside(t.realDir, real(t, p), { strict: true });
 }
 
 const realChanged = () => Object.assign(new Error('the file changed in the folder while it was read'), { code: 'FOLDER_CHANGED' });
@@ -199,9 +198,7 @@ async function onlyDeletesUnder(abs, deleteByInode, deleteDirs) {
  *  while Apply ran is never written through. */
 async function stillInsideReal(t, p) {
   try {
-    const d = await realpath(dirname(real(t, p)));
-    const r = await realpath(t.realDir);
-    return d === r || d.startsWith(r.endsWith(sep) ? r : r + sep);
+    return pathInside(await realpath(t.realDir), await realpath(dirname(real(t, p))));
   } catch { return false; }
 }
 
@@ -212,8 +209,7 @@ async function insideCopy(t, p) {
   const root = await folderCopyRoot(t.copyDir, { pipelineId: t.pipelineId, key: t.memberKey });
   if (!root) return null;
   try {
-    const d = realpathSync(dirname(inCopy(t, p)));
-    return d === root || d.startsWith(root.endsWith(sep) ? root : root + sep) ? root : null;
+    return pathInside(root, realpathSync(dirname(inCopy(t, p)))) ? root : null;
   } catch { return null; }
 }
 const outsideCopy = (p) => Object.assign(new Error(`refusing to read outside the run's copy: ${p}`), { code: 'COPY_OUTSIDE' });
@@ -452,9 +448,7 @@ async function realFoldersUnder(root, dir) {
     if (st?.isSymbolicLink()) { try { await unlink(d); } catch (err) { if (!isWin) throw err; await rmdir(d); } }   // a junction: rmdir
     await mkdir(d);                                              // a file in the way throws: the save fails, the record stays pending
   }
-  const r = await realpath(root);
-  const got = await realpath(dir);
-  if (got !== r && !got.startsWith(r.endsWith(sep) ? r : r + sep)) throw new Error(`refusing to save outside the run's folder: ${dir}`);
+  if (!pathInside(await realpath(root), await realpath(dir))) throw new Error(`refusing to save outside the run's folder: ${dir}`);
 }
 
 /** Step 6: save the copy's version of a skipped add / update under files.skipped (a link as a link). Throws on failure. */

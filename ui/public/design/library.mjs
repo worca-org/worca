@@ -6,9 +6,13 @@
 
 import { createFlyout } from '../side-flyout.mjs';
 import { DESIGN_KIND_LABELS, DESIGN_FAST_DEFAULT, titleFromBrief } from '../../../src/shared/design-names.mjs';
+import { fmtUsd } from '../../../src/shared/format.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 export { titleFromBrief };
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
+import { h } from '../dom.mjs';
 
 const LIST_URL = '/api/design';
 const DAY_MS = 86_400_000;
@@ -38,8 +42,7 @@ export const KIND_ICONS = Object.freeze({
 /** The first messages by the design each created, until that design's chat takes its own (takeStart). */
 const starts = new Map();
 
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-const errorOf = (body, fallback) => (isObject(body) && typeof body.error === 'string' && body.error ? body.error : fallback);
+const errorOf = (body, fallback) => (isObj(body) && typeof body.error === 'string' && body.error ? body.error : fallback);
 const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** A design kind as people read it: the tile's meta and the studio's kind chip. @param {unknown} kind @returns {string} */
@@ -93,11 +96,11 @@ export function tileTime(iso, now = Date.now()) {
  * @returns {string}
  */
 export function tileMeta(row, now = Date.now()) {
-  const r = isObject(row) ? row : {};
+  const r = isObj(row) ? row : {};
   const state = typeof r.status === 'string' && Object.hasOwn(STATE_WORDS, r.status) ? STATE_WORDS[r.status] : tileTime(r.updatedAt, now);
   let cost = '';
   if (r.costKnown === false) cost = 'cost unknown';
-  else if (Number.isFinite(r.costUsd) && r.costUsd > 0) cost = `$${r.costUsd.toFixed(2)}`;
+  else if (Number.isFinite(r.costUsd) && r.costUsd > 0) cost = fmtUsd(r.costUsd, { round: 'fixed' });
   return [kindWord(r.kind), state, cost].filter(Boolean).join(' · ');
 }
 
@@ -118,16 +121,16 @@ export async function makeDesign({ doc, fetch: fetchFn, body, engine = () => nul
       try { answer = await res.json(); } catch { answer = null; }
       return { ok: res.ok, status: res.status, answer };
     } catch {
-      return { ok: false, status: 0, answer: null };
+      return { ok: false, status: 0, answer: { error: UNREACHABLE_DETAIL } };
     }
   };
   const settle = ({ ok, answer }) => {
-    const id = ok && isObject(answer) && isObject(answer.design) && typeof answer.design.id === 'string' && answer.design.id ? answer.design.id : null;
+    const id = ok && isObj(answer) && isObj(answer.design) && typeof answer.design.id === 'string' && answer.design.id ? answer.design.id : null;
     return id ? { ok: true, id } : { ok: false, error: errorOf(answer, 'Could not create the design. Nothing changed.') };
   };
   const first = await post(body);
   const { status, answer } = first;
-  if (!(status === 409 && isObject(answer) && GATE_CODES.includes(answer.code) && typeof answer.engine === 'string' && answer.engine)) return settle(first);
+  if (!(status === 409 && isObj(answer) && GATE_CODES.includes(answer.code) && typeof answer.engine === 'string' && answer.engine)) return settle(first);
   // The gate's dialog. Its consent binds to the engine the 409 named (L8.25), never one re-read from Settings.
   return new Promise((resolve) => {
     const again = async (extra) => {
@@ -184,12 +187,7 @@ export function keepStart(id, start) { starts.set(id, start); }
  * @returns {{destroy: () => void}}
  */
 export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, confirm, prompt, navigate, buildLive, onRenamed, onDeleted = null, onForget = null, library = false }) {
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
   const item = (label) => {
     const b = make('button', 'menu-item');
     b.type = 'button';
@@ -240,14 +238,14 @@ export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, co
       try { body = await res.json(); } catch { body = null; }
       return { ok: res.ok, body };
     } catch {
-      return { ok: false, body: null };
+      return { ok: false, body: { error: UNREACHABLE_DETAIL } };
     }
   }
 
   const designUrl = (d) => `/api/design/${encodeURIComponent(d.id)}`;
   const current = () => {
     const d = getDesign?.();
-    return isObject(d) && typeof d.id === 'string' && d.id ? d : null;
+    return isObj(d) && typeof d.id === 'string' && d.id ? d : null;
   };
 
   async function rename() {
@@ -267,12 +265,12 @@ export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, co
       } catch {
         got = null;
       }
-      const title = isObject(got) && typeof got.title === 'string' ? got.title.trim() : '';
+      const title = isObj(got) && typeof got.title === 'string' ? got.title.trim() : '';
       if (!title || destroyed) return;
       const res = await send(designUrl(d), { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) });
       if (destroyed) return;
       if (res.ok) {
-        if (isObject(res.body)) onRenamed?.(res.body);
+        if (isObj(res.body)) onRenamed?.(res.body);
         return;
       }
       value = title;

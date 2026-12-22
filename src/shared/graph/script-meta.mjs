@@ -7,6 +7,7 @@
 // second port grammar.
 import { PORT_ID_RE, PARAMS_PORT } from './constants.mjs';
 import { readInputs, readOutputs, readVerdict, derivePortSummary, DEFAULT_ORDER } from './agent-meta.mjs';
+import { isObj } from '../is.mjs';
 
 /** Keys share ONE namespace with agents (D16), so the shape is the agent key's.
  *  Exported: the Scripts page derives a key from the name and gates Save on it. */
@@ -51,7 +52,6 @@ export const MAX_TIMEOUT_MS = 86400000;
 /** Shell exit mapping (D8): 0 clean, 1 blocking, anything else an execution error. */
 export const DEFAULT_EXIT_CODES = Object.freeze({ clean: Object.freeze([0]), blocking: Object.freeze([1]) });
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const plainBasename = (s) => typeof s === 'string' && s.trim() !== '' && !/[\\/]/.test(s) && !s.includes('..');
 const nonEmpty = (s) => typeof s === 'string' && s.trim() !== '';
 
@@ -61,7 +61,7 @@ const MAX_BY = 80;
 /** A per-platform value (`file`, `command`): a string, or `{ default, win32?, darwin?, linux? }`. */
 export function resolvePlatformValue(value, platform) {
   if (typeof value === 'string') return value;
-  if (!isObject(value)) return null;
+  if (!isObj(value)) return null;
   return value[platform] ?? value.default ?? null;
 }
 
@@ -71,7 +71,7 @@ function readPlatformValue(raw, field, err, check, what) {
     if (!check(raw)) { err(`${field} ${what}`); return null; }
     return raw.trim();
   }
-  if (!isObject(raw)) { err(`${field} must be a string or a per-platform map { default, win32?, darwin?, linux? }`); return null; }
+  if (!isObj(raw)) { err(`${field} must be a string or a per-platform map { default, win32?, darwin?, linux? }`); return null; }
   const out = {};
   let bad = false;
   for (const [k, v] of Object.entries(raw)) {
@@ -108,7 +108,7 @@ export function readParams(raw, err) {
   const seen = new Set();
   const out = [];
   for (const p of raw) {
-    if (!isObject(p)) { err('params: each param must be an object'); continue; }
+    if (!isObj(p)) { err('params: each param must be an object'); continue; }
     const id = typeof p.id === 'string' ? p.id.trim() : '';
     if (!PORT_ID_RE.test(id)) { err(`params: bad param id "${id}"`); continue; }
     if (seen.has(id)) { err(`params: duplicate param id "${id}"`); continue; }
@@ -138,7 +138,7 @@ export function readParams(raw, err) {
 
 export function readExitCodes(raw, err) {
   if (raw === undefined) return null;
-  if (!isObject(raw)) { err('exitCodes must be { clean: int[], blocking: int[] }'); return null; }
+  if (!isObj(raw)) { err('exitCodes must be { clean: int[], blocking: int[] }'); return null; }
   const list = (side) => {
     const v = raw[side];
     if (!Array.isArray(v) || !v.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
@@ -157,19 +157,19 @@ export function readExitCodes(raw, err) {
 
 /** The §3 `mock` shape against a list of declared output ports. Returns error strings. */
 export function mockErrors(mock, outputs) {
-  if (!isObject(mock)) return ['mock must be an object { summary?, verdict?, outputs? }'];
+  if (!isObj(mock)) return ['mock must be an object { summary?, verdict?, outputs? }'];
   const errors = [];
   if (mock.summary !== undefined && typeof mock.summary !== 'string') errors.push('mock.summary must be a string');
-  if (mock.verdict !== undefined && (!isObject(mock.verdict) || !Array.isArray(mock.verdict.issues))) errors.push('mock.verdict must be { issues: [...] }');
+  if (mock.verdict !== undefined && (!isObj(mock.verdict) || !Array.isArray(mock.verdict.issues))) errors.push('mock.verdict must be { issues: [...] }');
   if (mock.outputs !== undefined) {
-    if (!isObject(mock.outputs)) errors.push('mock.outputs must be an object keyed by output port id');
+    if (!isObj(mock.outputs)) errors.push('mock.outputs must be an object keyed by output port id');
     else {
       const byId = new Map((outputs || []).filter(Boolean).map((p) => [p.id, p]));
       for (const [id, spec] of Object.entries(mock.outputs)) {
         const port = byId.get(id);
         if (!port) errors.push(`mock.outputs.${id}: not a declared output port`);
         else if (port.type === 'void') errors.push(`mock.outputs.${id}: void ports carry no text`);
-        else if (!isObject(spec) || typeof spec.text !== 'string') errors.push(`mock.outputs.${id}: must be { text: string }`);
+        else if (!isObj(spec) || typeof spec.text !== 'string') errors.push(`mock.outputs.${id}: must be { text: string }`);
       }
     }
   }
@@ -195,7 +195,7 @@ function sharedFilenameRule(outputs, err) {
  * @returns {{ports: {inputs:Array, outputs:Array}|null, errors: string[]}}
  */
 export function readConfigPorts(raw, { hasVerdict = false } = {}) {
-  if (!isObject(raw)) return { ports: null, errors: ['ports config must be an object { inputs: [...], outputs: [...] }'] };
+  if (!isObj(raw)) return { ports: null, errors: ['ports config must be an object { inputs: [...], outputs: [...] }'] };
   const errors = [];
   const err = (m) => errors.push(m);
   const inputs = readInputs(raw.inputs, err, () => {}, { noPromptFields: true });
@@ -218,7 +218,7 @@ export function normalizeScriptMeta(raw, opts = {}) {
   const errors = [];
   const err = (msg) => errors.push(msg);
   const warn = typeof opts.warn === 'function' ? opts.warn : () => {};
-  if (!isObject(raw)) return { errors: ['meta must be an object'], meta: null };
+  if (!isObj(raw)) return { errors: ['meta must be an object'], meta: null };
 
   const key = typeof raw.key === 'string' ? raw.key.trim() : '';
   if (!key) err('key is required');
@@ -324,7 +324,7 @@ export function normalizeScriptMeta(raw, opts = {}) {
 export function effectiveScriptParams(meta, config) {
   const out = {};
   for (const p of Array.isArray(meta?.params) ? meta.params : []) if (p && p.default !== undefined) out[p.id] = p.default;
-  const given = isObject(config?.params) ? config.params : {};
+  const given = isObj(config?.params) ? config.params : {};
   for (const [id, v] of Object.entries(given)) if (v !== undefined) out[id] = v;
   return out;
 }
@@ -344,7 +344,7 @@ export function wirableParams(meta) {
  *  param a wire may set, and no DECLARED input owns the id. `meta` is the REGISTRY entry — a resolved
  *  ports object already lists the port among its inputs and would read as a collision. */
 export function hasParamsPort(meta, config) {
-  if (!isObject(config) || config.paramsPort !== true || !wirableParams(meta).length) return false;
+  if (!isObj(config) || config.paramsPort !== true || !wirableParams(meta).length) return false;
   const declared = meta?.ports === 'config'
     ? (readConfigPorts(config.ports, { hasVerdict: !!meta?.verdict }).ports?.inputs || [])
     : (Array.isArray(meta?.inputs) ? meta.inputs : []);
@@ -355,8 +355,8 @@ export function hasParamsPort(meta, config) {
  *  Pure, never throws: every problem is a sentence in `errors` and the caller refuses the execution.
  *  A `null` value is "not provided" (how an agent says blank) and falls through to the card. */
 export function overlayWiredParams(meta, params, wired) {
-  const base = isObject(params) ? { ...params } : {};
-  if (!isObject(wired)) return { params: base, wired: [], errors: ['must be a JSON object'] };
+  const base = isObj(params) ? { ...params } : {};
+  if (!isObj(wired)) return { params: base, wired: [], errors: ['must be a JSON object'] };
   const byId = new Map((Array.isArray(meta?.params) ? meta.params : []).filter(Boolean).map((p) => [p.id, p]));
   const allowed = wirableParams(meta).map((p) => p.id);
   const out = { ...base };
@@ -386,8 +386,8 @@ export function overlayWiredParams(meta, params, wired) {
  *  `meta` is the registry entry (with its `scriptPath` / `commandResolved` stamps); an absent meta
  *  yields a stub the script preflight refuses. Pure. */
 export function scriptNodeCtx(node, meta) {
-  const cfg = isObject(node?.config) ? node.config : {};
-  const m = isObject(meta) ? meta : {};
+  const cfg = isObj(node?.config) ? node.config : {};
+  const m = isObj(meta) ? meta : {};
   return {
     nodeId: node?.id,
     kind: 'script',
@@ -400,7 +400,7 @@ export function scriptNodeCtx(node, meta) {
     params: effectiveScriptParams(m, cfg),       // D6: no project layer in v1
     paramsPort: hasParamsPort(m, cfg),           // the engine `params` input is on this card: the runner overlays its wire
     timeoutMs: Number.isInteger(cfg.timeoutMs) ? cfg.timeoutMs : (m.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    mock: isObject(cfg.mock) ? cfg.mock : (m.mock ?? null),
+    mock: isObj(cfg.mock) ? cfg.mock : (m.mock ?? null),
     config: { ...cfg },
     awaitAll: !!cfg.awaitAll,
     duplicateKey: false,

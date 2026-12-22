@@ -9,6 +9,7 @@
 //   WORCA_BROKER_SYSTEM_BILL_TO who pays for work no signed-in person caused
 import { readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { readSecretVar } from './secret-env.mjs';
 import { recordSecretFile } from './secret-files.mjs';
 
 /** This server process's identity towards the broker: tokens issued under an older one are revoked at boot. */
@@ -40,17 +41,14 @@ export function brokerConfig(env = process.env, readFile = readFileSync) {
     else if (u.pathname !== '/' || u.search || u.username) error = 'WORCA_BROKER_URL must be an origin, e.g. http://broker:8080';
     url = u.origin;
   } catch { error = 'WORCA_BROKER_URL is not a URL'; }
-  let secret = null;
-  const file = String(env.WORCA_BROKER_SECRET_FILE || '').trim();
-  if (file) {
-    try { secret = String(readFile(file, 'utf8')).trim() || null; } catch (err) { error ||= `WORCA_BROKER_SECRET_FILE cannot be read: ${err.code || err.message}`; }
-  } else if (typeof env.WORCA_BROKER_SECRET === 'string') secret = env.WORCA_BROKER_SECRET.trim() || null;
-  if (!secret) error ||= 'WORCA_BROKER_SECRET (or WORCA_BROKER_SECRET_FILE) is required with WORCA_BROKER_URL';
-  return { url, secret, error };
+  const secret = readSecretVar(env, 'WORCA_BROKER_SECRET', readFile);
+  if (secret.error) error ||= secret.error;
+  else if (!secret.value) error ||= 'WORCA_BROKER_SECRET (or WORCA_BROKER_SECRET_FILE) is required with WORCA_BROKER_URL';
+  return { url, secret: secret.value, error };
 }
 
 // The shared secret, once sealBrokerSecret moved it out of process.env; and, when it came from
-// WORCA_BROKER_SECRET_FILE, why that file could not be read and the file's mode.
+// WORCA_BROKER_SECRET_FILE, why that file gave no secret and the file's mode.
 let _secret = null;
 let _secretFileError = null;
 let _secretFileMode = null;
@@ -67,12 +65,12 @@ let _secretFileMode = null;
 export function sealBrokerSecret({ readFile = readFileSync, stat = statSync } = {}) {
   const file = String(process.env.WORCA_BROKER_SECRET_FILE || '').trim();
   if (file) {
-    _secretFileError = null; _secretFileMode = null;
-    try {
-      _secret = String(readFile(file, 'utf8')).trim() || null;
+    const read = readSecretVar(process.env, 'WORCA_BROKER_SECRET', readFile);
+    _secret = read.value; _secretFileError = read.error; _secretFileMode = null;
+    if (_secret) {
       try { _secretFileMode = stat(file).mode & 0o777; } catch { _secretFileMode = null; }
       recordSecretFile('WORCA_BROKER_SECRET_FILE', file, { stat });
-    } catch (err) { _secret = null; _secretFileError = `WORCA_BROKER_SECRET_FILE cannot be read: ${err.code || err.message}`; }
+    }
     delete process.env.WORCA_BROKER_SECRET_FILE;
     delete process.env.WORCA_BROKER_SECRET;
     _cfg = null;

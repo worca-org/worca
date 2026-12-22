@@ -14,15 +14,18 @@
 //     runs meta -> cases -> source), so a crash mid-save never leaves a loadable
 //     meta pointing at a program that is not there.
 
-import { mkdir, open, readFile, writeFile, rm, rename } from 'node:fs/promises';
+import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadScriptRegistry, userScriptsDir } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { AGENT_KEY_RE } from './agent-store.mjs';
 import { listWorkflows } from './workflows.mjs';
+import { createKeyedQueue } from './keyed-queue.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
 import { normalizeScriptMeta, validateScriptMetaV2, RESERVED_SCRIPT_KEYS, hasParamsPort } from '../shared/graph/script-meta.mjs';
 import { normalizeCases } from '../shared/graph/script-cases.mjs';
 import { AWAIT_PORT, PARAMS_PORT } from '../shared/graph/constants.mjs';   // the synthesized gate port and the opt-in params port are wirable
+import { isObj } from '../shared/is.mjs';
 
 export { userScriptsDir };   // single source: the registry's layer resolver
 
@@ -37,16 +40,13 @@ const WIN_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 export const MAX_SOURCE_BYTES = 262144;
 
 const RENAME_RETRIES = 3;
-const RENAME_DELAY_MS = 50;
 
 function err(message, code) { return Object.assign(new Error(message), { code }); }
 const sourceTooBig = (key) => `the program of "${key}" is over ${MAX_SOURCE_BYTES} bytes and was read short`
   + '; shrink it on disk before saving it from worca';
 const sourceNotRead = (key) => `the program of "${key}" could not be read`
   + '; fix it on disk before saving it from worca';
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const byteLength = (s) => Buffer.byteLength(String(s ?? ''), 'utf8');
-const delay = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 /**
  * An explicit `null` in a sent meta means "remove this key". The update path
@@ -113,38 +113,13 @@ const casesFileFor = (key) => `${key}.tests.json`;
 /** The `file` field's two platform entries, whatever shape it has. */
 function platformNames(file) {
   if (typeof file === 'string') return { def: file, win32: null };
-  if (isObject(file)) return { def: file.default ?? null, win32: file.win32 ?? null };
+  if (isObj(file)) return { def: file.default ?? null, win32: file.win32 ?? null };
   return { def: null, win32: null };
 }
 
-/**
- * Write one file atomically: a sibling temp + rename. On Windows `rename` is
- * MoveFileEx(REPLACE_EXISTING), which an antivirus scanner or a just-closed
- * handle can answer with EPERM/EBUSY for a few milliseconds — retry before
- * surfacing it (§10).
- */
-let tmpSeq = 0;
-async function writeAtomic(path, text) {
-  // The counter, not the pid alone: two writes of ONE file inside this process
-  // would otherwise share the temp path, and the slower rename lands on a name
-  // the faster one already moved (ENOENT).
-  tmpSeq += 1;
-  const tmp = `${path}.tmp-${process.pid}-${tmpSeq}`;
-  await writeFile(tmp, text, 'utf8');
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rename(tmp, path);
-      return;
-    } catch (e) {
-      if ((e?.code === 'EPERM' || e?.code === 'EBUSY') && attempt < RENAME_RETRIES) {
-        await delay(RENAME_DELAY_MS);
-        continue;
-      }
-      await rm(tmp, { force: true }).catch(() => {});
-      throw e;
-    }
-  }
-}
+/** One file of a script. A rename a scanner or a just-closed handle holds up for a moment is tried again on every system,
+ *  not on Windows alone: the scripts folder can be a share that answers the same way. */
+const writeAtomic = (path, text) => writeFileAtomic(path, text, { platform: 'win32', retries: RENAME_RETRIES });
 
 // `recursive` so a DIRECTORY sitting where a program (or the cases file) belongs
 // cannot throw here: deleteScript removes the meta first, so a throw on the
@@ -171,14 +146,9 @@ const removeNamedFile = async (path) => {
  * rests on run inside: a check before the lock says nothing about what the write then finds.
  * Not re-entrant.
  */
-const writing = new Map();
+const writing = createKeyedQueue();
 function underKeyLock(key, fn) {
-  const lockKey = join(userScriptsDir() || '', String(key).toLowerCase());
-  const done = (writing.get(lockKey) || Promise.resolve()).then(fn, fn);
-  const settled = done.then(() => {}, () => {});
-  writing.set(lockKey, settled);
-  settled.then(() => { if (writing.get(lockKey) === settled) writing.delete(lockKey); });
-  return done;
+  return writing.run(join(userScriptsDir() || '', String(key).toLowerCase()), fn);
 }
 
 /** 'ui' | 'cli' | 'ask:<threadId>' (W19). Absent -> 'ui'. */
@@ -445,7 +415,7 @@ async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
 /** A list of cases, or a { version, cases } document, as it is stored; every bad row is an error. */
 function checkedCases(raw, meta) {
   const doc = Array.isArray(raw) ? { version: 1, cases: raw } : raw;
-  if (!isObject(doc) || !Array.isArray(doc.cases)) throw err('cases must be an array', 'BAD_REQUEST');
+  if (!isObj(doc) || !Array.isArray(doc.cases)) throw err('cases must be an array', 'BAD_REQUEST');
   const { cases, errors } = normalizeCases({ version: 1, cases: doc.cases }, meta, { shipped: false });
   if (errors.length) throw err(errors.join('; '), 'BAD_REQUEST');
   return cases;
@@ -455,7 +425,7 @@ function checkedCases(raw, meta) {
  *  layer. `dryRun` runs every check and writes nothing (the chat's approval card, G6: the model hears a refusal
  *  before the user is asked). */
 export async function createScript({ meta: rawMeta, source, sourceWin32, by, cases = null, dryRun = false } = {}) {
-  const raw = stripNullKeys(isObject(rawMeta) ? { ...rawMeta } : {});
+  const raw = stripNullKeys(isObj(rawMeta) ? { ...rawMeta } : {});
   const key = typeof raw.key === 'string' ? raw.key.trim() : '';
   if (!SCRIPT_KEY_RE.test(key)) throw err('script key must be alphanumeric (letters, digits, - or _)', 'BAD_REQUEST');
   assertKeyAllowed(key);
@@ -498,7 +468,7 @@ async function updateNow(key, { meta: rawMeta, source, sourceWin32, by, cases = 
   const base = { ...existing };
   for (const f of ['origin', 'scriptPath', 'scriptsDir', 'commandResolved', 'frontmatter']) delete base[f];
   // Sent keys win; a sent `null` REMOVES the stored key (see stripNullKeys).
-  const raw = stripNullKeys({ ...base, ...(isObject(rawMeta) ? rawMeta : {}) });
+  const raw = stripNullKeys({ ...base, ...(isObj(rawMeta) ? rawMeta : {}) });
   raw.key = key;                                                // key immutable on update
   raw.createdBy = existing.createdBy || stamp;
   raw.updatedBy = stamp;
@@ -542,7 +512,7 @@ async function deleteNow(key) {
   // Every entry the sidecar names (not just default + win32), each by the rule above.
   const minted = new Set(['node', 'python', 'shell'].map((rt) => sourceFileFor(key, rt))
     .concat(sourceFileFor(key, 'shell', { win32: true })));
-  const named = new Set([def, win32, ...(isObject(existing.file) ? Object.values(existing.file) : [])]
+  const named = new Set([def, win32, ...(isObj(existing.file) ? Object.values(existing.file) : [])]
     .filter((n) => typeof n === 'string' && n));
   for (const name of named) await (minted.has(name) ? removeFile : removeNamedFile)(join(dir, name));
   return { ok: true };

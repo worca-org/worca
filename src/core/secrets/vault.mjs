@@ -15,6 +15,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { existsSync, linkSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { writeJsonAtomic } from '../json-atomic.mjs';
+import { createKeyedQueue } from '../keyed-queue.mjs';
 import { withLock } from '../metrics/lock.mjs';
 import { worcaHome } from '../projects.mjs';
 import { VAULT_ASIDE_INFIX, VAULT_FILE, VAULT_LOCK_FILE } from './files.mjs';
@@ -40,7 +41,7 @@ export function vaultFile(home) {
 // Marks the vault lock as held, for every vault instance and home in this process.
 const holding = new AsyncLocalStorage();
 // Per-home in-process queues in front of the cross-process lock.
-const queues = new Map();
+const queue = createKeyedQueue();
 
 /** Throws `lock-order` when called while this operation holds the vault lock (a store lock must never wait then). */
 export function assertVaultLockFree(lockName) {
@@ -263,7 +264,7 @@ export function createVault({ home = worcaHome(), store, storeTimeoutMs = defaul
   const queueKey = resolvePath(home);
   function transaction(fn) {
     if (holding.getStore()?.active) return Promise.reject(new VaultError('lock-nested'));
-    const run = (queues.get(queueKey) ?? Promise.resolve()).then(() => withLock(lockFile, () => {
+    return queue.run(queueKey, () => withLock(lockFile, () => {
       // `hold` ends with fn: a tx kept past fn throws, and work fn left scheduled may take the lock later.
       const hold = { active: true };
       return holding.run(hold, async () => {
@@ -272,11 +273,8 @@ export function createVault({ home = worcaHome(), store, storeTimeoutMs = defaul
           return await fn(makeTx(snap, hold));
         } finally { hold.active = false; }
       });
-    }, { timeoutMs: lockTimeoutMs, mode: 0o600 }));
-    const tail = run.catch(() => {});
-    queues.set(queueKey, tail);
-    tail.then(() => { if (queues.get(queueKey) === tail) queues.delete(queueKey); });
-    return run.catch((err) => { throw err?.code === 'LOCK_TIMEOUT' ? new VaultError('lock-busy') : err; });
+    }, { timeoutMs: lockTimeoutMs, mode: 0o600 }))
+      .catch((err) => { throw err?.code === 'LOCK_TIMEOUT' ? new VaultError('lock-busy') : err; });
   }
 
   return {

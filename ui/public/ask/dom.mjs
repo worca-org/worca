@@ -4,28 +4,12 @@
 // (the ui/public/script-forms.mjs convention), and every function returns
 // DETACHED nodes. No colour literal ever appears here — style.css owns colour.
 import { h } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
 
 export { h, attrs } from '../dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/** A stroked 24-grid glyph, `aria-hidden` (the control beside it carries the name). */
-export function icon(doc, d, size = 16) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = doc.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', d);
-  svg.appendChild(path);
-  return svg;
-}
+/** A stroked 24-grid glyph from one path, `aria-hidden` (the control beside it carries the name). */
+export const icon = (doc, d, size = 16) => strokeSvg(doc, d, { size });
 
 export const ICON_UP = 'M6 15l6-6 6 6';
 export const ICON_DOWN = 'M6 9l6 6 6-6';

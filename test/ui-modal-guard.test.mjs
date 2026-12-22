@@ -1,11 +1,12 @@
 // test/ui-modal-guard.test.mjs
 // The one pop-up rule (ui/public/modal-guard.mjs) without booting app.js: a form never closes on a
 // backdrop click, an outside click needs press AND release on the overlay, only the top pop-up takes
-// Escape, a changed form asks "Discard changes?", busy blocks every way out, Cancel never asks.
+// Escape, a changed form asks "Discard changes?", busy blocks every way out, Cancel never asks. And its
+// one Tab trap: which elements are a stop, and how Tab turns round at both ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { guardModal, dialogOpen, DISCARD_MESSAGE } from '../ui/public/modal-guard.mjs';
+import { guardModal, dialogOpen, focusables, trapTab, trapTabKey, openModal, DISCARD_MESSAGE } from '../ui/public/modal-guard.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -91,6 +92,15 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       await tick();
       assert.equal(isOpen(modal), false);
       assert.equal(closes(), 1);
+    } },
+    { name: 'a page change takes the question away, and nothing closes on its account', run: async () => {
+      const { window, doc, field, closes } = page();
+      type(window, field, 'draft');
+      pressEscape(window);
+      assert.ok(discardPrompt(doc));
+      window.dispatchEvent(new window.Event('hashchange'));
+      await tick();
+      assert.deepEqual([discardPrompt(doc), closes()], [null, 0]);
     } },
     { name: 'Escape or a backdrop click on the question itself means Keep editing', run: async () => {
       const { window, doc, modal, field } = page();
@@ -205,6 +215,29 @@ test('busy blocks Escape, the backdrop and cancel(); cancel() closes a changed f
   assert.equal(discardPrompt(f.doc), null);
 });
 
+test('stops(): while work is out that closing stops, Escape closes a changed form at once; after it the form asks again', async () => {
+  let out = true;
+  const d = page({ stops: () => out });
+  type(d.window, d.field, 'draft');
+  backdropClick(d.window, d.modal);
+  assert.ok(isOpen(d.modal), 'a backdrop click still never closes a form');
+  pressEscape(d.window);
+  assert.equal(isOpen(d.modal), false, 'Escape is Cancel here: a question would let the work go on behind it');
+  assert.equal(discardPrompt(d.doc), null);
+
+  out = false;
+  d.modal.classList.remove('hidden');
+  d.g.opened();
+  type(d.window, d.field, 'draft two');
+  pressEscape(d.window);
+  assert.ok(isOpen(d.modal));
+  assert.ok(discardPrompt(d.doc), 'nothing is out: a changed form asks');
+
+  const h = page({ stops: () => true, busy: () => true });
+  pressEscape(h.window);
+  assert.ok(isOpen(h.modal), 'busy() wins: the dialog is held open');
+});
+
 test('release(), dialogOpen(), and an Escape a field already used (or an IME composition) is left alone', () => {
   const a = page({ kind: 'decision' });
   assert.equal(dialogOpen(a.doc), true);
@@ -249,4 +282,256 @@ test('Discard changes?: Keep editing is a plain small button, Discard the danger
   assert.equal(q.querySelector('.discard-keep').className, 'btn discard-keep');
   assert.equal(q.querySelector('.discard-go').className, 'btn btn-danger discard-go');
   assert.ok(doc.querySelector('dialog.discard-modal .card.dlg > .dlg-foot .discard-go'), 'the shared dialog anatomy');
+});
+
+// ── The Tab trap ──
+
+// A card with `html` inside, focus helpers and a Tab press that says whether it was taken.
+function tabPage(html) {
+  const { window } = new JSDOM(`<!doctype html><body><button id="opener">Open</button><div id="card" tabindex="-1">${html}</div><button id="behind">Behind</button></body>`, { url: 'http://localhost/' });
+  const doc = window.document;
+  const $ = (id) => doc.getElementById(id);
+  const tab = (target, init = {}) => {
+    const e = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, composed: true, ...init });
+    target.dispatchEvent(e);
+    return e;
+  };
+  return { window, doc, $, card: $('card'), tab, at: () => doc.activeElement?.id };
+}
+const ids = (list) => list.map((n) => n.id);
+
+test('focusables: what Tab stops on, in order', async () => {
+  await checkRows([
+    { name: 'links, buttons, fields and a tabindex of 0; never disabled, hidden, type=hidden or tabindex=-1', run: () => {
+      const { card } = tabPage(`<a id="bare">no href</a><a id="link" href="#x">x</a><button id="off" disabled>x</button><button id="b">x</button>
+        <input id="data" type="hidden"><input id="i"><textarea id="t"></textarea><select id="s"></select><div id="d" tabindex="0"></div>
+        <button id="skip" tabindex="-1">x</button><h2 id="h" tabindex="-1">x</h2>
+        <button id="gone" hidden>x</button><div hidden><button id="in-hidden">x</button></div><div class="hidden"><button id="in-class">x</button></div>`);
+      assert.deepEqual(ids(focusables(card)), ['link', 'b', 'i', 't', 's', 'd']);
+    } },
+    { name: 'an element CSS hides is no stop where the browser can say so', run: () => {
+      const { card, $ } = tabPage('<button id="a">a</button><button id="b">b</button>');
+      $('a').checkVisibility = () => false;
+      $('b').checkVisibility = () => true;
+      assert.deepEqual(ids(focusables(card)), ['b']);
+    } },
+    { name: 'a frame, an embed and a player with controls are stops; a player without controls is not', run: () => {
+      const { card } = tabPage(`<button id="a">a</button><iframe id="f"></iframe><embed id="e"><audio id="mute"></audio><audio id="au" controls></audio>
+        <video id="v" controls></video><iframe id="off" tabindex="-1"></iframe>`);
+      assert.deepEqual(ids(focusables(card)), ['a', 'f', 'e', 'au', 'v']);
+    } },
+    { name: 'a radio group is one stop: the picked radio, else its first; another group and a radio with no name stand alone', run: () => {
+      const { card } = tabPage(`<input id="r1" type="radio" name="g"><input id="r2" type="radio" name="g" checked><input id="r3" type="radio" name="g">
+        <input id="q1" type="radio" name="q" disabled><input id="q2" type="radio" name="q"><input id="q3" type="radio" name="q"><input id="lone" type="radio">`);
+      assert.deepEqual(ids(focusables(card, { radioGroups: true })), ['r2', 'q2', 'lone']);
+      assert.deepEqual(ids(focusables(card)), ['r1', 'r2', 'r3', 'q2', 'q3', 'lone'], 'only where it is asked for');
+    } },
+    { name: 'open shadow roots are walked in place, only where it is asked for; a hidden host is not', run: () => {
+      const { doc, card, $ } = tabPage('<button id="a">a</button><div id="host"></div><div id="dark" hidden></div><button id="z">z</button>');
+      for (const id of ['host', 'dark']) $(id).attachShadow({ mode: 'open' }).innerHTML = `<button id="in-${id}">x</button>`;
+      assert.deepEqual(ids(focusables(card, { shadow: true })), ['a', 'in-host', 'z']);
+      assert.deepEqual(ids(focusables(card)), ['a', 'z']);
+      assert.ok(doc);
+    } },
+    { name: 'exclude: a stop the dialog put there for itself does not count', run: () => {
+      const { card, $ } = tabPage('<button id="a">a</button><span id="end" tabindex="0"></span>');
+      assert.deepEqual(ids(focusables(card, { exclude: $('end') })), ['a']);
+    } },
+  ]);
+});
+
+test('Tab wraps at both ends and leaves the middle to the browser', async () => {
+  const THREE = '<button id="a">a</button><button id="b">b</button><button id="off" disabled>x</button><button id="c">c</button><button id="gone" hidden>x</button>';
+  await checkRows([
+    { name: 'from the last stop to the first, back from the first to the last, nothing in between', run: () => {
+      const { card, tab, at, $ } = tabPage(THREE);
+      trapTab(card);
+      $('c').focus();
+      assert.equal(tab($('c')).defaultPrevented, true);
+      assert.equal(at(), 'a');
+      assert.equal(tab($('a'), { shiftKey: true }).defaultPrevented, true);
+      assert.equal(at(), 'c');
+      $('b').focus();
+      assert.equal(tab($('b')).defaultPrevented, false);
+      assert.equal(tab($('b'), { shiftKey: true }).defaultPrevented, false);
+      assert.equal(at(), 'b');
+    } },
+    { name: 'the panel itself is before the first stop', run: () => {
+      const { card, tab, at } = tabPage(THREE);
+      trapTab(card);
+      card.focus();
+      tab(card, { shiftKey: true });
+      assert.equal(at(), 'c');
+      card.focus();
+      tab(card);
+      assert.equal(at(), 'a');
+    } },
+    { name: 'nothing to stop on: the focus goes to the panel and stays there', run: () => {
+      const { card, tab, at, $ } = tabPage('<button id="a" disabled>a</button><p id="p" tabindex="-1">Loading</p>');
+      trapTab(card);
+      $('p').focus();
+      assert.equal(tab($('p')).defaultPrevented, true);
+      assert.equal(at(), 'card');
+    } },
+    { name: 'another key, a Tab with a modifier and a Tab a widget used are left alone', run: () => {
+      const { window, card, tab, at, $ } = tabPage(THREE);
+      trapTab(card);
+      $('c').focus();
+      for (const init of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { key: 'Enter' }]) assert.equal(tab($('c'), init).defaultPrevented, false, JSON.stringify(init));
+      const used = (e) => e.preventDefault();
+      $('c').addEventListener('keydown', used);
+      tab($('c'));
+      assert.equal(at(), 'c', 'the widget kept it');
+      assert.ok(window);
+    } },
+    { name: 'trapTabKey says whether it took the key, and brings focus from outside back in', run: () => {
+      const { window, card, at, $ } = tabPage(THREE);
+      const press = (init = {}) => new window.KeyboardEvent('keydown', { key: 'Tab', cancelable: true, ...init });
+      $('behind').focus();
+      assert.equal(trapTabKey(card, press()), true);
+      assert.equal(at(), 'a');
+      $('behind').focus();
+      assert.equal(trapTabKey(card, press({ shiftKey: true })), true);
+      assert.equal(at(), 'c');
+      $('b').focus();
+      assert.equal(trapTabKey(card, press()), false);
+      assert.equal(trapTabKey(card, press({ key: 'Escape' })), false);
+    } },
+    { name: 'a radio group at the end: Tab from any of its radios goes round', run: () => {
+      const { card, tab, at, $ } = tabPage('<button id="a">a</button><input id="r1" type="radio" name="g"><input id="r2" type="radio" name="g">');
+      trapTab(card, { radioGroups: true });
+      $('r2').checked = true;
+      $('r2').focus();
+      tab($('r2'));
+      assert.equal(at(), 'a');
+      tab($('a'), { shiftKey: true });
+      assert.equal(at(), 'r2', 'back onto the picked one');
+      $('r2').checked = false;
+      tab($('r2'));
+      assert.equal(at(), 'a', 'nothing picked: the group is still the last stop');
+    } },
+    { name: 'a stop in a shadow root is the last one, and focus inside it is inside the dialog', run: () => {
+      const { card, tab, at, $ } = tabPage('<button id="a">a</button><div id="host"></div>');
+      const root = $('host').attachShadow({ mode: 'open' });
+      root.innerHTML = '<button id="s1">1</button><button id="s2">2</button>';
+      trapTab(card, { shadow: true });
+      $('a').focus();
+      tab($('a'), { shiftKey: true });
+      assert.equal(root.activeElement?.id, 's2');
+      assert.equal(tab(root.getElementById('s2'), { shiftKey: true }).defaultPrevented, false, 'the browser goes to s1');
+      root.getElementById('s2').focus();
+      tab(root.getElementById('s2'));
+      assert.equal(at(), 'a');
+    } },
+    { name: 'a player with controls as the last stop', run: () => {
+      const { card, tab, at, $ } = tabPage('<button id="a">a</button><video id="v" controls></video>');
+      let focused = 0;
+      $('v').focus = () => { focused += 1; };
+      trapTab(card);
+      $('a').focus();
+      assert.equal(tab($('a'), { shiftKey: true }).defaultPrevented, true);
+      assert.equal(focused, 1);
+      assert.equal(at(), 'a');
+    } },
+    { name: 'wrapFrom: Shift+Tab from the title goes to the last stop, Tab from it is the browser\'s; yields: a menu keeps its Tab', run: () => {
+      const { card, tab, at, $ } = tabPage('<h2 id="h" tabindex="-1">Title</h2><button id="a">a</button><button id="c">c</button>');
+      trapTab(card, { wrapFrom: (n) => n.tagName === 'H2', yields: (n) => n.id === 'c' && card.dataset.menu === 'on' });
+      $('h').focus();
+      assert.equal(tab($('h')).defaultPrevented, false);
+      tab($('h'), { shiftKey: true });
+      assert.equal(at(), 'c');
+      card.dataset.menu = 'on';
+      assert.equal(tab($('c')).defaultPrevented, false);
+      assert.equal(at(), 'c');
+    } },
+  ]);
+});
+
+test('openModal: shows, takes the baseline, focuses, traps Tab on the document and gives the focus back', async () => {
+  const make = (p, id = 'dlg') => {
+    const modal = p.doc.createElement('div');
+    modal.id = id;
+    modal.className = 'viewer-modal';
+    modal.innerHTML = `<div class="card"><input id="${id}-f"><button type="button" id="${id}-b">Save</button></div>`;
+    return { modal, card: modal.firstElementChild };
+  };
+  await checkRows([
+    { name: 'Tab with the focus on <body> comes back in; done() removes the dialog, the listener and the guard entry', run: () => {
+      const p = tabPage('');
+      p.$('opener').focus();
+      const m = openModal(p.doc, { ...make(p), opener: p.$('opener') });
+      assert.equal(p.at(), 'dlg-f', 'the first stop takes the focus');
+      assert.equal(m.guard.isTop(), true);
+      p.doc.activeElement.blur();
+      assert.equal(p.doc.activeElement, p.doc.body);
+      assert.equal(p.tab(p.doc).defaultPrevented, true);
+      assert.equal(p.at(), 'dlg-f');
+      p.tab(p.doc, { shiftKey: true });
+      assert.equal(p.at(), 'dlg-b');
+      m.done();
+      assert.equal(p.$('dlg'), null);
+      assert.equal(m.guard.isTop(), false);
+      assert.equal(p.at(), 'opener');
+      assert.equal(p.tab(p.doc).defaultPrevented, false, 'the listener is gone');
+      p.$('behind').focus();
+      m.done();
+      assert.equal(p.at(), 'behind', 'a second done() does nothing');
+    } },
+    { name: '`first` takes the focus; an opener that left the page hands it to `fallback`', run: () => {
+      const p = tabPage('');
+      const { modal, card } = make(p);
+      const m = openModal(p.doc, { modal, card, opener: p.$('opener'), fallback: () => p.$('behind'), first: modal.querySelector('button') });
+      assert.equal(p.at(), 'dlg-b');
+      p.$('opener').remove();
+      m.done();
+      assert.equal(p.at(), 'behind');
+    } },
+    { name: 'Escape closes an untouched form through `close`, else through done(); a changed one asks', run: async () => {
+      const p = tabPage('');
+      let closes = 0;
+      const m = openModal(p.doc, { ...make(p), close: () => { closes += 1; m.done(); } });
+      pressEscape(p.window);
+      assert.equal(closes, 1);
+      assert.equal(p.$('dlg'), null);
+      openModal(p.doc, make(p));
+      type(p.window, p.$('dlg-f'), 'draft');
+      pressEscape(p.window);
+      assert.ok(discardPrompt(p.doc));
+      discardChanges(p.doc);
+      await tick();
+      assert.equal(p.$('dlg'), null);
+    } },
+    { name: 'busy and isDirty are the guard\'s', run: () => {
+      const p = tabPage('');
+      let busy = true;
+      openModal(p.doc, { ...make(p), busy: () => busy, isDirty: () => true });
+      pressEscape(p.window);
+      assert.ok(p.$('dlg'));
+      assert.equal(discardPrompt(p.doc), null, 'busy: nothing happens');
+      busy = false;
+      pressEscape(p.window);
+      assert.ok(discardPrompt(p.doc), 'dirty: it asks');
+    } },
+    { name: 'a covered dialog ignores Tab: only the one on top, the question included, answers it', run: async () => {
+      const p = tabPage('');
+      const under = openModal(p.doc, make(p, 'under'));
+      const over = openModal(p.doc, make(p, 'over'));
+      assert.deepEqual([under.guard.isTop(), over.guard.isTop()], [false, true]);
+      p.doc.activeElement.blur();
+      p.tab(p.doc);
+      assert.equal(p.at(), 'over-f');
+      over.done();
+      assert.equal(under.guard.isTop(), true);
+      type(p.window, p.$('under-f'), 'draft');
+      pressEscape(p.window);
+      assert.equal(under.guard.isTop(), false, 'the question is on top now');
+      const keep = discardPrompt(p.doc).querySelector('.discard-keep');
+      assert.equal(p.doc.activeElement, keep);
+      assert.equal(p.tab(keep).defaultPrevented, false, 'the dialog under it does not pull the focus back');
+      assert.equal(p.doc.activeElement, keep);
+      keepEditing(p.doc);
+      await tick();
+      assert.equal(under.guard.isTop(), true);
+    } },
+  ]);
 });

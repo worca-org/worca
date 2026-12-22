@@ -7,31 +7,13 @@ import { readFileSync } from 'node:fs';
 import { parseAddressList } from '../core/trusted-proxies.mjs';
 import { normalizeTeamDomain } from '../core/cf-access.mjs';
 import { normalizeIssuer } from '../core/issuer-jwt.mjs';
+import { readSecretVar } from '../core/secret-env.mjs';
 import { upstreamIssue } from './slots.mjs';
 import { unpricedRates } from './usage.mjs';
 
 export const MODES = Object.freeze(['single', 'multi']);
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,64}$/;
 const DAY_MS = 86_400_000;
-
-/**
- * A secret from `NAME_FILE` (preferred: never in the process env) or `NAME`.
- * Trailing whitespace is dropped (files usually end in a newline).
- * @returns {{value: string|null, error: string|null}}
- */
-export function readSecret(env, name, readFile = readFileSync) {
-  const file = String(env[`${name}_FILE`] || '').trim();
-  if (file) {
-    try {
-      const v = String(readFile(file, 'utf8')).trim();
-      return v ? { value: v, error: null } : { value: null, error: `${name}_FILE (${file}) is empty` };
-    } catch (err) {
-      return { value: null, error: `${name}_FILE (${file}) cannot be read: ${err.code || err.message}` };
-    }
-  }
-  const v = typeof env[name] === 'string' ? env[name].trim() : '';
-  return { value: v || null, error: null };
-}
 
 /** "48h" | "90m" | "3600s" | "3600000" (ms) -> ms, or null. */
 export function parseDuration(v) {
@@ -88,7 +70,7 @@ function singleKeys(env, readFile, errors) {
     else origins[slotId(m[1])] = new URL(v).origin;
   }
   for (const n of names) {
-    const { value, error } = readSecret(env, `WORCA_BROKER_KEY_${n}`, readFile);
+    const { value, error } = readSecretVar(env, `WORCA_BROKER_KEY_${n}`, readFile);
     if (error) errors.push(error);
     if (value) keys[slotId(n)] = value;
   }
@@ -104,17 +86,17 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
   const mode = String(env.WORCA_BROKER_MODE || '').trim().toLowerCase();
   if (!MODES.includes(mode)) errors.push(`WORCA_BROKER_MODE must be one of ${MODES.join(', ')} (got ${JSON.stringify(env.WORCA_BROKER_MODE ?? '')})`);
 
-  const secret = readSecret(env, 'WORCA_BROKER_SECRET', readFile);
+  const secret = readSecretVar(env, 'WORCA_BROKER_SECRET', readFile);
   if (secret.error) errors.push(secret.error);
   else if (!secret.value) errors.push('WORCA_BROKER_SECRET (or WORCA_BROKER_SECRET_FILE) is required: the secret worca uses to ask for spawn tokens');
   else if (secret.value.length < 32) errors.push('WORCA_BROKER_SECRET is too short: use at least 32 characters (`worca broker secrets` prints one)');
 
-  const vk = readSecret(env, 'WORCA_BROKER_VAULT_KEY', readFile);
+  const vk = readSecretVar(env, 'WORCA_BROKER_VAULT_KEY', readFile);
   if (vk.error) errors.push(vk.error);
   const vaultKey = decodeVaultKey(vk.value);
   if (vk.value && !vaultKey) errors.push('WORCA_BROKER_VAULT_KEY must be 32 bytes, base64-encoded (`worca broker secrets` prints one)');
   if (mode === 'multi' && !vk.value) errors.push('WORCA_BROKER_VAULT_KEY is required in multi mode: it encrypts people\'s keys at rest');
-  const vko = readSecret(env, 'WORCA_BROKER_VAULT_KEY_OLD', readFile);
+  const vko = readSecretVar(env, 'WORCA_BROKER_VAULT_KEY_OLD', readFile);
   if (vko.error) errors.push(vko.error);
   const vaultKeyOld = decodeVaultKey(vko.value);
   if (vko.value && !vaultKeyOld) errors.push('WORCA_BROKER_VAULT_KEY_OLD must be 32 bytes, base64-encoded');
@@ -199,7 +181,7 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
   // needed) or, with this client ID, signs in with GitHub through the operator's GitHub App
   // or OAuth App; worca's pushes and PRs then go out as them.
   const githubClientId = String(env.WORCA_BROKER_GITHUB_CLIENT_ID || '').trim() || null;
-  const ghSecret = readSecret(env, 'WORCA_BROKER_GITHUB_CLIENT_SECRET', readFile);
+  const ghSecret = readSecretVar(env, 'WORCA_BROKER_GITHUB_CLIENT_SECRET', readFile);
   if (ghSecret.error) errors.push(ghSecret.error);
   if (ghSecret.value && !githubClientId) errors.push('WORCA_BROKER_GITHUB_CLIENT_SECRET needs WORCA_BROKER_GITHUB_CLIENT_ID');
   if (githubClientId && !/^[A-Za-z0-9._-]{8,64}$/.test(githubClientId)) errors.push('WORCA_BROKER_GITHUB_CLIENT_ID does not look like a GitHub client ID');

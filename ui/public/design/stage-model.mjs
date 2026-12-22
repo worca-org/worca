@@ -6,6 +6,8 @@
 // P2's status lists (src/core/design/store.mjs) are copied here, since a browser module cannot reach src/core.
 
 import { BOARD_CANVAS, boardLayout, stageRegions, kindChromeView, cursorLabel, tagSize } from './kind-view.mjs';
+import { fmtUsd, fmtDuration } from '../../../src/shared/format.mjs';
+import { clip, plural } from '../../../src/shared/text.mjs';
 
 /** Agent statuses with a cursor on the stage: P2's AGENT_STATUSES less TERMINAL_AGENT_STATUSES. */
 export const ON_STAGE = Object.freeze(['starting', 'thinking', 'writing', 'reading', 'waiting', 'retrying']);
@@ -1301,11 +1303,8 @@ const FAILED_TOKEN = '--ink-3';
 const RETRY_FROM = Object.freeze(['paused', 'stopped', 'error', 'interrupted']);
 const SEP = ' · ';
 
-const usd = (v) => `$${v.toFixed(2)}`;
-/** `n noun`, singular only at 1. */
-const counted = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+const usd = (v) => fmtUsd(v, { round: 'fixed' });
 const baseName = (path) => (typeof path === 'string' ? path.split(/[\\/]/).filter(Boolean).at(-1) ?? '' : '');
-const capText = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** The word for an agent status, or '' for one P2 does not send. */
 export function statusWord(status) {
@@ -1331,7 +1330,7 @@ export function agentAction(agent, section) {
     case 'interrupted': return 'Interrupted by a restart';
     case 'error': {
       const error = typeof agent.error === 'string' ? agent.error.replace(/\s+/g, ' ').trim() : '';
-      return error ? capText(error, ERROR_MAX) : 'Failed';
+      return error ? clip(error, ERROR_MAX) : 'Failed';
     }
     default: break;
   }
@@ -1345,24 +1344,18 @@ export function agentAction(agent, section) {
   return statusWord(status);
 }
 
-/** A round's or an agent's running time: `40s`, `6m 14s`, `1h 2m`. */
-export function fmtElapsed(ms) {
-  const sec = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ${sec % 60}s`;
-  return `${Math.floor(min / 60)}h ${min % 60}m`;
-}
+/** A round's or an agent's running time: `40s`, `6m 14s`, `1h 2m`; whole seconds, so a clock never runs ahead. */
+export const fmtElapsed = (ms) => fmtDuration(ms, { empty: '0s', round: 'floor' });
 
 /**
  * An agent's cost (SPEC section 7): blank with `cost unknown` as its title when P2 cannot know it, never $0; `$x.xx`
- * once it is final; `≥$x.xx` from the live estimate until then; blank when a model has no price (`estimatedUsd` null).
+ * once it is final; `≥$x.xx` from the live estimate until then (`≥$0.00` below a cent: a lower bound cannot say "less than"); blank when a model has no price (`estimatedUsd` null).
  * @returns {{text: string, title: string}}
  */
 export function fmtAgentCost(a) {
   if (!a?.costKnown) return { text: '', title: 'cost unknown' };
   if (Number.isFinite(a.costUsd)) return { text: usd(a.costUsd), title: '' };
-  if (Number.isFinite(a.estimatedUsd)) return { text: `≥${usd(a.estimatedUsd)}`, title: '' };
+  if (Number.isFinite(a.estimatedUsd)) return { text: `≥${a.estimatedUsd < 0.01 ? '$0.00' : usd(a.estimatedUsd)}`, title: '' };
   return { text: '', title: '' };
 }
 
@@ -1438,17 +1431,17 @@ export function selectHud(state) {
   [hud.word, hud.wordClass] = hudWord(state, phase, status, failed, waiting);
   const cost = roundCost(state.stats);
   const sections = `${done} / ${planned} ${own(KIND_NOUN, state.kind) ?? 'section'}${planned === 1 ? '' : 's'}`;
-  const layers = counted(state.layers, 'layer');
+  const layers = plural(state.layers, 'layer');
   const failedPart = failed > 0 ? [`${failed} failed`] : [];
   if (phase === 'plan') return { ...hud, text: 'Planning…', cost };
   if (phase === 'build') {
     const text = status === 'integrating' ? 'Integrating…'
-      : [counted(agents, 'agent'), ...(waiting > 0 ? [`${waiting} waiting`] : []), ...failedPart, sections, layers].join(SEP);
+      : [plural(agents, 'agent'), ...(waiting > 0 ? [`${waiting} waiting`] : []), ...failedPart, sections, layers].join(SEP);
     return { ...hud, text, cost };
   }
   if (phase === 'halt') return { ...hud, text: [hud.word, ...failedPart, sections, layers, cost].join(SEP) };
   const total = Number.isSafeInteger(state.stats?.agentsTotal) && state.stats.agentsTotal > 0 ? state.stats.agentsTotal : 0;
-  const by = `${hud.word} by ${counted(total, 'agent')} in ${fmtElapsed(state.stats?.elapsedMs)}`;
+  const by = `${hud.word} by ${plural(total, 'agent')} in ${fmtElapsed(state.stats?.elapsedMs)}`;
   return { ...hud, text: [by, cost, ...(stopped > 0 ? [`${stopped} stopped`] : [])].join(SEP) };
 }
 

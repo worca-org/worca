@@ -13,9 +13,11 @@ import { mkdir, rm } from 'node:fs/promises';
 import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mockEnabled, buildSpawnEnv } from '../claude-runner.mjs';
+import { pathInside } from '../fs-scope.mjs';
 import { scrubbedEnv } from '../plugin-shim.mjs';            // PATH/HOME, the proxy and CA variables + the Windows start-up baseline (P11); no cycle: plugin-shim imports no graph module
 import { normalizeReview } from '../protocol.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
+import { abortError } from '../async-util.mjs';
 import { inRealFolder } from '../real-folder.mjs';
 import { readRegularText } from '../regular-file.mjs';
 import { readVerdict, missingVerdictWarning } from './exec-io.mjs';
@@ -43,7 +45,6 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 // gsap: assets/promo-kit/tools/init-film.mjs, loaded by scripts/promo-narrate.mjs).
 // test/exec-env-script-roots.test.mjs proves this list complete.
 export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap']);
-const inside = (file, dir) => file.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 /** The installed package's own directory (…/node_modules/<name>), wherever npm put it. */
 function packageDir(name) {
   const p = fileURLToPath(import.meta.resolve(name));
@@ -53,7 +54,7 @@ function packageDir(name) {
 /** Host dirs a script program may import from, mirrored into an E2B sandbox before it runs (e2b mode). */
 export function scriptUploadRoots(file) {
   const builtin = join(REPO_ROOT, 'scripts');
-  if (inside(file, builtin)) {
+  if (pathInside(builtin, file, { strict: true })) {
     return [builtin, join(REPO_ROOT, 'src'), join(REPO_ROOT, 'ui', 'public', 'c4'), join(REPO_ROOT, 'ui', 'public', 'fonts'),
       join(REPO_ROOT, 'assets', 'promo-kit'), ...BUILTIN_SCRIPT_PACKAGES.map(packageDir)];
   }
@@ -83,9 +84,6 @@ const TAIL_LINES = 20;
 /** Every error the runner throws: never classified recoverable (D9). */
 function scriptError(message, extra = {}) {
   return Object.assign(new Error(message), { errorClass: null, ...extra });
-}
-function abortError() {
-  return Object.assign(new Error('aborted'), { name: 'AbortError' });
 }
 const lastLines = (text, n) => redactLastLines(String(text || '').trimEnd(), n).join('\n');
 const secs = (ms) => (Math.round((ms || 0) / 100) / 10).toFixed(1);
@@ -427,7 +425,7 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       // killTree needs a numeric pid; a remote child kills its sandbox command (SIGKILL there anyway).
       if (remote) child.kill('SIGKILL'); else killTree(child, platform);
       if (grace) return;
-      grace = setTimeout(() => { try { child.stdout.destroy(); child.stderr.destroy(); } catch { /* already closed */ } }, KILL_GRACE_MS);
+      grace = setTimeout(() => { try { child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* already closed */ } }, KILL_GRACE_MS);
       grace.unref?.();
     };
     const timer = setTimeout(() => { timedOut = true; killAndRelease(); }, timeoutMs);
@@ -442,8 +440,8 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       if (signal) signal.removeEventListener('abort', onAbort);
       fn(v);
     };
-    child.stdout.setEncoding('utf8').on('data', (c) => feed('out', c));
-    child.stderr.setEncoding('utf8').on('data', (c) => feed('err', c));
+    child.stdout?.setEncoding('utf8').on('data', (c) => feed('out', c));
+    child.stderr?.setEncoding('utf8').on('data', (c) => feed('err', c));
     child.on('error', (err) => done(reject, err));
     child.on('close', (code, sig) => {
       flush();

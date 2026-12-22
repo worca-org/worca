@@ -1,7 +1,8 @@
 // src/core/azure-credentials.mjs
 // Azure DevOps credentials for worca's OWN calls (git push/fetch/clone, PR REST), the twin of
 // github-credentials.mjs. A PAT from the deployment's env, scoped per call; never reaches an agent.
-import { stripGithubCredentials } from './github-credentials.mjs';
+import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
+import { withGitConfig } from './git-guard.mjs';
 
 /** Every variable worca reads as its own Azure DevOps credential. Never reaches an agent. */
 export const AZURE_DEVOPS_CREDENTIAL_KEYS = Object.freeze([
@@ -24,13 +25,10 @@ export function stripAzureCredentials(env) {
   return out;
 }
 
-/** { mode: 'none'|'single'|'split', read, write } — same rules as readGithubCredentials. */
+/** { mode: 'none'|'single'|'split', read, write }: tokenMode's rule. */
 export function readAzureCredentials(env = process.env) {
   const single = val(env.WORCA_ADO_TOKEN) || val(env.AZURE_DEVOPS_EXT_PAT) || null;
-  const r = val(env.WORCA_ADO_READ_TOKEN) || null;
-  const w = val(env.WORCA_ADO_WRITE_TOKEN) || null;
-  const mode = r || w ? 'split' : single ? 'single' : 'none';
-  return { mode, read: r || single, write: w || single };
+  return tokenMode(single, val(env.WORCA_ADO_READ_TOKEN) || null, val(env.WORCA_ADO_WRITE_TOKEN) || null);
 }
 
 // git answers Azure's basic-auth challenge with any user name and the PAT as password.
@@ -43,15 +41,7 @@ export const ADO_HELPER_KEYS = Object.freeze(['credential.https://dev.azure.com.
 export function withAzureToken(base, token) {
   const env = stripAzureCredentials(base);
   if (!token) return env;
-  const n = Number.parseInt(env.GIT_CONFIG_COUNT, 10);
-  let i = Number.isInteger(n) && n > 0 ? n : 0;
-  for (const key of ADO_HELPER_KEYS) {
-    env[`GIT_CONFIG_KEY_${i}`] = key; env[`GIT_CONFIG_VALUE_${i}`] = ''; i++;
-    env[`GIT_CONFIG_KEY_${i}`] = key; env[`GIT_CONFIG_VALUE_${i}`] = ADO_GIT_CREDENTIAL_HELPER; i++;
-  }
-  env.GIT_CONFIG_COUNT = String(i);
-  env.WORCA_ADO_GIT_TOKEN = token;
-  return env;
+  return { ...withGitConfig(env, ADO_HELPER_KEYS.flatMap((key) => [[key, ''], [key, ADO_GIT_CREDENTIAL_HELPER]])), WORCA_ADO_GIT_TOKEN: token };
 }
 
 /** The env for one git call that needs `role` on an Azure host: every host credential stripped, the role's PAT as helper. */

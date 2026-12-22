@@ -6,12 +6,13 @@
 import { azureAuthHeader, azureWorkItemsAuthHeader, readAzureCredentials } from '../azure-credentials.mjs';
 import { azurePrUrl, parseAzurePrUrl } from '../../shared/azure-remote.mjs';
 import { sameRepo } from '../forge.mjs';
-import { limitBlocked, noteLimited, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { _testing as limitsTesting } from '../host-rate-limit.mjs';
 import { redactLastLines } from '../ask/redact.mjs';
+import { createRestClient, fail, lookupFailure, optional, REST_TIMEOUT_MS, watchFailure } from './rest.mjs';
 
 export const API_VERSION = '7.1';
 export const DESCRIPTION_MAX = 4000;
-export const AZURE_TIMEOUT_MS = 20_000;
+export const AZURE_TIMEOUT_MS = REST_TIMEOUT_MS;
 const STATE = { active: 'OPEN', completed: 'MERGED', abandoned: 'CLOSED' };
 const MERGE = { succeeded: 'MERGEABLE', conflicts: 'CONFLICTING' };
 const enc = encodeURIComponent;
@@ -28,51 +29,25 @@ export const _testing = {
 
 const repoApi = (r) => `https://dev.azure.com/${enc(r.org)}/${enc(r.project)}/_apis/git/repositories/${enc(r.repo)}`;
 const withVersion = (url, version = API_VERSION) => `${url}${url.includes('?') ? '&' : '?'}api-version=${version}`;
-const fail = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
+
+const client = createRestClient({
+  label: 'Azure DevOps',
+  noCredential: 'no Azure DevOps credential: set WORCA_ADO_TOKEN (Code: Read & Write) where worca runs',
+  headers: ({ auth, text }) => ({ accept: text ? 'text/plain' : 'application/json', 'content-type': 'application/json', 'x-tfs-fedauthredirect': 'Suppress', ...auth }),
+  send: async (url, init, { version }) => ({ res: await _fetch(withVersion(url, version), init), at: url }),
+  // A rejected PAT answers 401 — or 203 with a sign-in page when the redirect is not suppressed.
+  refusal: (status) => (status === 401 || status === 203 ? 'Azure DevOps refused the token (expired, revoked, or missing the Code scope)' : null),
+  resetHeader: 'x-ratelimit-reset',
+  errorText: (status, json) => `Azure DevOps ${status}${json?.message ? `: ${json.message}` : ''}`,
+});
 
 /**
- * One REST call. Throws Error{kind:'auth'|'network'|'timeout'|'failed'|'rate-limited', status?, body?}. A GET makes no
- * request while the host's limit window is open (`gate: false` for a read inside a write); a 429 records the window
- * (Retry-After honoured) and throws RateLimitedError. `version` overrides the
- * api-version (preview APIs); `text: true` reads a plain-text body (build logs) into `text` instead of `json`.
- * `auth` replaces the role's Code PAT header (work item chips: azureWorkItemsAuthHeader); `timeoutMs` bounds the call.
+ * One REST call: rest.mjs's `request`, with its options and its errors. `version` overrides the api-version (preview
+ * APIs); `text: true` reads a plain-text body (build logs) into `text` instead of `json`. `auth` replaces the role's
+ * Code PAT header (work item chips: azureWorkItemsAuthHeader); its fields win over the request's own.
  */
-export async function adoFetch(role, url, { method = 'GET', body, env = process.env, version = API_VERSION, text = false,
-  auth = azureAuthHeader(role, env), timeoutMs = AZURE_TIMEOUT_MS, gate = true } = {}) {
-  if (!auth) throw fail('auth', 'no Azure DevOps credential: set WORCA_ADO_TOKEN (Code: Read & Write) where worca runs');
-  const limitKey = { host: new URL(url).host, resource: 'api' };
-  if (gate && method === 'GET') {
-    const blocked = limitBlocked(limitKey);
-    if (blocked) throw new RateLimitedError({ ...limitKey, retryAt: blocked.until });
-  }
-  let res;
-  try {
-    res = await _fetch(withVersion(url, version), {
-      method,
-      headers: { accept: text ? 'text/plain' : 'application/json', 'content-type': 'application/json', 'x-tfs-fedauthredirect': 'Suppress', ...auth },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    throw fail(e?.name === 'TimeoutError' ? 'timeout' : 'network', `Azure DevOps unreachable: ${e?.message || e}`);
-  }
-  // A rejected PAT answers 401 — or 203 with a sign-in page when the redirect is not suppressed.
-  if (res.status === 401 || res.status === 203) {
-    throw fail('auth', 'Azure DevOps refused the token (expired, revoked, or missing the Code scope)', { status: res.status });
-  }
-  if (text && res.ok) return { status: res.status, text: String(await res.text()) };
-  let json = null;
-  try { json = await res.json(); } catch { json = null; }
-  if (!res.ok) {
-    const message = `Azure DevOps ${res.status}${json?.message ? `: ${json.message}` : ''}`;
-    if (res.status === 429) {
-      const reset = Number(res.headers?.get?.('x-ratelimit-reset') || NaN);
-      const { until } = noteLimited(limitKey, { retryAfter: res.headers?.get?.('retry-after'), resetAt: reset * 1000 });
-      throw new RateLimitedError({ ...limitKey, retryAt: until, message });
-    }
-    throw fail(res.status === 403 ? 'auth' : 'failed', message, { status: res.status, body: json });
-  }
-  return { status: res.status, json };
+export async function adoFetch(role, url, { env = process.env, auth = azureAuthHeader(role, env), ...options } = {}) {
+  return client.request(url, { ...options, auth });
 }
 
 const toPr = (coords, pr) => ({
@@ -134,12 +109,6 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
     }
     return { ok: false, kind: e.kind === 'auth' ? 'auth' : 'failed', error: e.message };
   }
-}
-
-/** A failed lookup: null (a failure reads as "no PR"), or with `strict` the classified error. A 404 is always null. */
-function lookupFailure(e, strict) {
-  if (!strict || e?.status === 404) return null;
-  throw e?.kind ? e : fail('failed', e?.message || String(e));
 }
 
 /** { state: OPEN|MERGED|CLOSED|null, url, number, isDraft, mergeable } | null — never throws, unless `strict` (then
@@ -262,15 +231,11 @@ const LOG_LINES = 200;
 
 const projectApi = (p) => `https://dev.azure.com/${enc(p.org)}/${enc(p.project)}/_apis`;
 const prApi = (p) => `${repoApi(p)}/pullRequests/${p.number}`;
-const watchFailure = (e) => ({ ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed',
-  error: e?.message || String(e) });
 const branchOf = (ref) => (typeof ref === 'string' && ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null);
 const statusKey = (genre, name) => (genre ? `${genre}/${name}` : String(name || ''));
 // Anyone who can comment on an Azure Repos PR is a member of its project: there is no outside contributor.
 const member = (identity) => ({ author: { login: identity?.uniqueName || identity?.id || null }, authorAssociation: 'MEMBER' });
 const live = (ev) => ev?.configuration && ev.configuration.isEnabled !== false && !ev.configuration.isDeleted && ev.status !== 'notApplicable';
-/** A best-effort read: the snapshot still answers without it (a token without Build (Read), an older server). */
-const optional = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
 
 async function listEvaluations(p, projectId, env) {
   const artifactId = enc(`vstfs:///CodeReview/CodeReviewId/${projectId}/${p.number}`);

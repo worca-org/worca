@@ -13,7 +13,7 @@ import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { writeJsonAtomic } from '../json-atomic.mjs';
 import { isValidSkillName } from '../skills.mjs';
-import { githubEnv } from '../github-credentials.mjs';
+import { githubOnlyEnv } from '../host-credentials.mjs';
 import { hasTokenShape } from '../mcp-secrets.mjs';
 import { SKILL_LIMITS, SKILL_LINKS_AND_FOLDERS_MAX, inspectSkillDir, isValidSkillFolderName, readSkillMd, skillFileDigests, skillNameProblem } from './inspect.mjs';
 import { SkillLibraryError, stagesDir, stageDirOf, skillsDir, readSkillLibrary } from './library.mjs';
@@ -213,9 +213,9 @@ function checkGitSource({ url, ref, subdir }) {
 }
 
 const execFileP = promisify(execFile);
-// plugin-repo.mjs defaultExec's posture: the read credential, no terminal prompt, a hard timeout.
+// plugin-repo.mjs defaultExec's posture: GitHub's read credential and no other secret, no terminal prompt, a hard timeout.
 async function git(args, encoding = 'utf8') {
-  const { env } = await githubEnv('read');
+  const { env } = await githubOnlyEnv('read');
   return execFileP('git', args, { encoding, maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL', env: { ...env, GIT_TERMINAL_PROMPT: '0' } });
 }
 

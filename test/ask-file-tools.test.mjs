@@ -131,7 +131,7 @@ test('grep: each search worker loads only the reader and its small imports, not 
   const srcDir = dirname(dirname(askDir));
   const rel = [...seen].map((f) => f.slice(srcDir.length + 1).split('\\').join('/')).sort();
   assert.deepEqual(rel, ['core/ask/deny-rules.mjs', 'core/ask/file-reader.mjs', 'core/ask/grep-worker.mjs', 'core/ask/redact.mjs', 'core/chat/redact.mjs',
-    'core/fs-atomic.mjs', 'core/regular-file.mjs', 'core/secrets/files.mjs', 'shared/secret-redact.mjs']);
+    'core/fs-atomic.mjs', 'core/fs-scope.mjs', 'core/regular-file.mjs', 'core/secrets/files.mjs', 'shared/secret-redact.mjs']);
 });
 
 test('grep: the turn ending stops a running search', async () => {

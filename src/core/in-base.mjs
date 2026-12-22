@@ -1,16 +1,18 @@
 // src/core/in-base.mjs — "Merged · in dev" (honest status, D6): is a run's branch head already in its base branch?
 // Local refs only (no fetch, clarify answer): one for-each-ref per call, and one merge-base --is-ancestor per new
 // (head sha, base sha) pair, cached for the process. A git error is "unknown" and is not cached.
-import { execFile } from 'node:child_process';
+import { gitAvailable, gitMissingResult } from './git-available.mjs';
 import { scopedRefTips, parseRefTips } from './git-info.mjs';
+import { runGit } from './git-run.mjs';
 
 const CACHE_MAX = 2000;
 const cache = new Map();   // `${repoDir}\0${headSha}\0${baseSha}` → boolean
-const realRun = (args, cwd) => new Promise((resolve) => {
-  execFile('git', args, { cwd, timeout: 10_000, windowsHide: true }, (err, stdout) =>
-    resolve({ ok: !err, code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout: String(stdout || '') }));
-});
-let run = realRun;
+// No guard: a repository whose config the guard refuses still has merged branches. for-each-ref and merge-base run no
+// program a repository can name, but for one case: a partial clone that lacks a branch's commit asks its remote for it,
+// with the program the repository's own config names. So they may not fetch: a missing commit is "unknown".
+const realRun = (args, cwd) => runGit(cwd, args, { timeout: 10_000, kill: 'close', guard: false, env: { GIT_NO_LAZY_FETCH: '1' } });
+let runner = realRun;
+const run = (args, cwd) => (gitAvailable() ? runner(args, cwd) : gitMissingResult());
 
 /** `{ base }` when `feature` has commits of its own (its head is not `startSha`) and its head is an ancestor of the
  *  base branch, local or `remote`-tracking; null otherwise. `source` may be "dev" or "origin/dev". */
@@ -48,7 +50,7 @@ export async function workInBase({ repoDir, feature, source, startSha = null, re
 }
 
 export const _testing = {
-  runner: () => run,
-  setRunner(fn) { run = fn; },
-  reset() { run = realRun; cache.clear(); },
+  runner: () => runner,
+  setRunner(fn) { runner = fn; },
+  reset() { runner = realRun; cache.clear(); },
 };

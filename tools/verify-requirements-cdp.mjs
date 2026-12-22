@@ -182,15 +182,19 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       if (getComputedStyle(d.closest('.viewer-modal')).position !== 'fixed') return false;
       d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return !document.querySelector('.req-dialog') && document.activeElement === document.querySelector('#requirements-host [data-ui="start-anyway"]'); })()`));
-  check('the dialog Start button is disabled while the reason is empty and enabled once text is typed',
-    await A.evalJs(`(() => { document.querySelector('#requirements-host [data-ui="start-anyway"]').click();
+  check('the dialog Start button is disabled while the reason is empty and enabled once text is typed; Escape then asks, and Discard closes it',
+    await A.evalJs(`(async () => { document.querySelector('#requirements-host [data-ui="start-anyway"]').click();
       const d = document.querySelector('.req-dialog'); if (!d) return false;
       const go = d.querySelector('.btn-primary'); const ta = d.querySelector('textarea');
       const empty = go.disabled === true;
       ta.value = 'Needed now'; ta.dispatchEvent(new Event('input', { bubbles: true }));
       const typed = go.disabled === false;
       d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return empty && typed && !document.querySelector('.req-dialog'); })()`));
+      const ask = document.querySelector('dialog.discard-modal[open]');
+      if (!ask || !d.isConnected) return false;
+      ask.querySelector('.discard-go').click();
+      await new Promise((r) => setTimeout(r, 0));
+      return empty && typed && !document.querySelector('.req-dialog, dialog.discard-modal'); })()`));
   await A.evalJs(`document.querySelector('#requirements-host [data-ui="confirm-all"]').click()`);
   check('Confirm the N left: the feature is Ready and the Ready to build card offers Start in Worca',
     await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-left .req-build');

@@ -3,7 +3,11 @@
 // for one remote Claude spawn, or a refusal. Pure function; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { remoteModelRoute } from '../src/core/exec-env/relay-route.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const label = 'E2B sandbox';
 const OAUTH = { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' };
@@ -185,4 +189,15 @@ test('a base URL with a query string or fragment is refused (Minor 4)', () => {
 test('a lowercase secret-named model setting is refused too (Minor 5)', () => {
   refusal({ modelEnv: { my_api_key: 's' }, serverEnv: OAUTH }, /This model's setting my_api_key holds a secret/);
   refusal({ modelEnv: { Gateway_Token: 's' }, serverEnv: OAUTH }, /Gateway_Token/);
+});
+
+test('loading the relay brings in the broker\'s wire rules, never its vault, tokens, limits or service', () => {
+  const log = join(tmpDir('worca-relay-imports-'), 'imports.log');
+  const url = (p) => new URL(p, import.meta.url).href;
+  const load = ['relay-route', 'model-relay'].map((m) => `await import(${JSON.stringify(url(`../src/core/exec-env/${m}.mjs`))});`).join('');
+  const r = spawnSync(process.execPath, ['--import', url('helpers/import-recorder.mjs'), '--input-type=module', '-e', load],
+    { encoding: 'utf8', env: { ...process.env, WORCA_TEST_IMPORT_LOG: log } });
+  assert.equal(r.status, 0, r.stderr);
+  const broker = [...new Set(readFileSync(log, 'utf8').split('\n').map((l) => /\/src\/broker\/(.+)$/.exec(l)?.[1]).filter(Boolean))].sort();
+  assert.deepEqual(broker, ['scrub.mjs', 'wire.mjs']);
 });

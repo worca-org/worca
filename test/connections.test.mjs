@@ -6,12 +6,14 @@ import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import {
-  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, effortWithin, HARNESS_DEFAULT_EFFORTS, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
+  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, effortWithin, HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
 import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine, foreignRunModel, catalogHasModel, modelConnection } from '../src/core/config.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry, codexModelEfforts } from '../src/core/engines/codex-endpoint.mjs';
-import { CODEX_DEFAULT_EFFORTS } from '../src/core/model-env.mjs';
+import { CODEX_DEFAULT_EFFORTS, effortsForEngine, defaultEffortsFor } from '../src/core/model-env.mjs';
+import { MODEL_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
+import { ENGINE_EFFORTS } from '../ui/public/engine-settings-view.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -74,7 +76,31 @@ test('efforts: a model on two harnesses keeps its own list; the other harness ta
   assert.deepEqual(effortsOn({ efforts: ['minimal', 'low', 'medium', 'high'] }, 'claude'), ['medium', 'high']);
   // A Codex entry on Codex keeps its own list, all seven included.
   assert.deepEqual(effortsOn({ engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }, 'codex'), ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-  assert.deepEqual([...HARNESS_DEFAULT_EFFORTS.codex], CODEX_DEFAULT_EFFORTS, 'kept equal to model-env.mjs');
+});
+
+test('the effort lists: each harness\'s whole vocabulary, and what an entry with no efforts takes on it', () => {
+  assert.deepEqual(HARNESS_EFFORTS, {
+    claude: ['medium', 'high', 'xhigh', 'max'],
+    codex: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    cursor: [],
+    copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    gemini: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    goose: ['low', 'medium', 'high', 'max'],
+    opencode: ['minimal', 'low', 'medium', 'high', 'max'],
+    qwen: ['low', 'medium', 'high', 'xhigh', 'max'],
+  });
+  assert.deepEqual(HARNESS_DEFAULT_EFFORTS, { ...HARNESS_EFFORTS, codex: ['minimal', 'low', 'medium', 'high'] });
+  assert.deepEqual(Object.keys(HARNESS_EFFORTS).sort(), [...MODEL_ENGINE_NAMES].sort(), 'one list per engine that owns models');
+  // The settings writers, the spawns and the settings cards all read these lists, by engine name.
+  assert.equal(ENGINE_EFFORTS, HARNESS_EFFORTS);
+  for (const engine of MODEL_ENGINE_NAMES) {
+    assert.equal(effortsForEngine(engine), HARNESS_EFFORTS[engine], engine);
+    assert.equal(defaultEffortsFor(engine), HARNESS_DEFAULT_EFFORTS[engine], engine);
+  }
+  for (const unknown of [undefined, null, '', 'no-such-engine', 'constructor']) {
+    assert.equal(effortsForEngine(unknown), HARNESS_EFFORTS.claude, `no engine is Claude: ${unknown}`);
+    assert.equal(defaultEffortsFor(unknown), HARNESS_EFFORTS.claude, `no engine is Claude: ${unknown}`);
+  }
 });
 
 test('effortWithin: the effort a model takes — itself, else the highest below it, else its lowest; none from an empty list', () => {

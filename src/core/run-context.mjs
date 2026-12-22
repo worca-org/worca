@@ -39,6 +39,7 @@ import { execFileSync } from 'node:child_process';
 import { join, resolve, dirname, basename, isAbsolute, sep } from 'node:path';
 
 import { contextMaxBytesPerFile, contextMaxBytesTotal, skillMount, defaultRoot } from './settings.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { readRunManifest, updateRunManifest, removeInjectedPaths, RUN_MCP_FILE } from './run-manifest.mjs';
 import { copyRegularFile, openFolderIn, readRegularBytes, readRegularText } from './regular-file.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -54,6 +55,7 @@ import { SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
 import { gitPlace } from './git-pointer.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
+import { plural } from '../shared/text.mjs';
 
 /**
  * The `--allowedTools` grant shape this build emits for merged MCP servers.
@@ -148,7 +150,7 @@ async function readBytesMaybe(p, onError) {
 /** Whether `p`, every link followed, stands at or below `dir`. A project file that links out of its project is not read
  *  for agents that run as another OS user: what it leads to may be a file only the server can read. */
 async function standsIn(dir, p) {
-  try { return isUnder(await realpath(p), await realpath(dir)); } catch { return false; }
+  try { return pathInside(await realpath(dir), await realpath(p)); } catch { return false; }
 }
 /** readInside's `top` for a folder: its real path, '' (nothing is in it) when it has none; null (no bound) for null. */
 const topOf = async (dir) => (dir === null ? null : realpath(dir).catch(() => ''));
@@ -213,13 +215,6 @@ function gitOut(dir, args, env = null) {
 function repoTop(dir) {
   try { return gitOut(dir, ['rev-parse', '--show-toplevel']); } catch { /* no answer */ }
   try { return gitPlace(dir)?.top ?? null; } catch { return null; }
-}
-
-/** True when `child` is `parent` or below it (both resolved, no realpath games). */
-function isUnder(child, parent) {
-  const c = resolve(child);
-  const p = resolve(parent);
-  return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep);
 }
 
 // ── §5.4 memory discovery ───────────────────────────────────────────────────
@@ -1481,13 +1476,13 @@ export async function assembleRunContext({
   // Gated on `rootUsable`: when the root itself is missing the whole layer is already
   // reported as contributing nothing (above), and NO member can be under a path that
   // does not exist — one line per member would repeat that single fact N times.
-  // `isUnder` counts equality as inside, so a member sitting exactly AT projectsRoot
+  // `pathInside` counts equality as inside, so a member sitting exactly AT projectsRoot
   // never warns. The DEFAULT root (<worcaHome>/projects, nothing configured) never warns
   // either: the harness passes `projectsRootIsDefault`, since the default is only where
   // New / Clone put projects, not a promise about where every member lives.
   if (rootUsable && !projectsRootIsDefault) {
     for (const m of sorted) {
-      if (!m.projectDir || isNoProjectKey(m.projectKey) || isUnder(m.projectDir, projectsRoot)) continue;   // P3: a run's own work/ is never a project
+      if (!m.projectDir || isNoProjectKey(m.projectKey) || pathInside(projectsRoot, m.projectDir)) continue;   // a run's own work/ is never a project
       warnings.push(
         `member \`${m.projectName || m.projectKey}\` at \`${m.projectDir}\` is not under the ` +
         `projects root \`${projectsRoot}\`. Registration is deliberately unconstrained (§5.1), so ` +
@@ -1707,7 +1702,7 @@ export async function assembleRunContext({
     // double-load. `.claude/CLAUDE.md` / `.claude/rules/*` were never probed on the
     // walk and are still inlined — unless projectsRoot IS the home, where they are
     // user scope and always native (E11).
-    const runRootUnderRoot = isUnder(runRoot, projectsRoot);
+    const runRootUnderRoot = pathInside(projectsRoot, runRoot);
     for (const src of await discoverMemorySources(projectsRoot, onError)) {
       const plain = src.rel === CLAUDE_MD_FILE || src.rel === 'CLAUDE.local.md';
       if (plain && runRootUnderRoot) continue;
@@ -1879,7 +1874,6 @@ export async function assembleRunContext({
  */
 export function renderSkillAudit(layer) {
   if (!layer) return '';
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const n = layer.mounted?.length || 0;
   const k = layer.skipped?.length || 0;
   if (layer.blocked) return `${plural(n, 'set skill')} not loaded (${layer.blocked}; ${k} skipped)`;
@@ -1905,7 +1899,6 @@ export function renderSkillAudit(layer) {
 export function renderContextAudit(rc, skills = null) {
   const count = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
   const keys = (o) => Object.keys(o || {}).length;
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const ren = (n) => (n ? ` (${n} renamed)` : '');
   return (
     `Context: ${plural(count(rc?.memberCount), 'member')}, ` +

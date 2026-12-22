@@ -36,7 +36,7 @@ const LINKED = { ...INS, problems: ['references/schema.sql: a link that leaves t
 const STAGE = '0123456789abcdef';
 
 // `shows`: the fake modal answers app.js's `shows(node)` (is this node in the open dialog?), as the real shell does.
-function harness({ over = {}, home = [{ name: 'graphify', description: 'Any input to a knowledge graph' }], folderImports, shows = false } = {}) {
+function harness({ over = {}, onRefused, home = [{ name: 'graphify', description: 'Any input to a knowledge graph' }], folderImports, shows = false } = {}) {
   const calls = [];
   const done = [];
   const modal = { opened: null, open(title, body, actions) { this.opened = { title, body, actions }; }, close() { this.opened = null; },
@@ -51,7 +51,7 @@ function harness({ over = {}, home = [{ name: 'graphify', description: 'Any inpu
     if (key === 'GET /api/skills/home') return { ok: true, status: 200, data: { skills: home } };
     return { ok: true, status: 200, data: { ok: true } };
   };
-  openSkillImport({ api, modal, doc, onDone: (x) => { done.push(x); }, ...(folderImports === undefined ? {} : { folderImports }) });
+  openSkillImport({ api, modal, doc, onDone: (x) => { done.push(x); }, onRefused, ...(folderImports === undefined ? {} : { folderImports }) });
   return { modal, calls, done, posts: () => calls.filter(([m]) => m !== 'GET') };
 }
 const body = (m) => m.opened.body;
@@ -311,6 +311,23 @@ test('a preview that lands after Cancel, after another source was picked or afte
   await importing;
   assert.equal(i.calls.filter(([meth]) => meth === 'DELETE').length, 0, 'Cancel never discards a stage an Import is committing');
   assert.deepEqual([i.modal.opened, i.done.length], [null, 1]);
+});
+
+test('an Import refused after its dialog was closed says so on the page and drops the stage; one refused in it keeps the stage for a retry', async () => {
+  for (const closes of [true, false]) {
+    let answer;
+    const said = [];
+    const x = harness({ shows: true, onRefused: (text) => said.push(text), over: { 'POST /api/skills/import': () => new Promise((r) => { answer = () => r({ ok: false, status: 500, data: { error: 'disk full' } }); }) } });
+    type(body(x.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+    await act(x.modal, 'Preview');
+    const importing = act(x.modal, 'Import');
+    if (closes) x.modal.opened = null;
+    answer();
+    await importing;
+    await settle();
+    assert.deepEqual([said, x.calls.filter(([m]) => m === 'DELETE').length], closes ? [['disk full'], 1] : [[], 0]);
+    if (!closes) assert.equal(msgOf(x.modal).textContent, 'disk full');
+  }
 });
 
 test('a hosted Worca: only Git URL and Paste; the summary counts only the finding kinds present; a link inside the folder is copied', () => {

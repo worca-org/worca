@@ -13,6 +13,7 @@ import { homeIcon } from './home-icons.mjs';
 import { KIND_ICONS } from '../design/library.mjs';
 import { createDesignsGrid } from '../design/designs-grid.mjs';
 import { DEFAULT_HOME_PINS, visiblePins } from '../../../src/shared/home-pins.mjs';
+import { h as make } from '../dom.mjs';
 
 export const FEATURE_TABS = Object.freeze(['build', 'review', 'design', 'automate']);
 export const FEATURE_TAB_LABELS = Object.freeze({ build: 'Build', review: 'Review', design: 'Design', automate: 'Automate' });
@@ -139,7 +140,7 @@ export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAU
  *   read before the list first has to load.
  */
 export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], finished: [] }), storage = null, timers = null }) {
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const level = () => (typeof deps.level === 'function' ? deps.level() : 'expert');
   const designAllowed = () => (typeof deps.designOn === 'function' ? !!deps.designOn() : true);
   let designOn = designAllowed();

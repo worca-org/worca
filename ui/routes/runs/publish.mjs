@@ -8,6 +8,7 @@ import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { liveFeature, workspaceMembers as prStateMembers } from '../../../src/core/workspace-prs.mjs';
 import { badRequest, emitChanged, forkPrRefusal, isFinishingRun, isLiveRun, pickPrRemotes, prTargetFor, resolvePrPipeline } from '../../server.mjs';
 import { scrubGitTail } from '../../../src/core/git-sync.mjs';
+import { ENDED_SET } from '../../../src/shared/run-status.mjs';
 
 export function register(app) {
 
@@ -75,7 +76,7 @@ app.post('/api/runs/:id/publish', async (req, res) => {
   if (!resolved) return;
   const { state } = resolved;
   const runId = state.id || resolved.id;
-  if (!['done', 'stopped', 'error'].includes(state.status) || isLiveRun(runId) || isFinishingRun(runId)) {
+  if (!ENDED_SET.has(state.status) || isLiveRun(runId) || isFinishingRun(runId)) {
     return res.status(409).json({ error: 'Publish is available once the run has finished.' });
   }
   const target = prTargetFor(state, body.memberKey);

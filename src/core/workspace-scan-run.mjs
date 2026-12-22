@@ -25,6 +25,7 @@ import { WORKSPACE_SCAN_DEFAULT_MODELS } from './graph/builtin-workflows.mjs';
 import { scanDescriptionBudget } from '../shared/workspace-size.mjs';
 import { subagentAliasLabel } from '../shared/model-roles.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
+import { parseJsonOr } from './json-file.mjs';
 
 /** The render card's output file (scripts/workspaceMapRender.meta.json outputs[0].filename): the
  *  description the pipeline rendered with the overrides the run froze at start (wsmap M15; none on a
@@ -184,7 +185,7 @@ export async function createWorkspaceWithHomes({ name, projectPaths, description
 
 /** Parsed JSON of a file in the run folder, or null (missing, unreadable, invalid, or a link: an agent can write there). */
 async function readJsonFile(path) {
-  try { return JSON.parse(await readRegularText(path)); } catch { return null; }
+  try { return parseJsonOr(await readRegularText(path), null); } catch { return null; }
 }
 
 /**

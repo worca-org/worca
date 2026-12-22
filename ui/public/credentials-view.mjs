@@ -7,12 +7,7 @@
 // with "push as me" on, their GitHub. Keys are entered on the broker's own key page,
 // never here.
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 export const CREDENTIAL_STATE_TEXT = Object.freeze({
   set: 'Set', missing: 'Not set', invalid: 'Rejected', keyless: 'No key needed', operator: 'Provided by the team',

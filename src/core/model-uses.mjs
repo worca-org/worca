@@ -4,12 +4,12 @@
 // workspaces.scan.scanModel, nightMode.deciderModel. config.mjs never imports this module.
 import { prepare } from './db.mjs';
 import { agentSteps, engineOfModel, projectModelPicks } from './config.mjs';
-import { assertTestSettingsAccess, readSettings, writeSettingsKeys } from './settings.mjs';
+import { assertTestSettingsAccess, homeGuarded, readSettings, writeSettingsKeys } from './settings.mjs';
 import { HELPER_JOBS, DESIGN_JOBS } from '../shared/model-jobs.mjs';
-import { ROLE_LABELS } from '../shared/model-roles.mjs';
+import { ROLE_LABELS, jobSlot } from '../shared/model-roles.mjs';
 import { flagEnabled } from './flags.mjs';
+import { isObj } from '../shared/is.mjs';
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const idOf = (v) => (typeof v === 'string' ? v.trim() : '');
 // A { model?, effort? } pair names a model only through `model` (an effort alone names none).
 const pairModel = (pair) => (isObj(pair) ? idOf(pair.model) : '');
@@ -23,13 +23,6 @@ const helperLabel = (engine, key) => {
 };
 const designLabel = (key) => DESIGN_JOBS.find((j) => j.key === key)?.label || key;
 const roleLabel = (key) => (Object.hasOwn(ROLE_LABELS, key) ? ROLE_LABELS[key] : '') || key;
-
-// Claude's helper jobs keep their picks in top-level keys: a bare id, or a { model, effort } pair.
-const CLAUDE_ID_KEYS = Object.freeze({ title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel' });
-const CLAUDE_PAIR_KEYS = Object.freeze({
-  agentGen: 'agentGenModel', naming: 'namingModel', commandSummary: 'commandSummaryModel',
-  secondOpinion: 'secondOpinionModel', requirementsInterview: 'requirementsInterview',
-});
 
 // A pick that names a model goes whole (model and effort); the entry's other keys stay, and the entry goes once empty.
 function dropPair(owner, key) {
@@ -68,22 +61,22 @@ function userPicks(s, stepLabel) {
   nested('modelRoles', 'role', roleLabel);
   nested('stepModels', 'step', (key) => stepLabel(key));
   nested('utilityModels', 'helper', (key, engine) => helperLabel(engine, key));
-  const claudeHelper = (top, key, model, clear) => {
+  // Claude's helper jobs keep their picks in top-level keys: a bare id where the job takes no effort, else a
+  // { model, effort } pair. The defragment one is stored under memory.defrag, not under its settings key.
+  for (const { key, modelOnly } of HELPER_JOBS.claude) {
+    const top = key === 'memoryDefrag' ? 'memory' : jobSlot('claude', key);
+    const pick = key === 'memoryDefrag' ? (isObj(s.memory) ? s.memory.defrag : null) : s[top];
+    const model = modelOnly ? idOf(pick) : pairModel(pick);
+    const clear = key === 'memoryDefrag' ? clearDefrag : modelOnly ? (next) => { delete next[top]; } : (next) => dropPair(next, top);
     if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear });
-  };
-  for (const [key, top] of Object.entries(CLAUDE_ID_KEYS)) claudeHelper(top, key, idOf(s[top]), (next) => { delete next[top]; });
-  if (isObj(s.memory) && isObj(s.memory.defrag)) claudeHelper('memory', 'memoryDefrag', idOf(s.memory.defrag.model), clearDefrag);
-  for (const [key, top] of Object.entries(CLAUDE_PAIR_KEYS)) claudeHelper(top, key, pairModel(s[top]), (next) => dropPair(next, top));
+  }
   nested('designModels', 'design', (key) => designLabel(key));
   return picks;
 }
 
-const homeGuarded = () => !!process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
-
 /** Use = { kind: 'role'|'step'|'helper'|'design'|'project-step'|'project-node', engine, key, label, project? } */
 /** Every model id some job names → its uses, keyed by the LOWER-CASED id. `projects:false` = user level only. */
 export function modelUses({ projects = true } = {}) {
-  // The settings readers' node:test home guard (settings.mjs keeps its own private): never the real ~/.worca-cc.
   if (homeGuarded()) return {};
   const steps = new Map(agentSteps().map((st) => [st.key, st.label]));
   const stepLabel = (key) => steps.get(key) || key;

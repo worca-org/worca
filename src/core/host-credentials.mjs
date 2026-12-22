@@ -22,12 +22,6 @@ export function isTrackerTokenKey(key) {
   return TRACKER_STRIP_ONLY_KEYS.includes(k) || TRACKER_STRIP_ONLY_PREFIXES.some((p) => k.startsWith(p) && k.length > p.length);
 }
 
-function stripTrackerTokens(env) {
-  const out = { ...env };
-  for (const k of Object.keys(out)) if (isTrackerTokenKey(k)) delete out[k];
-  return out;
-}
-
 // Execution backends' own keys (exec-env/registry.mjs registers each backend's `secretEnv`). Only worca itself
 // talks to a backend — the server, and the `worca` CLI the person runs — so no agent, script, action or git
 // child gets them. The person's own terminal pane gets them back (terminal/context.mjs pickBackendSecrets).
@@ -36,10 +30,24 @@ export function registerHostSecretEnv(re) {
   if (re instanceof RegExp && !BACKEND_SECRET_ENV.some((r) => String(r) === String(re))) BACKEND_SECRET_ENV.push(re);
 }
 export const isBackendSecret = (k) => BACKEND_SECRET_ENV.some((re) => re.test(k));
-export function stripHostCredentials(env) {
-  const out = stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env)))));
-  for (const k of Object.keys(out)) if (isBackendSecret(k)) delete out[k];
+
+const FORGE_STRIPS = { github: stripGithubCredentials, azure: stripAzureCredentials, bitbucket: stripBitbucketCredentials, 'bitbucket-server': stripBitbucketServerCredentials };
+
+/**
+ * A copy of `env` without the credentials of any forge but `forge` (a forge.mjs `forgeOf` id), the tracker tokens and
+ * the execution backends' keys. For what a forge's own `…Env` answered, where only the one token this call may use is
+ * left: on a raw env every token of that forge would stay. The one list of them all, so a new forge or a new kind of
+ * secret is one edit here.
+ */
+export function stripAllForgesExcept(forge, env) {
+  let out = { ...env };
+  for (const [id, strip] of Object.entries(FORGE_STRIPS)) if (id !== forge) out = strip(out);
+  for (const k of Object.keys(out)) if (isTrackerTokenKey(k) || isBackendSecret(k)) delete out[k];
   return out;
+}
+/** A copy of `env` without any code-host, tracker or execution-backend credential. */
+export function stripHostCredentials(env) {
+  return stripAllForgesExcept(null, env);
 }
 /** The backend-secret keys of `env` (string values only), e.g. { E2B_API_KEY, E2B_API_URL }. */
 export function pickBackendSecrets(env) {
@@ -71,25 +79,27 @@ export function hostLookupNeeded({ push = false, env = process.env } = {}) {
 export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubEnv, ...githubOpts } = {}) {
   const env0 = base || process.env;
   const p = parseRemoteUrl(remoteUrl);
-  switch (forgeOf(p)) {
+  const forge = forgeOf(p);
+  const only = (env) => stripAllForgesExcept(forge, env);
+  switch (forge) {
     case 'github': {
       const r = await githubEnvImpl(role, { ...githubOpts, ...(base ? { base } : {}), repo: `${p.owner}/${p.repo}` });
-      return { ...r, env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+      return { ...r, env: only(r.env) };
     }
-    case 'azure': return { env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv(role, env0)))), error: null };
-    case 'bitbucket': return { env: stripTrackerTokens(stripBitbucketServerCredentials(bitbucketEnv(role, env0))), error: null };
-    case 'bitbucket-server': return { env: stripTrackerTokens(bitbucketServerEnv(role, p.host, env0)), error: null };
+    case 'azure': return { env: only(azureEnv(role, env0)), error: null };
+    case 'bitbucket': return { env: only(bitbucketEnv(role, env0)), error: null };
+    case 'bitbucket-server': return { env: only(bitbucketServerEnv(role, p.host, env0)), error: null };
     default: return { env: stripHostCredentials(env0), error: null };
   }
 }
 
 /**
- * Today's host-blind GitHub env (the closed-gate path of pushEnv/metricsGitEnv), with every Azure key removed.
- * With the gate closed no Azure credential is configured, so this only drops the strip-only Boards token,
- * which a project's pre-push/post-checkout hook could otherwise read (s4, D21); likewise the tracker tokens.
+ * Today's host-blind GitHub env (the closed-gate path of pushEnv/metricsGitEnv), with every other forge's keys removed.
+ * With the gate closed none of them is configured, so this only drops the strip-only Boards token, which a project's
+ * pre-push/post-checkout hook could otherwise read (s4, D21); likewise the tracker tokens and the backends' keys.
  * @returns {Promise<{env: object, error: string|null}>}
  */
 export async function githubOnlyEnv(role, opts = {}) {
   const r = await githubEnv(role, opts);
-  return { ...r, env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+  return { ...r, env: stripAllForgesExcept('github', r.env) };
 }

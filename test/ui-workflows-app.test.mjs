@@ -2,9 +2,10 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { lastToast } from './helpers/feedback.mjs';
+import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
 import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
+import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', domain: 'coding', color: 'violet', order: 1, metaVersion: 2, fanOut: true, asksQuestions: true,
@@ -1309,6 +1310,29 @@ test('a chat agent draft with a bare-path icon never reaches step 3 or the POST 
   assert.equal('icon' in post[0], false, 'the raw string is never POSTed');
 });
 
+test('a chat script draft saved without its test cases says why, and no more', async () => {
+  let cases = null;
+  const { window: w } = await boot({ fetchHandler: (url, init) => {
+    const path = url.split('?')[0];
+    if (path.endsWith('/api/scripts') && init.method === 'POST') return Promise.resolve({ ok: true, status: 201, json: async () => ({ meta: { key: 'runLint' } }) });
+    if (path.endsWith('/api/scripts/runLint/cases')) return cases();
+    return null;
+  } });
+  await go(w, 'workflows');
+  for (const [answer, ...said] of [
+    [() => Promise.reject(new TypeError('Failed to fetch')), 'Saved "runLint". Its test cases may not be saved.', "Worca's server could not be reached"],
+    [() => Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'the disk is full' }) }), 'Saved "runLint". Its test cases were not saved.', 'the disk is full'],
+  ]) {
+    cases = answer;
+    w.document.getElementById('toasts')?.replaceChildren();
+    const r = await w.__wfv.chatActions().saveScriptDraft({ key: 'runLint', meta: { displayName: 'Run lint' }, source: 'npm run lint', cases: [{ id: 'ok', name: 'passes' }] });
+    await tick(2);
+    assert.deepEqual(r, { ok: true, key: 'runLint' });
+    const warned = w.document.querySelector('#toasts > .toast.warn');
+    assert.deepEqual([warned.querySelector('.tt').textContent, warned.querySelector('.td').textContent], said);
+  }
+});
+
 test('a chat script draft opens the script wizard at Build & test with the draft', async () => {
   const { window: w } = await boot();
   await go(w, 'workflows');
@@ -2341,7 +2365,7 @@ test('Versions page when the versions cannot be read: it says why (the server\'s
   await tick(4);
   clickEl(w2, w2.document.querySelector('#wfv-pages [data-page="versions"]'));
   await tick(4);
-  assert.match(w2.document.getElementById('wfv-versions').textContent, /Worca did not answer/);
+  assert.ok(w2.document.getElementById('wfv-versions').textContent.includes(UNREACHABLE_READ));
 });
 
 test('Save version: when the versions still answer 400 after the save, the toast gives the server\'s reason', async () => {
@@ -3396,4 +3420,146 @@ test('in the real app Add model under a harness with no models opens Add model o
     assert.deepEqual([w.location.hash, !!doc.querySelector('#model-editor-modal:not(.hidden)'), [...doc.querySelectorAll('.mdl-add')].map((e) => e.dataset.step)], ['#models', true, [step]], harness);
     if (step === '1') assert.deepEqual([...doc.querySelectorAll('.mdl-hx-t[aria-pressed="true"]')].map((e) => e.dataset.engine), [harness]);
   }
+});
+
+test('every Test button says what the test, the server or the dropped connection said', async () => {
+  let answer = null;      // the next answer of every /test route: [status, body], or null for a dropped connection
+  const sent = [];
+  const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+  const { window: w } = await boot({ fetchHandler: (url, init) => {
+    const path = url.split('?')[0];
+    if (init.method === 'POST' && path.endsWith('/test')) {
+      sent.push([path, init.body === undefined ? null : JSON.parse(init.body)]);
+      return answer ? reply(answer[1], answer[0]) : Promise.reject(new TypeError('Failed to fetch'));
+    }
+    if (path.endsWith('/api/models')) return reply({ predefined: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'], testable: true }], codex: [], copilot: [], plugin: [], policy: [], models: [], efforts: ['high'], providers: [], hiddenBuiltins: {}, uses: {} });
+    if (path.endsWith('/api/settings')) return reply({ stepModels: { claude: { planner: { model: 'claude-opus-5-5', effort: 'high' } } } });
+    if (path.endsWith('/api/config')) return reply({ models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'] }], steps: [{ key: 'planner', label: 'Plan' }] });
+    if (path.endsWith('/api/engines')) return reply({ engines: [{ name: 'claude', label: 'Claude Code', ready: true }] });
+    if (path.endsWith('/api/providers')) return reply({ openai: { configured: true, baseUrl: 'https://gw.example/v1' }, speech: {}, images: {}, sound: {} });
+    return null;
+  } });
+  const doc = w.document;
+  const row = (name) => doc.querySelector(`.mv-pv-row[data-provider="${name}"]`);
+  const alertOf = (name) => { const a = cardAlertOf(row(name).closest('.mv-pv-card')); return a && `${a.title}: ${a.detail}`; };
+  const toast = () => { const t = lastToast(doc); return t && `${t.title}: ${t.detail}`; };
+  const press = async (sel, next) => {
+    answer = next;
+    doc.getElementById('toasts').replaceChildren();
+    const btn = doc.querySelector(sel);
+    assert.ok(btn, sel);
+    btn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await tick(4);
+  };
+  const cases = [
+    { name: 'a provider', hash: 'models/providers', sel: '.mv-pv-test[data-provider="openai"]', path: '/api/providers/openai/test',
+      ok: [{ ok: true, models: 2, detail: 'credit left' }, () => toast(), 'OpenAI-compatible connected: https://gw.example/v1 answered with 2 models. Key: credit left.'],
+      said: () => alertOf('openai'), failed: (why) => `OpenAI-compatible: connection failed: https://gw.example/v1: ${why}`, dropped: (why) => `OpenAI-compatible: connection failed: ${why}` },
+    { name: 'speech', hash: 'models/providers', sel: '.mv-sp-test[data-kind="stt"]', path: '/api/providers/speech/test',
+      ok: [{ ok: true, detail: 'whisper-1 answered' }, () => toast(), 'Speech-to-text works: whisper-1 answered.'],
+      said: () => alertOf('speech'), failed: (why) => `Speech-to-text test failed: ${why}` },
+    { name: 'pictures', hash: 'models/providers', sel: '.mv-im-test', path: '/api/images/test',
+      ok: [{ ok: true, dataUrl: 'data:image/png;base64,AA==', ms: 2000, w: 64, h: 32 }, () => row('images').querySelector('.mv-im-made').textContent, 'Made in 2 s · 64×32'],
+      said: () => row('images').querySelector('.mv-im-made').textContent, failed: (why) => why },
+    { name: 'sound', hash: 'models/providers', sel: '.mv-so-test', path: '/api/providers/sound/test',
+      ok: [{ ok: true, voices: 21 }, () => row('sound').querySelector('.mv-so-result').textContent, 'Key works · 21 voices'],
+      said: () => row('sound').querySelector('.mv-so-result').textContent, failed: (why) => why },
+    { name: 'a job\'s model', hash: 'models/jobs', sel: '.mdl-job-test', path: '/api/models/claude-opus-5-5/test', noBody: true,
+      ok: [{ ok: true, text: 'pong' }, () => toast(), 'claude-opus-5-5 replied: pong'],
+      said: () => toast(), failed: (why) => `claude-opus-5-5 did not answer: ${why}` },
+  ];
+  await checkRows(cases.map((c) => ({ name: c.name, run: async () => {
+    await go(w, c.hash);
+    sent.length = 0;
+    const failed = async (next, why, words = c.failed) => { await press(c.sel, next); assert.equal(c.said(), words(why)); };
+    await failed([200, { ok: false, message: 'no such model' }], 'no such model');
+    await failed([400, { error: 'enter an address first' }], 'enter an address first');
+    await failed([502, {}], 'The server answered 502.');
+    await failed(null, UNREACHABLE_READ, c.dropped);
+    if (c.noBody) await failed([200, { ok: false, message: 'exit 1', hint: 'Sign in to Claude Code first.' }], 'Sign in to Claude Code first.');
+    await press(c.sel, [200, c.ok[0]]);
+    assert.equal(c.ok[1](), c.ok[2]);
+    assert.deepEqual([...new Set(sent.map(([p]) => p))], [c.path]);
+    assert.equal(sent.every(([, body]) => (body === null) === !!c.noBody), true, 'only a model test goes out with no body');
+  } })));
+});
+
+test('New run: a setting that was refused or never reached the server says so, and its row goes back to what is stored', async (t) => {
+  let answer = null;   // the next answer of a config write: [status, body], or null for a dropped connection
+  const writes = [];
+  const said = [];
+  const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+  const CONFIG = { config: { steps: {}, customModels: [], activeWorkflowId: 'wf_default' }, models: [], efforts: [], steps: [{ key: 'planner', label: 'Plan', fanOut: false }] };
+  t.mock.method(console, 'error', (line) => said.push(line));
+  const { window: w } = await boot({ workflows: [{ id: 'wf_default', name: 'Default' }, V1_ROW], fetchHandler: (url, init) => {
+    const path = url.split('?')[0];
+    if (path.endsWith('/api/projects')) return reply({ projects: [{ name: 'proj', path: '/tmp/proj', exists: true }] });
+    if (path.endsWith('/api/config') && ['POST', 'PATCH'].includes(init.method)) {
+      writes.push([init.method, JSON.parse(init.body)]);
+      return answer ? reply(answer[1], answer[0]) : Promise.reject(new TypeError('Failed to fetch'));
+    }
+    return path.endsWith('/api/config') ? reply(CONFIG) : null;
+  } });
+  // the rows' change handler names these two without `window.`
+  for (const k of ['HTMLInputElement', 'HTMLSelectElement']) { restoreAfter(t, globalThis, k); globalThis[k] = w[k]; }
+  const doc = w.document;
+  await go(w, 'new');
+  const change = async (el, set, next) => {
+    answer = next; writes.length = 0; said.length = 0;
+    set(el);
+    el.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await tick(8);
+  };
+  const project = doc.getElementById('projectSelect');
+  await change(project, (el) => { el.value = '/tmp/proj'; }, [200, CONFIG]);
+  const fanOut = () => doc.querySelector('.step-fanout[data-role="planner"]');
+  const stored = fanOut().checked;
+  await change(fanOut(), (el) => { el.checked = !stored; }, [400, { error: 'unknown step' }]);
+  assert.deepEqual([writes.length, writes[0][0], writes[0][1].projectDir, writes[0][1].step, said], [1, 'POST', '/tmp/proj', 'planner', ['worca [ui] config: unknown step']]);
+  assert.equal(fanOut().checked, stored, 'refused: the row shows what is stored');
+  await change(fanOut(), (el) => { el.checked = !stored; }, null);
+  assert.deepEqual(said, [`worca [ui] config error: ${UNREACHABLE_DETAIL}`]);
+  assert.equal(fanOut().checked, stored, 'not reached: the same');
+  await change(fanOut(), (el) => { el.checked = !stored; }, [200, { config: { ...CONFIG.config, steps: { planner: { fanOut: !stored } } } }]);
+  assert.equal(fanOut().checked, !stored, 'saved: the row shows the config the server answered with');
+  doc.getElementById('toasts').replaceChildren();
+  await change(doc.getElementById('workflowSelect'), (el) => { el.value = 'wf_old'; }, null);
+  assert.deepEqual([writes[0], lastToast(doc)?.title, lastToast(doc)?.detail], [['PATCH', { projectDir: '/tmp/proj', activeWorkflowId: 'wf_old' }], 'Could not select the workflow', UNREACHABLE_DETAIL]);
+  await change(doc.getElementById('workflowSelect'), (el) => { el.value = 'wf_auto'; }, [200, {}]);
+  const human = doc.getElementById('humanInLoop');
+  const asked = human.checked;
+  await change(human, (el) => { el.checked = !asked; }, null);
+  assert.deepEqual([writes[0][1].humanInLoop, human.checked, lastToast(doc)?.title, lastToast(doc)?.detail], [!asked, asked, 'Could not change human-in-the-loop', UNREACHABLE_DETAIL]);
+});
+
+test('a page the server does not answer says so in words, never "HTTP 0"', async () => {
+  const { window: w } = await boot({ fetchHandler: (url, init) => (url.endsWith('/api/scripts/gitDiff') && (init.method || 'GET') === 'GET' ? Promise.reject(new TypeError('Failed to fetch')) : null) });
+  await go(w, 'workflows/scripts/gitDiff');
+  await tick(4);
+  assert.deepEqual([lastToast(w.document)?.tone, lastToast(w.document)?.title], ['err', UNREACHABLE_READ]);
+});
+
+test('Runs: a waiting run the server would not start or cancel says why and what to do', async () => {
+  let answer = null;   // the next answer of a schedule action: [status, body], or null for a dropped connection
+  const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+  const { window: w } = await boot({ fetchHandler: (url, init) => {
+    const path = url.split('?')[0];
+    if (/\/api\/schedules\/t_1/.test(path)) return answer ? reply(answer[1], answer[0]) : Promise.reject(new TypeError('Failed to fetch'));
+    if (path.endsWith('/api/schedules')) return reply({ schedules: [], tickets: [{ id: 't_1', scheduleId: null, title: 'Upgrade', status: 'scheduled', runAt: new Date(Date.now() + 3600_000).toISOString() }] });
+    return null;
+  } });
+  const doc = w.document;
+  await go(w, 'runs');
+  app.recv({ type: 'schedules-changed' });
+  await tick(8);
+  const pick = async (label, next) => {
+    answer = next;
+    clickEl(w, doc.querySelector('.runs-item[data-row-key="sched:t_1"] .runs-more'));
+    clickEl(w, [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.textContent.trim() === label));
+    await tick(8);
+    const { tone, title, detail } = lastToast(doc);
+    return [tone, title, detail];
+  };
+  assert.deepEqual(await pick('Start now', [409, { error: 'the run already started' }]), ['err', 'Could not start the run now', 'the run already started. Reload the list, then try again.']);
+  assert.deepEqual(await pick('Cancel', null), ['err', 'Could not cancel the waiting run', UNREACHABLE_DETAIL]);
 });

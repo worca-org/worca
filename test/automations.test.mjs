@@ -475,10 +475,11 @@ test('engine: the cost cap stops a run and fails the event', async () => {
   rule({ limits: normalizeLimits({ maxCostUsd: 1 }) });
   await h.engine.handleEvent(issueEvent(REPO, issue(1)));
   await h.engine.tick();
-  h.runs.get('run-1').cost = 1.5;
+  h.runs.get('run-1').cost = 1234.5;
   await h.engine.tick();
   assert.deepEqual(h.calls.stop, ['pipe-1']);
   assert.match(listEvents()[0].reason, /^cost-cap/);
+  assert.ok(listEvents()[0].reason.includes('$1,234.50 of $1'), listEvents()[0].reason);
   assert.equal(listEvents()[0].status, 'failed');
 });
 

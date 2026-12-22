@@ -6,9 +6,10 @@
 //     http.<url>.extraHeader = Authorization: Bearer <token> (injected per call) and REST uses the same header.
 // One token family (WORCA_BB_SERVER_TOKEN / _READ_TOKEN / _WRITE_TOKEN) serves git and the PR REST API alike and
 // never reaches an agent.
-import { stripGithubCredentials } from './github-credentials.mjs';
+import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
 import { stripBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { withGitConfig } from './git-guard.mjs';
 
 /** Every variable worca reads (or sets for one git call) as its own Bitbucket Server credential. Never reaches an agent. */
 export const BITBUCKET_SERVER_CREDENTIAL_KEYS = Object.freeze([
@@ -36,15 +37,12 @@ export function isBitbucketServerHost(host, env = process.env) {
 }
 
 /**
- * { mode: 'none'|'single'|'split', read, write } — the same role rules as readBitbucketCredentials:
+ * { mode: 'none'|'single'|'split', read, write }: tokenMode's rule:
  * a single WORCA_BB_SERVER_TOKEN covers both roles; _READ_TOKEN / _WRITE_TOKEN split them.
  */
 export function readBitbucketServerCredentials(env = process.env) {
   const single = val(env.WORCA_BB_SERVER_TOKEN) || null;
-  const r = val(env.WORCA_BB_SERVER_READ_TOKEN) || null;
-  const w = val(env.WORCA_BB_SERVER_WRITE_TOKEN) || null;
-  const mode = r || w ? 'split' : single ? 'single' : 'none';
-  return { mode, read: r || single, write: w || single };
+  return tokenMode(single, val(env.WORCA_BB_SERVER_READ_TOKEN) || null, val(env.WORCA_BB_SERVER_WRITE_TOKEN) || null);
 }
 
 const tokenOf = (c, role) => (role === 'write' ? c.write : c.read);
@@ -57,13 +55,8 @@ const tokenOf = (c, role) => (role === 'write' ? c.write : c.read);
 export function withBitbucketServerToken(base, token, host) {
   const env = stripBitbucketServerCredentials(base);
   if (!token || !host) return env;
-  const n = Number.parseInt(env.GIT_CONFIG_COUNT, 10);
-  let i = Number.isInteger(n) && n > 0 ? n : 0;
   const key = `http.https://${host}/.extraHeader`;
-  env[`GIT_CONFIG_KEY_${i}`] = key; env[`GIT_CONFIG_VALUE_${i}`] = ''; i++;
-  env[`GIT_CONFIG_KEY_${i}`] = key; env[`GIT_CONFIG_VALUE_${i}`] = `Authorization: Bearer ${token}`; i++;
-  env.GIT_CONFIG_COUNT = String(i);
-  return env;
+  return withGitConfig(env, [[key, ''], [key, `Authorization: Bearer ${token}`]]);
 }
 
 /** The env for one git call that needs `role` on the Bitbucket Server `host`: every host credential stripped (so no

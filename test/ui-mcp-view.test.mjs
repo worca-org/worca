@@ -11,6 +11,7 @@ import {
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -486,6 +487,86 @@ test('Replace and Add project write from their modal: a refusal shows there; Add
   assert.deepEqual(m.writes().at(-1), ['PUT', '/api/mcp/projects/shop-2b3c4d5e', { sets: ['shop', 'billing'], includeGeneral: true }]);
 });
 
+test('a dialog closed while its action is out does no more: no write after the read, no page change, no test', async () => {
+  const gates = [];
+  const held = (data) => () => new Promise((r) => { gates.push(() => r({ ok: true, status: 200, data })); });
+  const closable = (m) => { m.modal.shows = (node) => !!m.modal.opened && m.modal.opened.body.contains(node); return m; };
+  const act = (m, label) => m.modal.opened.actions.find(([l]) => l === label)[2]();
+  const leave = async (m, going) => { await settle(); m.modal.close(); gates.shift()(); await going; await settle(); };
+
+  const add = closable(mount({ over: { 'GET /api/mcp/projects/shop-2b3c4d5e': held({ sets: [], includeGeneral: false, team: null }),
+    'GET /api/projects': { ok: true, status: 200, data: { projects: [{ key: 'shop-2b3c4d5e', name: 'shop' }] } } } }));
+  await add.ctl.show('sets/billing');
+  click(add.host.querySelector('[data-act="add-project"]'));
+  await settle();
+  await leave(add, act(add, 'Add'));
+  assert.deepEqual(add.writes(), [], 'Add project: closed before the write, so nothing is written');
+
+  const def = closable(mount({ over: { 'POST /api/mcp/servers/validate?edit=1': held({ ok: true, errors: [] }) } }));
+  await def.ctl.show('servers');
+  click(def.host.querySelector('[data-edit="manual:postgres-ro"]'));
+  while (gates.length) gates.shift()();   // the form's own check on opening
+  await leave(def, act(def, 'Save'));
+  assert.deepEqual(def.writes().filter(([, p]) => !p.startsWith('/api/mcp/servers/validate')), [], 'Edit definition: closed while it is checked, so nothing is saved');
+
+  const srv = closable(mount({ over: { 'PUT /api/mcp/sets/shop/members/plugin%3Aacme-tools%2Fsentry': held({ ok: true }) } }));
+  await srv.ctl.show('servers');
+  click(srv.host.querySelector('[data-add-to="plugin:acme-tools/sentry"]'));
+  await settle();
+  srv.modal.opened.body.querySelector('select').value = 'shop';
+  const before = srv.nav.length;
+  await leave(srv, act(srv, 'Save and test'));
+  assert.equal(srv.nav.length, before, 'Add server: the person stays on the page they are on');
+  assert.deepEqual(srv.writes().map(([method, p]) => [method, p]), [['PUT', '/api/mcp/sets/shop/members/plugin%3Aacme-tools%2Fsentry']], 'and no test starts');
+});
+
+test('a dialog closed while its write is out: the answer closes no other dialog and opens none; a refusal shows on the page', async () => {
+  const entry = { id: 'skill:library:notes', name: 'notes', valid: true, source: 'library', sourceLabel: 'Imported', origin: { kind: 'git', url: 'https://x.test/r' }, inSets: [], files: 1, bytes: 10 };
+  const catalog = { 'GET /api/skills': { ok: true, status: 200, data: { skills: [entry] } } };
+  const billing = { assignments: { 'mobile-3c4d5e6f': { sets: [], includeGeneral: false, team: null } },
+    over: { 'GET /api/projects': { ok: true, status: 200, data: { projects: [{ key: 'mobile-3c4d5e6f', name: 'mobile' }, { key: 'shop-2b3c4d5e', name: 'shop' }] } } } };
+  await checkRows([
+    { name: 'Replace a secret', param: 'sets/billing', write: 'PUT /api/mcp/sets/billing/members/plugin%3Aacme-tools%2Fsentry', label: 'Save', open: (m) => {
+      click(m.host.querySelector('.cx-row [data-secret="token"][data-server="plugin:acme-tools/sentry"]'));
+      m.modal.opened.body.querySelector('[data-input="token"]').value = 'tok-12345678';
+    } },
+    { name: 'Add project', param: 'sets/billing', write: 'PUT /api/mcp/projects/shop-2b3c4d5e', label: 'Add',
+      ...billing, assignments: { 'shop-2b3c4d5e': { sets: [], includeGeneral: false, team: null } }, open: (m) => click(m.host.querySelector('[data-act="add-project"]')) },
+    { name: 'Edit definition', param: 'servers', then: 'sets/general', write: 'PUT /api/mcp/servers/manual%3Apostgres-ro', label: 'Save', open: (m) => click(m.host.querySelector('[data-edit="manual:postgres-ro"]')) },
+    { name: 'Add MCP server, Save to set', param: 'servers', then: 'sets/general', write: 'POST /api/mcp/servers', label: 'Save to set', open: (m) => {
+      click(m.host.querySelector('[data-act="add-server"]'));
+      for (const [k, v] of [['name', 'pg'], ['command', 'npx']]) {
+        const i = m.modal.opened.body.querySelector(`[data-def="${k}"]`);
+        i.value = v;
+        i.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+      }
+    } },
+    { name: 'Add a skill to a set', param: 'skills', over: catalog, write: 'PUT /api/sets/general/skills/skill%3Alibrary%3Anotes', label: 'Add',
+      open: (m) => click(m.host.querySelector('[data-skill-add-to]')) },
+    { name: 'Add skill', param: 'sets/billing', over: { ...catalog, 'GET /api/mcp/sets/billing': { ok: true, status: 200, data: { ...SET_VIEWS.billing, skills: [] } } }, write: 'PUT /api/sets/billing/skills/skill%3Alibrary%3Anotes', label: 'Add', open: (m) => click(m.host.querySelector('[data-act="add-skill"]')) },
+  ].flatMap(({ name, param, then = null, write, label, open, over = {}, assignments = {} }) => [true, false].map((ok) => ({ name: `${name}: ${ok ? 'saved' : 'refused'}`, run: async () => {
+    let answer;
+    const m = mount({ assignments, over: { ...over, [write]: () => new Promise((r) => { answer = () => r(ok ? { ok: true, status: 200, data: { ok: true } } : { ok: false, status: 500, data: { error: 'disk full' } }); }) } });
+    m.modal.shows = (node) => !!m.modal.opened && m.modal.opened.body.contains(node);
+    await m.ctl.show(param);
+    open(m);
+    await settle();
+    const going = m.modal.opened.actions.find(([l]) => l === label)[2]();
+    await settle();
+    assert.equal(typeof answer, 'function', 'the write is out');
+    const next = { title: 'the next dialog', body: doc.createElement('div'), actions: [] };
+    m.modal.opened = next;
+    if (then) await m.ctl.show(then);   // the person went on to another view
+    const before = m.nav.length;
+    answer();
+    await going;
+    await settle();
+    assert.equal(m.modal.opened, next);
+    assert.equal(m.nav.length, before, 'the person stays on the page they are on');
+    assert.equal(/disk full/.test(m.host.querySelector('.form-msg').textContent), !ok);
+  } }))));
+});
+
 test('a malformed %-escape in the set hash never throws out of show(): it reads as typed and the set GET refuses it', async () => {
   assert.deepEqual(parseMcpParam('sets/%E0%A4%A'), { view: 'sets', setId: '%E0%A4%A' });
   const { host, ctl, calls } = mount();
@@ -663,9 +744,12 @@ test('Import from other tools opens the modal after GET /api/mcp/discover; a fin
   assert.equal(m.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/mcp/servers').length, reads + 1, 'the Servers list is read again');
 });
 
-test('An Into-set refusal after a good import is an error toast naming what was not added', async () => {
+for (const [name, answer, why] of [
+  ['An Into-set refusal', { ok: false, status: 404, data: { error: 'no such set' } }, /could not add files to General.*no such set/],
+  ['A connection lost', { ok: false, status: 0, data: { error: UNREACHABLE_DETAIL } }, /could not add files to General.*Worca's server could not be reached\. Turn it on from the set\./],
+]) test(`${name} after a good import is an error toast naming what was not added`, async () => {
   const toasts = [];
-  const m = mount({ over: { ...IMPORT_OVER, 'PUT /api/mcp/sets/general/members/manual%3Afiles': { ok: false, status: 404, data: { error: 'no such set' } } }, notify: (t) => toasts.push(t) });
+  const m = mount({ over: { ...IMPORT_OVER, 'PUT /api/mcp/sets/general/members/manual%3Afiles': answer }, notify: (t) => toasts.push(t) });
   await m.ctl.show('servers');
   click(m.host.querySelector('[data-act="import-servers"]'));
   await settle();
@@ -677,7 +761,9 @@ test('An Into-set refusal after a good import is an error toast naming what was 
   await settle();
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].tone, 'err');
-  assert.match(`${toasts[0].title} ${toasts[0].detail || ''}`, /could not add files to General.*no such set/);
+  const said = `${toasts[0].title} ${toasts[0].detail || ''}`;
+  assert.match(said, why);
+  assert.doesNotMatch(said, /check what was changed/, 'the import itself is saved');
 });
 
 test('An Import that fails after it may have written (a 500) keeps the dialog open and reads the servers again', async () => {

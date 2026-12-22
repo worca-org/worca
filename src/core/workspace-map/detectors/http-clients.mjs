@@ -12,7 +12,7 @@
 // A URL that is fully dynamic (a bare variable, a call) → unresolved (reason 'dynamic url'),
 // capped at 50 per member.
 import { splitLines, fact, lineIndex } from './lib/text.mjs';
-import { isSource, isMinified, langOf, stripComments, literals, argAt, urlOf, baseBindings, authOf, bindingOf, concatBase, envKeyOf, envTail, joinPath, firstPerKey, fileUnresolved, isRouteCall, isServerFile, clientInstances, routerInstances, hostShapedName } from './lib/code.mjs';
+import { isSource, isMinified, langOf, stripComments, literals, argAt, spanToClose, urlOf, baseBindings, authOf, bindingOf, concatBase, envKeyOf, envTail, joinPath, firstPerKey, fileUnresolved, isRouteCall, isServerFile, clientInstances, routerInstances, hostShapedName } from './lib/code.mjs';
 import { annotationModel, annPaths, annArg } from './lib/annotations.mjs';
 import { isTestPath } from '../files.mjs';
 import { normPath, cutQuery, cutCode } from '../../../shared/workspace-map/keys.mjs';
@@ -79,17 +79,7 @@ function kwValue(args, key) {
   const m = new RegExp(String.raw`(?:^|[\s(,])${key}\s*=(?!=)\s*`).exec(args);
   if (!m) return null;
   const from = m.index + m[0].length;
-  let depth = 0;
-  let q = null;
-  let j = from;
-  for (; j < args.length && j - from < 300; j += 1) {
-    const c = args[j];
-    if (q) { if (c === '\\') j += 1; else if (c === q) q = null; continue; }
-    if (c === '"' || c === "'") { q = c; continue; }
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (!depth) break; depth -= 1; } else if (c === ',' && !depth) break;
-  }
-  return args.slice(from, j).trim() || null;
+  return args.slice(from, spanToClose(args, from, { max: 300, stopAtComma: true })).trim() || null;
 }
 /** Where each Python `with` block ends: the first non-blank line after the one holding its `as NAME:` that is
  *  indented no deeper than the `with` line itself (black puts the closing `) as client:` at that depth).
@@ -221,14 +211,8 @@ function dynamic(out, rel, line, raw) {
 
 /** The call's remaining args text (to the matching ')') and the chained text after it (≤ 400). */
 function callSpan(code, from) {
-  let depth = 0;
-  let j = from;
-  for (; j < code.length && j - from < 600; j += 1) {
-    const c = code[j];
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth -= 1; }
-  }
-  return { args: code.slice(from, j), after: code.slice(j + 1, j + 301) };
+  const to = spanToClose(code, from, { max: 600 });
+  return { args: code.slice(from, to), after: code.slice(to + 1, to + 301) };
 }
 
 function calls(code, lang, rel, lines, lineOf, st, facts, unresolved) {

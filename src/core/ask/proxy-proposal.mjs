@@ -1,10 +1,9 @@
 // propose_network_proxy_change / propose_corporate_proxy_on: validate and build the confirm card. Never writes;
 // proxy-deps.mjs applyProxyChange does, behind the card's Apply. A proxy password never passes through here (no
 // field takes one; an upstream with user:pass is refused by settings.mjs).
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
+
 
 export const PROXY_CHANGE_FIELDS = Object.freeze(['upstream', 'auth', 'noProxy', 'timeouts', 'fixedPort']);
 const SECRET_KEYS = ['password', 'user', 'domain', 'login', 'credentials', 'ntHash', 'hash'];
@@ -70,16 +69,8 @@ export function createProxyFlagValidator({ enabledNow }) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-export function proxyEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] proxy card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] proxy card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] proxy card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
-export function proxyNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+/** `[worca event] …` — the synthetic turn's prompt after the user acted on a proxy card. */
+export const proxyEventPrompt = (answer) => cardEventPrompt('proxy', answer, { summary: 160, error: 200, detail: 300 });
+
+/** The user-row notice above the event turn. */
+export const proxyNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

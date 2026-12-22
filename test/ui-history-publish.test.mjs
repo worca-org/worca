@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { cardAlertOf } from './helpers/feedback.mjs';
+import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -166,6 +166,12 @@ test('a failed push stays in the dialog with the server error', async () => {
   assert.equal(modal.classList.contains('hidden'), false);
   assert.match(modal.querySelector('.publish-status').textContent, /git push failed: rejected/);
   assert.match(cardAlertOf(modal.querySelector('.card')).detail, /could not be pushed/);
+  assert.equal(lastToast(w.document), null, 'said once, in the dialog');
+  const pick = modal.querySelector('.publish-pick');
+  pick.checked = !pick.checked;
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  pressEscape(w);
+  assert.ok(discardPrompt(w.document), 'nothing is being pushed any more: a change made now is asked about');
 });
 
 test('workspace: one row per member with a branch; each ticked member is pushed with its memberKey', async () => {
@@ -227,6 +233,59 @@ test('the Publish dialog is a form: a backdrop click keeps it and its picks; Esc
   assert.equal(modal.classList.contains('hidden'), true, 'Cancel closes at once');
   assert.equal(discardPrompt(w.document), null, 'Cancel never asks');
   assert.equal(posts(ctx).length, 0);
+});
+
+test('Publish: Escape while the branches are pushed is Cancel, even with an edited dialog: no question, the next branch stays', async () => {
+  let release;
+  const ctx = await bootPublish({
+    rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
+    det: detail({ target: 'workspace' }),
+    hash: `history/${WKS_KEY}/${ID}`,
+    status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' }),
+      member({ memberKey: 'ops-3', name: 'ops', branch: 'worca-cc/o' })],
+    post: () => new Promise((r) => { release = r; }).then(() => ok({ ok: true, remote: 'upstream', branch: 'worca-cc/a', sha: 'a', upToDate: false })),
+  });
+  const w = ctx.window;
+  const modal = q(w, '#publish-modal');
+  click(w, q(w, '#hist-detail .hd-publish'));
+  await settle(w);
+  const pick = modal.querySelectorAll('.publish-pick')[2];
+  pick.checked = false;
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  click(w, q(w, '#publish-modal .publish-ok'));
+  await settle(w, 2);
+  assert.equal(posts(ctx).length, 1, 'the first branch is being pushed');
+  pressEscape(w);
+  assert.equal(discardPrompt(w.document), null, 'a question would let the next branch go out behind it');
+  assert.equal(modal.classList.contains('hidden'), true);
+  release();
+  await settle(w, 12);
+  assert.equal(posts(ctx).length, 1, 'the second branch was never pushed');
+  assert.equal(lastToast(w.document), null, 'the page itself shows a branch that was pushed');
+});
+
+test('Publish: a push refused after the dialog was closed says so in a toast, with the branch or repository', async () => {
+  const ws = { rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })], det: detail({ target: 'workspace' }), hash: `history/${WKS_KEY}/${ID}`,
+    status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' })] };
+  for (const { boots, answer, title, detail: said } of [
+    { boots: { status: [member()] }, answer: () => fail(502, { error: 'remote rejected the push' }), title: `Could not push ${FEATURE}`, detail: 'remote rejected the push. Fix the cause and publish again.' },
+    { boots: ws, answer: () => Promise.reject(new TypeError('Failed to fetch')), title: 'Could not push api', detail: "Worca's server could not be reached. Fix the cause and publish again." },
+  ]) {
+    let release;
+    const ctx = await bootPublish({ ...boots, post: () => new Promise((r) => { release = r; }).then(answer) });
+    const w = ctx.window;
+    click(w, q(w, '#hist-detail .hd-publish'));
+    await settle(w);
+    click(w, q(w, '#publish-modal .publish-ok'));
+    await settle(w, 2);
+    pressEscape(w);
+    assert.equal(q(w, '#publish-modal').classList.contains('hidden'), true);
+    release();
+    await settle(w, 12);
+    const t = lastToast(w.document);
+    assert.deepEqual([t?.tone, t?.title, t?.detail], ['err', title, said]);
+    assert.equal(posts(ctx).length, 1);
+  }
 });
 
 test('a branch with a pull request never offers Publish branch, even when its remote-tracking ref is gone', async () => {

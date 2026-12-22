@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
@@ -314,6 +315,10 @@ test('column: fold posts and reverts on failure', async () => {
   assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2');
   assert.deepEqual(r.toasts.map((t) => [t.tone, t.title, t.detail, t.subject]),
     [['err', 'Could not fold the widget.', 'disk full', `chat:${A}`]]);
+  answer = Promise.reject(new TypeError('Failed to fetch'));
+  fold().click();
+  await settle();
+  assert.equal(r.toasts.at(-1).detail, UNREACHABLE_DETAIL, 'no answer at all: the app\'s words, not the browser\'s');
   r.handle.destroy();
 });
 
@@ -363,8 +368,13 @@ test('column: hide, Undo, and gone', async () => {
   r.cards()[2].querySelector('.chat-widget-hide').click();
   await settle();
   assert.equal(r.doc.activeElement, r.doc.querySelector('textarea.ask-input'), 'the last card: the composer');
+  const undo = r.toasts.at(-1).action;
+  answers.push(() => { throw new TypeError('Failed to fetch'); });
+  undo.run();
+  await settle();
+  assert.deepEqual([r.toasts.at(-1).title, r.toasts.at(-1).detail], ['Could not show the widget again.', UNREACHABLE_DETAIL]);
   answers.push(() => json(409, { error: 'gone' }));
-  r.toasts.at(-1).action.run();
+  undo.run();
   await settle();
   assert.deepEqual([r.toasts.at(-1).tone, r.toasts.at(-1).title, r.toasts.at(-1).detail, r.toasts.at(-1).subject],
     ['warn', "It can't come back now.", 'The chat changed what is shown since. Ask the chat to show it again.', `chat:${A}`]);

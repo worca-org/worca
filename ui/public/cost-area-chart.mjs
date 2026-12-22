@@ -4,25 +4,13 @@
 // prefers-reduced-motion, or without element.animate (jsdom), shapes are set at once. Tooltips: .ch-hit[data-tip],
 // handled by app.js bindChartTips like every Statistics chart.
 import { niceScale, bucketLabel, tipDate, compactUsd, DEFAULT_FMT } from './stats-view.mjs';
+import { h, svg as s } from './dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const CW = 560, CH = 260, L = 44, R = 12, T = 18, B = 26;
 export const SERIES_FILLS = Object.freeze(['var(--blue)', 'var(--green)', 'var(--teal)', 'var(--amber)', 'var(--pink)']);
 const KIND_FILLS = { other: 'var(--slate)', ask: 'var(--indigo)', requirements: 'var(--cocoa)', design: 'var(--lime)' };   // violet is Labs-only (docs/design-system.md); cocoa and lime are no series hue
 let chartSeq = 0;
 const r1 = (v) => Math.round(v * 10) / 10;
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function s(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
 
 /** Monotone cubic (Fritsch–Carlson) through [[x, y]…] → 'M…C…'. It never overshoots between two points, so a
  *  stacked band never dips under the band below it. */

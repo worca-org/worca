@@ -196,6 +196,10 @@ test('team-cap words: costPauseWords says teamCapPauseWords\' words for both tea
       TOTAL, "Estimated spend is $160.00 this month, past the $150.00 total cap set by acme/gateway's team policy. Your own total limit $200.00 still applies. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
     [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1,160.00 >= $1,150.00, acme/gateway)' }, {},
       TOTAL, "Estimated spend is $1,160.00 this period, past the $1,150.00 total cap set by acme/gateway's team policy. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1160.50 >= $1150.00 this week, acme/gateway)' }, {},
+      TOTAL, "Estimated spend is $1,160.50 this week, past the $1150.00 total cap set by acme/gateway's team policy. You can continue past the team cap once for this period; the overshoot is recorded to team metrics."],
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($2345.60 >= $10.00, acme/gateway)' }, {},
+      PIPE, "This pipeline's estimated cost hit $2,345.60, the per-pipeline cap of $10.00 set by acme/gateway's team policy. You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics."],
     [{ pauseReason: 'cost_total_policy', pauseDetail: '' }, {},
       TOTAL, 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.'],
     [{ pauseReason: 'cost_pipeline_policy' }, null,
@@ -373,6 +377,9 @@ test('Setup tab: roles and record controls round-trip through docFromEditor; Awa
   const tabs = [...root.querySelectorAll('[role="tab"]')].map((t) => t.textContent.replace(/\d+$/, '').trim());
   assert.ok(tabs.includes('Setup')); assert.ok(tabs.includes('Away mode')); assert.ok(!tabs.includes('night'));
   assert.equal(root.querySelectorAll('.tp-edit-row[data-scope="fields"][data-key="models.roles"] .tp-role-row').length, 6);   // the fields scope (workspaceRuns has its own row)
+  const effortsOf = (harness) => [...root.querySelector(`.tp-edit-row[data-scope="fields"][data-key="models.roles"] .tp-role-row[data-harness="${harness}"] .tp-role-effort`).options].map((o) => o.value).filter(Boolean);
+  assert.deepEqual(effortsOf('claude'), ['low', 'medium', 'high', 'xhigh', 'max'], 'the efforts a policy takes for Claude');
+  assert.equal(effortsOf('codex').includes('minimal'), true, 'Codex has its own');
   const out = docFromEditor(root, { registry: FIELDS });
   assert.deepEqual(out.fields['models.roles'].value, { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } });
   assert.deepEqual(out.fields['setup.networkWait'].value, { maxWaitMin: 60 });

@@ -5,6 +5,7 @@
 import { createSheet } from './layers.mjs';
 import { askDiscard } from '../modal-guard.mjs';
 import { withButton, fieldError, clearFieldErrors } from '../feedback.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { chip } from './kinds.mjs';
 import { setupSections, renderSetupFields, collectSetupFields, flagMissing } from './setup-fields.mjs';
@@ -19,20 +20,6 @@ export const TEST_MAX_MS = 5 * 60 * 1000;
 
 const list = (v) => (Array.isArray(v) ? v : []);
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, act, label, cls) {
-  const b = make(doc, 'button', cls, label);
-  b.type = 'button';
-  b.dataset.act = act;
-  return b;
-}
-
 const groupKey = (s) => (s.kind === 'source' ? `source:${s.id}` : s.kind === 'channel' ? `channel:${s.id}` : 'models');
 
 /** The manage sheet controller: open(name, { section, seeds, opener }), close(), isOpen(), current(). */
@@ -43,7 +30,8 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
   let name = null;
   let from = null;            // the opener this sheet was opened from (Review update hands it on)
   let view = null;            // what this open painted: { head, body, settings, groups }
-  let saving = 0;             // the token of the open whose Save is out: its hand-offs and Test connection wait (no second PUT)
+  let saving = 0;             // the token of the open whose Save is out: its Test connection waits (no second PUT)
+  let writes = 0;             // the settings writes out for this open: while any is, nothing closes the sheet or leaves it
   // A real close (not a hand-off) parks focus on the Installed tab first; P3 then moves it to the opener, and when the
   // opener is gone or hidden (a removed row, a Browse tile behind the Installed tab) it stays there, never on <body>.
   const sheet = createSheet({ doc, win, onClose: () => {
@@ -95,7 +83,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     paintHealth({ running: true, report: cache.get(n) || null });   // a re-run keeps "Run again" on the held button
     let req = doctors.get(n);
     if (!req) {
-      req = deps.api('POST', `/api/plugins/${enc(n)}/doctor`).catch(() => null).then((r) => {
+      req = deps.api('POST', `/api/plugins/${enc(n)}/doctor`, undefined, { asks: true }).catch(() => null).then((r) => {
         const report = r?.ok ? r.data : { ok: false, checks: [{ id: 'request', ok: false, detail: r?.data?.error || 'doctor failed' }] };
         cache.set(n, report);
         doctors.delete(n);
@@ -132,7 +120,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
 
   // ── hand-offs ─────────────────────────────────────────────────────────────
   async function reviewUpdate(t) {
-    if (saving === t) return;   // the changes are being saved; the sheet closes on its own
+    if (writes) return;   // the changes are being saved
     if (isDirty() && !(await askDiscard(doc))) return;
     if (!live(t)) return;
     page.act('openUpdateReview', [name], { opener: from });
@@ -140,7 +128,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
 
   async function followLink(t, a) {
     const href = a.getAttribute('href');
-    if (saving === t) return;
+    if (writes) return;
     if (isDirty() && !(await askDiscard(doc))) return;
     if (!live(t)) return;
     close();
@@ -148,7 +136,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
   }
 
   function remove(t, btn) {
-    if (saving === t) return;
+    if (writes) return;
     page.act('openRemove', name, { opener: btn, onRemoved: () => { if (t === token) close(); } });
   }
 
@@ -297,6 +285,18 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     return row;
   }
 
+  /** A settings write of open `t` goes out: nothing closes the sheet before its answer. Returns its release. */
+  function hold(t) {
+    const count = (by) => {
+      writes += by;
+      sheet.setBusy(writes > 0);
+      const cancel = sheet.foot.querySelector('[data-act="cancel"]');
+      if (cancel) cancel.disabled = writes > 0;
+    };
+    count(1);
+    return () => { if (t === token) count(-1); };   // a closed or reopened sheet counts its own
+  }
+
   // Test connection: save the group's changes first, then poll validateConfig every TEST_POLL_MS while the connector
   // answers pending, for up to TEST_MAX_MS; a newer click or closing the sheet stops the older loop.
   async function testConnection(t, g) {
@@ -312,7 +312,9 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     if (changed(g)) {
       const c = collectSetupFields(g.setup);
       const { newProfile, ...req } = c;
+      const release = hold(t);
       const put = await deps.api('PUT', url('/config'), req);
+      release();
       if (!owns()) return;
       if (!put?.ok) { show(renderTestResult(doc, { ok: false, errors: [{ message: put?.data?.error || 'save failed' }] })); return; }
       g.baseline = JSON.stringify(c);   // what was sent: an edit typed while the PUT was out stays a change
@@ -323,7 +325,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     const profile = g.setup.dataset.profile || null;
     const started = now();
     for (;;) {
-      const r = await deps.api('POST', '/api/sources/call', { plugin: n, sourceId: g.section.id, op: 'validateConfig', ...(profile ? { profile } : {}) });
+      const r = await deps.api('POST', '/api/sources/call', { plugin: n, sourceId: g.section.id, op: 'validateConfig', ...(profile ? { profile } : {}) }, { asks: true });
       if (!owns()) return;
       const result = r?.ok && r.data?.ok ? r.data.result : { ok: false, ...(r?.data || {}) };
       const placed = [];
@@ -416,10 +418,8 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     if (!live(t) || btn.dataset.fbState === 'busy') return;
     const todo = view.groups.filter((g) => changed(g) || tuDirty(g));
     if (!todo.length) { close(); return; }
-    const cancel = sheet.foot.querySelector('[data-act="cancel"]');
     const settings = view.settings;
-    sheet.setBusy(true);
-    if (cancel) cancel.disabled = true;
+    const release = hold(t);
     saving = t;
     const refused = (text) => {
       const wash = hooked(text, 'mk-save-err');
@@ -467,9 +467,8 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     if (doc.activeElement === btn || !sheet.panel.contains(doc.activeElement)) sheet.panel.focus();
     const r = await pending;
     if (saving === t) saving = 0;
+    release();
     if (t !== token) { if (r.sent) void page.load(); return; }
-    sheet.setBusy(false);
-    if (cancel) cancel.disabled = false;
     const back = () => { if (doc.activeElement === sheet.panel && btn.isConnected) btn.focus(); };
     if (!r.ok) { if (r.sent) void page.load(); back(); return; }
     const typed = isDirty();   // typed while Save ran (each baseline is what was sent): still a change, the sheet stays
@@ -523,8 +522,8 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       if (filled) head.append(chip(doc, 'n', 'From team policy'));
     }
     if (groups.some((g) => g.setup)) {   // a broker chip alone has nothing to save: no foot (LC-P6-13)
-      const cancel = button(doc, 'cancel', 'Cancel', 'btn btn-quiet');
-      const saveBtn = button(doc, 'save', 'Save', 'btn btn-primary');
+      const cancel = button(doc, 'Cancel', { variant: 'quiet', data: { act: 'cancel' } });
+      const saveBtn = button(doc, 'Save', { variant: 'primary', data: { act: 'save' } });
       cancel.addEventListener('click', () => { if (live(t)) close(); });
       saveBtn.addEventListener('click', () => { void save(t, saveBtn); });
       sheet.replace({ foot: [cancel, saveBtn] });
@@ -589,6 +588,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       if (!row) return;
     }
     const t = ++token;
+    writes = 0;
     name = n;
     from = opener || doc.activeElement;
     const head = renderManageHead(doc, row);

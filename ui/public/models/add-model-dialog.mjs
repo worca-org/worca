@@ -3,14 +3,16 @@
 // message, the mount the import sheet goes into, the blocked box and the foot). Pure DOM: `doc` is injected, nothing is
 // fetched. Each screen is a section.card without .dlg: app.js lays it out (layoutDialog), mounts it in the model editor
 // modal and handles its buttons by class; step 1 wires only its own cards, select and tiles.
+import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { ENDPOINT_PRESETS, OPENROUTER_PRESET, infoTip, wheresFor } from '../bridge-view.mjs';
 import { providerState } from './provider-state.mjs';
 import { renderHarnessTiles } from './harness-tiles.mjs';
 import { markedSelect, markTile } from './brand-marks.mjs';
+import { PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 
 export const ADD_PROVIDERS = Object.freeze(['copilot', 'openrouter', 'openai', 'anthropic']);
-export const ADD_PROVIDER_LABELS = Object.freeze({ copilot: 'GitHub Copilot', openrouter: 'OpenRouter', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
+export const ADD_PROVIDER_LABELS = Object.freeze({ ...PROVIDER_LABELS, openrouter: 'OpenRouter' });
 /** The providers a harness runs on. Codex speaks only OpenAI's API: OpenRouter and OpenAI-compatible, both of which the
  *  model form stores as `openai` (bridge-view's applyConnectionModeIn offers Codex nothing else). Claude Code, and a
  *  harness wheresFor gives no provider card, keep all four. */
@@ -29,19 +31,6 @@ const PRESET_LABELS = Object.freeze({ gemini: 'Gemini', qwen: 'Qwen' });
 
 let fieldSeq = 0;
 
-const el = (doc, tag, cls, text) => {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
-
-const button = (doc, cls, text) => {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-};
-
 /** ol.mdl-steps: "1 Where it runs", "2 The model", the current one marked (ADD-1). */
 function stepNames(doc, current) {
   const ol = el(doc, 'ol', 'mdl-steps');
@@ -59,7 +48,7 @@ function headOf(doc, step, { steps = true, title = '' } = {}) {
   const head = el(doc, 'div', 'mdl-add-head');
   head.appendChild(el(doc, 'h3', 'mv-editor-title', title || 'Add model'));
   if (steps) head.appendChild(stepNames(doc, step));
-  const close = button(doc, 'btn btn-quiet btn-sm btn-icon mdl-close');
+  const close = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mdl-close' });
   close.setAttribute('aria-label', 'Close');
   close.appendChild(icon(doc, 'x', 16));
   head.appendChild(close);
@@ -129,7 +118,7 @@ function harnessPart(doc, root, { engines, engine, locks }) {
 
 /** button.mdl-opt[role=radio]: the kind's icon, the title and what it covers. */
 function whereCard(doc, card, { checked, disabled, text = card.text }) {
-  const b = button(doc, 'mdl-opt');
+  const b = button(doc, null, { cls: 'mdl-opt' });
   b.setAttribute('role', 'radio');
   b.dataset.where = card.where;
   b.setAttribute('aria-checked', String(checked));
@@ -223,7 +212,7 @@ export function renderAddStep1(state, { doc = globalThis.document, providers = n
   root.appendChild(main);
 
   const foot = el(doc, 'div', 'mdl-add-foot mv-editor-btns');
-  foot.append(button(doc, 'btn mv-cancel', 'Cancel'), button(doc, 'btn btn-primary mdl-next', fixedEngine ? 'Continue' : 'Next'));
+  foot.append(button(doc, 'Cancel', { cls: 'btn mv-cancel' }), button(doc, fixedEngine ? 'Continue' : 'Next', { variant: 'primary', cls: 'mdl-next' }));
   root.appendChild(foot);
   return root;
 }
@@ -274,10 +263,10 @@ function endpointRow(doc, baseUrl) {
   const box = el(doc, 'div', 'mdl-add-src');
   const base = textInput(doc, 'mimp-base', 'http://127.0.0.1:11434/v1', baseUrl);
   const line = el(doc, 'span', 'mimp-base-row');
-  line.append(base, withId(button(doc, 'btn', 'List models'), 'mimp-list'));
+  line.append(base, withId(button(doc, 'List models', { cls: 'btn' }), 'mimp-list'));
   const presets = el(doc, 'span', 'mimp-presets');
   for (const name of Object.keys(ENDPOINT_PRESETS)) {
-    const b = button(doc, 'btn btn-sm btn-quiet mimp-preset', PRESET_LABELS[name] || name);
+    const b = button(doc, PRESET_LABELS[name] || name, { size: 'sm', variant: 'quiet', cls: 'mimp-preset' });
     b.dataset.preset = name;
     presets.appendChild(b);
   }
@@ -330,11 +319,11 @@ export function renderAddStep2(state, { doc = globalThis.document, providers = n
     const tag = el(doc, 'span', 'mdl-add-source');
     tag.setAttribute('aria-hidden', 'true');
     tag.append(markTile(doc, { kind: 'harness', key: engine, size: 'sm' }), el(doc, 'span', 'mdl-add-source-t', engine === 'gemini' ? 'Antigravity (AGY)' : 'OpenCode'));
-    bar.append(tag, filter, button(doc, 'btn btn-quiet mdl-manual', 'Enter an id instead'));
+    bar.append(tag, filter, button(doc, 'Enter an id instead', { variant: 'quiet', cls: 'mdl-manual' }));
   } else {
     const sel = providerSelect(doc, provider);
     sel.setAttribute('aria-label', 'Provider');
-    bar.append(markedSelect(doc, sel, 'provider'), filter, button(doc, 'btn btn-quiet mdl-manual', 'Enter an id instead'));
+    bar.append(markedSelect(doc, sel, 'provider'), filter, button(doc, 'Enter an id instead', { variant: 'quiet', cls: 'mdl-manual' }));
   }
   main.appendChild(bar);
   if (!engine && provider === 'openai') main.appendChild(endpointRow(doc, s.baseUrl || providers?.openai?.baseUrl || ''));
@@ -347,14 +336,14 @@ export function renderAddStep2(state, { doc = globalThis.document, providers = n
   main.appendChild(shown);
   const blocked = el(doc, 'div', 'mdl-add-blocked');
   blocked.hidden = true;
-  blocked.append(el(doc, 'span', 'mdl-st'), button(doc, 'btn btn-sm mdl-add-fix'));
+  blocked.append(el(doc, 'span', 'mdl-st'), button(doc, null, { size: 'sm', cls: 'mdl-add-fix' }));
   main.appendChild(blocked);
   root.appendChild(main);
 
   const foot = el(doc, 'div', 'mdl-add-foot mv-editor-btns');
-  const go = withId(button(doc, 'btn btn-primary', 'Add models'), 'mimp-go');
+  const go = withId(button(doc, 'Add models', { variant: 'primary' }), 'mimp-go');
   go.disabled = true;
-  foot.append(el(doc, 'span', 'mdl-add-note', ''), button(doc, 'btn mv-back', 'Back'), go);
+  foot.append(el(doc, 'span', 'mdl-add-note', ''), button(doc, 'Back', { cls: 'btn mv-back' }), go);
   root.appendChild(foot);
   return root;
 }

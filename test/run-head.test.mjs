@@ -736,6 +736,8 @@ test('routeGroupOf: previous run, builds-on, the chain\'s base and ship mode fro
 
 test('prRef: owner/repo#N for GitHub, #N elsewhere', () => {
   assert.equal(prRef(PR(912)), 'worca/worka-cc#912');
+  assert.equal(prRef({ url: 'https://www.github.com/worca/worka-cc/pull/912/files', number: 912 }), 'worca/worka-cc#912', 'as a person pastes it');
+  assert.equal(prRef({ url: 'https://notgithub.com/worca/worka-cc/pull/9', number: 9 }), '#9', 'another host whose name ends the same');
   assert.equal(prRef({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7', number: 7 }), '#7');
   assert.equal(prRef({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7', number: null }), '#7', 'a PR opened in this session has no number yet');
   assert.equal(prRef({ url: 'https://bitbucket.org/acme/api/pull-requests/12', number: null }), '#12');

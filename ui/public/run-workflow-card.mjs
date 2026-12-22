@@ -1,7 +1,9 @@
 // ui/public/run-workflow-card.mjs — the Live workflow card's model (run page restyle 12, C11): the run page Overview's
 // last card shows the run's workflow, whole in a 300px well or, on a narrow run screen while the run goes, the running
 // step alone in a 260px well. Its words come from the run status line (S3: its tone, `at` and `foot`), and its switch
-// is one choice for every run (D15). Pure: no DOM, no module of its own; app.js paints it (paintWorkflowCard).
+// is one choice for every run. Pure: no DOM; app.js paints it (paintWorkflowCard).
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 /** The switch's one stored choice, for every run: '1' or '0'. Until the person switches once, each state opens as drawn. */
 export const WORKFLOW_OPEN_KEY = 'worca-cc.run.showWorkflow';
@@ -12,10 +14,7 @@ export const WELL_H = { whole: 300, step: 260 };
 const ENDED_TONES = new Set(['failed', 'stopped', 'done', 'review', 'merged']);
 const OPEN_TONES = new Set(['starting', 'running', 'asking', 'failed']);
 const FINISHED_TONES = new Set(['done', 'review', 'merged']);
-// Without a line, the run's own status.
-const ENDED_STATUS = new Set(['done', 'stopped', 'error']);
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The status beside the title: the running step and its place, where a parked or ended run is, or how much ran. */
 function statusOf(line, { count, ran, running }) {
@@ -61,7 +60,8 @@ function captionOf(line) {
  */
 export function workflowCard({ graph = false, status = '', line = null, count = 0, ran = 0, running = 0, narrow = false, stored = null } = {}) {
   const tone = line ? line.tone : '';
-  const ended = line ? ENDED_TONES.has(tone) : ENDED_STATUS.has(String(status || '').toLowerCase());
+  // Without a line, the run's own status.
+  const ended = line ? ENDED_TONES.has(tone) : ENDED_SET.has(String(status || '').toLowerCase());
   let open;
   if (stored === '1') open = true;
   else if (stored === '0') open = false;

@@ -4,13 +4,12 @@
 // (size cap, binary sniff, no symlinks — not even a symlinked directory on the way), and run git
 // without a shell and without the caller's GIT_DIR.
 
-import { execFile } from 'node:child_process';
 import { readdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 
 import { LIMITS } from '../../shared/workspace-map/limits.mjs';
-import { gitAvailable } from '../git-available.mjs';
-import { guardedGitEnv } from '../git-guard.mjs';
+import { pathInside } from '../fs-scope.mjs';
+import { runGit, GIT_ENV_DROP } from '../git-run.mjs';
 import { readRegularBytes } from '../regular-file.mjs';
 
 export const SKIP_DIRS = Object.freeze(['.git', 'node_modules', 'vendor', 'dist', 'build', 'target', 'out',
@@ -29,9 +28,6 @@ const TEST_FILE_RE = /(\.test\.[^/]+$)|(_test\.go$)|(Tests?\.(java|kt)$)|(Tests\
 const SPEC_TEST_RE = /(^|\/)specs?\/|\.spec\.[^/]+$/i;
 const CONTRACT_RE = /\.(ya?ml|json|graphqls?|gql|proto)$/i;
 const SNIFF_BYTES = 8192;
-/** git's location variables beat its cwd: a worca started from a git hook (GIT_DIR set) would
- *  otherwise list — and read the HEAD and the remote of — the hook's repository. */
-const GIT_ENV_DROP = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX']);
 
 /** posix rel → true for test code (never creates an edge; counted). Test directory names match in
  *  any case (`Tests/`, `Spec/`), .NET test projects (`Billing.Tests/`) and Django's `tests.py` too.
@@ -62,27 +58,20 @@ const rootVendored = (rel) => ROOT_VENDORED_RE.test(rel) && !VENDORED_CONTRACT_R
 const skipped = (rel) => rootVendored(rel) || rel.split('/').some((seg) => SKIP.has(fold(seg)));
 
 /** true when absolute `abs` lies strictly inside absolute `root` (a name such as `..env` is inside). */
-const inside = (root, abs) => {
-  const back = relative(root, abs);
-  return !!back && back !== '..' && !back.startsWith(`..${sep}`) && !isAbsolute(back);
-};
+const inside = (root, abs) => pathInside(root, abs, { strict: true, fold: process.platform === 'win32' });
 
 /** Runs git (no shell; GIT_DIR & co. dropped from its env) in `dir` → git's stdout as printed
  *  (untrimmed: callers trim), or null on any failure — and for a missing / non-string `dir`
  *  (never the process cwd). */
-export function gitOutput(dir, args, { timeoutMs = 30000, maxBuffer = 256 * 1024 * 1024 } = {}) {
-  if (typeof dir !== 'string' || !dir || !Array.isArray(args) || !gitAvailable()) return Promise.resolve(null);
-  const base = { ...process.env };
-  for (const k of GIT_ENV_DROP) delete base[k];
+export async function gitOutput(dir, args, { timeoutMs = 30000, maxBuffer = 256 * 1024 * 1024 } = {}) {
+  if (typeof dir !== 'string' || !dir || !Array.isArray(args)) return null;
+  // git's location variables beat its cwd: a worca started from a git hook (GIT_DIR set) would
+  // otherwise list — and read the HEAD and the remote of — the hook's repository.
+  const fullEnv = { ...process.env };
+  for (const k of GIT_ENV_DROP) delete fullEnv[k];
   // No planted hook or config command runs (git-guard.mjs, G2): `ls-files` alone starts core.fsmonitor.
-  return guardedGitEnv(dir, { env: base }).then((env) => new Promise((done) => {
-    try {
-      execFile('git', args, { cwd: dir, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer, windowsHide: true },
-        (err, stdout) => done(err ? null : String(stdout)));
-    } catch {
-      done(null);
-    }
-  }), () => null);
+  const r = await runGit(dir, args, { timeout: timeoutMs, fullEnv, maxBytes: maxBuffer, kill: 'close' });
+  return r.ok && !r.truncated ? r.stdout : null;   // a cut listing would read as "those files are gone"
 }
 
 async function walk(dir, maxFiles) {

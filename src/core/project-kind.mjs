@@ -1,8 +1,9 @@
 // Project kind and run work-mode rules (Projects, any way — CONTRACT §1–§2). A leaf module:
-// node:fs, node:path and node:os only; never git.
+// node:fs, node:path, node:os and json-file.mjs (a leaf itself) only; never git.
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { parseJsonOr } from './json-file.mjs';
 
 export const FOLDER_MANIFEST_FILE = 'folder-manifest.json';
 export const CHANGES_FILE = 'changes.json';
@@ -49,11 +50,7 @@ export function workModeForStart({ projectDir } = {}, { getProjectByPath, gitAva
   return effectiveWorkMode(row ? row.vcs : 'git', avail);
 }
 
-function parseJson(v) {
-  if (v && typeof v === 'object') return v;
-  if (typeof v !== 'string' || !v) return null;
-  try { return JSON.parse(v); } catch { return null; }
-}
+const parseJson = (v) => (typeof v === 'object' ? v : parseJsonOr(v, null));
 
 /** The recorded mode of a pipelines row: single → branch.workMode; workspace → workspace_meta.workMode. */
 export function workModeOfRow(row) {

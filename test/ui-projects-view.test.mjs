@@ -7,6 +7,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { assertRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 // The one fake socket of the shared app (below): a frame sent through `WSStub.last._listeners.message` reaches the app.
 const WSStub = { get last() { return { _listeners: { message: [(evt) => app.wsBox.ws.dispatch('message', evt)] } }; } };
@@ -1327,7 +1328,7 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
     const p = (u.match(/\/api\/memory\/team\/alpha-00000001(.*)$/) || [])[1];
     if (p === undefined) return memFetch(u, o);
     if (p === '/seed?name=build') { previews++; return memJson({ ...PREVIEW, notes: [HELD_BUILD] }); }
-    if (p === '/resolve') return new Promise((resolve) => replies.push(resolve));   // Keep mine: answered when the test says
+    if (p === '/resolve') return new Promise((resolve, reject) => replies.push((a) => (a ? resolve(a) : reject(new TypeError('Failed to fetch')))));   // Keep mine: answered when the test says
     return memJson(status);
   } });
   const doc = window.document;
@@ -1336,9 +1337,10 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
   const offline = 'Could not reach the team branch to check it before sharing (offline) — try again.';
   const stale = 'Some notes changed since you reviewed them — review them again.';
-  for (const [a, detail] of [
+  for (const [a, detail, title = 'Not changed'] of [
     [reply(502, { error: offline, code: 'FETCH_FAILED' }), offline],
     [reply(409, { error: stale, code: 'STALE', names: ['build'] }), stale],   // nothing reopened either
+    [null, UNREACHABLE_DETAIL, 'It may not have been saved'],   // the connection drops
   ]) {
     await hop('projects/alpha-00000001/memory/~team');
     click(window, doc.querySelector('.pd-sec[data-sec="memory"] .mem-team-compare[data-name="build"]'));
@@ -1351,11 +1353,11 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
     replies.shift()(a);
     await settle();
     const toast = lastToast(doc) || {};
-    assert.deepEqual([toastTitles(doc).length, toast.tone, toast.title, toast.detail], [1, 'err', 'Not changed', detail], `${a.status}: a toast says it`);
-    assert.equal(cardAlertOf(doc.getElementById('plugin-modal-body').closest('.dlg')), null, `${a.status}: nothing is said in a dialog that is closing`);
-    assert.deepEqual([previews, modal.classList.contains('hidden')], [fetched, false], `${a.status}: no Compare opens again; the dialog is still up`);
+    assert.deepEqual([toastTitles(doc).length, toast.tone, toast.title, toast.detail], [1, 'err', title, detail], `${a?.status}: a toast says it`);
+    assert.equal(cardAlertOf(doc.getElementById('plugin-modal-body').closest('.dlg')), null, `${a?.status}: nothing is said in a dialog that is closing`);
+    assert.deepEqual([previews, modal.classList.contains('hidden')], [fetched, false], `${a?.status}: no Compare opens again; the dialog is still up`);
     await teardown();
-    assert.equal(modal.classList.contains('hidden'), true, `${a.status}: the dialog went with its page`);
+    assert.equal(modal.classList.contains('hidden'), true, `${a?.status}: the dialog went with its page`);
   }
 });
 

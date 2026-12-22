@@ -1,7 +1,7 @@
 // src/core/engines/chat-descriptor.mjs
 // The shape of a chat descriptor: how Chat (Ask Worca) runs on an engine other than Claude. Each adapter that worca can
 // lock down for a chat exports one, built here so every field has a value; src/core/engines/chat.mjs collects them, and
-// turn.mjs, ask/models.mjs, ask/spawn.mjs and ask/prompt.mjs read them instead of naming engines. Import-light on
+// ask/turn.mjs, ask/models.mjs, ask/spawn.mjs and ask/prompt.mjs read them instead of naming engines. Import-light on
 // purpose: the adapters import it.
 import { ENGINES, engineLabel, chatEnginesTaking, withArticle } from '../../shared/engine-switch.mjs';
 import { CODEX_PRICES, codexCachedRate, listPriceFor } from '../list-prices.mjs';

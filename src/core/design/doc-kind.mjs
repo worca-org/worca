@@ -3,6 +3,7 @@
 // document's head outside `build`, and the contents list it makes from the sections' headings. Pure: it reads no disk.
 
 import { boundedParser } from './html-scan.mjs';
+import { escapeHtml } from '../../shared/html.mjs';
 
 /** A document's printed page: the column width in CSS px at 96 dpi, and the `@page` size keyword. */
 export const PAGE_SIZES = Object.freeze({
@@ -80,8 +81,6 @@ const HEADINGS = new Map([['h2', 2], ['h3', 3]]);
 const SKIP = new Set(['svg', 'template', 'math']);
 const MAX_HEADING_TEXT = 160;
 const MAX_ENTRIES = 200;
-const HTML_ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => HTML_ESC[c]);
 
 /**
  * The `<h2>` and `<h3>` headings of one section's index.html, in document order: their decoded text (whitespace

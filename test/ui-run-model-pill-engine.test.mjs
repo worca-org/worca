@@ -75,7 +75,9 @@ test('#1450: an empty node shows the observed model as the tool\'s pick, a Worca
   ] } };
   const steps = [{ nodeId: 'e1', modelUsed: 'claude-fable-5-2' }, { nodeId: 'p1', modelUsed: 'claude-sonnet-5-5' }, { nodeId: 'w1', modelUsed: 'claude-opus-5-5-20261101' }];
   const by = window.__np.stepModelByNode(stepper, 'claude', steps);
-  assert.match(window.__np.stepModelPillHtml(by.e1), />Fable 5\.2 · Claude Code's pick<\/span>$/);
+  const shown = window.document.createElement('div');
+  shown.innerHTML = window.__np.stepModelPillHtml(by.e1);
+  assert.match(shown.textContent, /Fable 5\.2 · Claude Code's pick$/);
   assert.match(window.__np.stepModelPillHtml(by.e2), />Default · Claude Code decides<\/span>$/);
   assert.match(window.__np.stepModelPillHtml(by.w1), />Opus 5\.5 · Worca default<\/span>$/);
   assert.doesNotMatch(window.__np.stepModelPillHtml(by.w1), /title=/, 'a dated init id is the same model');

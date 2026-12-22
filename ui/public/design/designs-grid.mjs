@@ -7,6 +7,8 @@
 // window's timers are reached only through `win`.
 
 import { KIND_ICONS, kindWord, tileMeta } from './library.mjs';
+import { h } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 /** The designs shown at first, and how many more each More designs adds: two rows of five. */
 export const PAGE = 10;
@@ -21,9 +23,8 @@ const OPEN_BUILD = Object.freeze(['planning', 'building', 'integrating', 'paused
 /** A design-build frame that ends a round: the list comes again (cost, time, picture). */
 const ROUND_ENDS = Object.freeze(['done', 'stopped', 'error', 'interrupted']);
 
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** A tile's title: the design's own, else `Untitled design`. */
-const titleOf = (row) => (isObject(row) && typeof row.title === 'string' && row.title ? row.title : 'Untitled design');
+const titleOf = (row) => (isObj(row) && typeof row.title === 'string' && row.title ? row.title : 'Untitled design');
 
 let gridSeq = 0;   // ids for the grids on one page (the button's aria-controls)
 
@@ -38,7 +39,7 @@ export function filterDesigns(rows, query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows.slice();
   return rows.filter((row) => {
-    const hay = `${titleOf(row)} ${kindWord(isObject(row) ? row.kind : null)}`.toLowerCase();
+    const hay = `${titleOf(row)} ${kindWord(isObj(row) ? row.kind : null)}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }
@@ -69,12 +70,7 @@ export function shownDesigns(rows, { query = '', count = PAGE } = {}) {
  *   pushFrame: (f: object) => void, destroy: () => void}}
  */
 export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = () => Date.now() }) {
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   // The body stays hidden until the first good answer.
   const el = make('div', 'dz-designs');
@@ -174,7 +170,7 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
   }
 
   function paintList(list) {
-    const next = list.filter((d) => isObject(d) && typeof d.id === 'string' && d.id);
+    const next = list.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
     const json = JSON.stringify(next);
     if (json === painted) return;
     rows = next;
@@ -288,7 +284,7 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
       paint();
     },
     pushFrame(f) {
-      if (destroyed || !isObject(f)) return;
+      if (destroyed || !isObj(f)) return;
       if (f.type === 'design-build') {
         if (OPEN_BUILD.includes(f.status)) patchRow(f.designId, { status: f.status });
         else if (ROUND_ENDS.includes(f.status)) refetchSoon();

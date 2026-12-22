@@ -37,6 +37,15 @@ import { isSecretPath } from '../secret-paths.mjs';
 import { chatPrefs } from '../settings.mjs';
 import { runStartVerdict } from '../../shared/chat-run-start.mjs';
 import { chatReadOutside } from './outside-runs.mjs';
+import { pin as metricsPin } from './metrics-proposal.mjs';
+import { pin as policyPin } from './policy-proposal.mjs';
+import { pin as awayPin } from './away-proposal.mjs';
+import { pin as workspacePin } from './workspace-proposal.mjs';
+import { pin as actionsPin } from './actions-proposal.mjs';
+
+/** The cards whose change may leave its target out, by card type: (input, chat scope) → the input with the chat's own
+ *  target. tools.mjs reads them as deps.pins, turn.mjs before it checks the same input again. */
+export const PROPOSAL_PINS = Object.freeze({ metrics: metricsPin, policy: policyPin, away: awayPin, workspace: workspacePin, actions: actionsPin });
 
 /** Who started runs (pipelines.started_by), one row per person, most active first. Scope: a
  *  projectKey or a workspaceKey, else everything. Archived and pre-attribution (NULL) runs are
@@ -187,6 +196,8 @@ export function defaultToolDeps({ threadId, viewer = null }) {
       try { c = getThread(threadId)?.context ?? null; } catch { return null; }
       return chatScopeOf(c);
     },
+    // What a change that names no target is about, from that scope.
+    pins: PROPOSAL_PINS,
     // propose_scope_switch (P4): the child's check — the parent re-checks and mints the card. The
     // stored scope and the thread's earlier scope cards are read fresh per call; an unreadable
     // thread means no scope and no cards, an unreadable registry no projects. listProjects rows carry

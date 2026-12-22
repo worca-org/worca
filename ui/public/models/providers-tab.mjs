@@ -7,13 +7,7 @@ import { icon } from '../icons.mjs';
 import { renderCopilotRow, renderOpenRouterRow, renderEndpointRow, renderSpeechRow, renderImagesRow, renderSoundRow } from '../bridge-view.mjs';
 import { markTile } from './brand-marks.mjs';
 import { providerState, providerSummary } from './provider-state.mjs';
-
-const el = (doc, tag, cls, text) => {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
+import { h as el } from '../dom.mjs';
 
 /** Each row's name, its mark (a provider's brand mark, or a neutral glyph for a service) and its body builder. */
 const ROWS = Object.freeze({

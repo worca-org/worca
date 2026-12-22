@@ -14,6 +14,7 @@
 import { statfs } from 'node:fs/promises';
 import { prepare, getDb } from './db.mjs';
 import { AFTER_RUN_AT } from './scheduler.mjs';
+import { LIVE_SET } from '../shared/run-status.mjs';
 
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 export const FIRST_BEAT_DELAY_MS = 5_000;
@@ -24,7 +25,6 @@ export const MIN_FREE_DISK_RATIO = 0.05;
 export const PIPELINE_KEYS = Object.freeze(['running', 'waiting', 'done', 'failed', 'stopped']);
 const TODAY_KEYS = Object.freeze(['done', 'failed', 'stopped']);
 
-const ACTIVE = new Set(['created', 'starting', 'running', 'pausing']);
 // Live-list kinds that are not pipelines: they block suspension but are not counted.
 const NOT_PIPELINES = new Set(['agentgen', 'scriptbench', 'action']);
 // A pause worca can't get out of without someone (or more budget): it waits. A pause by hand
@@ -52,7 +52,7 @@ export function heartbeatConfig(env = process.env) {
 export function classifyLiveRun(r) {
   if (!r || NOT_PIPELINES.has(r.kind)) return null;
   const s = String(r.status || '').toLowerCase();
-  if (ACTIVE.has(s)) return r.pendingQuestion ? 'waiting' : 'running';
+  if (LIVE_SET.has(s)) return r.pendingQuestion ? 'waiting' : 'running';
   if (s === 'paused') {
     if (r.pendingQuestion) return 'waiting';
     return r.pauseReason && !STOP_PAUSES.has(r.pauseReason) ? 'waiting' : 'stopped';
@@ -155,7 +155,7 @@ export function buildHeartbeatBody({ liveRuns = [], dbCounts = null, version, ne
     // Anything live and not settled blocks suspension, pipeline or not (an agent generation, a
     // bench). A run waiting on a question is still `running`, so it blocks too: Away mode may
     // answer it. A paused run holds no process and doesn't.
-    if (ACTIVE.has(String(r?.status || '').toLowerCase())) active = true;
+    if (LIVE_SET.has(String(r?.status || '').toLowerCase())) active = true;
   }
   const health = Object.values(signals).some(Boolean) ? 'degraded' : 'ok';
   const suspendable = !active && !Object.values(busy).some((v) => (typeof v === 'number' ? v > 0 : !!v));

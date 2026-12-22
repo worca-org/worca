@@ -4,23 +4,22 @@
 // document and repaint in place: an unchanged part keeps its nodes. Runs 6 to 8 mount them; the stylesheet is
 // runs/run-overview.css (the `rov-` classes).
 import { isSafeHref } from './actions-view.mjs';
+import { button, h as node, setHidden, setText } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { ledgerRows, rowMs } from './graph/run-decor.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 /** A link the page may follow: an in-app route (`#…`) or http(s). */
 const okHref = (u) => typeof u === 'string' && (/^#/.test(u) || isSafeHref(u));
 /** A whole finite count of at least 0, else 0. */
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
-const plural = (n, w, ws = `${w}s`) => `${n} ${n === 1 ? w : ws}`;
-const setText = (el, text) => { const t = String(text ?? ''); if (el.textContent !== t) el.textContent = t; };
 const setData = (el, key, v) => {
   const t = String(v ?? '');
   if (!t) { if (key in el.dataset) delete el.dataset[key]; } else if (el.dataset[key] !== t) el.dataset[key] = t;
 };
-const setHidden = (el, hide) => { if (el.hidden !== !!hide) el.hidden = !!hide; };
 
 // ── C2: the Progress card ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -173,7 +172,7 @@ let needSeq = 0;
 function needParts(host) {
   const doc = host.ownerDocument;
   const kid = (p, cls) => [...p.children].find((c) => c.classList.contains(cls)) || null;
-  const make = (tag, cls) => { const e = doc.createElement(tag); e.className = cls; return e; };
+  const make = (tag, cls) => node(doc, tag, cls);
   let ic = kid(host, 'rov-need-ic');
   let tx = kid(host, 'rov-need-tx');
   let acts = kid(host, 'rov-need-acts');
@@ -212,7 +211,7 @@ function detailsBody(doc, details, h) {
 /** One action's control. `primary` says whether it may wear the row's one primary look. */
 function needControl(doc, a, { need, h, row, primary }) {
   const act = (id, el, action) => { if (typeof h.onAct === 'function') h.onAct(id, el, action, row); };
-  const label = (el) => { const t = doc.createElement('span'); t.textContent = a.label; el.append(t); return el; };
+  const label = (el) => { el.append(node(doc, 'span', null, a.label)); return el; };
   const common = (el) => {
     el.dataset.act = a.id;
     if (a.title) el.title = a.title;
@@ -220,7 +219,7 @@ function needControl(doc, a, { need, h, row, primary }) {
     if (a.disabled) { if (el.tagName === 'A') el.setAttribute('aria-disabled', 'true'); else el.disabled = true; }
     return el;
   };
-  const button = (cls) => { const b = doc.createElement('button'); b.type = 'button'; b.className = cls; return b; };
+  const press = (cls) => button(doc, null, { cls });
   if (a.kind === 'link' || a.kind === 'chev') {
     const href = a.id === 'details' ? '' : linkHref(a.href) || linkHref(typeof h.hrefOf === 'function' ? h.hrefOf(a) : '');
     let el;
@@ -229,7 +228,7 @@ function needControl(doc, a, { need, h, row, primary }) {
       el.className = 'rov-link';
       el.setAttribute('href', href);
       if (a.download) el.setAttribute('download', a.download);
-    } else el = button('link-btn rov-link');
+    } else el = press('link-btn rov-link');
     label(el);
     if (a.kind === 'chev') el.append(icon(doc, 'chevron', 14));
     common(el);
@@ -250,7 +249,7 @@ function needControl(doc, a, { need, h, row, primary }) {
   if (a.kind === 'switch') {
     const wrap = doc.createElement('label');
     wrap.className = 'rov-watch';
-    const sw = button(a.checked ? 'switch on' : 'switch');
+    const sw = press(a.checked ? 'switch on' : 'switch');
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(!!a.checked));
     sw.setAttribute('aria-label', 'Watch this pull request');
@@ -262,9 +261,9 @@ function needControl(doc, a, { need, h, row, primary }) {
     return wrap;
   }
   if (a.kind === 'split') {
-    const main = common(label(button(primary ? 'btn btn-primary' : 'btn')));
+    const main = common(label(press(primary ? 'btn btn-primary' : 'btn')));
     main.addEventListener('click', () => { if (!main.disabled) act(a.id, main, a); });
-    const caret = button(primary ? 'btn btn-icon btn-primary' : 'btn btn-icon');
+    const caret = press(primary ? 'btn btn-icon btn-primary' : 'btn btn-icon');
     caret.dataset.act = `${a.id}-more`;
     caret.setAttribute('aria-haspopup', 'menu');
     caret.setAttribute('aria-expanded', 'false');
@@ -283,7 +282,7 @@ function needControl(doc, a, { need, h, row, primary }) {
     split.append(main, caret);
     return split;
   }
-  const el = common(label(button(a.kind === 'primary' && primary ? 'btn btn-primary' : 'btn')));
+  const el = common(label(press(a.kind === 'primary' && primary ? 'btn btn-primary' : 'btn')));
   el.addEventListener('click', () => { if (!el.disabled) act(a.id, el, a); });
   return el;
 }

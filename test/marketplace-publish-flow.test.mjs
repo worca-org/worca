@@ -19,6 +19,7 @@ import { writeMarketplaces } from '../src/core/marketplaces.mjs';
 import { stripHostCredentials } from '../src/core/host-credentials.mjs';
 import { exportWorkflowToMarketplace, _testing } from '../src/core/marketplace-publish.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 useGitSandbox(before, after);                                // empty global git config → commits as Worca
@@ -345,7 +346,9 @@ test('Azure DevOps marketplace without push access → FORK_FAILED, nothing push
 test('dry run: files, index change and PR body — no fork, no push, no PR', async () => {
   const { bare, fork } = await makeMarket();
   const calls = stub({ bare, fork, canPush: false });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme', dryRun: true });
+  // A git hook's own index in the environment is not the clone's.
+  const r = await withEnv({ GIT_INDEX_FILE: join(await tmp('mkt-hook-'), 'nowhere', 'index') },
+    () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme', dryRun: true }));
   assert.equal(r.status, 'dry-run');
   assert.equal(r.pushTo, 'fork');
   assert.ok(r.files.created.includes('plugins/shared-flow/worca-cc-plugin.json'));

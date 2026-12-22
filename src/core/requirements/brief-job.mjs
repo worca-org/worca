@@ -19,6 +19,7 @@ import { defaultBranchRef, commitOf, isAncestor } from '../worktree.mjs';
 import { commitsAhead, commitFilesSince } from '../git-info.mjs';
 import { capabilities } from '../helper-call/profiles.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
+import { andList } from '../../shared/text.mjs';
 import { RequirementsError } from './spec.mjs';
 import { briefDefault, checkChoice, scopeOf } from './feature-model.mjs';
 import { RoundError } from './round.mjs';
@@ -67,7 +68,6 @@ export const isBriefBusy = (scopeType, scopeKey) => jobs.has(jobKey(scopeType, s
 export const briefSettled = (scopeType, scopeKey) => jobs.get(jobKey(scopeType, scopeKey)) || Promise.resolve();
 
 const coded = (code, msg) => Object.assign(new Error(msg), { code });
-const joinAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const byKey = (a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey > b.projectKey ? 1 : 0);
 const hasGit = (dir) => { try { return !!dir && existsSync(join(dir, '.git')); } catch { return false; } };
 const scratchDir = () => { const d = join(worcaHome(), 'tmp', 'requirements'); mkdirSync(d, { recursive: true }); return d; };
@@ -307,7 +307,7 @@ export async function makeBrief(scopeType, scopeKey, { by = null, choice = null 
   const slow = target.slow || [];
   // A workspace member still unread after the press's probe budget is refused by name: a brief made from the rest
   // would later say that member "joined after this brief".
-  if (scopeType === 'workspace' && slow.length) throw new RequirementsError('CONFLICT', `Worca could not read ${joinAnd(slow)} in time. Try again.`);
+  if (scopeType === 'workspace' && slow.length) throw new RequirementsError('CONFLICT', `Worca could not read ${andList(slow)} in time. Try again.`);
   if (!target.dirs.length) {
     if (slow.length) throw new RequirementsError('CONFLICT', 'Worca could not read the repository in time. Try again.');
     throw new RequirementsError('CONFLICT', 'There is no repository to look at.');

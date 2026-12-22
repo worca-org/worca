@@ -5,6 +5,7 @@
 import { icon } from '../icons.mjs';
 import { createMoveSelect, FALLBACK_ERROR } from './move-select.mjs';
 import { openProjectsPopover } from './projects-popover.mjs';
+import { h } from '../dom.mjs';
 
 /** How many projects' statuses load at once when the section opens, to find a status that is gone (§8, board 5 E). */
 export const STATUS_LOADS = 4;
@@ -39,7 +40,7 @@ let instances = 0;   // two sections on one page (the same source twice) never s
  *   profile?:string|null, tracker?:string, popHost?:Element|null}} o
  */
 export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null, tracker = 'the tracker', popHost = null }) {
-  const mk = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const mk = (tag, cls, text) => h(doc, tag, cls, text);
   const enc = encodeURIComponent;
   const base = `/api/plugins/${enc(plugin)}/ticket-updates`;
   const query = `sourceId=${enc(sourceId)}${profile ? `&profile=${enc(profile)}` : ''}`;

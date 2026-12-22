@@ -7,19 +7,13 @@ import { renderNeedsGit, channelBadge } from '../plugins-view.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 import { renderSetupFields } from './setup-fields.mjs';
+import { h as make } from '../dom.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 export const INSTALL_STEPS = ['Review', 'Install', 'Set up', 'Done'];
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** The meta line of one Adds row, per kind; it keeps today's consent facts (renderInstallConsent, LC-P4-4). */
 const ROW = {

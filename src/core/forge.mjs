@@ -4,20 +4,11 @@
 import { isAzureHost, parseAzurePath, parseAzurePrUrl, parseAzureWorkItemUrl } from '../shared/azure-remote.mjs';
 import { parseBitbucketIssueUrl, parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
 import { parseBitbucketServerPrUrl } from '../shared/bitbucket-server-remote.mjs';
+import { parseGithubPrUrl } from '../shared/github-remote.mjs';
 import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
+export { parseGithubPrUrl };
 
 export const FORGE_LABEL = Object.freeze({ github: 'GitHub', azure: 'Azure DevOps', bitbucket: 'Bitbucket', 'bitbucket-server': 'Bitbucket Server' });
-
-export function parseGithubPrUrl(value) {
-  if (typeof value !== 'string') return null;
-  const m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)$/.exec(value);
-  if (!m) return null;
-  const [, owner, repo, raw] = m;
-  if (!owner || !repo || owner.includes('@')) return null;
-  const number = Number(raw);
-  if (!Number.isSafeInteger(number)) return null;
-  return { owner, repo, number, url: `https://github.com/${owner}/${repo}/pull/${number}` };
-}
 
 /** A github.com issue web URL (…/issues/<n>, then optionally /, ?… or #…) → { host, owner, repo, number } | null. */
 export function parseGithubIssueUrl(value) {
@@ -42,10 +33,9 @@ export function linkTargetOf(url) {
   try {
     if (typeof url !== 'string') return null;
     const text = url.trim();
-    const pr = /^https:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/i.exec(text);
-    if (pr) {
-      return !pr[1].includes('@') && posInt(pr[3]) ? { kind: 'repo', host: 'github.com', owner: pr[1], repo: pr[2] } : null;
-    }
+    // https only, like the parsers of the other hosts below.
+    const pr = /^https:/i.test(text) ? parseGithubPrUrl(text, { lenient: true }) : null;
+    if (pr) return { kind: 'repo', host: 'github.com', owner: pr.owner, repo: pr.repo };
     const issue = parseGithubIssueUrl(text);
     if (issue) return { kind: 'repo', host: issue.host, owner: issue.owner, repo: issue.repo };
     const az = parseAzurePrUrl(text);
@@ -152,20 +142,16 @@ export const REST_PR_FORGES = new Set(['azure', 'bitbucket', 'bitbucket-server']
 /** The forge of a persisted pr_url. Also the Watch PR gate (#619, #1792): every forge it names has a watch
  *  client, so a PR URL with a forge can be watched. */
 export function forgeOfPrUrl(url) {
-  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/i.test(String(url || ''))) return 'github';
+  if (parseGithubPrUrl(url, { lenient: true })) return 'github';
   if (parseAzurePrUrl(url)) return 'azure';
   if (parseBitbucketPrUrl(url)) return 'bitbucket';
   const server = parseBitbucketServerPrUrl(url);
   return server && isBitbucketServerHost(server.host) ? 'bitbucket-server' : null;
 }
 
-/** PR number from a GitHub (/pull/N), Azure DevOps (/pullrequest/N) or Bitbucket (/pull-requests/N) URL, else null. */
+/** The number in a PR URL of a host prIdentity knows, else of any host that writes /pull/N (GitHub Enterprise), else null. */
 export function prNumberFromUrl(url) {
-  const az = parseAzurePrUrl(url);
-  if (az) return az.number;
-  const bb = parseBitbucketPrUrl(url);
-  if (bb) return bb.number;
-  return Number((/\/pull\/(\d+)/.exec(String(url || '')) || [])[1]) || null;
+  return prIdentity(url)?.number ?? (Number((/\/pull\/(\d+)/.exec(String(url || '')) || [])[1]) || null);
 }
 
 const posInt = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
@@ -174,10 +160,10 @@ const posInt = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n
  *  the visualstudio.com spelling do not change it) | null for an unsupported host or a bad number. */
 export function prIdentity(url) {
   const text = String(url ?? '').trim();
-  const gh = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(text);
+  const gh = parseGithubPrUrl(text, { lenient: true });
   if (gh) {
-    const number = posInt(gh[3]);
-    return number ? { forge: 'github', owner: gh[1], repo: gh[2], number, key: `github.com/${gh[1]}/${gh[2]}/pull/${number}`.toLowerCase() } : null;
+    const { owner, repo, number } = gh;
+    return { forge: 'github', owner, repo, number, key: `github.com/${owner}/${repo}/pull/${number}`.toLowerCase() };
   }
   const az = parseAzurePrUrl(text);
   if (az) {

@@ -13,6 +13,8 @@ import { SOUND_SERVICE, SOUND_LIMITS, voiceUsd, musicUsd } from '../shared/sound
 import { maskStoredSecret, soundConfig, resolveProviderSecret } from './settings.mjs';
 import { modelEnvRef, envFlag } from './model-env.mjs';
 import { brokerEnabled } from './broker-client.mjs';
+import { abortError } from './async-util.mjs';
+import { isMaskedEcho } from '../shared/is.mjs';
 
 // The reasons a SoundError carries (SPEC §7, word for word).
 const NOT_SET_UP = 'ElevenLabs is not set up';
@@ -43,7 +45,7 @@ export class SoundError extends Error {
   constructor(message, status = 502) { super(message); this.name = 'SoundError'; this.status = status; }
 }
 
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+const stopError = () => abortError('This operation was aborted');
 const notSound = () => new SoundError(NOT_SOUND, 502);
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(x) ? x : lo));
 const isHttps = (u) => {
@@ -94,7 +96,7 @@ async function call(path, { key, method, query, body, read, fetch, signal, sleep
   const send = fetch ?? globalThis.fetch;
   const fetchImpl = (url, init) => send(url, { ...init, redirect: 'error' });
   const attempt = async () => {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const deadline = AbortSignal.timeout(timeoutMs);
     try {
       const res = await elevenFetch(path, {
@@ -103,7 +105,7 @@ async function call(path, { key, method, query, body, read, fetch, signal, sleep
       });
       return await read(res);
     } catch (e) {
-      if (signal?.aborted) throw abortError();
+      if (signal?.aborted) throw stopError();
       if (deadline.aborted) throw new SoundError(TOO_SLOW, 504);
       if (e instanceof ElevenError || e instanceof SoundError) throw e;
       throw notSound();
@@ -137,7 +139,7 @@ const aboutOf = (v) => [v.gender, v.accent, v.description].filter(nonEmpty).join
  */
 export async function listVoices({ key, fetch, signal, mock, sleep, timeoutMs = SOUND_LIMITS.voiceCallMs } = {}) {
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     return MOCK_VOICES.map((v) => ({ ...v }));
   }
   const k = keyOf(key);
@@ -173,7 +175,7 @@ export async function speak({ text, voiceId, previousText, nextText, fetch, sign
   const costUsd = voiceUsd(chars);
   const timing = (words) => words.map(({ w, t0, t1 }) => ({ w, t0, t1 }));
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const est = estimateWords(text, MOCK_WPS);
     const bytes = silentWav(est.dur);
     return { bytes, ext: 'wav', seconds: audioInfo(bytes).seconds, words: timing(est.words), chars, costUsd, model: VOICE_MODEL };
@@ -206,7 +208,7 @@ export async function compose({ prompt, seconds, fetch, signal, mock, key, sleep
   const length = clamp(seconds, SOUND_LIMITS.musicMinSec, SOUND_LIMITS.musicMaxSec);
   const made = (bytes, info) => ({ bytes, ext: info.ext, seconds: info.seconds, costUsd: musicUsd(info.seconds), model: MUSIC_MODEL });
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const bytes = silentWav(length);
     return made(bytes, audioInfo(bytes));
   }
@@ -298,7 +300,7 @@ export async function testSound(typed = {}, fetch) {
   try {
     stored = soundConfig().apiKey;
     const t = typed && typeof typed === 'object' && typeof typed.apiKey === 'string' ? typed.apiKey.trim() : '';
-    if (t && t !== stored && !t.startsWith('••')) {
+    if (t && t !== stored && !isMaskedEcho(t)) {
       if (modelEnvRef(t)) return { ok: false, message: VAR_REFUSED };
       key = t;
     }

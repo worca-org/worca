@@ -9,6 +9,7 @@ import { addProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { writeTeamMetricsPrefs } from '../src/core/config.mjs';
 import { enableTeamMetrics, discoverProject, listOutbox, outboxDir, flushSlug, setRecordMyRuns, _testing as syncTesting } from '../src/core/metrics/sync.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import { recordRunMetrics, _testing as recordTesting } from '../src/core/metrics/record.mjs';
 import { readRunLedger } from '../src/core/metrics/ledger.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -18,7 +19,7 @@ const root = tmpDir('worca-metrics-rec-');
 useGitSandbox(before, after);   // FIRST (§5.12)
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { syncTesting.reset(); recordTesting.reset(); });
+afterEach(() => { syncTesting.reset(); teamGit.reset(); recordTesting.reset(); });
 
 let gw, co, coBare;
 before(async () => {
@@ -79,9 +80,9 @@ test('"Record my runs" off → nothing recorded, ledger says skipped', { skip },
 test('the terminal hook never rediscovers a stale cache (no network at run end)', { skip }, async () => {
   writeTeamMetricsPrefs(projectKey(gw), { checkedAt: '2020-01-01T00:00:00Z' });   // very stale, still enabled
   let networkCalls = 0;
-  syncTesting.setGit(async (cwd, args, opts) => {
+  teamGit.setGit(async (cwd, args, opts) => {
     if (args.includes('ls-remote') || args.includes('fetch') || args.includes('push')) networkCalls++;
-    return syncTesting.defaultGit(cwd, args, opts);
+    return teamGit.defaultGit(cwd, args, opts);
   });
   recordTesting.setScheduleFlush(() => null);
   const r = await recordRunMetrics(fakeHarness({ projectDir: gw, runId: 'runN0001' }), { status: 'done' });

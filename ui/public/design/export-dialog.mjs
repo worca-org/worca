@@ -9,10 +9,11 @@
 import { createFlyout } from '../side-flyout.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { button, h as el, svg } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { PDF_KINDS, exportStem } from '../../../src/shared/design-names.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 // The mockup's own icons, drawn at 16px with its 1.75 stroke.
 const MENU_ICONS = {
   html: [['path', { d: 'M12 4v11M7 11l5 5 5-5M5 20h14' }]],
@@ -38,8 +39,7 @@ const NO_PROJECTS = 'No projects yet';
 
 let seq = 0;   // ids for the menus and dialog titles on one page
 
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-const errorOf = (body, fallback) => (isObject(body) && typeof body.error === 'string' && body.error ? body.error : fallback);
+const errorOf = (body, fallback) => (isObj(body) && typeof body.error === 'string' && body.error ? body.error : fallback);
 
 /**
  * How far a video's render is, as the dialog's bar shows it: whole per cent of its frames, rounded down (100 only
@@ -86,8 +86,8 @@ export function decodeProblems(header) {
 /** `{total, shown: [{ref, why}]}` as the server sends it (the header's JSON, a video job's `problems`); anything else
  *  is nothing left out. */
 function readProblems(v) {
-  if (!isObject(v) || !Number.isInteger(v.total) || v.total < 0 || !Array.isArray(v.shown)) return { total: 0, shown: [] };
-  const shown = v.shown.filter((p) => isObject(p) && typeof p.ref === 'string')
+  if (!isObj(v) || !Number.isInteger(v.total) || v.total < 0 || !Array.isArray(v.shown)) return { total: 0, shown: [] };
+  const shown = v.shown.filter((p) => isObj(p) && typeof p.ref === 'string')
     .map((p) => ({ ref: p.ref, why: typeof p.why === 'string' ? p.why : '' }));
   return { total: Math.max(v.total, shown.length), shown };
 }
@@ -145,21 +145,10 @@ export function saveBlob(name, blob, doc = globalThis.document) {
  */
 export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor, showAfterMs = 300, pollMs = 1000, save = saveBlob }) {
   const Abort = win?.AbortController ?? globalThis.AbortController;
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const button = (cls, text, onClick) => {
-    const b = make('button', cls, text);
-    b.type = 'button';
-    b.addEventListener('click', onClick);
-    return b;
-  };
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
   const design = () => {
     const d = getDesign?.();
-    return isObject(d) ? d : {};
+    return isObj(d) ? d : {};
   };
   const post = (body, signal) => fetchFn(`/api/design/${encodeURIComponent(design().id)}/export`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
@@ -170,6 +159,8 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
   let job = null;   // the download in flight: { format, ctl, timer }
   let film = null;  // a video's MP4 in flight: { ctl, timer, base }, from its start until its file is saved
   let dlg = null;   // the open dialog: { type, modal, h, body, status, actions, guard, opener, ... }
+
+  const menuIcon = (id) => svg(doc, 'svg', SVG_ATTRS, MENU_ICONS[id].map(([tag, map]) => svg(doc, tag, map)));
 
   // The head's trigger and its menu, as the mockup builds them.
   const trigger = make('button', 'btn');
@@ -209,17 +200,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
   }
   anchor.append(trigger, menu);
   const fly = createFlyout({ doc, win, trigger, menu, mode: 'down', inside: (t) => !!t.closest?.('.dz-hud') });
-
-  function menuIcon(id) {
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    for (const [k, v] of Object.entries(SVG_ATTRS)) svg.setAttribute(k, v);
-    for (const [tag, attrs] of MENU_ICONS[id]) {
-      const n = doc.createElementNS(SVG_NS, tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-      svg.append(n);
-    }
-    return svg;
-  }
 
   /** A `.viewer-modal > .card` dialog: the title on top, the status line and the buttons at the foot. `busy()` (the
    *  guard's rule) holds Escape and the dialog's own Cancel while a request that writes is out. */
@@ -274,14 +254,15 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     d.h.textContent = LABELS[format];
     d.body.replaceChildren();
     setStatus(d, BUSY);
-    d.actions.replaceChildren(button('btn', 'Cancel', cancel));
+    d.actions.replaceChildren(button(doc, 'Cancel', { cls: 'btn', onClick: cancel }));
     focusIn(d);
   }
   function paintRefusal(d, format, text) {
     d.h.textContent = LABELS[format];
     d.body.replaceChildren();
     setStatus(d, text, true);
-    d.actions.replaceChildren(button('btn', 'Close', () => shut()), button('btn btn-primary', 'Try again', () => { void run(format); }));
+    d.actions.replaceChildren(button(doc, 'Close', { cls: 'btn',
+      onClick: () => shut() }), button(doc, 'Try again', { variant: 'primary', onClick: () => { void run(format); } }));
     focusIn(d);
   }
   /** The bar of a video's render at `pct` of 100. It is made once per dialog and kept from answer to answer, so its
@@ -311,7 +292,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     filmBar(d, status ? filmPercent(status.done, status.total) : 0);
     const line = !status ? FILM_STARTING : status.state === 'queued' ? FILM_WAITING : FILM_RENDERING;
     if (d.status.textContent !== line) setStatus(d, line);
-    if (d.actions.firstChild?.textContent !== 'Stop') d.actions.replaceChildren(button('btn', 'Stop', cancel));
+    if (d.actions.firstChild?.textContent !== 'Stop') d.actions.replaceChildren(button(doc, 'Stop', { cls: 'btn', onClick: cancel }));
     focusIn(d);
   }
   function paintProblems(d, problems) {
@@ -327,7 +308,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     const more = problems.total - problems.shown.length;
     if (more > 0) d.body.append(make('p', 'dsx-more', `and ${more} more`));
     setStatus(d, '');
-    d.actions.replaceChildren(button('btn btn-primary', 'Close', () => shut()));
+    d.actions.replaceChildren(button(doc, 'Close', { variant: 'primary', onClick: () => shut() }));
     focusIn(d);
   }
 
@@ -371,7 +352,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       const body = await bodyOf(res);
       if (!live()) return;
       if (!res.ok) { refuse(errorOf(body, DROPPED)); return; }
-      const state = isObject(body) ? body.state : null;
+      const state = isObj(body) ? body.state : null;
       if (state === 'queued' || state === 'rendering') {
         paintFilm(downloadDialog('mp4'), body);
         mine.timer = win.setTimeout(async () => {
@@ -483,11 +464,11 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
 
     let projects = null;   // the projects that exist, once loaded
     let asked = null;      // the {projectKey, subdir} the shown collisions were found for, and their list's key
-    const cancelBtn = button('btn', 'Cancel', () => d.guard.cancel());
-    const go = button('btn btn-primary', 'Copy', () => {
+    const cancelBtn = button(doc, 'Cancel', { cls: 'btn', onClick: () => d.guard.cancel() });
+    const go = button(doc, 'Copy', { variant: 'primary', onClick: () => {
       if (state === 'done') shut();
       else void copy();
-    });
+    } });
     d.actions.replaceChildren(cancelBtn, go);
     const paintGo = () => {
       const done = state === 'done';
@@ -544,16 +525,16 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       }
       if (dlg !== d) return;
       clearCollisions();
-      if (res?.ok && isObject(answer) && answer.ok === true) {
+      if (res?.ok && isObj(answer) && answer.ok === true) {
         state = 'done';
         const n = Number(answer.files) || 0;
         setStatus(d, `Copied ${n} ${n === 1 ? 'file' : 'files'} to ${String(answer.target ?? body.subdir)}`);
-      } else if (res?.status === 409 && isObject(answer) && answer.code === 'exists' && !sameTarget(body)) {
+      } else if (res?.status === 409 && isObj(answer) && answer.code === 'exists' && !sameTarget(body)) {
         // The target changed while it was asked (the fields are fixed meanwhile, so only a script can): the answer is
         // about a folder no longer on screen.
         state = 'idle';
         setStatus(d, '');
-      } else if (res?.status === 409 && isObject(answer) && answer.code === 'exists') {
+      } else if (res?.status === 409 && isObj(answer) && answer.code === 'exists') {
         state = 'exists';
         asked = { projectKey: body.projectKey, subdir: body.subdir, key: typeof answer.collisionsKey === 'string' ? answer.collisionsKey : null };
         const names = Array.isArray(answer.collisions) ? answer.collisions.filter((c) => typeof c === 'string') : [];
@@ -574,8 +555,8 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     try {
       const res = await fetchFn('/api/projects');
       const body = res.ok ? await res.json() : null;
-      projects = isObject(body) && Array.isArray(body.projects)
-        ? body.projects.filter((p) => isObject(p) && p.exists && typeof p.key === 'string' && p.key)
+      projects = isObj(body) && Array.isArray(body.projects)
+        ? body.projects.filter((p) => isObj(p) && p.exists && typeof p.key === 'string' && p.key)
         : null;
     } catch {
       projects = null;

@@ -1,8 +1,9 @@
 // src/core/requirements/trackers.mjs
 // The tracker connections Requirements talks to (plans/requirements-a6-design.md D1–D3, D11; plans/requirements-a61-design.md D2,
 // D15, D16): which plugin task sources say they can export or import (one cached capabilities() probe), where a scope's
-// Connection starts, how a connection is named, and the product sentence for a tracker that could not be reached. Export
-// (export.mjs) and import (import.mjs) both use these; neither owns them. The log keeps a failure's first line only (firstLine).
+// Connection starts, how a connection is named, one op through a connection, and the product sentence for a tracker that could not
+// be reached. Export (export.mjs) and import (import.mjs) both use these; neither owns them. The log keeps a failure's first line
+// only (firstLine).
 import { callSource as shimCallSource, sourceTimeoutMs as shimSourceTimeoutMs, raisedTimeoutMs } from '../plugin-shim.mjs';
 import { listTaskSources } from '../sources.mjs';
 import { readPluginsLock } from '../plugins-lock.mjs';
@@ -10,6 +11,7 @@ import { listProfiles, configStamp } from '../plugin-config.mjs';
 import { resolveProfile, listBindingsForScope } from '../source-bindings.mjs';
 import { reachReason, reachSentence } from '../source-reach.mjs';
 import { firstLine as firstErrLine } from '../../shared/error-text.mjs';
+import { RequirementsError } from './spec.mjs';
 
 /** A capability probe's time limit (D3): it runs inside every feature view, so a slow connector must not hold the page. */
 export const PROBE_TIMEOUT_MS = 10_000;
@@ -17,7 +19,7 @@ export const PROBE_TIMEOUT_MS = 10_000;
 export const PROBE_RETRY_MS = 60_000;
 
 /** The shim, or a test's stand-in (d.callSource). */
-const callOf = (d) => (d && typeof d.callSource === 'function' ? d.callSource : shimCallSource);
+export const callOf = (d) => (d && typeof d.callSource === 'function' ? d.callSource : shimCallSource);
 /** Milliseconds now, or a test's clock (d.now() → a Date or a number). */
 const msOf = (d) => (d && typeof d.now === 'function' ? Number(d.now()) : Date.now());
 
@@ -28,6 +30,37 @@ export function trackerTimeoutMs(d, conn, floorMs) {
   let declared = null;
   try { declared = lookup(conn.plugin, conn.sourceId); } catch { /* the floor stands */ }
   return raisedTimeoutMs(floorMs, declared);
+}
+
+/**
+ * One op through the connection, in `floorMs` (trackerTimeoutMs). `verb` is what the caller does with the tracker, for the log and
+ * for an op the connector no longer has (a cached "yes", then a downgrade). Any other failure is the reach sentence (TRACKER, 502),
+ * which turns a message that is not product copy into a fixed phrase; the log keeps the first line only, never a plugin's
+ * stderr.
+ * @param {{floorMs: number, verb: 'export'|'import'}} how
+ */
+export async function trackerCall(d, name, conn, op, args, { floorMs, verb }) {
+  try {
+    return await callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined, op, args, timeoutMs: trackerTimeoutMs(d, conn, floorMs) });
+  } catch (err) {
+    const kind = (err && err.kind) || 'plugin';
+    console.error(`requirements: ${verb} op ${op} via ${conn.plugin}/${conn.sourceId} failed (${kind}):`, firstLine(err));
+    if (kind === 'unimplemented') throw new RequirementsError('TRACKER', `${name || 'The tracker'} cannot ${verb} any more.`, { kind: 'unimplemented' });
+    throw new RequirementsError('TRACKER', reachSentence(name, { kind, message: err && err.message }), { kind });
+  }
+}
+
+/** A field of a request: trimmed, at most `max` characters, '' when it is no text. */
+export const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+/** A tracker's list as the options of a select. */
+export const options = (v) => (Array.isArray(v) ? v.filter((x) => x && x.value != null).map((x) => ({ value: String(x.value), label: String(x.label ?? x.value) })) : []);
+
+/** The connection a request names when it is one of `trackers` (trackersWith), else BAD_REQUEST; and that tracker. */
+export function connectionFrom(body, trackers) {
+  const conn = { plugin: text(body.plugin, 64), sourceId: text(body.sourceId, 64), profile: text(body.profile, 64) || null };
+  const t = trackers.find((x) => x.plugin === conn.plugin && x.sourceId === conn.sourceId);
+  if (!t || !t.profiles.some((p) => (p.id || null) === conn.profile)) throw new RequirementsError('BAD_REQUEST', 'Choose a connection from the list.');
+  return { conn, t };
 }
 
 // D3: capabilities() answers per plugin, source id and what is installed (installOf), for the process's life ("yes" and

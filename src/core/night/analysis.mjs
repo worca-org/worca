@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { writeFilesMcpConfig } from '../engines/codex-files-mcp.mjs';
 import { redactAskText } from '../ask/redact.mjs';
+import { abortError } from '../async-util.mjs';
 
 export const NIGHT_DECIDER_SYSTEM_PROMPT = `You are worca's nightDecider. The developer is away and a run is waiting on a question they would normally answer.
 Decide as THEY would. Their stated preferences (the "Worca memory" rules below) outrank everything else.
@@ -135,7 +136,7 @@ export async function runNightAnalysis({ questions, cwd, task, planPaths, memory
   }
   // Aborted while the review was being prepared (the user answered, a pause or a stop): spawn nothing.
   if (signal?.aborted) {
-    throw Object.assign(new Error('aborted'), { name: 'AbortError', notStarted: true, costUsd: 0, priced: false, usage: {}, turnUsage: zeroTurnUsage(), turnModel: null, peakContextTokens: 0 });
+    throw Object.assign(abortError(), { notStarted: true, costUsd: 0, priced: false, usage: {}, turnUsage: zeroTurnUsage(), turnModel: null, peakContextTokens: 0 });
   }
   // Never 'cursor': its helper jobs run on Claude (model-env.mjs helperEngineFor).
   const onClaude = !engine || engine === 'claude';

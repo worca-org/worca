@@ -5,7 +5,7 @@
 import { markTile, markUrl } from '../models/brand-marks.mjs';
 import { infoTip } from '../bridge-view.mjs';
 import { welcomeFindings, teamSwitch } from './answers.mjs';
-import { el as make, button as makeButton, badge, commandBox } from './ui.mjs';
+import { el as make, button as makeButton, badge, checkAgain, commandBox } from './ui.mjs';
 
 const FAILED_BODY = 'Worca continues without it. Every step still works; nothing is filled in for you.';
 /** Found items with a mark of the icon pack that no brand-marks table names: the pack's own file. */
@@ -84,7 +84,7 @@ export function paintWelcome(ctx) {
   // ── Couldn't check this machine (no detect answer) ──
   // Each card's button carries its card's key, so the repaint after a check puts the focus back on the one pressed.
   const recheckBtn = (key) => {
-    const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b); });
+    const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b, 'welcomeCheckLine'); });
     b.disabled = !!S.claudeChecking; b.dataset.value = key;
     return b;
   };
@@ -155,14 +155,4 @@ function teamItem(ctx, el, btn) {
 function setUpProxy(ctx) {
   ctx.edit((a) => { a.network.mode = 'proxy'; }, { untest: ctx.S.answers.network.mode !== 'proxy', repaint: false });
   ctx.goTo('network');
-}
-
-/** Check again: the machine check once more (the shell's recheck replaces S.detect and repaints); a failure says why. */
-async function checkAgain(ctx, b) {
-  if (ctx.S.claudeChecking) return;
-  // In place, like the button: a repaint would replace the pressed button while it is busy.
-  ctx.set({ welcomeCheckLine: '' }, { repaint: false });
-  b.closest('.sg-body')?.querySelector('.sg-check-line')?.remove();
-  const ok = await ctx.flows.recheck({ button: b });
-  if (!ok) ctx.set({ welcomeCheckLine: ctx.S.claudeChecked });
 }

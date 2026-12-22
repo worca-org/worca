@@ -4,9 +4,10 @@
 // another member's project dir names that member as the target (one inside this member names no
 // member); `npm:` aliases consume the real package.
 
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 
 import { LIMITS } from '../../../shared/workspace-map/limits.mjs';
+import { pathInside } from '../../fs-scope.mjs';
 import { isSampleManifest } from './lib/text.mjs';
 
 const SECTIONS = Object.freeze(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']);
@@ -83,11 +84,7 @@ function localTarget(spec, rel, ctx) {
   if (hit) return hit.key;
   // A path inside this member (`file:./vendor/x`, `workspace:./packages/ui`) is an intra-member
   // dependency: it names no other member, so it carries no target.
-  const f = (p) => (FOLD ? p.toLowerCase() : p);
-  const inOwn = [ctx.member.projectDir, ctx.member.dir].filter(Boolean).some((d) => {
-    const r = relative(f(resolve(d)), f(abs));
-    return !r || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
-  });
+  const inOwn = [ctx.member.projectDir, ctx.member.dir].some((d) => pathInside(d, abs, { fold: FOLD }));
   return inOwn ? null : basename(abs).toLowerCase();
 }
 

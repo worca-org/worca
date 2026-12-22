@@ -8,6 +8,8 @@
 // the caller's memo keeps the maximum fill across frames. Supersedes node-graph v2 D15 (P12).
 import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
 import { PROGRESS_STAGES } from './graph/agent-meta.mjs';
+import { ENDED_SET } from './run-status.mjs';
+import { plural } from './text.mjs';
 
 export { PROGRESS_STAGES };
 export const STAGE_LABEL = Object.freeze({ plan: 'Plan', build: 'Build', review: 'Review', ready: 'Ready' });
@@ -26,7 +28,6 @@ const PARKED = new Set(['paused', 'pausing', 'interrupted']);
 const clamp01 = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 /** A timestamp as epoch ms: numbers pass through (token `firedAt`), strings are parsed (row `startedAt`). NaN if neither. */
 const msOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const labelOf = (n) => String(n.label || n.key || n.id);
 const sameWord = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
@@ -150,7 +151,7 @@ export function runProgress(st, memo = null) {
 
   // The P5 tail for a waiting, parked or ended run; '' while it works.
   const waitWhat = () => {
-    if (pq && !['done', 'stopped', 'error'].includes(status)) return `needs you · ${askWhat(pq)}`;
+    if (pq && !ENDED_SET.has(status)) return `needs you · ${askWhat(pq)}`;
     if (parkedWord) return parkedWord;
     if (status === 'stopped') return 'stopped';
     if (status === 'error') return 'failed';
@@ -178,7 +179,7 @@ export function runProgress(st, memo = null) {
     const { fraction } = remember(raw, 0);
     const now = keyed.filter((n) => active.has(n.id)).map(labelOf);
     let text;
-    if (pq && !['done', 'stopped', 'error'].includes(status)) text = `Needs you · ${askWhat(pq)}`;
+    if (pq && !ENDED_SET.has(status)) text = `Needs you · ${askWhat(pq)}`;
     else if (parkedWord) text = parkedWord[0].toUpperCase() + parkedWord.slice(1);
     else if (status === 'stopped') text = 'Stopped';
     else if (status === 'error') text = 'Failed';

@@ -10,9 +10,9 @@ import { listProjects } from '../projects.mjs';
 import { projectKey as storeKey } from '../store.mjs';          // the key PATCH /api/config, effective.mjs and pipeline rows use
 import { describeAwayMode, describeRun } from '../../shared/away-mode/describe.mjs';
 import { pillText } from '../../shared/away-mode/labels.mjs';
+import { ENDED_SET } from '../../shared/run-status.mjs';
 import { createAwayChangeValidator } from './away-proposal.mjs';
 
-const TERMINAL = new Set(['done', 'stopped', 'error']);
 const safe = (fn, dflt) => () => { try { return fn() ?? dflt; } catch { return dflt; } };
 
 const HELD = new Set(['paused', 'interrupted']);   // pipelines statuses where nothing is answered
@@ -21,7 +21,7 @@ function runLine({ config, toggle, hereSince, now, row, live }) {
   // Status first: liveRunEntry also returns PAUSED runs, and describeRun has no paused case,
   // so a paused marked run would otherwise read "answers after 30 min" by day.
   const status = String((live && live.status) || (row && row.status) || '');
-  if (TERMINAL.has(status)) return { state: 'never', pill: pillText('never'), reason: 'The run is over.' };
+  if (ENDED_SET.has(status)) return { state: 'never', pill: pillText('never'), reason: 'The run is over.' };
   if (HELD.has(status)) return { state: 'wait', pill: pillText('wait'), reason: 'The run is paused; nothing is answered until it is resumed.' };
   if (live && live.night) {
     const r = describeRun({ config, toggle, hereSince, now, run: { ...live.night, waiting: live.waiting === true, done: false } });
@@ -119,7 +119,7 @@ export function createAwaySwitch({ liveRun, runs, emitChanged, now = Date.now,
     if (req && req.kind === 'run') {
       if (!NIGHT_TOGGLES.includes(req.mode)) return { ok: false, error: `unknown mode "${req.mode}"` };
       const entry = liveRun(String(req.runId || ''));
-      if (!entry || !entry.orch || typeof entry.orch.setNightOverride !== 'function') return { ok: false, error: TERMINAL.has(String(req.status)) ? `the run is ${req.status}` : 'the run is not running on this machine' };
+      if (!entry || !entry.orch || typeof entry.orch.setNightOverride !== 'function') return { ok: false, error: ENDED_SET.has(String(req.status)) ? `the run is ${req.status}` : 'the run is not running on this machine' };
       try { entry.orch.setNightOverride(req.mode, actor); }
       catch (err) { return { ok: false, error: err?.code === 'NIGHT_NOT_LIVE' ? `the run is ${entry.orch.state?.status}` : (err?.message || String(err)) }; }
       const { config } = effective(entry.projectDir);

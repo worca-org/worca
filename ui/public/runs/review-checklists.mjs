@@ -4,6 +4,7 @@
 // behind one more. Pure DOM over the saved review rows (readPipelineExtras), no globals.
 import { icon } from '../icons.mjs';
 import { checklistTally, checklistTallyText } from '../../../src/shared/review/checklist.mjs';
+import { h } from '../dom.mjs';
 
 const STATUS_LABEL = Object.freeze({ met: 'Met', unmet: 'Unmet', na: 'N/A', missing: 'Not reported' });
 let seq = 0;   // aria-controls ids, unique across mounts
@@ -25,12 +26,7 @@ export function renderChecklistGroups(doc, reviews) {
     .filter((r) => r && Array.isArray(r.checklist) && r.checklist.length)
     .sort((a, b) => (Number(b.cycle) || 0) - (Number(a.cycle) || 0));
   if (!rows.length) return null;
-  const el = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const el = (tag, cls, text) => h(doc, tag, cls, text);
   // A real button that shows/hides `target` and says so through aria-expanded.
   const disclosure = (cls, label, target) => {
     const id = `shape-cl-${++seq}`;

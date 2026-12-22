@@ -3,6 +3,9 @@
 // (model-bridge-design.md §7.4). A request over the cap WAITS in FIFO order;
 // it never fails. The cap is read per acquire so a settings edit applies to
 // the next request without a restart.
+import { abortError } from '../async-util.mjs';
+
+const stopError = () => abortError('aborted while waiting for an upstream slot');
 
 export class KeyedSemaphore {
   constructor() { this.slots = new Map(); }
@@ -41,12 +44,12 @@ export class KeyedSemaphore {
         });
       };
       if (s.active < max) { grant(); return; }
-      if (signal && signal.aborted) { reject(abortError()); return; }
+      if (signal && signal.aborted) { reject(stopError()); return; }
       const entry = { limit: max, grant: null };
       const onAbort = () => {
         const i = s.queue.indexOf(entry);
         if (i !== -1) s.queue.splice(i, 1);
-        reject(abortError());
+        reject(stopError());
       };
       entry.grant = () => {
         if (signal) signal.removeEventListener('abort', onAbort);
@@ -64,10 +67,4 @@ export class KeyedSemaphore {
       next.grant();
     }
   }
-}
-
-function abortError() {
-  const e = new Error('aborted while waiting for an upstream slot');
-  e.name = 'AbortError';
-  return e;
 }

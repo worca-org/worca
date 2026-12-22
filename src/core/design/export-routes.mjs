@@ -17,6 +17,7 @@ import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { attachmentDisposition } from '../download-filename.mjs';
+import { abortError } from '../async-util.mjs';
 import { exportStem } from '../../shared/design-names.mjs';
 import {
   copyDistToProject, encodeProblems, EXPORT_FORMATS, exportHtml, ExportRefusal, printDesignPdf, readExportPlan,
@@ -39,11 +40,7 @@ const FAILED = 'Could not make the file.';
 const NO_THUMB = 'thumbnail not found';
 
 
-function abortError() {
-  const e = new Error('the person closed the connection');
-  e.name = 'AbortError';
-  return e;
-}
+const stopError = () => abortError('the person closed the connection');
 
 /**
  * Registers `POST /api/design/:id/export`, a video's `…/export/mp4` routes and `GET /api/design/:id/thumb` on `app`.
@@ -93,7 +90,7 @@ export function registerDesignExportRoutes(app, {
     // A destroyed socket never emits `drain`, and an abort that fired before the `await` never fires again: the signal
     // goes to `once`, which rejects with an AbortError either way.
     const write = async (c) => {
-      if (signal.aborted) throw abortError();
+      if (signal.aborted) throw stopError();
       start();
       if (!res.write(c)) await once(res, 'drain', { signal });
     };
@@ -110,7 +107,7 @@ export function registerDesignExportRoutes(app, {
   async function sendPdf(res, design, signal) {
     readExportPlan(design);
     const out = await queue.run(() => {
-      if (signal.aborted) throw abortError();
+      if (signal.aborted) throw stopError();
       const now = getDesign(design.id);
       if (!now) throw new ExportRefusal(404, 'not-found', 'design not found');
       requireReady(now);
@@ -119,7 +116,7 @@ export function registerDesignExportRoutes(app, {
     // The person left while it printed: a pipeline into a closed response never ends, so nothing would remove it.
     if (signal.aborted) {
       out.cleanup();
-      throw abortError();
+      throw stopError();
     }
     res.set({
       'Content-Type': 'application/pdf',

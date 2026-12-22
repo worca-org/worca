@@ -7,7 +7,6 @@ import { classifyCodexError } from '../src/core/engines/codex.mjs';
 import { classifyCopilotError } from '../src/core/engines/copilot.mjs';
 import { classifyCursorError } from '../src/core/engines/cursor.mjs';
 import { classifyGeminiError } from '../src/core/engines/gemini.mjs';
-import { classifyFamilyError } from '../src/core/engines/gemini-family.mjs';
 import { classifyQwenError } from '../src/core/engines/qwen.mjs';
 import { classifyGooseError } from '../src/core/engines/goose.mjs';
 import { classifyOpencodeError } from '../src/core/engines/opencode.mjs';
@@ -21,7 +20,7 @@ const CLASSIFIERS = {
   copilot: classifyCopilotError,
   cursor: classifyCursorError,
   gemini: classifyGeminiError,
-  'gemini-family': classifyFamilyError,
+  qwen: classifyQwenError,
   goose: classifyGooseError,
   opencode: classifyOpencodeError,
 };
@@ -60,7 +59,7 @@ test('each adapter keeps its own extra words at the shared step', () => {
     [classifyGeminiError, 'RESOURCE_EXHAUSTED', 'rate_limit'],
     [classifyGeminiError, 'other side closed', 'network'],
     [classifyGeminiError, 'Your organization\'s prepaid balance is insufficient', 'quota'],
-    [classifyFamilyError, 'RESOURCE_EXHAUSTED', 'rate_limit'],
+    [classifyQwenError, 'RESOURCE_EXHAUSTED', 'rate_limit'],
     [classifyGooseError, 'Credits exhausted', 'quota'],
     [classifyGooseError, 'error sending request for url', 'network'],
   ];
@@ -68,10 +67,6 @@ test('each adapter keeps its own extra words at the shared step', () => {
   // Those words stay the adapter's own.
   assert.equal(classifyCursorError('RESOURCE_EXHAUSTED'), null);
   assert.equal(classifyCopilotError('error sending request for url'), null);
-});
-
-test('qwen classifies through the gemini family', () => {
-  assert.equal(classifyQwenError, classifyFamilyError);
 });
 
 test('a 429 that names a per-minute quota is a rate limit on goose and opencode too, not an empty account', () => {

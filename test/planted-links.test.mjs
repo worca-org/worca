@@ -6,7 +6,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -19,6 +19,8 @@ import { saveSpecToCheckout, specFileName } from '../src/core/requirements/save.
 import { appendGitExclude, gitExcludeFile, writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { materializeSkillMount } from '../src/core/skills-registry/mount.mjs';
 import { approveCommittedMcp } from '../src/core/mcpjson-approval.mjs';
+import { agentIdentityFor } from '../src/core/agent-pool.mjs';
+import { awayPeopleFile, setPersonNightModeToggle } from '../src/core/settings.mjs';
 
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' };
@@ -221,6 +223,26 @@ test('an engine\'s config is not written or cleared through a checkout swapped f
   }
 });
 
+test('who is away and which agent user a person has are for the server\'s own user to read', POSIX, async () => {
+  const home = tmpDir('worca-owner-only-');
+  const env = { HOME: home, USERPROFILE: home, WORCA_AWAY_PER_PERSON: '1' };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const umask = process.umask(0o002);   // the hosted server's group may write
+  try {
+    Object.assign(process.env, env);
+    assert.equal(await setPersonNightModeToggle('ada@acme.dev', 'on'), true);
+    const pool = join(home, 'agent-pool.json');
+    agentIdentityFor('ada@acme.dev', { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/data/agent-home', WORCA_AGENT_GID: '1001',
+      WORCA_AGENT_POOL: 'worca-agent-01', WORCA_AGENT_HOMES: '/data/agent-homes' }, { file: pool });
+    assert.deepEqual(JSON.parse(readFileSync(awayPeopleFile(), 'utf8')), { 'ada@acme.dev': { toggle: 'on' } });
+    assert.deepEqual(JSON.parse(readFileSync(pool, 'utf8')), { people: { 'ada@acme.dev': 'worca-agent-01' } });
+    for (const file of [awayPeopleFile(), pool]) assert.equal(statSync(file).mode & 0o777, 0o600, basename(file));
+  } finally {
+    process.umask(umask);
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});
+
 // ── every plain write ────────────────────────────────────────────────────────
 // A plain write follows a link and waits on a pipe. Into a folder an agent can write in, Worca writes with fs-atomic.mjs
 // (a file made whole beside the old one), appendRegularFile, or in inRealFolder. This lists every plain write that is
@@ -238,16 +260,16 @@ const PLAIN_WRITES = {
     'src/core/workflow-tests/result.mjs': 1, 'ui/routes/models/export-plugin.mjs': 2,
   },
   'Worca\'s own home, where no agent writes': {
-    'src/cli/container-hardened.mjs': 1, 'src/cli/container-mounts.mjs': 2, 'src/cli/container.mjs': 4, 'src/core/agent-gen.mjs': 1, 'src/core/agent-pool.mjs': 1,
+    'src/cli/container-hardened.mjs': 1, 'src/cli/container-mounts.mjs': 2, 'src/cli/container.mjs': 4, 'src/core/agent-gen.mjs': 1,
     'src/core/ask/web-deps.mjs': 1, 'src/core/design/read-bundle.mjs': 1, 'src/core/engines/project-files.mjs': 1, 'src/core/exec-env/box-image.mjs': 1,
-    'src/core/git-free/plugin-repo.mjs': 5, 'src/core/git-free/team-branch.mjs': 2, 'src/core/marketplaces.mjs': 1, 'src/core/memory-proposals.mjs': 1,
-    'src/core/memory-store.mjs': 3, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1, 'src/core/metrics/lock.mjs': 1,
+    'src/core/git-free/plugin-repo.mjs': 5, 'src/core/git-free/team-branch.mjs': 2,
+    'src/core/memory-store.mjs': 2, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1, 'src/core/metrics/lock.mjs': 1,
     'src/core/metrics/shared-actors.mjs': 1, 'src/core/metrics/sync.mjs': 6, 'src/core/migrate-fs-to-db.mjs': 1, 'src/core/nogit-stub.mjs': 1,
-    'src/core/plugins-lock.mjs': 1, 'src/core/policy/sync.mjs': 3, 'src/core/run-slots.mjs': 1, 'src/core/script-store.mjs': 1, 'src/core/settings.mjs': 1,
+    'src/core/policy/sync.mjs': 3, 'src/core/run-slots.mjs': 1,
     'src/core/skills-registry/library.mjs': 1, 'src/core/speech-assets.mjs': 1, 'src/core/terminal/shell.mjs': 1, 'src/core/workflow-tests/before-run.mjs': 2,
     'src/core/workflow-tests/connectors.mjs': 1, 'src/core/workflow-tests/try-guard-env.mjs': 1,
   },
-  'a file the person at the terminal named, or a folder they chose to save into': { 'src/cli/worca-cc.mjs': 3, 'src/core/workflow-export.mjs': 3 },
+  'a file the person at the terminal named, or a folder they chose to save into': { 'src/cli/worca-cc.mjs': 3, 'src/core/workflow-export.mjs': 2 },
   'runs as the agent, not as the server': {
     'src/core/engines/chat-probe-mcp.mjs': 1, 'src/core/file-read-guard-cli.mjs': 1, 'src/core/memory-usage-hook.mjs': 2, 'src/core/workflow-tests/settings-canary.mjs': 1,
     'src/core/workflow-tests/try-guard.mjs': 1,
@@ -281,7 +303,7 @@ test('the modules that read a run\'s folder or a checkout read through the guard
     'engines/try-log-redaction', 'run-log', 'directions', 'results', 'overview-agent',
     'run-context', 'store', 'workspaces', 'worktree', 'git-pointer', 'git-lock', 'in-base', 'checkout', 'git-info', 'git-sync', 'draft-release', 'dep-seed',
     'house-brief', 'human-backfill', 'migrate-fs-to-db', 'artifacts', 'script-bench', 'chat-links', 'tool-folder', 'dev-server', 'workspace-import', 'workflow-export',
-    'auto/fingerprint', 'git-free/team-repo', 'repo-readiness/facts', 'requirements/save', 'engines/gemini-family', 'exec-env/git-transfer', 'exec-env/remote-env',
+    'auto/fingerprint', 'git-free/team-repo', 'repo-readiness/facts', 'requirements/save', 'engines/turn', 'engines/qwen', 'exec-env/git-transfer', 'exec-env/remote-env',
     'workflow-tests/project-copy', 'workflow-tests/project-claude-settings', 'workspace-map/files', 'workspace-map/extract']) {
     const plain = readFileSync(new URL(`../src/core/${m}.mjs`, import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|\*)/.test(l) && /(?<![\w$.])(?:fsp?\.)?(?:readFile|copyFile)(?:Sync)?\(/.test(l));
     assert.deepEqual(plain, [], m);

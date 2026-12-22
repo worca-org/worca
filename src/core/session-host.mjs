@@ -20,6 +20,7 @@ import { sessionHostGuardSettings } from './session-host-guard.mjs';
 import { CODEX_RESUME_NOT_FOUND_RE } from './engines/codex.mjs';
 import { COPILOT_RESUME_NOT_FOUND_RE } from './engines/copilot.mjs';
 import { VANISHED_RE } from './engines/session-errors.mjs';
+import { abortError } from './async-util.mjs';
 
 /** v1 runs every session on the `turns` transport: one `--resume` process per dispatch (spec D4). */
 export const SESSION_TRANSPORT = 'turns';
@@ -60,7 +61,7 @@ const LOST_CONVERSATION_RES = [VANISHED_RE, CODEX_RESUME_NOT_FOUND_RE, COPILOT_R
  *  Code's result counts its turns (claude-events.mjs `numTurns`; the offline host plays Claude Code): every other
  *  engine's is a turn's, an error one too. Codex settles a turn that ended without `turn.completed` (it failed, hit its
  *  cap, was stopped or paused) with an error result and no count, its usage and cost read from the thread's rollout
- *  (codex.mjs `settleUsage`). */
+ *  (the `settle` of codex.mjs's turn). */
 const noTurnResult = (e, turnCounted) => turnCounted && e.isError === true && !(e.numTurns > 0);
 /** C30: this many consecutive watchdog failures in one session degrade it to `separate` for the rest of the run. */
 export const HOST_DEGRADE_AFTER = RECOVERY_MAX_AUTO_ATTEMPTS;
@@ -88,7 +89,6 @@ const WATCHDOG_TEXT = {
   SESSION_HOST_STRAY_TOOL: 'the main agent called a tool itself',
 };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const emitTo = (onEvent, e) => { try { if (typeof onEvent === 'function') onEvent(e); } catch { /* a listener never breaks the turn */ } };
 const decisionOf = (decisions, sid) => (decisions instanceof Map ? decisions.get(sid) : decisions?.[sid]) || null;
 const ZERO_TOKENS = () => ({ in: 0, out: 0, cr: 0, cw: 0 });

@@ -12,6 +12,7 @@ import { colName, readOds, readXlsx } from './office-sheet.mjs';
 import { readOdp, readPptx } from './office-slides.mjs';
 import { readOdt } from './office-text.mjs';
 import { renderDocx } from './office-docx.mjs';
+import { h as el } from '../dom.mjs';
 
 export const LITE_NOTE = 'Simplified preview: install LibreOffice for full fidelity';
 export const LITE_VENDOR = Object.freeze({ jszip: '/vendor/jszip/jszip.min.js', docx: '/vendor/docx-preview/docx-preview.min.js' });
@@ -89,13 +90,6 @@ function sweep(stage) {
 }
 
 let panelSeq = 0;
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 function cutNote(sheet, limits) {
   const rows = `${limits.maxRows.toLocaleString('en-US')} rows`;

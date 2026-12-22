@@ -15,6 +15,7 @@ import { paintRunsLine } from './runs-line.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { isGrowStop, memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 import { groupCard, groupClock, groupPrWords, memberLine, stageLineOf } from '../../src/shared/run-group-words.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { answerFieldOpen } from './ask/card-chrome.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
@@ -251,7 +252,7 @@ export function paintGroupPage(root, view, deps) {
   }
   const { d: sdot, w: sword, rest: srest } = stateLine.__sl;
   paintStatusDot(sdot, m);
-  const word = m.state === 'ready' ? 'Ready to ship' : (RUN_STATES[m.state] || {}).word || m.word;
+  const word = m.state === 'ready' ? doneStatusWord('ready') : (RUN_STATES[m.state] || {}).word || m.word;
   if (sword.textContent !== word) sword.textContent = word;
   const settled = m.state === 'ready' || m.state === 'in-review' || m.state === 'merged';
   const started = (row.members || []).map((mb) => mb.startedAt).find(Boolean);

@@ -8,16 +8,17 @@ import { decorFromState, isGraphManifest } from './graph/run-decor.mjs';
 import { runCostKnown } from '../../src/shared/engine-switch.mjs';
 import { runProgress } from '../../src/shared/run-progress.mjs';
 import { runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
+import { TERMINAL_SET } from '../../src/shared/run-status.mjs';
+import { pauseWord } from '../../src/shared/pause-words.mjs';
 import { workModeOf } from './run-kind.mjs';
 
 export const PROGRESS_CARD_TYPE = 'progress';
-/** app.js isTerminalStatus's set, verbatim. */
-export const TERMINAL_RUN_STATUS = new Set(['done', 'error', 'stopped', 'aborted', 'failed', 'complete', 'completed', 'interrupted']);
+/** The statuses a run of the chat is over in; app.js isTerminalStatus asks the same list. */
+export const TERMINAL_RUN_STATUS = TERMINAL_SET;
 /** app.js isLive's status arm: a run that is scheduling work. A REST row carries no pendingQuestion. */
 const LIVE_STATUS = new Set(['starting', 'running', 'pausing']);
 /** The six manifest colours the view's h-* / --c vocabulary knows (style.css .gv-world .h-*; app.js PILL_FAMILIES). */
 const NODE_COLORS = new Set(['violet', 'blue', 'green', 'red', 'peach', 'amber']);
-const PAUSE_WHY = { cost_pipeline: 'cost limit', cost_total: 'total budget', cost_pipeline_policy: 'team cap', cost_total_policy: 'team total', error: 'error', recoverable: 'recoverable', usage_limit: 'usage limit', drain: 'restart', model_confirm: 'confirm model' };
 
 /** Chat P3 (U10): the active nodes with what the chat run card's agent chips show — the node's model (the run's
  *  manifest cell, as app.js activeNodes reads it) named through `modelLabel` (app.js: the catalog label; REST: the
@@ -127,7 +128,7 @@ export function runPill(snap) {
   const s = snap.status;
   if (s === 'pausing') return { family: 'amber', text: 'Pausing…' };
   if (snap.resumePending) return { family: 'amber', text: 'Resuming…' };
-  if (s === 'paused') { const why = PAUSE_WHY[snap.pauseReason]; return { family: 'amber', text: why ? `Paused · ${why}` : 'Paused' }; }
+  if (s === 'paused') { const why = pauseWord(snap.pauseReason, 'lower'); return { family: 'amber', text: why ? `Paused · ${why}` : 'Paused' }; }
   if (s === 'interrupted') return { family: 'amber', text: 'Interrupted' };
   if (snap.pendingQuestion) return { family: 'amber', text: snap.pendingQuestion.kind === 'workflow' ? 'Waiting · your decision' : 'Waiting for your answer' };
   if (s === 'starting') return { family: 'peach', text: 'Starting' };

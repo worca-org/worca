@@ -12,6 +12,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { listTickets, listSchedules, createTicket, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
+import { addNotification } from '../src/core/notifications.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -387,4 +388,12 @@ test('--at with an --extras folder is refused before the ticket', async () => {
   assert.equal(lines.length, 1, r.stderr);
   assert.match(lines[0], /^worca: Could not copy the attached file ".*" \(EISDIR\)\.$/);
   assert.equal(listTickets().length, before);
+});
+
+test('schedule log says why a run paused in the app\'s words', async () => {
+  addNotification({ kind: 'run_paused', projectDir: proj, title: 'Nightly', message: 'paused (cost pipeline): cost limit reached; resume to continue now.' });
+  addNotification({ kind: 'run_paused', projectDir: proj, title: 'Weekly', message: 'paused (drain).' });
+  const r = await run(['schedule', 'log']);
+  assert.match(r.stdout, /Nightly paused \(cost limit\): cost limit reached; resume to continue now\./);
+  assert.match(r.stdout, /Weekly paused \(restart\)\./);
 });

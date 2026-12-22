@@ -12,6 +12,7 @@ import {
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -367,6 +368,22 @@ test('openDraft keeps the draft\'s DECLARED ports; Save writes its pending cases
   await t.ctl.route('');
   await t.ctl.route('new/node');
   assert.deepEqual(t.ctl.pendingCases(), [], 'a later plain New script inherits nothing');
+});
+
+test('a saved script whose test cases did not go through says why, and not that nothing was changed', async () => {
+  for (const [status, error, said] of [
+    [0, UNREACHABLE_DETAIL, ['Saved "x2". Its test cases may not be saved', "Worca's server could not be reached."]],
+    [500, 'the disk is full', ['Saved "x2". Its test cases were not saved', 'the disk is full.']],
+  ]) {
+    const toasts = [];
+    const s = mountCtl({ notify: (t) => toasts.push(t) }, { writeCases: async () => ({ ok: false, status, data: { error } }) });
+    await s.ctl.route('');
+    await s.ctl.openDraft({ meta: { key: 'x2', displayName: 'X two', runtime: 'node', inputs: [], outputs: [] }, source: 'export default async function run() {}\n', cases: [{ id: 'k', name: 'k', expect: {} }] });
+    s.host.querySelector('.script-save').click();
+    await tick(); await tick();
+    const { tone, title, detail } = toasts.at(-1);
+    assert.deepEqual([tone, title, detail], ['warn', ...said]);
+  }
 });
 
 test('openDraft paints the draft even when a later route() supersedes its own (a scripts-changed frame during the runtimes probe)', async () => {

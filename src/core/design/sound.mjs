@@ -18,6 +18,8 @@ import {
 import { isSectionId } from './ids.mjs';
 import { inWorkFolder, placeWorkBytes, readFolder, removeWorkEntry } from './paths.mjs';
 import { createSemaphore } from './semaphore.mjs';
+import { abortError, isAbort } from '../async-util.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 /** The sound's folder in work/, with `/` on every system. */
 export const SOUND_DIR = 'assets/sound';
@@ -44,12 +46,10 @@ const REASONS = Object.freeze({
   tooLong: (id) => `the voice for ${id} is longer than a scene can be`,
 });
 
-const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const finite = Number.isFinite;
 const durationOf = (section) => (finite(section?.duration) ? section.duration : 0);
 const hasSay = (section) => typeof section?.say === 'string' && section.say.trim() !== '';
-const isAbort = (err) => err?.name === 'AbortError';
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+const stopError = () => abortError('This operation was aborted');
 const otherExt = (ext) => (ext === 'mp3' ? 'wav' : 'mp3');
 const warn = (what, err) => console.warn(`[worca-design] sound: ${what} (${err?.code ?? err?.message ?? err})`);
 
@@ -97,13 +97,13 @@ function readManifestFile(path) {
 
 /** A clip as the manifest may list it, a fresh object; null for anything else. */
 function cleanClip(c) {
-  if (!isRecord(c) || !isSectionId(c.id)) return null;
+  if (!isObj(c) || !isSectionId(c.id)) return null;
   if (typeof c.file !== 'string' || !CLIP_FILE_RE.test(c.file) || !c.file.startsWith(`voice-${c.id}.`)) return null;
   if (!finite(c.at) || c.at < 0 || !finite(c.seconds) || c.seconds <= 0) return null;
   if (typeof c.key !== 'string' || !KEY_RE.test(c.key) || typeof c.text !== 'string' || !Array.isArray(c.cues)) return null;
   const cues = [];
   for (const q of c.cues) {
-    if (!isRecord(q) || !finite(q.t) || typeof q.text !== 'string') return null;
+    if (!isObj(q) || !finite(q.t) || typeof q.text !== 'string') return null;
     cues.push({ t: q.t, text: q.text });
   }
   return { id: c.id, file: c.file, key: c.key, at: c.at, seconds: c.seconds, text: c.text, cues };
@@ -111,7 +111,7 @@ function cleanClip(c) {
 
 /** The music as the manifest may list it, a fresh object; null for anything else. */
 function cleanMusic(m) {
-  if (!isRecord(m) || typeof m.file !== 'string' || !MUSIC_FILE_RE.test(m.file)) return null;
+  if (!isObj(m) || typeof m.file !== 'string' || !MUSIC_FILE_RE.test(m.file)) return null;
   if (!finite(m.seconds) || m.seconds <= 0 || !finite(m.gain) || m.gain <= 0) return null;
   if (typeof m.key !== 'string' || !KEY_RE.test(m.key)) return null;
   return { file: m.file, key: m.key, seconds: m.seconds, gain: m.gain, prompt: typeof m.prompt === 'string' ? m.prompt : '' };
@@ -120,9 +120,9 @@ function cleanMusic(m) {
 /** The parsed manifest checked: exactly `{ v: 1, voice, clips, music }`, each part fresh; null when it is not `v: 1`.
  *  A second clip of one scene is left out. */
 function cleanManifest(raw) {
-  if (!isRecord(raw) || raw.v !== 1) return null;
+  if (!isObj(raw) || raw.v !== 1) return null;
   const v = raw.voice;
-  const voice = isRecord(v) && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.model === 'string'
+  const voice = isObj(v) && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.model === 'string'
     ? { id: v.id, name: v.name, model: v.model }
     : null;
   const clips = [];
@@ -431,7 +431,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
   };
   await Promise.all(todo.map(makeClip));
   if (aborted) throw aborted;
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw stopError();
 
   // 5. Each scene fits its voice; a voice no scene can hold goes, with its file.
   const fit = fitDurations(plan, clips);
@@ -497,7 +497,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     }
   }
   // A pause the music's booking raised rejects as the voice's does (after step 4): the track paid for stays listed.
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw stopError();
   // What the film has now: a clip step 5 dropped is neither made nor reused.
   made.voice = [...madeNow].filter((id) => clips.has(id)).length;
   made.reused = clips.size - made.voice;

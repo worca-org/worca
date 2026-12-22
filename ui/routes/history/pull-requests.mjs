@@ -8,7 +8,7 @@ import { ASK_ID_RE, findCard as askFindCard, getThread as askGetThread } from '.
 import { failedBecauseSignedOut } from '../../../src/core/claude-auth.mjs';
 import { readPrRemotePrefs, setPrRemotePrefs } from '../../../src/core/config.mjs';
 import { recordRunRelease, releaseVersionHint } from '../../../src/core/draft-release.mjs';
-import { FORGE_LABEL, forgeOfPrUrl } from '../../../src/core/forge.mjs';
+import { FORGE_LABEL, forgeOfPrUrl, REST_PR_FORGES } from '../../../src/core/forge.mjs';
 import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChecks, prMergeable, prProviderFor } from '../../../src/core/git-info.mjs';
 import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -398,7 +398,7 @@ app.post('/api/pr/describe', async (req, res) => {
   const life = new AbortController();
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
-    const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
+    const forge = REST_PR_FORGES.has(body.forge) ? body.forge : 'github';
     const { baseRemote, issueRef } = await describeTarget(state, id, body.baseRemote, forge).catch(() => ({ issueRef: null }));
     const diff = baseBranch ? await prTargetDiffOf(state, baseBranch, body.baseRemote, baseRemote) : null;
     const text = await generatePrDescription(key, state.id || id, { baseBranch, baseRemote, issueRef, signal: life.signal, forge, diff });

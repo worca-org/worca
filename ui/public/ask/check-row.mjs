@@ -3,6 +3,7 @@
 // Moved out of ui/public/shape/ (plan 08, slice 08-2) with checkLine; the old path re-exports it.
 import { icon } from '../icons.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
+import { h as make } from '../dom.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 
 const failing = (check) => (check && Array.isArray(check.items) ? check.items : []).filter((it) => !it.pass);
@@ -86,7 +87,7 @@ export function iconCell(doc, ic) {
  *  ` · ` between the note's link and its word; `quietTip` puts `tip` in the row's tooltip only, with no screen-reader copy. Slice 4 (the Decisions tab): `noMark` draws no
  *  mark cell, and `srText` adds its own screen-reader-only text after the label. */
 export function buildCheckRows(doc, check) {
-  const h = (tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   return (check && Array.isArray(check.items) ? check.items : []).map((it) => {
     const met = it.pass && !it.state;
     const row = h('div', `plan-check-row${met ? ' ok' : ''}`);

@@ -128,6 +128,10 @@ checks the connection and opens it.
   `api.anthropic.com`, `github.com`, `.github.com`, `.githubusercontent.com`, `registry.npmjs.org`. A leading dot
   means a name and its subdomains.
 
+  `WORCA_SANDBOX_EGRESS_ALLOW` wins over `WORCA_EGRESS_ALLOW` when it is set, even when it is empty. When Worca runs in
+  a box with `compose.egress.yml`, the overlay sets it to the box's own list, so the sandbox and the box follow one
+  list. Set it yourself only to give sandboxes a different list.
+
 In both modes Worca never connects to your own machine: not loopback, not its own addresses, not link-local
 addresses (such as cloud metadata), not multicast or reserved addresses (the documentation ranges, `0.0.0.0/8`,
 `240.0.0.0/4`, Teredo, 6to4, site-local, IPv4-compatible IPv6, and a NAT64 address that carries a non-public IPv4

@@ -6,7 +6,7 @@
 // route's credential.
 import { randomBytes } from 'node:crypto';
 import { shq } from './shell.mjs';
-import { upstreamRequestHeaders, agentResponseHeaders, MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS } from '../../broker/service.mjs';
+import { upstreamRequestHeaders, agentResponseHeaders, MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS } from '../../broker/wire.mjs';
 import { scrubText, REMOVED } from '../../broker/scrub.mjs';
 
 const READY_TIMEOUT_MS = 15_000;

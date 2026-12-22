@@ -5,6 +5,7 @@ import { inheritFromRun, stagedFilesOf } from './run-inherit.mjs';
 import { PR_FIX_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { limitBlocked, noteLimited, readLimitKeyOfPrUrl, _testing as hostLimitsTesting } from './host-rate-limit.mjs';
 import { linkTargetOf } from './forge.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { baseNotFetchedText } from '../shared/run-model.mjs';
 
 export const MAX_FIX_RUNS = 3;
@@ -18,14 +19,13 @@ const PASSING = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const ACTIVE = new Set(['starting', 'fixing', 'publishing']);
 /** A fix run is starting, running or publishing: it owns the PR's branch until it finishes. */
 export const watchActive = (w) => !!w && ACTIVE.has(w.status);
-const json = (v, fallback) => { try { return JSON.parse(v); } catch { return fallback; } };
 
 function watchOf(row) {
   if (!row) return null;
   return { prUrl: row.pr_url, pipelineId: row.pipeline_id, memberKey: row.member_key,
     pushRemote: row.push_remote, enabled: !!row.enabled, status: row.status, reason: row.reason,
     fixRuns: row.fix_runs, activeRunId: row.active_run_id, activePipelineId: row.active_pipeline_id,
-    handled: json(row.handled, []), pending: json(row.pending, null), retryState: json(row.retry_state, {}),
+    handled: parseJsonOr(row.handled, []), pending: parseJsonOr(row.pending, null), retryState: parseJsonOr(row.retry_state, {}),
     enabledBy: row.enabled_by, updatedAt: row.updated_at };
 }
 
@@ -54,7 +54,7 @@ export function setWatch({ prUrl, pipelineId, memberKey = '', pushRemote = 'orig
       // Turned back on while a fix run still owns the PR: the run keeps its state, but comments posted while
       // Watch was off are history, like on any other turn-on.
       if (enabled && !cur.enabled) {
-        const state = { ...json(cur.retry_state, {}), commentsSince: now };
+        const state = { ...parseJsonOr(cur.retry_state, {}), commentsSince: now };
         getDb().prepare('UPDATE pr_watches SET retry_state=? WHERE pr_url=?').run(JSON.stringify(state), prUrl);
       }
     } else {

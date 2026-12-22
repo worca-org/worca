@@ -3,6 +3,8 @@
 // keeps the package's native .exe relative to its `.cmd` shim, and the texts for
 // the cases it cannot resolve. The candidate paths are an optimisation — a shim
 // that names a node entry script still resolves to `node <script>` without them.
+// `install` is what a refusal tells a person to do when the CLI is not there
+// (exec-cli.mjs installHint; Claude Code's preflight has words of its own).
 import { join, dirname } from 'node:path';
 
 /** npm's global layout for Claude Code: the postinstall copies the platform
@@ -23,7 +25,7 @@ export const CLAUDE_CLI = Object.freeze({
 });
 
 export const COPILOT_CLI = Object.freeze({
-  id: 'copilot', label: 'GitHub Copilot CLI', envVar: 'WORCA_COPILOT_BIN',
+  id: 'copilot', label: 'GitHub Copilot CLI', envVar: 'WORCA_COPILOT_BIN', install: 'install the GitHub Copilot CLI (npm i -g @github/copilot)',
   candidates: Object.freeze([
     seg('node_modules/@github/copilot/node_modules/@github/copilot-win32-{arch}/copilot.exe'),
     seg('node_modules/@github/copilot-win32-{arch}/copilot.exe'),
@@ -32,7 +34,7 @@ export const COPILOT_CLI = Object.freeze({
 });
 
 export const CODEX_CLI = Object.freeze({
-  id: 'codex', label: 'Codex CLI', envVar: 'WORCA_CODEX_BIN',
+  id: 'codex', label: 'Codex CLI', envVar: 'WORCA_CODEX_BIN', install: 'install codex',
   candidates: Object.freeze([
     seg('node_modules/@openai/codex/node_modules/@openai/codex-win32-{arch}/vendor/{triple}/codex/codex.exe'),
     seg('node_modules/@openai/codex-win32-{arch}/vendor/{triple}/codex/codex.exe'),
@@ -42,7 +44,7 @@ export const CODEX_CLI = Object.freeze({
 });
 
 export const OPENCODE_CLI = Object.freeze({
-  id: 'opencode', label: 'OpenCode', envVar: 'WORCA_OPENCODE_BIN',
+  id: 'opencode', label: 'OpenCode', envVar: 'WORCA_OPENCODE_BIN', install: 'install OpenCode (opencode.ai)',
   candidates: Object.freeze([
     // 1.x (npm opencode-ai) and 2.x (npm @opencode/cli, whose platform packages own the native .exe).
     seg('node_modules/opencode-ai/node_modules/opencode-windows-{arch}/bin/opencode.exe'),
@@ -53,7 +55,7 @@ export const OPENCODE_CLI = Object.freeze({
   allowNode: true,
 });
 
-export const GEMINI_CLI = Object.freeze({ id: 'gemini', label: 'Antigravity (AGY)', envVar: 'WORCA_AGY_BIN', candidates: Object.freeze([]), allowNode: true });
+export const GEMINI_CLI = Object.freeze({ id: 'gemini', label: 'Antigravity (AGY)', envVar: 'WORCA_AGY_BIN', install: 'install Antigravity CLI (`agy`)', candidates: Object.freeze([]), allowNode: true });
 /** The `agy` the `gemini` engine runs, read at call time: WORCA_AGY_BIN, else WORCA_GEMINI_BIN (the variable the
  *  engine slot had while it ran Gemini CLI), else `agy` on PATH. */
 export const agyBinOf = (env = process.env) => env?.WORCA_AGY_BIN || env?.WORCA_GEMINI_BIN || 'agy';
@@ -62,9 +64,9 @@ export const agyBinOf = (env = process.env) => env?.WORCA_AGY_BIN || env?.WORCA_
  *  agy's subcommands (`login --status`, `models`, `usage --json`). */
 export const isRetiredGeminiBin = (bin) => /^gemini(?:\.(?:cmd|exe|js|mjs))?$/i.test(String(bin || '').split(/[\\/]/).pop());
 export const RETIRED_GEMINI_HINT = 'it names Gemini CLI, which the gemini engine no longer runs: install Antigravity CLI (`agy`) and point WORCA_AGY_BIN at it, or unset WORCA_GEMINI_BIN';
-export const QWEN_CLI = Object.freeze({ id: 'qwen', label: 'Qwen Code', envVar: 'WORCA_QWEN_BIN', candidates: Object.freeze([]), allowNode: true });
-export const GOOSE_CLI = Object.freeze({ id: 'goose', label: 'Goose CLI', envVar: 'WORCA_GOOSE_BIN', candidates: Object.freeze([]), allowNode: true });
-export const CURSOR_CLI = Object.freeze({ id: 'cursor', label: 'Cursor CLI', envVar: 'WORCA_CURSOR_BIN', candidates: Object.freeze([]), allowNode: true });
+export const QWEN_CLI = Object.freeze({ id: 'qwen', label: 'Qwen Code', envVar: 'WORCA_QWEN_BIN', install: 'install Qwen Code (npm i -g @qwen-code/qwen-code)', candidates: Object.freeze([]), allowNode: true });
+export const GOOSE_CLI = Object.freeze({ id: 'goose', label: 'Goose CLI', envVar: 'WORCA_GOOSE_BIN', install: 'install the Goose CLI (brew install block-goose-cli)', candidates: Object.freeze([]), allowNode: true });
+export const CURSOR_CLI = Object.freeze({ id: 'cursor', label: 'Cursor CLI', envVar: 'WORCA_CURSOR_BIN', install: 'install the Cursor CLI (cursor-agent)', candidates: Object.freeze([]), allowNode: true });
 
 export const ENGINE_CLIS = Object.freeze({
   claude: CLAUDE_CLI, codex: CODEX_CLI, copilot: COPILOT_CLI, cursor: CURSOR_CLI,

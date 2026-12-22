@@ -4,6 +4,8 @@
 // overview card and the Settings › Ask Worca block. The manual definition form is mcp-definition-form.mjs.
 // Every write goes through `api(method, path, body)` and repaints from the server's read models; no
 // secret value is ever fetched. The modal shells (#plugin-modal, confirm) are app.js's, passed in.
+import { button, h } from './dom.mjs';
+import { bareReason } from './action-errors.mjs';
 import { icon } from './icons.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
 import { relTime } from './plugins-view.mjs';
@@ -17,20 +19,9 @@ import { renderTabs, renderHead, renderToolbar, renderLoadError, renderEmpty, em
   filterServers, serverChipCounts, serverSource, filterSkills, skillChipCounts, skillSource } from './mcp-servers/connectors-shell.mjs';
 import { addBtn, renderSetRail, renderSetHead, renderMemberRow, renderSkillMemberRow, renderSection, renderServerRow, renderSkillRow,
   renderSkillSheetBody } from './mcp-servers/connectors-rows.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 const enc = encodeURIComponent;
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function button(doc, cls, label, data = {}) {
-  const b = h(doc, 'button', cls, label);
-  b.type = 'button';
-  Object.assign(b.dataset, data);
-  return b;
-}
 
 // ── routes: #connectors (General), #connectors/sets/<id>, #connectors/servers, #connectors/skills ──
 // The Skills view has its own constant: a set may be named "Skills", and mcpRoute('skills') is that set.
@@ -72,7 +63,6 @@ export function memberStateText(m, now = Date.now()) {
 }
 
 // ── skills (docs/skills.md) ─────────────────────────────────────────────────────────────────────────
-const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** "4 files · 1 script · 2 shell blocks" for a catalog skill or a set's skill card; files only when known (spec §6.2). */
 export function skillCountsText(x) {
   const scripts = Array.isArray(x.scripts) ? x.scripts.length : Number(x.scripts) || 0;
@@ -172,7 +162,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       st.view === 'sets' || !st.sets ? api('GET', '/api/mcp/sets') : null, st.view === 'sets' ? api('GET', setPath(st.setId)) : null]);
     if (seq !== loadSeq) return;
     st.loadErr = null;
-    const errOf = (r) => `${(r.data && r.data.error) || `HTTP ${r.status}`}.`;
+    const errOf = (r) => `${bareReason((r.data && r.data.error) || `HTTP ${r.status}`)}.`;
     if (srv) {
       if (srv.ok && Array.isArray(srv.data.servers)) st.servers = srv.data.servers; else if (st.view === 'servers') st.servers = [];
       if (st.view === 'servers') {
@@ -208,9 +198,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     skills: st.skills ? st.skills.length : undefined });
 
   function headActions() {
-    if (st.view === 'sets') return [button(doc, 'btn btn-primary', 'New set', { act: 'new-set' })];
-    if (st.view === 'servers') return [button(doc, 'btn', 'Import from other tools', { act: 'import-servers' }), button(doc, 'btn btn-primary', 'Add MCP server', { act: 'add-server' })];
-    return [button(doc, 'btn btn-primary', 'Import skill', { act: 'import-skill' })];
+    if (st.view === 'sets') return [button(doc, 'New set', { variant: 'primary', data: { act: 'new-set' } })];
+    if (st.view === 'servers') return [button(doc, 'Import from other tools', { cls: 'btn',
+      data: { act: 'import-servers' } }), button(doc, 'Add MCP server', { variant: 'primary', data: { act: 'add-server' } })];
+    return [button(doc, 'Import skill', { variant: 'primary', data: { act: 'import-skill' } })];
   }
 
   function skillSection(set, skills) {
@@ -252,7 +243,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       counts: (servers ? serverChipCounts : skillChipCounts)(all, f) }));
     const shown = (servers ? filterServers : filterSkills)(all, f);
     if (!shown.length) {
-      const clear = button(doc, 'btn btn-sm', 'Clear filters', { act: 'clear-filters' });
+      const clear = button(doc, 'Clear filters', { size: 'sm', data: { act: 'clear-filters' } });
       body.appendChild(emptyLine(doc, `No ${kind} match.`, clear));
       return body;
     }
@@ -280,7 +271,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       st.md.delete(id);
       fill();
       await fetchMd(id);
-      if (typeof layer().shows !== 'function' || layer().shows(box)) fill();
+      if (shown(layer(), box)) fill();
     };
     box.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-act="retry-md"]')) void read(); });   // the sheet is outside `host`
     const foot = [['Close', 'btn', () => layer().close()]];
@@ -294,6 +285,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (!st.md.has(id) || st.md.get(id).error) await read();
   }
   const layer = () => sheet || modal;
+  /** Is `node` still in the dialog on screen? An action whose dialog was closed while it was out goes no further. */
+  const shown = (l, node) => typeof l.shows !== 'function' || l.shows(node);
+  /** After a write went through: closes the dialog it came from, never one opened since. False: it was closed meanwhile. */
+  const closeOwn = (l, node) => { const own = shown(l, node); if (own) l.close(); return own; };
 
   let painted = null;   // the view and set of the last paint: a kept input never crosses to another set
   const FOCUSABLE_KEYED = '[data-field], [data-toggle], [data-skill-toggle], [data-skill-md], [data-test], [data-cx-search], [data-cx-chip], [data-cx-source], #cx-set-find, [data-focus-key]';
@@ -328,11 +323,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   // ── actions ──
-  /** `msgEl`: a modal's own message line — an error behind the modal's scrim is never seen. */
+  /** `msgEl`: a modal's own message line — an error behind the modal's scrim is never seen. Once that modal is closed
+   *  the error is the page's again. */
   async function write(method, path, body, okText = '', msgEl = null) {
     const r = await api(method, path, body);
     if (!r.ok) {
-      if (!msgEl) { fail(r); return null; }
+      if (!msgEl || !(shown(modal, msgEl) || shown(layer(), msgEl))) { fail(r); return null; }
       msgEl.textContent = (r.data && r.data.error) || `HTTP ${r.status}`;
       msgEl.className = 'form-msg err';
       return null;
@@ -397,7 +393,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       const { values, secrets } = collectFieldInputs(slot);
       const r = await write('PUT', memberPath(target, server), { enabled: true, values, secrets }, 'Server added', msg);
       if (!r) return;
-      modal.close();
+      if (!closeOwn(modal, msg)) { await load(); return; }   // closed meanwhile: the page shows it, no jump to the set and no test
       st.setId = target;
       navigate(mcpRoute(target));
       await load();
@@ -599,7 +595,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       ['Save', 'btn btn-primary btn-sm', async () => {
         const { secrets } = collectFieldInputs(body);
         if (!Object.keys(secrets).length) { modal.close(); return; }
-        if (await write('PUT', memberPath(setId, serverId), { secrets }, '', msg)) { modal.close(); await load(); }
+        if (await write('PUT', memberPath(setId, serverId), { secrets }, '', msg)) { closeOwn(modal, msg); await load(); }
       }]]);
   }
 
@@ -624,9 +620,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     pickModal(`Use ${name} in a project`, 'Project', projects.map((p) => ({ value: p.key, label: p.name })), {
       label: 'Add', fn: async (key, _slot, msg) => {
         const a = await assignment(key);
-        if (!a) return;
+        if (!a || !shown(modal, msg)) return;
         const next = group === 'general' ? { ...a, includeGeneral: true } : { ...a, sets: [...a.sets, { id: setId }] };
-        if (await putAssignment(key, next, msg)) { modal.close(); await load(); }
+        if (await putAssignment(key, next, msg)) { closeOwn(modal, msg); await load(); }
       },
     });
   }
@@ -653,16 +649,16 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     const wrap = h(doc, 'div');
     wrap.append(body, msg);
     const save = async (thenAdd) => {
-      if (!(await body.check())) return;
+      if (!(await body.check()) || !shown(layer(), msg)) return;
       const { name, def } = compileDefinition(form);
       const r = edit ? await write('PUT', `/api/mcp/servers/${enc(server.id)}`, def, `Saved ${name} · re-testing its sets`, msg)
         : await write('POST', '/api/mcp/servers', { name, ...def }, `Added ${name}`, msg);
       if (!r) return;
-      layer().close();
+      const own = closeOwn(layer(), msg);
       st.servers = null;
-      if (st.view !== 'servers') navigate(mcpRoute(null));
+      if (own && st.view !== 'servers') navigate(mcpRoute(null));
       await load();
-      if (thenAdd) await addMember({ serverId: `manual:${name}` });
+      if (own && thenAdd) await addMember({ serverId: `manual:${name}` });
     };
     const list = [['Cancel', 'btn btn-sm', () => layer().close()], ['Save', 'btn btn-sm', () => save(false)]];
     if (!edit) list.push(['Save to set', 'btn btn-primary btn-sm', () => save(true)]);
@@ -671,7 +667,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   /** Import skill (skill-import.mjs): a finished import lands on the Skills view, read again. */
   function importSkill() {
-    openSkillImport({ api, modal, doc, folderImports: st.folderImports, onDone: async ({ name }) => {
+    openSkillImport({ api, modal, doc, folderImports: st.folderImports, onRefused: (text) => say(text, 'err'), onDone: async ({ name }) => {
       say(`Imported ${name}`, 'ok');
       if (st.view !== 'skills') navigate(MCP_SKILLS_ROUTE);   // the hashchange shows the Skills view
       else await load();
@@ -689,7 +685,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
         const failed = names.filter((_, i) => !put[i] || !put[i].ok);
         if (set && failed.length) {
           const why = ((put.find((r) => r && !r.ok) || {}).data || {}).error;
-          say(`Imported ${names.join(', ')}; could not add ${failed.join(', ')} to ${setName}${why ? `: ${why}` : ''}. Turn it on from the set.`, 'err');
+          say(`Imported ${names.join(', ')}; could not add ${failed.join(', ')} to ${setName}${why ? `: ${bareReason(why)}` : ''}. Turn it on from the set.`, 'err');
         } else say(set && put.length ? `Imported ${names.join(', ')} into ${setName}` : detail, 'ok');
         st.servers = null; await load();
       },
@@ -704,7 +700,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     pickModal(`Add ${e.name} to a set`, 'Set',
       (st.sets || []).filter((x) => x.group !== 'team').map((x) => ({ value: x.id, label: x.name, disabled: inSets.has(x.id) })),
       { label: 'Add', fn: async (setId, _slot, msg) => {
-        if (await write('PUT', skillMemberPath(setId, skillId), { enabled: true }, 'Skill added', msg)) { modal.close(); await load(); }
+        if (await write('PUT', skillMemberPath(setId, skillId), { enabled: true }, 'Skill added', msg)) { closeOwn(modal, msg); await load(); }
       } });
   }
 
@@ -746,7 +742,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     body.append(list, msg);
     modal.open(`Add skill to ${set.name}`, body, [['Cancel', 'btn btn-sm', () => modal.close()], ['Add', 'btn btn-primary btn-sm', async () => {
       const picked = list.querySelector('input[name="sk-pick"]:checked');
-      if (picked && await write('PUT', skillMemberPath(set.id, picked.value), { enabled: true }, 'Skill added', msg)) { modal.close(); await load(); }
+      if (picked && await write('PUT', skillMemberPath(set.id, picked.value), { enabled: true }, 'Skill added', msg)) { closeOwn(modal, msg); await load(); }
     }]]);
   }
 
@@ -756,7 +752,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (!e || checking.has(skillId)) return;   // one check per skill at a time: each fetches the origin and stages a copy
     checking.add(skillId);
     say(`Checking ${e.name} for updates…`);
-    const r = await api('POST', `/api/skills/${enc(skillId)}/update/preview`);
+    const r = await api('POST', `/api/skills/${enc(skillId)}/update/preview`, undefined, { asks: true });
     checking.delete(skillId);
     if (st.view !== 'skills') {   // the Skills view was left meanwhile: open nothing over another view, drop the stage
       if (r.ok && r.data && r.data.stage) await api('DELETE', `/api/skills/import/${enc(r.data.stage)}`);
@@ -796,18 +792,21 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     msg.setAttribute('aria-live', 'polite');
     body.append(consentNode(doc, inspection || {}), msg);
     let applying = false;
-    const cancel = async () => { modal.close(); await discard(); await load(); };
+    const cancel = async () => { if (applying) return; modal.close(); await discard(); await load(); };   // never the stage an Update is moving
     modal.open(`Update ${e.name}`, body, [
       ['Cancel', 'btn btn-sm', cancel],
       ['Update', 'btn btn-primary btn-sm', async () => {
         if (problems.length) { msg.textContent = 'This update cannot be applied: see the problems above.'; msg.className = 'form-msg err'; return; }
-        if (applying) return;   // a second click would post the stage again, after the first one moved it
+        if (applying) return;   // it would post the stage again, after the first one moved it
         applying = true;
+        msg.textContent = `Updating ${e.name}…`;   // Cancel and a second press wait for the answer
+        msg.className = 'form-msg';
         const ok = await write('POST', `/api/skills/${enc(skillId)}/update`, { stage }, `Updated ${e.name}`, msg);
         applying = false;
-        if (!ok) return;
-        st.md.delete(skillId);
-        modal.close();
+        const own = ok ? closeOwn(modal, msg) : shown(modal, msg);
+        if (ok) st.md.delete(skillId);
+        else if (own) return;
+        else await discard();   // refused with the dialog gone: nobody is left to try this stage again
         await load();
       }],
     ]);
@@ -997,7 +996,7 @@ export function renderMemberSets(doc, { name, preview, sets, members }) {
 /** `skillsTitle` adds the skills table beside the servers one (the project Sets tab); `members` ([{ key, name }]) paints
  *  the workspace Overview's "Sets from member projects" instead, `title` being the workspace's name. */
 export async function paintMcpResolution(host, { target, title, skillsTitle = null, members = null, api, doc = globalThis.document }) {
-  const [p, s] = await Promise.all([api('POST', '/api/mcp/preview', { target }), api('GET', '/api/mcp/sets')]);
+  const [p, s] = await Promise.all([api('POST', '/api/mcp/preview', { target }, { asks: true }), api('GET', '/api/mcp/sets')]);
   if (!p.ok) { host.replaceChildren(h(doc, 'small', 'hint err', p.data?.error || `HTTP ${p.status}`)); return; }
   if (members) { host.replaceChildren(renderMemberSets(doc, { name: title, preview: p.data, sets: s.ok ? s.data.sets : [], members })); return; }
   const what = target.workspaceId ? 'workspace' : 'project';
@@ -1024,7 +1023,7 @@ export async function mountProjectMcp(sec, { key, name, api, doc = globalThis.do
     const chip = h(doc, 'span', 'chip');
     const link = h(doc, 'a', '', s.name);
     link.href = `#${mcpRoute(s.id)}`;
-    const x = button(doc, 'btn btn-sm btn-quiet btn-icon mcp-x', null, { drop: s.id });
+    const x = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mcp-x', data: { drop: s.id } });
     x.append(icon(doc, 'x', 12));
     x.setAttribute('aria-label', `Remove ${s.name}`);
     x.addEventListener('click', () => save({ ...a, sets: a.sets.filter((y) => y.id !== s.id) }));
@@ -1104,7 +1103,7 @@ export async function paintCommittedMcp(sec, { key, api, doc = globalThis.docume
     row.append(h(doc, 'span', 'mono', label), h(doc, 'span', `hint${s.status === 'approved' ? '' : ' mcp-res-skip'}`, statusText));
     const cell = h(doc, 'span');
     if ((s.status === 'unapproved' || s.status === 'changed') && canApprove) {
-      const b = button(doc, 'btn btn-sm', 'Approve', { approve: s.name });
+      const b = button(doc, 'Approve', { size: 'sm', data: { approve: s.name } });
       b.addEventListener('click', () => approve([s.name]));
       cell.appendChild(b);
     }

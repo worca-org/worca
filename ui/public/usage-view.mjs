@@ -6,8 +6,8 @@
 // Rings are drawn only through account-menu.mjs (`ringSvg`, `ringDash`), which never imports this module.
 import { ringSvg, ringDash, RING_R, INNER_R, MINI_R } from './account-menu.mjs';
 import { BUDGET_WARN_AT } from './stats-view.mjs';
+import { h as el, svg } from './dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const ENGINE_ORDER = ['claude', 'codex', 'gemini'];
 /** The names on screen (the requirement's and the mocks'), not engineLabel's "OpenAI Codex". */
 const NAMES = Object.freeze({ claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' });
@@ -116,23 +116,7 @@ export function paintUsageRings(btn, model) {
   }
 }
 
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function chevron(doc) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'mi-chev');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const p = doc.createElementNS(SVG_NS, 'path');
-  p.setAttribute('d', 'M9 6l6 6-6 6');
-  svg.appendChild(p);
-  return svg;
-}
+const chevron = (doc) => svg(doc, 'svg', { class: 'mi-chev', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg(doc, 'path', { d: 'M9 6l6 6-6 6' }));
 
 /** The menu's Usage row (#acct-usage): a mini ring of the tightest window, "Usage", "Codex 86%" and a chevron.
  *  Hidden with its section when nobody reports. */

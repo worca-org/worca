@@ -24,6 +24,7 @@ import {
   execEnvOfRow,
 } from './artifacts.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
+import { LIVE_SET } from '../shared/run-status.mjs';
 import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
 import { removeFolderTree } from './real-folder.mjs';
@@ -42,6 +43,7 @@ import { buildRunCommitMessage, readCommitSummary } from './commit-message.mjs';
 import { deleteCommentsForRun } from './diff-comments.mjs';
 import { byActor } from './identity.mjs';
 import { workModeOfRow } from './project-kind.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { writeChangesRecordInTx } from './folder-apply.mjs';
 
 /**
@@ -85,7 +87,6 @@ function heldBySameSourceRun(rowId, pk, name) {
   return holder ? holder.id : null;
 }
 
-const ACTIVE = new Set(['running', 'starting', 'created', 'pausing']);
 function err(message, code) { return Object.assign(new Error(message), { code }); }
 
 /**
@@ -161,7 +162,7 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
 
   const row = lookupRow(storeKey, id);
   if (!row) return null;
-  if (ACTIVE.has(String(row.status || '').toLowerCase())) {
+  if (LIVE_SET.has(String(row.status || '').toLowerCase())) {
     throw err('cannot delete a running pipeline', 'RUNNING');
   }
   // Idempotent: the first archive already reclaimed the FS. Re-running the unlink /
@@ -390,7 +391,7 @@ export async function restorePipeline({ projectDir = null, key = null, workspace
 
   const row = lookupRow(storeKey, id);
   if (!row) return null;
-  if (ACTIVE.has(String(row.status || '').toLowerCase())) {
+  if (LIVE_SET.has(String(row.status || '').toLowerCase())) {
     throw err('cannot restore a running pipeline', 'RUNNING');
   }
   if (row.deleted_at) throw err('pipeline was deleted', 'DELETED');
@@ -530,7 +531,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
   const row = lookupRow(storeKey, id);
   if (!row) return null;
   if (row.is_test) throw err(TRY_STAYS_IN_COPY_TEXT, 'TEST_TRY');   // 3a (final review round 2): the runner cleans a try's checkout
-  if (ACTIVE.has(String(row.status || '').toLowerCase())) {
+  if (LIVE_SET.has(String(row.status || '').toLowerCase())) {
     throw err('cannot discard a running pipeline worktree', 'RUNNING');
   }
   const runRoot = join(worcaHome(), 'runs', row.id);
@@ -613,10 +614,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
 }
 
 /** JSON column or already-parsed value → object, else null. */
-const parseJson = (t) => {
-  if (t && typeof t === 'object') return t;
-  try { return JSON.parse(t); } catch { return null; }
-};
+const parseJson = (t) => (typeof t === 'object' ? t : parseJsonOr(t, null));
 
 /**
  * The merge back teardown would have done (run-harness `_mergeBack`) for a run on its source branch whose
@@ -676,7 +674,7 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
   const row = lookupRow(storeKey, id);          // re-read under the lock: a Discard may have won the race
   if (!row) return null;
   if (row.is_test) throw err(TRY_STAYS_IN_COPY_TEXT, 'TEST_TRY');   // 3a (final review round 2): a try's work never lands on a branch
-  if (ACTIVE.has(String(row.status || '').toLowerCase())) {
+  if (LIVE_SET.has(String(row.status || '').toLowerCase())) {
     throw err('cannot apply the work of a running pipeline', 'RUNNING');
   }
   const report = { ok: true, id: row.id, applied: [], failed: [], remaining: 0, worktrees: [], runRoot: null, warnings: [] };

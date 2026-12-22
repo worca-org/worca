@@ -51,3 +51,22 @@ export function cliRefusal({ bin, err, install }) {
 export function cliCause(err) {
   return err && err.code === 'ENOENT' ? 'missing' : 'cli';
 }
+
+/** What a person can do about a CLI that cannot be run: get it, or name another one. */
+export const installHint = (spec) => `${spec.install}, or point ${spec.envVar} at it`;
+
+/**
+ * Ask an engine CLI something (its version, its sign-in, its flags) and wait for the answer. Never rejects:
+ * - `{refusal, cause}` when it cannot be run (not there, not runnable): cliRefusal with the spec's install words;
+ * - else `{code, message, stdout, stderr}`: its exit code, or null when the check itself failed (a time limit), and
+ *   then `message` says why. Which exit codes mean what is the caller's to judge.
+ * @returns {Promise<{refusal:string, cause:string} | {code:number|null, message:string, stdout:string, stderr:string}>}
+ */
+export function probeCli(spec, bin, args, options) {
+  return new Promise((resolve) => {
+    execCli(spec, bin, args, options, (err, stdout, stderr) => {
+      if (/^(ENOENT|EACCES|EINVAL)$/.test(String(err?.code))) { resolve({ refusal: cliRefusal({ bin, err, install: installHint(spec) }), cause: cliCause(err) }); return; }
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, message: err ? err.message : '', stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}

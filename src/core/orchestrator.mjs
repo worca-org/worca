@@ -22,7 +22,7 @@ import { readDirections, pendingDirections } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
 
 import {
-  RunHarness, isAbort, isPause, pauseErr, firstLine, jsonClone,
+  RunHarness, isPause, pauseErr, firstLine, jsonClone,
   clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor,
 } from './run-harness.mjs';
 import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
@@ -89,18 +89,13 @@ import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
 import { byActor, actorLabel } from './identity.mjs';
 import { NIGHT_ACTOR } from './night/config.mjs';
 import { isExecEnvFatal } from './exec-env/index.mjs';
+import { abortError, isAbort } from './async-util.mjs';
 
 /** Max ask-then-resume question rounds per execution (mirrors v1's constant). */
 const MAX_QUESTION_ROUNDS = 3;
 
 /** A gate answer: exactly `{decision: 'another' | 'continue'}`, else null (the question stays open). */
 export const gateAnswer = (raw) => (raw && (raw.decision === 'another' || raw.decision === 'continue') ? { decision: raw.decision } : null);
-
-function abortError(msg = 'aborted') {
-  const e = new Error(msg);
-  e.name = 'AbortError';
-  return e;
-}
 
 /** Token usage summed over the classifier's attempts (a retry is billed to the same round). */
 const sumUsage = (a, b) => ({

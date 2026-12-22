@@ -68,7 +68,7 @@ async function boot({ fetchHandler, level } = {}) {
     }
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
-  // DOMParser too: the Schedules page's row icons parse SVG through it (schedules-view.mjs svgIcon).
+  // DOMParser too: the ring of a running row on the Schedules page parses its SVG through it (schedules-view.mjs).
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }

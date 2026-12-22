@@ -8,14 +8,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathInside } from './fs-scope.mjs';
 
 /** The resolved real path of `p`, or `p` resolved when it does not exist yet. */
 function real(p) {
   try { return fs.realpathSync(p); } catch { return path.resolve(p); }
-}
-
-function isUnder(child, parent) {
-  return child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 }
 
 /**
@@ -26,7 +23,7 @@ function isUnder(child, parent) {
 export function runFolderHosting(codeRoot, worcaHome) {
   const root = real(codeRoot);
   const runs = real(path.join(worcaHome, 'runs'));
-  if (isUnder(root, runs)) return path.join(runs, path.relative(runs, root).split(path.sep)[0]);
+  if (pathInside(runs, root)) return path.join(runs, path.relative(runs, root).split(path.sep)[0]);
   const legacy = `${path.sep}.worca-cc${path.sep}worktrees${path.sep}`;
   const at = root.indexOf(legacy);
   if (at === -1) return null;

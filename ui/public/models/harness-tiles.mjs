@@ -5,32 +5,11 @@
 import { MODEL_ENGINE_NAMES, engineLabel, isBetaEngine } from '../../../src/shared/engine-switch.mjs';
 import { markTile } from './brand-marks.mjs';
 import { notReadyWord } from './harness-state.mjs';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-const el = (doc, tag, cls, text) => {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-};
+import { h as el, svg } from '../dom.mjs';
 
 /** svg.mdl-hx-check: the disc and the tick drawn together, so the tick cannot drift off centre. */
-function tickDisc(doc) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'mdl-hx-check');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  const disc = doc.createElementNS(SVG_NS, 'circle');
-  disc.setAttribute('cx', '12');
-  disc.setAttribute('cy', '12');
-  disc.setAttribute('r', '12');
-  const tick = doc.createElementNS(SVG_NS, 'path');
-  tick.setAttribute('d', 'M6.7 11.8l3.5 3.5 7.1-7.4');
-  svg.append(disc, tick);
-  return svg;
-}
+const tickDisc = (doc) => svg(doc, 'svg', { class: 'mdl-hx-check', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+  svg(doc, 'circle', { cx: 12, cy: 12, r: 12 }), svg(doc, 'path', { d: 'M6.7 11.8l3.5 3.5 7.1-7.4' }));
 
 /** span.mdl-hx-state: '' with no tone while the engine list is unknown (no dot), else a .mdl-st word; not ready says
  *  why in short (notReadyWord: Not installed, Can't run, Not signed in, Locked, else Not ready). */

@@ -87,7 +87,7 @@ test('a move that failed after Turn on: the alert does not say nothing changed; 
       if (url === '/api/secrets/status') return { state: 'off', vault: 'none', enabled: false, counts: counts() };
       if (url === '/api/secrets/notice') return { notice: null };
       if (outcome === 'ok') return { ok: true, moved: 0, status: st() };
-      throw Object.assign(new Error('x'), { body: { error: 'The vault is on for new keys.', code: outcome } });
+      throw Object.assign(new Error('x'), { data: { error: 'The vault is on for new keys.', code: outcome } });
     };
     await loadSecretVaultCard(doc, { json, confirm: async () => true, notify: (t) => toasts.push(t) });
     card.querySelector('[data-act="turn-on"]').click();
@@ -95,6 +95,38 @@ test('a move that failed after Turn on: the alert does not say nothing changed; 
     if (outcome === 'ok') assert.equal(toasts[0].title, 'Secret vault on');
     else assert.doesNotMatch(card.querySelector('.card-alert').textContent, /Nothing changed/);
   }
+});
+
+test('with its own requests: a move refused after Turn on says why and paints the vault the refusal names; a wordless refusal gives its number; no answer never says that nothing changed', async (t) => {
+  const { doc, card } = page();
+  let lost = false;
+  const calls = [];
+  const before = globalThis.fetch;
+  t.after(() => { globalThis.fetch = before; });
+  globalThis.fetch = async (url, init) => {
+    calls.push([init.method, url, init.body]);
+    const [status, body] = url === '/api/secrets/status' ? [200, st({ vault: 'none', counts: counts({}, { settings: 1 }) })]
+      : url === '/api/secrets/notice' ? [200, { notice: null }]
+        : url === '/api/secrets/check' ? (lost ? (() => { throw new TypeError('Failed to fetch'); })() : [500, {}])
+          : [409, { error: 'Another move is running.', code: 'MOVE_BUSY', status: st() }];
+    return { ok: status === 200, status, json: async () => body };
+  };
+  await loadSecretVaultCard(doc, { confirm: async () => true, notify: () => {} });
+  card.querySelector('[data-act="turn-on"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(calls, [['GET', '/api/secrets/status', undefined], ['GET', '/api/secrets/notice', undefined], ['POST', '/api/secrets/enable', '{"confirm":true}']]);
+  const alert = card.querySelector('.card-alert').textContent;
+  assert.match(alert, /Another move is running\./);
+  assert.doesNotMatch(alert, /Nothing changed/);
+  assert.equal(card.querySelector('[data-act="turn-on"]'), null, 'the vault is on now');
+  card.querySelector('[data-act="check"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(card.querySelector('.card-alert').textContent, /The server answered 500\. Nothing changed\./);
+  lost = true;
+  card.querySelector('[data-act="check"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(card.querySelector('.card-alert').textContent, /could not be reached\. Try again once the connection is back\./);
+  assert.doesNotMatch(card.querySelector('.card-alert').textContent, /Nothing changed/);
 });
 
 test('Settings card: rows, one badge each, counts by kind, the time only in a tooltip, one primary', () => {
@@ -128,7 +160,7 @@ test('Turn on: the confirm says what moves; a refusal shows in the card alert an
   const json = async (url, body) => {
     if (url === '/api/secrets/status') return st({ vault: 'none', counts: counts({}, { settings: 2, proxy: 1 }) });
     if (url === '/api/secrets/notice') return { notice: null };
-    if (url === '/api/secrets/enable') { enabled++; assert.deepEqual(body, { confirm: true }); throw Object.assign(new Error('x'), { body: { error: 'macOS Keychain did not pass its write and read check, so nothing was moved.' } }); }
+    if (url === '/api/secrets/enable') { enabled++; assert.deepEqual(body, { confirm: true }); throw Object.assign(new Error('x'), { status: 409, data: { error: 'macOS Keychain did not pass its write and read check, so nothing was moved.' } }); }
     throw new Error(url);
   };
   await loadSecretVaultCard(doc, { json, confirm: async (o) => { asked.push(o); return true; }, notify: () => {} });
@@ -136,7 +168,7 @@ test('Turn on: the confirm says what moves; a refusal shows in the card alert an
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(enabled, 1);
   assert.match(asked[0].message, /2 provider and model keys, 1 proxy login/);
-  assert.match(card.querySelector('.card-alert').textContent, /Keys not moved.*Nothing changed/s);
+  assert.match(card.querySelector('.card-alert').textContent, /Keys not moved.*did not pass its write and read check.*Nothing changed/s);
   assert.match(moveMessage(st({ counts: counts({}, { mcp: 1 }) })), /1 MCP secret/);
 });
 

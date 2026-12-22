@@ -17,6 +17,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isBoardKind, isDeckKind, isDocKind, isFilmKind } from '../design/kinds.mjs';
+import { readJsonFile } from '../json-file.mjs';
+import { abortError, sleep } from '../async-util.mjs';
 
 const SECTION_IDS = ['hero', 'features', 'pricing', 'faq', 'team', 'contact', 'cta', 'footer'];
 const MAX_SECTIONS = 40;
@@ -78,26 +80,12 @@ export function mockDesignPaceMs() {
   return Number.isFinite(n) && n >= 0 && n <= 5000 ? Math.round(n) : 0;
 }
 
-function abortError() {
-  const err = new Error('aborted');
-  err.name = 'AbortError';
-  return err;
-}
-
 function stopIfAborted(signal) {
   if (signal?.aborted) throw abortError();
 }
 
 /** Resolves after `ms` (the next turn of the loop at 0), or at once when the signal aborts. */
-function sleep(ms, signal) {
-  if (signal?.aborted) return Promise.resolve();
-  if (!ms) return new Promise((r) => setImmediate(r));
-  return new Promise((r) => {
-    const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); r(); };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
+const pace = (ms, signal) => (ms || signal?.aborted ? sleep(ms, signal) : new Promise((r) => setImmediate(r)));
 
 /** Never settles until the signal aborts, then rejects with an AbortError (the real CLI killed mid-stream). The caller
  *  checked `signal.aborted` after its last emit; this checks again before it adds the listener. */
@@ -155,12 +143,6 @@ async function readText(path) {
   try { return await readFile(path, 'utf8'); } catch { return null; }
 }
 
-async function readJson(path) {
-  const text = await readText(path);
-  if (text == null) return null;
-  try { return JSON.parse(text); } catch { return null; }
-}
-
 async function writeText(path, text) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, text, 'utf8');
@@ -179,7 +161,7 @@ function createProcess({ sessionId, model, cwd, emit, signal }) {
   async function frame(raw) {
     emit(raw);
     stopIfAborted(signal);
-    await sleep(mockDesignPaceMs(), signal);
+    await pace(mockDesignPaceMs(), signal);
     stopIfAborted(signal);
   }
 
@@ -548,7 +530,7 @@ async function runLead({ cwd, prompt, sessionId, session, emit, signal }) {
   const memo = leadMemo(prompt, cwd, session);
   const text = memo.text;
   const planPath = memo.planFile ?? join(cwd, 'plan.json');
-  const prior = await readJson(join(cwd, 'plan.json'));
+  const prior = await readJsonFile(join(cwd, 'plan.json'), null);
   const cost = costOf(text, typeof prior?.notes === 'string' ? prior.notes : '');
   const proc = createProcess({ sessionId, model: cost.priced ? PRICED_MODEL : UNPRICED_MODEL, cwd, emit, signal });
   await proc.init();
@@ -562,7 +544,7 @@ async function runLead({ cwd, prompt, sessionId, session, emit, signal }) {
     await proc.write(memo.questionFile, JSON.stringify(QUESTIONS));
     reply = 'Asked a question.';
   } else if (memo.change) {
-    const plan = await readJson(planPath);
+    const plan = await readJsonFile(planPath, null);
     // A document round that names a look rewrites brand.md's Look source line, as the change prompt asks.
     if (isDocKind(memo.kind) && LOOK_RE.test(text)) await proc.write(resolve(cwd, 'brand.md'), brandMd(text, false));
     await proc.write(memo.roundFile ?? resolve(cwd, 'round.json'), `${JSON.stringify(leadRound(text, plan, memo.kind), null, 2)}\n`);
@@ -591,7 +573,7 @@ async function runLead({ cwd, prompt, sessionId, session, emit, signal }) {
 
 async function runBuilder({ cwd, prompt, sessionId, session, emit, signal }) {
   const id = basename(resolve(cwd));
-  const plan = await readJson(join(cwd, '..', '..', 'plan.json'));
+  const plan = await readJsonFile(join(cwd, '..', '..', 'plan.json'), null);
   const section = Array.isArray(plan?.sections) ? plan.sections.find((s) => s?.id === id) : null;
   const brief = typeof section?.brief === 'string' ? section.brief : '';
   const job = typeof section?.job === 'string' && section.job ? section.job : capitalise(id);
@@ -630,7 +612,7 @@ async function runBuilder({ cwd, prompt, sessionId, session, emit, signal }) {
 }
 
 async function runIntegrate({ cwd, prompt, sessionId, session, emit, signal }) {
-  const plan = await readJson(join(cwd, 'plan.json'));
+  const plan = await readJsonFile(join(cwd, 'plan.json'), null);
   const notes = typeof plan?.notes === 'string' ? plan.notes : '';
   const cost = costOf(prompt, notes);
   const fromPrompt = [...prompt.matchAll(REWORK_RE)].map((m) => m[1]);

@@ -24,7 +24,7 @@ import {
   TEAM_MARKER_KEY, _testing,
 } from '../src/core/memory-team.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
-import { withQueuedLock } from '../src/core/metrics/sync.mjs';
+import { withQueuedLock } from '../src/core/team-branch.mjs';
 import { withStoreLock } from '../src/core/memory-sync.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

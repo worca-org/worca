@@ -1,12 +1,13 @@
 // ui/public/actions-view.mjs — Actions (issue #529): pure renderers + one live controller.
 // Every renderer takes `doc` explicitly and returns detached DOM; no colour literals, no innerHTML with data.
 import { copyButton, copyFromButton } from './copy-button.mjs';
+import { button, h, svg } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 export const TERMINAL = new Set(['exited', 'failed', 'stopped']);
 const ACTIVE = new Set(['starting', 'running', 'ready']);
 const LOG_TAIL = 400;
-function h(doc, tag, cls, text) { const el = doc.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; }
 
 // In-app pages an Actions message names. appendWithPageLinks keeps the message's words and turns each
 // page name into a link to it; `extra` adds [label, href] pairs for this message (a project's own tab).
@@ -27,8 +28,7 @@ export function appendWithPageLinks(doc, el, text, extra = []) {
 }
 /** The project's own Actions tab, where its setup and actions are edited. */
 export const projectActionsHref = (key) => `#projects/${encodeURIComponent(key)}/actions`;
-// `tip`: what the button does, on hover (every command on the Actions surfaces says it).
-const btn = (doc, label, cls, onClick, tip) => { const b = h(doc, 'button', `btn ${cls ? `${cls} ` : ''}btn-sm`, label); b.type = 'button'; if (tip) b.title = tip; if (onClick) b.addEventListener('click', onClick); return b; };
+// Every command on the Actions surfaces says on hover what it does.
 /** Hover text of a built-in: what it opens, and where. */
 const builtinTip = (key, label, where = 'the checkout') => (key === 'editor' ? `Open ${where} in ${label}`
   : key === 'terminal' ? `Open ${label} in ${where}` : key === 'fileManager' ? `Show ${where} in ${label}` : label);
@@ -162,7 +162,6 @@ export const defaultPicks = (rows) => new Set(
 
 /** A count the table shows; `—` when that evidence carries no such number (the live-git path). */
 const count = (n) => (n == null ? '—' : String(n));
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** Checked-out rows collapse to one line once the table is this long (except ones needing attention). */
 const COLLAPSE_ROWS_AT = 10;
 
@@ -176,22 +175,15 @@ function rowChip(m, state) {
   return [STATE_TEXT[state], state === 'running' ? 'badge act-running' : 'badge act-kept'];
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The stop square every Stop control draws (11px, filled with the current colour). */
-function stopGlyph(doc) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of [['width', '11'], ['height', '11'], ['viewBox', '0 0 24 24'], ['fill', 'currentColor'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
-  const sq = doc.createElementNS(SVG_NS, 'rect');
-  for (const [k, v] of [['x', '5'], ['y', '5'], ['width', '14'], ['height', '14'], ['rx', '2.5']]) sq.setAttribute(k, v);
-  svg.append(sq);
-  return svg;
-}
+const stopGlyph = (doc) => svg(doc, 'svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': 'true' },
+  svg(doc, 'rect', { x: 5, y: 5, width: 14, height: 14, rx: 2.5 }));
 /** A running service's button: a stop square and its own name (■ Start worca), not "Stop Start worca".
  *  Screen readers and the tooltip still say what it does. */
 function stopButton(doc, label, onClick) {
-  const b = btn(doc, '', 'btn-danger act-stop-btn', onClick, `Stop ${label} and free its port`);
-  b.setAttribute('aria-label', `Stop ${label}`);
-  b.append(stopGlyph(doc), h(doc, 'span', null, label));
+  const b = button(doc, null, { size: 'sm', variant: 'danger', cls: 'act-stop-btn', icon: stopGlyph(doc),
+    title: `Stop ${label} and free its port`, label: `Stop ${label}`, onClick });
+  b.append(h(doc, 'span', null, label));
   return b;
 }
 /** A copy button (copy-button.mjs: the tick and "Copied", or the × and the reason). It copies by itself; the
@@ -244,14 +236,14 @@ function memberCard(model, m, { doc, handlers, logs, queued, busy, now }) {
     { action: true, title: 'Copy the git commands that put this branch in your own clone' }) : null);
   const discardBtn = () => {
     const b = m.checkout?.external
-      ? btn(doc, 'Unlink', 'btn act-discard', () => handlers.onUnlink?.(m.projectKey),
-        'Stop using your folder for this run. Running services stop; the folder and its changes stay as they are.')
-      : btn(doc, 'Discard', 'btn act-discard', () => handlers.onDiscard?.([m.projectKey]),
-        'Delete the checkout folder. Running services stop, and uncommitted changes are saved as a patch first.');
+      ? button(doc, 'Unlink', { size: 'sm', cls: 'act-discard',
+        title: 'Stop using your folder for this run. Running services stop; the folder and its changes stay as they are.', onClick: () => handlers.onUnlink?.(m.projectKey) })
+      : button(doc, 'Discard', { size: 'sm', cls: 'act-discard',
+        title: 'Delete the checkout folder. Running services stop, and uncommitted changes are saved as a patch first.', onClick: () => handlers.onDiscard?.([m.projectKey]) });
     return isBusy('discard') ? busyButton(b, m.checkout?.external ? 'Unlinking…' : 'Discarding…') : b;
   };
-  const diffBtn = () => btn(doc, 'Download patch', 'btn act-diff', (e) => handlers.onDiff?.(m.projectKey, e.currentTarget),
-    'Download a patch of the folder\'s uncommitted changes. Read-only: nothing in the folder is staged or changed.');
+  const diffBtn = () => button(doc, 'Download patch', { size: 'sm', cls: 'act-diff',
+    title: 'Download a patch of the folder\'s uncommitted changes. Read-only: nothing in the folder is staged or changed.', onClick: (e) => handlers.onDiff?.(m.projectKey, e.currentTarget) });
   // The note under the row names the apps a click opens and where they are changed (Settings › Runs › Actions).
   // An app that is not there is simply not mentioned: no nagging on every run (the Settings card says it).
   // `lead` comes first in the same note (before Check out: what waits for it, which already names the buttons).
@@ -272,11 +264,11 @@ function memberCard(model, m, { doc, handlers, logs, queued, busy, now }) {
     // Only the single-project card reaches here (a workspace member is a table row now).
     const changedHere = isChangedMember(m);
     if (!changedHere) sec.append(h(doc, 'p', 'hint', 'No changes in this project.'));
-    else if (m.heldBy) row.append(btn(doc, 'Use that folder', 'btn-primary', () => handlers.onUseExisting?.(m.projectKey),
-      'Use the folder that already has this branch for this run. Worca never changes or deletes it.'));
+    else if (m.heldBy) row.append(button(doc, 'Use that folder', { size: 'sm', variant: 'primary',
+      title: 'Use the folder that already has this branch for this run. Worca never changes or deletes it.', onClick: () => handlers.onUseExisting?.(m.projectKey) }));
     else {
-      const b = btn(doc, 'Check out', 'btn-primary', () => handlers.onCheckout?.([m.projectKey]),
-        `Put this run's branch in a folder of its own${m.setup ? ', then run the setup command' : ''}`);
+      const b = button(doc, 'Check out', { size: 'sm', variant: 'primary',
+        title: `Put this run's branch in a folder of its own${m.setup ? ', then run the setup command' : ''}`, onClick: () => handlers.onCheckout?.([m.projectKey]) });
       row.append(checkingOut ? busyButton(b, 'Checking out…') : b);
     }
     const c = copyBtn(); if (c) row.append(c);
@@ -288,7 +280,7 @@ function memberCard(model, m, { doc, handlers, logs, queued, busy, now }) {
     if (opens.length) {
       row.append(h(doc, 'span', 'act-sep'));
       for (const b of opens) {
-        const o = btn(doc, b.label, null, () => handlers.onOpenBeforeCheckout?.(m.projectKey, b.key, b.label));
+        const o = button(doc, b.label, { size: 'sm', onClick: () => handlers.onOpenBeforeCheckout?.(m.projectKey, b.key, b.label) });
         if (checkingOut) { o.disabled = true; o.title = 'Available after Check out'; }
         else o.title = m.heldBy ? `${builtinTip(b.key, b.label, 'the folder that has this branch')} (asks first)` : `Check out first (asks), then: ${builtinTip(b.key, b.label).replace(/^./, (c) => c.toLowerCase())}`;
         row.append(o);
@@ -319,26 +311,29 @@ function memberCard(model, m, { doc, handlers, logs, queued, busy, now }) {
   } else if (state === 'setup-failed') {
     const why = setup.status === 'interrupted' ? 'Setup was interrupted.' : `Setup failed${setup.exitCode != null ? ` (exit ${setup.exitCode})` : ''}.`;
     sec.append(h(doc, 'p', 'hint act-exit fail', why));
-    if (model.enabled) row.append(btn(doc, 'Run setup again', 'btn-primary', () => handlers.onSetupAgain?.(m.projectKey),
-      m.setup ? `Run the setup command again: ${m.setup}` : 'Run the setup command again'));
+    if (model.enabled) row.append(button(doc, 'Run setup again', { size: 'sm', variant: 'primary',
+      title: m.setup ? `Run the setup command again: ${m.setup}` : 'Run the setup command again', onClick: () => handlers.onSetupAgain?.(m.projectKey) }));
   } else if (model.enabled) {
     for (const a of m.actions || []) {
       const live = a.kind === 'service' ? activeService(mine, a.id) : null;
       if (live) { row.append(stopButton(doc, a.label, () => handlers.onStop?.(m.projectKey, a.id))); continue; }
-      if (queued?.has(`${m.projectKey}:${a.id}`)) { const b = btn(doc, 'Starts after setup', null, null, `${a.label} starts when the setup command finishes`); b.disabled = true; row.append(b); continue; }
-      const b = btn(doc, a.label, a.kind === 'service' ? 'btn-primary' : null, () => handlers.onStart?.(m.projectKey, a.id), actionTip(a));
+      if (queued?.has(`${m.projectKey}:${a.id}`)) { const b = button(doc, 'Starts after setup', { size: 'sm',
+        title: `${a.label} starts when the setup command finishes` }); b.disabled = true; row.append(b); continue; }
+      const b = button(doc, a.label, { size: 'sm', variant: a.kind === 'service' ? 'primary' : null,
+        title: actionTip(a), onClick: () => handlers.onStart?.(m.projectKey, a.id) });
       row.append(busy?.has(`start:${m.projectKey}:${a.id}`) ? busyButton(b, 'Starting…') : b);
     }
     // Setup was skipped (a linked folder of yours, or actions off when checked out): it never runs by itself
     // there, so this is the way to run it. Only when the project has a setup command: otherwise nothing would run.
-    if (setup.status === 'skipped' && m.setup) row.append(btn(doc, 'Run setup', null, () => handlers.onSetupAgain?.(m.projectKey),
-      `Run the project's setup command here: ${m.setup}`));
+    if (setup.status === 'skipped' && m.setup) row.append(button(doc, 'Run setup', { size: 'sm',
+      title: `Run the project's setup command here: ${m.setup}`, onClick: () => handlers.onSetupAgain?.(m.projectKey) }));
   }
   if (model.enabled && state !== 'setting-up' && state !== 'setup-failed' && (m.builtins || []).length) {
     if (row.childNodes.length) row.append(h(doc, 'span', 'act-sep'));
     for (const b of m.builtins) {
       if (b.key === 'copyCommand') { const c = copyBtn(); if (c) row.append(c); continue; }
-      row.append(btn(doc, b.label, null, () => handlers.onBuiltin?.(m.projectKey, b.key), builtinTip(b.key, b.label, m.checkout?.external ? 'your folder' : 'the checkout')));
+      row.append(button(doc, b.label, { size: 'sm',
+        title: builtinTip(b.key, b.label, m.checkout?.external ? 'your folder' : 'the checkout'), onClick: () => handlers.onBuiltin?.(m.projectKey, b.key) }));
     }
   } else { const c = copyBtn(); if (c) row.append(c); }
   if (handlers.onDiff) row.append(diffBtn());
@@ -463,8 +458,8 @@ function renderCheckoutTable(model, rows, { doc, handlers, pickable, picked, onP
     stTd.append(chip);
     // The branch already sits in a folder of yours: that row offers the folder instead of a checkout.
     if (live && m.heldBy && m.workMode !== 'folder') {
-      stTd.append(btn(doc, 'Use that folder', 'btn-quiet', () => handlers.onUseExisting?.(m.projectKey),
-        'Use the folder that already has this branch for this run. Worca never changes or deletes it.'));
+      stTd.append(button(doc, 'Use that folder', { size: 'sm', variant: 'quiet',
+        title: 'Use the folder that already has this branch for this run. Worca never changes or deletes it.', onClick: () => handlers.onUseExisting?.(m.projectKey) }));
     }
     tr.append(name, brTd, files, lines, stTd);
     tb.append(tr);
@@ -510,8 +505,8 @@ function checkedOutRow(model, m, state, { doc, handlers, logs, queued, busy = nu
   // The way back in: without it a collapsed row's folder, Download patch, Discard and open-in buttons would
   // have no home at all on this tab.
   if (collapsible && !needsEye) {
-    const t = btn(doc, open ? 'Hide' : 'Show', 'btn-quiet act-wt-toggle', () => onToggle?.(m.projectKey),
-      open ? `Hide the folder and actions of ${m.projectName || m.projectKey}` : `Show the folder and actions of ${m.projectName || m.projectKey}`);
+    const t = button(doc, open ? 'Hide' : 'Show', { size: 'sm', variant: 'quiet', cls: 'act-wt-toggle',
+      title: open ? `Hide the folder and actions of ${m.projectName || m.projectKey}` : `Show the folder and actions of ${m.projectName || m.projectKey}`, onClick: () => onToggle?.(m.projectKey) });
     t.setAttribute('aria-expanded', open ? 'true' : 'false');
     top.append(t);
   }
@@ -527,21 +522,23 @@ function checkedOutRow(model, m, state, { doc, handlers, logs, queued, busy = nu
     const s = m.checkout.setup || {};
     r.append(h(doc, 'p', 'hint act-exit fail', s.status === 'interrupted' ? 'Setup was interrupted.'
       : `Setup failed${s.exitCode != null ? ` (exit ${s.exitCode})` : ''}.`));
-    if (model.enabled) acts.append(btn(doc, 'Run setup again', 'btn-primary', () => handlers.onSetupAgain?.(m.projectKey),
-      m.setup ? `Run the setup command again: ${m.setup}` : 'Run the setup command again'));
+    if (model.enabled) acts.append(button(doc, 'Run setup again', { size: 'sm', variant: 'primary',
+      title: m.setup ? `Run the setup command again: ${m.setup}` : 'Run the setup command again', onClick: () => handlers.onSetupAgain?.(m.projectKey) }));
   } else if (model.enabled) {
     for (const a of m.actions || []) {
       const liveSvc = a.kind === 'service' ? activeService(mine, a.id) : null;
       if (liveSvc) { acts.append(stopButton(doc, a.label, () => handlers.onStop?.(m.projectKey, a.id))); continue; }
       if (queued?.has(`${m.projectKey}:${a.id}`)) {
-        const b = btn(doc, 'Starts after setup', null, null, `${a.label} starts when the setup command finishes`);
+        const b = button(doc, 'Starts after setup', { size: 'sm', title: `${a.label} starts when the setup command finishes` });
         b.disabled = true; acts.append(b); continue;
       }
-      const b = btn(doc, a.label, a.kind === 'service' ? 'btn-primary' : null, () => handlers.onStart?.(m.projectKey, a.id), actionTip(a));
+      const b = button(doc, a.label, { size: 'sm', variant: a.kind === 'service' ? 'primary' : null,
+        title: actionTip(a), onClick: () => handlers.onStart?.(m.projectKey, a.id) });
       acts.append(busy?.has(`start:${m.projectKey}:${a.id}`) ? busyButton(b, 'Starting…') : b);
     }
     if ((m.checkout.setup || {}).status === 'skipped' && m.setup) {
-      acts.append(btn(doc, 'Run setup', null, () => handlers.onSetupAgain?.(m.projectKey), `Run the project's setup command here: ${m.setup}`));
+      acts.append(button(doc, 'Run setup', { size: 'sm',
+        title: `Run the project's setup command here: ${m.setup}`, onClick: () => handlers.onSetupAgain?.(m.projectKey) }));
     }
   }
   // Editor / Terminal / Finder appear ONLY here, on a row that is actually checked out.
@@ -549,18 +546,18 @@ function checkedOutRow(model, m, state, { doc, handlers, logs, queued, busy = nu
     const opens = (m.builtins || []).filter((b) => b.key !== 'copyCommand');
     if (opens.length) {
       if (acts.childNodes.length) acts.append(h(doc, 'span', 'act-sep'));
-      for (const b of opens) acts.append(btn(doc, b.label, null, () => handlers.onBuiltin?.(m.projectKey, b.key),
-        builtinTip(b.key, b.label, m.checkout?.external ? 'your folder' : 'the checkout')));
+      for (const b of opens) acts.append(button(doc, b.label, { size: 'sm',
+        title: builtinTip(b.key, b.label, m.checkout?.external ? 'your folder' : 'the checkout'), onClick: () => handlers.onBuiltin?.(m.projectKey, b.key) }));
     }
   }
   // Rarely used, and never the loudest button on the row (quiet, and last).
-  if (handlers.onDiff) acts.append(btn(doc, 'Download patch', 'btn-quiet act-diff', (e) => handlers.onDiff?.(m.projectKey, e.currentTarget),
-    'Download a patch of the folder\'s uncommitted changes. Read-only: nothing in the folder is staged or changed.'));
+  if (handlers.onDiff) acts.append(button(doc, 'Download patch', { size: 'sm', variant: 'quiet', cls: 'act-diff',
+    title: 'Download a patch of the folder\'s uncommitted changes. Read-only: nothing in the folder is staged or changed.', onClick: (e) => handlers.onDiff?.(m.projectKey, e.currentTarget) }));
   const discard = m.checkout?.external
-    ? btn(doc, 'Unlink', 'btn-quiet act-discard', () => handlers.onUnlink?.(m.projectKey),
-      'Stop using your folder for this run. Running services stop; the folder and its changes stay as they are.')
-    : btn(doc, 'Discard', 'btn-quiet act-discard', () => handlers.onDiscard?.([m.projectKey]),
-      'Delete the checkout folder. Running services stop, and uncommitted changes are saved as a patch first.');
+    ? button(doc, 'Unlink', { size: 'sm', variant: 'quiet', cls: 'act-discard',
+      title: 'Stop using your folder for this run. Running services stop; the folder and its changes stay as they are.', onClick: () => handlers.onUnlink?.(m.projectKey) })
+    : button(doc, 'Discard', { size: 'sm', variant: 'quiet', cls: 'act-discard',
+      title: 'Delete the checkout folder. Running services stop, and uncommitted changes are saved as a patch first.', onClick: () => handlers.onDiscard?.([m.projectKey]) });
   acts.append(busy?.has(`discard:${m.projectKey}`) ? busyButton(discard, m.checkout?.external ? 'Unlinking…' : 'Discarding…') : discard);
   r.append(acts);
 
@@ -618,9 +615,8 @@ function renderCheckoutFoot(model, rows, { doc, handlers, pickable, picked, busy
     const only = pickable.length === 1 ? pickable[0] : null;
     const label = only ? `Check out ${only.projectName || only.projectKey}`
       : chosen.length === 0 ? 'Check out' : `Check out ${plural(chosen.length, 'project')}`;
-    const go = btn(doc, label, 'btn-primary',
-      () => handlers.onCheckout?.(chosen.length ? chosen : only ? [only.projectKey] : []),
-      'Put the chosen branches in folders of their own, then run each project\'s setup command');
+    const go = button(doc, label, { size: 'sm', variant: 'primary',
+      title: 'Put the chosen branches in folders of their own, then run each project\'s setup command', onClick: () => handlers.onCheckout?.(chosen.length ? chosen : only ? [only.projectKey] : []) });
     go.disabled = !only && chosen.length === 0;
     foot.append(pickable.some((m) => busy?.has(`checkout:${m.projectKey}`)) ? busyButton(go, 'Checking out…') : go);
   }
@@ -719,8 +715,10 @@ export function renderActionsCard(model, { doc, handlers = {}, logs = null, queu
     const line = h(doc, 'div', 'act-row act-stack');
     line.append(h(doc, 'span', 'act-label', st.label || st.id));
     if (cur) line.append(h(doc, 'span', 'badge act-state', cur.status));
-    if (busy) line.append(btn(doc, 'Stop stack', 'btn-danger', () => handlers.onStack?.(st.id, 'stop'), 'Stop what this stack started, newest first'));
-    else if (model.enabled && model.finished !== false) line.append(btn(doc, 'Start stack', 'btn-primary', () => handlers.onStack?.(st.id, 'start'), 'Start this stack\'s steps in order, each member checked out and set up first'));
+    if (busy) line.append(button(doc, 'Stop stack', { size: 'sm', variant: 'danger',
+      title: 'Stop what this stack started, newest first', onClick: () => handlers.onStack?.(st.id, 'stop') }));
+    else if (model.enabled && model.finished !== false) line.append(button(doc, 'Start stack', { size: 'sm', variant: 'primary',
+      title: 'Start this stack\'s steps in order, each member checked out and set up first', onClick: () => handlers.onStack?.(st.id, 'start') }));
     const uses = new Set((st.steps || []).map((x) => x.member).filter((k) => unchangedKeys.has(k)));
     if (uses.size) line.append(h(doc, 'span', 'hint act-stack-uses', `also uses ${plural(uses.size, 'unchanged project')}`));
     if (cur?.error) line.append(h(doc, 'span', 'hint act-exit fail', cur.error));
@@ -744,7 +742,8 @@ export function renderOverviewStrip(model, { doc, handlers = {} } = {}) {
     row.append(h(doc, 'span', 'badge act-running', withPort('Running', live)));
     const link = openLink(doc, live.url, portOf(live) != null ? `Open :${portOf(live)}` : 'Open');
     if (link) row.append(link);
-    row.append(btn(doc, 'Stop', 'btn-danger', () => handlers.onStop?.(live.member, live.actionId), `Stop ${live.label || 'the service'} and free its port`));
+    row.append(button(doc, 'Stop', { size: 'sm', variant: 'danger',
+      title: `Stop ${live.label || 'the service'} and free its port`, onClick: () => handlers.onStop?.(live.member, live.actionId) }));
   } else if (members.some((m) => m.checkout)) {
     row.append(h(doc, 'span', 'badge act-kept', 'Checked out'));
   } else {
@@ -754,12 +753,13 @@ export function renderOverviewStrip(model, { doc, handlers = {} } = {}) {
       // A workspace run opens the Actions tab rather than checking out on the spot: the tab is where you
       // choose which projects. A single project has nothing to choose, so it checks out right here.
       row.append(model.workspace
-        ? btn(doc, `Check out ${plural(changed.length, 'changed project')}`, 'btn-primary',
-          () => handlers.onOpenTab?.(), 'Open the run\'s Actions tab and choose what to check out')
-        : btn(doc, 'Check out', 'btn-primary', () => handlers.onCheckout?.(), 'Put this run\'s branch in a folder of its own, to try it'));
+        ? button(doc, `Check out ${plural(changed.length, 'changed project')}`, { size: 'sm', variant: 'primary',
+          title: 'Open the run\'s Actions tab and choose what to check out', onClick: () => handlers.onOpenTab?.() })
+        : button(doc, 'Check out', { size: 'sm', variant: 'primary',
+          title: 'Put this run\'s branch in a folder of its own, to try it', onClick: () => handlers.onCheckout?.() }));
     }
   }
-  row.append(btn(doc, 'Open tab ›', null, () => handlers.onOpenTab?.(), 'Open the run\'s Actions tab'));
+  row.append(button(doc, 'Open tab ›', { size: 'sm', title: 'Open the run\'s Actions tab', onClick: () => handlers.onOpenTab?.() }));
   return row;
 }
 
@@ -788,12 +788,14 @@ export function renderShipItStrip(model, { doc, handlers = {} } = {}) {
   if (model.enabled) {
     for (const a of m.actions || []) {
       if (a.kind === 'service' && activeService(mine, a.id)) continue;
-      row.append(btn(doc, a.label, null, () => handlers.onStart?.(m.projectKey, a.id), actionTip(a)));
+      row.append(button(doc, a.label, { size: 'sm', title: actionTip(a), onClick: () => handlers.onStart?.(m.projectKey, a.id) }));
     }
     const editor = (m.builtins || []).find((b) => b.key === 'editor');
-    if (editor) row.append(btn(doc, editor.label, null, () => handlers.onBuiltin?.(m.projectKey, 'editor'), builtinTip('editor', editor.label)));
+    if (editor) row.append(button(doc, editor.label, { size: 'sm',
+      title: builtinTip('editor', editor.label), onClick: () => handlers.onBuiltin?.(m.projectKey, 'editor') }));
   }
-  if (live) row.append(btn(doc, 'Stop', 'btn-danger', () => handlers.onStop?.(live.member, live.actionId), `Stop ${live.label || 'the service'} and free its port`));
+  if (live) row.append(button(doc, 'Stop', { size: 'sm', variant: 'danger',
+    title: `Stop ${live.label || 'the service'} and free its port`, onClick: () => handlers.onStop?.(live.member, live.actionId) }));
   return row;
 }
 

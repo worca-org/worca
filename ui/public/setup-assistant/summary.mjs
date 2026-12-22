@@ -4,6 +4,7 @@
 import { setupSummary } from './answers.mjs';
 import { icon } from '../icons.mjs';
 import { markTile, modelMark } from '../models/brand-marks.mjs';
+import { h } from '../dom.mjs';
 
 export async function paintSetupSummary(doc, node, fetchJson) {
   if (!node) return;
@@ -12,7 +13,7 @@ export async function paintSetupSummary(doc, node, fetchJson) {
   if (![settings, proxy, providers].every((r) => r?.ok)) { node.hidden = true; return; }
   const rows = setupSummary({ settings: settings.data, proxy: proxy.data, providers: providers.data,
     catalog: Array.isArray(cfg?.data?.models) ? cfg.data.models : [] });
-  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const el = (tag, cls, text) => h(doc, tag, cls, text);
   node.replaceChildren(...rows.map((r) => {
     const tile = el('div', `gs-sum-tile${r.harness || r.mode ? ' wide' : ''}`); tile.dataset.key = r.key;
     let mark;

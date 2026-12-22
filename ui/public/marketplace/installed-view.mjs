@@ -2,6 +2,7 @@
 // ui/public/marketplace/installed.mjs wires them.
 import { kindTile, glyphTile, kindCounts, pluginIconKind, chip } from './kinds.mjs';
 import { noteText } from './catalog.mjs';
+import { button, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { channelBadge } from '../plugins-view.mjs';
 import {
@@ -9,19 +10,6 @@ import {
 } from './installed-model.mjs';
 
 const list = (v) => (Array.isArray(v) ? v : []);
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = h(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
 
 // The plugin icon of an installed row (U7): P3's kindCounts subtracts the row's ignored files.
 const tileFor = (doc, row, size = 'sm') => kindTile(doc, pluginIconKind(kindCounts(row || {})), { size });
@@ -37,7 +25,7 @@ function secHead(doc, title, n, id) {
 
 // A row action: button.btn.btn-sm[data-act][data-name][data-focus-key="<act>:<name>"]
 function actBtn(doc, act, name, label) {
-  const b = button(doc, 'btn btn-sm', label);
+  const b = button(doc, label, { size: 'sm' });
   b.dataset.act = act;
   b.dataset.name = name;
   b.dataset.focusKey = `${act}:${name}`;
@@ -65,12 +53,12 @@ function verSpan(doc, row) {
 
 /** The tab's header actions: Refresh marketplaces (icon), then "Update all · n" (primary) when there are updates. */
 export function renderInstalledHeader(doc, { updates = 0 } = {}) {
-  const refresh = button(doc, 'btn btn-quiet btn-icon mk-refresh');
+  const refresh = button(doc, null, { variant: 'quiet', cls: 'btn-icon mk-refresh' });
   refresh.setAttribute('aria-label', 'Refresh marketplaces');
   refresh.dataset.focusKey = 'refresh';
   refresh.append(icon(doc, 'refresh', 16));
   if (!(updates > 0)) return [refresh];
-  const all = button(doc, 'btn btn-primary mk-update-all');
+  const all = button(doc, null, { variant: 'primary', cls: 'mk-update-all' });
   all.dataset.focusKey = 'update-all';
   all.append(icon(doc, 'arrow-up', 14), doc.createTextNode(`Update all · ${updates}`));
   return [refresh, all];
@@ -91,7 +79,7 @@ export function renderPolicyCard(doc, items, { plugins = [], catalog = [] } = {}
   const card = h(doc, 'section', 'card mk-policy');
   card.setAttribute('aria-label', 'Team policy');
   const head = h(doc, 'div', 'mk-policy-head');
-  const setup = button(doc, 'btn btn-sm btn-quiet mk-policy-setup', 'Set up…');
+  const setup = button(doc, 'Set up…', { size: 'sm', variant: 'quiet', cls: 'mk-policy-setup' });
   setup.dataset.focusKey = 'policy-checklist';
   const id = h(doc, 'div', 'mk-policy-id');
   id.append(h(doc, 'b', 'mk-policy-title', 'Team policy'), h(doc, 'span', 'mk-meta', policySummary(open)));
@@ -182,7 +170,7 @@ export function renderAllInstalled(doc, plugins) {
     const name = row.name;
     const { li, main, line } = rowShell(doc, tileFor(doc, row));
     li.dataset.name = name;
-    const nameBtn = button(doc, 'mk-name', name);
+    const nameBtn = button(doc, name, { cls: 'mk-name' });
     nameBtn.dataset.name = name;
     nameBtn.dataset.focusKey = `name:${name}`;
     line.append(...[nameBtn, verSpan(doc, row)].filter(Boolean));
@@ -209,7 +197,7 @@ export function renderAllInstalled(doc, plugins) {
     input.dataset.focusKey = `enable:${name}`;
     input.setAttribute('aria-label', `Enable ${name}`);
     sw.append(input, h(doc, 'span', 'switch'));
-    const more = button(doc, 'btn btn-sm btn-quiet btn-icon mk-more');
+    const more = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-more' });
     more.dataset.name = name;
     more.dataset.focusKey = `more:${name}`;
     more.setAttribute('aria-label', `More actions for ${name}`);

@@ -9,8 +9,8 @@ import { branchPushedTo, branchTips, pushBranch, leftoverMarkers } from './git-i
 import { conflictBrief } from './pr-watch.mjs';
 import { effectiveSyncSettings } from './project-sync.mjs';
 import { gitAvailable } from './git-available.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 
-const FINISHED = new Set(['done', 'stopped', 'error']);
 const SETTLED = new Set(['up-to-date', 'clean']);
 const cerr = (msg, code, extra = {}) => Object.assign(new Error(msg), { code, ...extra });
 const short = (sha) => String(sha || '').slice(0, 7);
@@ -40,7 +40,7 @@ export function pickBaseMember(row, member) {
 
 export function assertFinishedRow(row, { isLive = () => false, isFinishing = () => false } = {}) {
   if (!row || row.archived_at) throw cerr('pipeline not found', 'NOT_FOUND');
-  if (!FINISHED.has(row.status) || isLive(row.id) || isFinishing(row.id)) throw cerr('Available once the run has finished.', 'NOT_FINISHED');
+  if (!ENDED_SET.has(row.status) || isLive(row.id) || isFinishing(row.id)) throw cerr('Available once the run has finished.', 'NOT_FINISHED');
 }
 
 /** D18: a resolve run that is still active owns the branch (its worktree holds it). `isActive(runUuid)`. */

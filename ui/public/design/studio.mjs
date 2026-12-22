@@ -12,6 +12,7 @@ import { createPlanList } from './plan-list.mjs';
 import { designMoreMenu, kindWord, takeStart } from './library.mjs';
 import { createDesignExport } from './export-dialog.mjs';
 import { createPictureLog } from './pictures.mjs';
+import { attrs, button, h } from '../dom.mjs';
 import { iconSvg } from '../icons.mjs';
 import { closeMenus, toggleMenu } from '../workflows/menu.mjs';
 
@@ -38,8 +39,8 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
   confirm = null, prompt = null, navigate = () => {}, createChat, showStage = () => Promise.resolve(), setTitle = () => {}, headSlot = null,
   setComposer = null, onCards = () => {}, onDeleted = null, designs: designList = [], onSwitch = null, memory = null }) {
   const send = (msg) => { try { sendWs(msg); } catch { /* the socket is down: a hello re-subscribes */ } };
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const btn = (cls, text, attrs) => { const b = make('button', cls, text); b.type = 'button'; for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v); return b; };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
+  const btn = (cls, text, map) => attrs(button(doc, text, { cls }), map);
   const pictures = createPictureLog({ designId });
   const planList = createPlanList({
     doc,

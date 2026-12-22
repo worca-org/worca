@@ -12,7 +12,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import {
-  createActionsChangeValidator, actionsEventPrompt, actionsNoticeText, actionsProposalInput, describeAction, ACTIONS_CHANGE_KINDS,
+  createActionsChangeValidator, actionsEventPrompt, actionsNoticeText, pin, describeAction, ACTIONS_CHANGE_KINDS,
 } from '../src/core/ask/actions-proposal.mjs';
 import { normalizeProjectActions } from '../src/core/actions/model.mjs';
 import { ActionRegistry, readActionsState } from '../src/core/actions/registry.mjs';
@@ -214,10 +214,12 @@ test('stacks card names members/actions by key with aliases; describeAction (tas
 });
 
 test('the pinned target fills a missing one: a project for kind project, a workspace for kind stacks', () => {
-  assert.deepEqual(actionsProposalInput({ kind: 'project' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'k' });
-  assert.deepEqual(actionsProposalInput({ kind: 'project', projectKey: 'mine' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'mine' });
-  assert.deepEqual(actionsProposalInput({ kind: 'stacks' }, { workspaceId: 'w' }), { kind: 'stacks', workspaceId: 'w' });
-  assert.deepEqual(actionsProposalInput({ kind: 'stacks' }, { projectKey: 'k' }), { kind: 'stacks' });
+  assert.deepEqual(pin({ kind: 'project' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'k' });
+  assert.deepEqual(pin({ kind: 'project', projectKey: 'mine' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'mine' });
+  assert.deepEqual(pin({ kind: 'stacks' }, { workspaceId: 'w' }), { kind: 'stacks', workspaceId: 'w' });
+  assert.deepEqual(pin({ kind: 'stacks' }, { projectKey: 'k' }), { kind: 'stacks' });
+  assert.deepEqual(pin(['not', 'an', 'object'], { projectKey: 'k' }), {});
+  assert.deepEqual(pin({ kind: 'project' }, null), { kind: 'project' }, 'a chat with no project');
 });
 
 test('event and notice text: applied carries the detail, failed the error; context tags are defused', () => {
@@ -237,7 +239,7 @@ test('tools: five Actions tools with the bundle, none without; nothing starts, s
   const seen = [];
   const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
   const t = createAskTools({
-    limits: ASK_LIMITS, redact: redactAskText, pinnedScope: () => ({ projectKey: 'web-0000aaaa' }),
+    limits: ASK_LIMITS, redact: redactAskText, pinnedScope: () => ({ projectKey: 'web-0000aaaa' }), pins: { actions: pin },
     lookupPipelineRow: (key, id) => (id === 'p1' ? { id: 'p1', project_key: key } : null), findPipelineRowById: () => null,
     actions: {
       projectActions: async (key) => (key === 'web-0000aaaa' ? { projectKey: key, setup: `echo ${secret}`, actions: [] } : null),

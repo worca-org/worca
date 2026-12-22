@@ -11,6 +11,7 @@
 // proxy), so they never pass through the proxy they configure.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
+import { readSecretVar } from './secret-env.mjs';
 import { recordSecretFile } from './secret-files.mjs';
 
 export const EGRESS_API_VAR = 'WORCA_EGRESS_API_URL';
@@ -22,19 +23,6 @@ const MAX_REPLY = 256 * 1024;
 /** True when this process runs next to an egress sidecar that holds the proxy login (pure). */
 export function sidecarConfigured(env = process.env) {
   return typeof env[EGRESS_API_VAR] === 'string' && env[EGRESS_API_VAR].trim() !== '';
-}
-
-/** A secret from NAME_FILE (preferred) or NAME. @returns {{value: string|null, error: string|null}} */
-export function readSecretVar(env, name, readFile = readFileSync) {
-  const file = String(env[`${name}_FILE`] || '').trim();
-  if (file) {
-    try {
-      const v = String(readFile(file, 'utf8')).trim();
-      return v ? { value: v, error: null } : { value: null, error: `${name}_FILE (${file}) is empty` };
-    } catch (err) { return { value: null, error: `${name}_FILE (${file}) cannot be read: ${err.code || err.message}` }; }
-  }
-  const v = typeof env[name] === 'string' ? env[name].trim() : '';
-  return { value: v || null, error: null };
 }
 
 let sealed = null;   // { value, error, file } once sealEgressSecret moved it out of process.env

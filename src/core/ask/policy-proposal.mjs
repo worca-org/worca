@@ -3,7 +3,7 @@
 // and the event/notice text of the policy card. Pure: every reader is injected (policy-deps.mjs
 // binds the real ones), so the MCP child validates for the model's self-correction and the parent
 // turn re-validates authoritatively (the metrics-proposal.mjs split). Nothing here writes —
-// applying a card is ui/server.mjs's business, behind the user's click.
+// applying a card is the cards route's business (ui/routes/chat/thread-cards.mjs), behind the user's click.
 //
 // Why a card at all (docs/team-policy.md "Chat"): every kind pushes to a shared branch or
 // changes what a whole team's runs start from. Outward-facing and read by teammates — never a
@@ -14,6 +14,8 @@ import { holdsHidingMark } from './mask-guard.mjs';
 import { FIELDS, fieldMeta, normalizeEntry, normalizePolicyDoc, KINDS } from '../policy/registry.mjs';
 import { fmtValue } from '../policy/effective.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const POLICY_CHANGE_KINDS = Object.freeze(['enable', 'edit', 'workspace_home', 'route_members']);
 const TITLE_MAX = 120;
@@ -63,10 +65,6 @@ export const POLICY_ERRORS = Object.freeze({
 });
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 
 /** One entry as a single line: "soft $25.00 · pause · reason required". */
@@ -352,20 +350,19 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
+/** The chat's scope as the target of a change that names none, for the kinds that fit it.
+ *  The tool (tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
+export function pin(input, pinnedScope) {
+  const inp = isObj(input) ? input : {};
+  if (str(inp.projectKey) || str(inp.workspaceId)) return inp;
+  const kind = str(inp.kind);
+  if (pinnedScope?.projectKey && (kind === 'enable' || kind === 'edit')) return { ...inp, projectKey: pinnedScope.projectKey };
+  if (pinnedScope?.workspaceId && (kind === 'edit' || kind === 'workspace_home' || kind === 'route_members')) return { ...inp, workspaceId: pinnedScope.workspaceId };
+  return inp;
+}
 
 /** `[worca event] …` — the synthetic turn's prompt after the user acted on a policy card. */
-export function policyEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] policy card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] policy card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] policy card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
-}
+export const policyEventPrompt = (answer) => cardEventPrompt('policy', answer, { summary: 160, error: 200, detail: 300 });
 
 /** The user-row notice above the event turn. */
-export function policyNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const policyNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

@@ -5,12 +5,11 @@
 // Feature-off bar: with zero plugins installed, 'prompt'/'markdown' resolution is
 // byte-identical to the old inline prompt||promptFile branching in createPipeline.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callSource } from './plugin-shim.mjs';
-import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs';
+import { enabledPlugins } from './plugins-lock.mjs';
 import { listProfiles, DEFAULT_PROFILE } from './plugin-config.mjs';
-import { normalizeManifest } from './plugin-manifest.mjs';
+import { pluginManifest } from './plugin-manifest-read.mjs';
 import { getDb } from './db.mjs';
 import { runDirForRow, readStoreMeta, readPromptFile, appendAuditById } from './artifacts.mjs';
 import { RESULTS_FILE } from './results.mjs';
@@ -30,14 +29,8 @@ function safeProfiles(name) {
  *  uninstalled plugin or broken manifest answers false — the callers below
  *  degrade to pre-profiles behavior, which is the only thing they could do). */
 function isMultiProfileSource(plugin, sourceId) {
-  try {
-    const dir = pluginCurrentDir(plugin);
-    const norm = normalizeManifest(JSON.parse(readFileSync(join(dir, 'worca-cc-plugin.json'), 'utf8')), { dir });
-    if (!norm.ok) return false;
-    return (norm.manifest.taskSources || []).some((s) => s.id === sourceId && s.multiProfile === true);
-  } catch {
-    return false;
-  }
+  const { manifest } = pluginManifest(plugin);
+  return !!manifest && manifest.taskSources.some((s) => s.id === sourceId && s.multiProfile === true);
 }
 
 /**
@@ -51,18 +44,10 @@ export function listTaskSources() {
     { type: 'prompt', displayName: 'Prompt' },
     { type: 'markdown', displayName: 'Markdown' },
   ];
-  let lock = {};
-  try { lock = readPluginsLock(); } catch { lock = {}; }
-  for (const name of Object.keys(lock).sort()) {
-    if (lock[name]?.enabled === false) continue;
-    let manifest = null;
-    try {
-      const dir = pluginCurrentDir(name);
-      const norm = normalizeManifest(JSON.parse(readFileSync(join(dir, 'worca-cc-plugin.json'), 'utf8')), { dir });
-      manifest = norm.ok ? norm.manifest : null;
-    } catch { manifest = null; }
+  for (const name of enabledPlugins({ blank: true })) {
+    const { manifest } = pluginManifest(name);
     if (!manifest) continue;
-    for (const ts of manifest.taskSources || []) {
+    for (const ts of manifest.taskSources) {
       sources.push({
         type: 'plugin',
         plugin: name,

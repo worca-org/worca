@@ -2,7 +2,7 @@
 // The Cursor CLI adapter: `cursor-agent -p --output-format stream-json` argv, the stream normalized into worca's
 // event vocabulary (no cost: Cursor bills by subscription and reports none), error classes, the run-start preflight,
 // the guardrail rule plan written to `<cwd>/.cursor/cli.json`, MCP servers written to `<cwd>/.cursor/mcp.json`, and
-// the spawn path on the shared supervisor (engines/spawn.mjs).
+// the spawn path on the shared turn runner (engines/turn.mjs).
 //
 // Facts this module builds on. NONE IS VERIFIED: the Cursor CLI was not installed where this adapter was written and
 // no capture exists (test/fixtures/cursor is hand-written). Each line is a lead from Cursor's CLI docs. Check it
@@ -39,17 +39,15 @@
 //   a skills folder worca can fill, a turn or spend cap, and any switch that turns the shell or file tools off — so
 //   an Ask chat (CURSOR_ASK_LOCKDOWN) and a read-only spawn refuse.
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
+import { probeCli } from './exec-cli.mjs';
 import { CURSOR_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
-import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
-import { sessionGoneEvent } from './session-errors.mjs';
-import { createRedactor } from '../redact.mjs';
-import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
+import { composeSpawnEnv, cleanRunEnv } from './spawn.mjs';
+import { runEngineTurn, storedSessionOf, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
+import { classifyEngineError } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { projectFileOwned, writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
@@ -62,10 +60,7 @@ export const cursorDefaultBin = () => process.env.WORCA_CURSOR_BIN || 'cursor-ag
 export const CURSOR_SESSION_PREFIX = 'cursor:';
 
 /** The Cursor chat in a stored session id, or null when the id is not Cursor's. */
-export function cursorChatOf(sessionId) {
-  return typeof sessionId === 'string' && sessionId.startsWith(CURSOR_SESSION_PREFIX) && sessionId.length > CURSOR_SESSION_PREFIX.length
-    ? sessionId.slice(CURSOR_SESSION_PREFIX.length) : null;
-}
+export const cursorChatOf = (sessionId) => storedSessionOf(CURSOR_SESSION_PREFIX, sessionId);
 
 const CURSOR_FALSE = new Set(['systemPromptFlag', 'allowedTools', 'effort', 'cost', 'subagents', 'hookTelemetry', 'skills', 'subagentSystemPrompt', 'turnBudget']);
 export const cursorCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !CURSOR_FALSE.has(k)])));
@@ -338,22 +333,14 @@ export const CURSOR_SIGNED_OUT_HINT = 'run `cursor-agent login`, or set CURSOR_A
 
 /** The run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}. A CURSOR_API_KEY
  *  in worca's environment stands in for the login; the binary must still run. */
-export function cursorPreflight({ bin = cursorDefaultBin(), timeoutMs = 10000, env = process.env } = {}) {
-  return new Promise((resolve) => {
-    execCli(CURSOR_CLI, bin, ['status'], { timeout: timeoutMs, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
-      if (err && typeof err.code !== 'number') {
-        resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code))
-          ? { refusal: cliRefusal({ bin, err, install: 'install the Cursor CLI (cursor-agent), or point WORCA_CURSOR_BIN at it' }), cause: cliCause(err) }
-          : { warning: `could not check the Cursor sign-in (${err.message})` });
-        return;
-      }
-      if (typeof env.CURSOR_API_KEY === 'string' && env.CURSOR_API_KEY.trim()) { resolve({}); return; }
-      const signedIn = parseCursorStatus({ code: err ? err.code : 0, stdout, stderr });
-      if (signedIn === false) resolve({ refusal: `${bin} is not signed in; ${CURSOR_SIGNED_OUT_HINT}`, cause: 'signin' });
-      else if (signedIn === null) resolve({ warning: `could not tell whether ${bin} is signed in (\`${bin} status\` said nothing recognizable)` });
-      else resolve({});
-    });
-  });
+export async function cursorPreflight({ bin = cursorDefaultBin(), timeoutMs = 10000, env = process.env } = {}) {
+  const r = await probeCli(CURSOR_CLI, bin, ['status'], { timeout: timeoutMs, env: { ...process.env, ...env } });
+  if (r.refusal) return r;
+  if (r.code === null) return { warning: `could not check the Cursor sign-in (${r.message})` };
+  if (typeof env.CURSOR_API_KEY === 'string' && env.CURSOR_API_KEY.trim()) return {};
+  const signedIn = parseCursorStatus(r);
+  if (signedIn === false) return { refusal: `${bin} is not signed in; ${CURSOR_SIGNED_OUT_HINT}`, cause: 'signin' };
+  return signedIn === null ? { warning: `could not tell whether ${bin} is signed in (\`${bin} status\` said nothing recognizable)` } : {};
 }
 
 // ── spawn ────────────────────────────────────────────────────────────────────
@@ -368,162 +355,100 @@ export const CURSOR_RESUME_NOT_FOUND_RE = /(?:chat|conversation|session)[^.\n]*n
  * caps the main agent's tool calls, counted as codex counts them.
  */
 export async function runCursorProcess({
-  cwd = process.cwd(), systemPrompt = '', prompt = '', model, onEvent = () => {}, signal,
+  cwd = process.cwd(), systemPrompt = '', prompt = '', model, onEvent, signal,
   bin = cursorDefaultBin(), resumeSessionId, sandbox, askLockdown, envScrub, envAllowlist, asAgent,
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, permissionRules, noGit = false, tryGuard = null, execEnv,
 } = {}) {
-  if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
-  if (askLockdown) throw new Error(`${bin}: Cursor cannot be locked down for a chat (no switch for its shell or file tools). Chat on Cursor is unavailable`);
-  if (sandbox === 'read-only') throw new Error(`${bin}: Cursor has no read-only mode; a read-only job runs on Claude instead`);
-  const secrets = Array.isArray(redactValues) ? redactValues : [];
-  const redactor = secrets.length ? createRedactor(secrets) : null;
-  if (redactor) { const emit = onEvent; onEvent = (e) => emit(redactor.deep(e)); }
-  const redacted = (err) => {
-    if (redactor && err && typeof err.message === 'string') err.message = redactor.text(err.message);
-    if (redactor && err && typeof err.stack === 'string') err.stack = redactor.text(err.stack);
-    return err;
-  };
-
-  let chat = cursorChatOf(resumeSessionId);
-  if (resumeSessionId && !chat) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Cursor chat; starting a fresh one` });
-
   // A remote run (exec-env, e2b): the template's cursor-agent, its calls through worca's model relay, which signs them
   // with an access token worca exchanges for the server's CURSOR_API_KEY (neither enters the sandbox); no host guard;
   // the run's url MCP servers only; the .cursor files written here as always (every ownership check holds), then
   // mirrored into the sandbox checkout (the harness keeps them out of the sync tree, syncEngineFiles out of its git).
   const remote = execEnv?.remote ? execEnv : null;
-  // The checkout's .cursor files: deny rules and MCP servers (D3). Written before the spawn; a tracked file throws.
-  const plan = cursorRulePlan(permissionRules);
   const files = {};
-  if (plan.deny.length) files['.cursor/cli.json'] = `${JSON.stringify({ permissions: { deny: plan.deny } }, null, 2)}\n`;
-  let servers = null;
-  if (mcpConfigPath) {
-    let doc;
-    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
-    if (remote) doc = sandboxMcpConfig(doc).config;
-    servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers && Object.keys(doc.mcpServers).length ? doc.mcpServers : null;
-    if (servers) files['.cursor/mcp.json'] = `${JSON.stringify(cursorMcpDocument(servers), null, 2)}\n`;
-  }
-  writeCursorProjectFiles(cwd, files, { git: !noGit });
-
-  if (remote && bin !== 'cursor-agent') safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned cursor-agent` });
-  const exe = remote ? 'cursor-agent' : bin;
-  const guardOn = hostGuardEnabled() && !remote;
-  // CURSOR_API_KEY (and any CURSOR_ var) survives scrub; the run env carries the MCP servers' ${env:…} values.
-  // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
-  const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: ['CURSOR_'], runEnv: cleanRunEnv(runSpawnEnv) ?? undefined, hostPid: guardOn ? process.pid : null,
-    ...(tryGuard ? { tryGuard } : {}) });
-  // In a sandbox only the kept MCP servers' ${env:…} values ride along (the run env holds every registry secret).
-  // The relay route and the template's cursor-agent come first, then its config dir (CURSOR_CONFIG_DIR: the HTTP/1.1
-  // agent stream the relay can carry) and the .cursor files: a refusal leaves nothing in the sandbox.
-  let childEnv = env;
-  let relayRoute = null;
-  if (remote) {
-    try {
-      relayRoute = remote.openEngineRoute('cursor', { spawnEnv: env, model });
-      const routed = remote.envFor(env, { engine: 'cursor', keep: remote.mcpEnvRefs, route: relayRoute });
-      await remote.ensureCli(exe);
-      childEnv = { ...routed, ...(await remote.engineHome('cursor', { files: [{ rel: 'cli-config.json', data: CURSOR_CLI_CONFIG }] })) };
-      await remote.syncEngineFiles(Object.keys(files).map((rel) => join(cwd, rel)));
-    } catch (err) { if (relayRoute) remote.closeModelRoute(relayRoute.id); throw redacted(err); }
-    onEvent = remote.meteredEvents(relayRoute.id, onEvent);
-  }
-  const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : systemPrompt;
-  // No system-prompt flag (capability false): the system prompt is folded into the prompt behind a delimiter.
-  const full = sys ? `=== SYSTEM ===\n${sys}\n=== END SYSTEM ===\n\n${String(prompt ?? '')}` : String(prompt ?? '');
-  let stagedDir = null;
-  let positional = full;
-  if (Buffer.byteLength(full, 'utf8') > CURSOR_ARGV_LIMIT) {
-    // One fresh dir per spawn: superviseSpawn shares it with the agent user (stagedDir) when the spawn runs as one.
-    const base = join(worcaHome(), 'tmp', 'cursor-prompts');
-    mkdirSync(base, { recursive: true });
-    stagedDir = mkdtempSync(join(base, `prompt-${process.pid}-`));
-    const staged = join(stagedDir, 'prompt.md');
-    writeFileSync(staged, full, { mode: 0o600 });
-    positional = `Your complete instructions are too long for the command line: read the whole file ${staged} first, then follow it exactly as if it were this message.`;
-  }
-
+  const syncFiles = () => remote.syncEngineFiles(Object.keys(files).map((rel) => join(cwd, rel)));
   // G14: what the agent changed in worca's .cursor files during a spawn is put back before the next one (or a retry).
   // A remote spawn changed the sandbox's mirror, not this checkout: worca's copy is mirrored there again.
-  const restore = async () => {
+  const restore = async (emit) => {
     let changed;
     try { changed = restoreCursorProjectFiles(cwd, files, { git: !noGit }); } catch (err) {
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: could not restore worca's .cursor files: ${err.message}` });
+      emit({ type: 'stderr', stream: 'err', text: `[worca] cursor: could not restore worca's .cursor files: ${err.message}` });
       return;
     }
     if (remote) {
-      try { await remote.syncEngineFiles(Object.keys(files).map((rel) => join(cwd, rel))); } catch (err) {
-        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: could not restore worca's .cursor files in the ${remote.label}: ${redacted(err).message}` });
+      try { await syncFiles(); } catch (err) {
+        emit({ type: 'stderr', stream: 'err', text: `[worca] cursor: could not restore worca's .cursor files in the ${remote.label}: ${err.message}` });
       }
     }
-    if (changed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: the agent changed ${changed.join(' and ')} during the spawn; worca put its own copy back` });
+    if (changed.length) emit({ type: 'stderr', stream: 'err', text: `[worca] cursor: the agent changed ${changed.join(' and ')} during the spawn; worca put its own copy back` });
   };
 
-  const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
-  const turnCap = () => Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true });
-  const attempt = async (resumeChatId) => {
-    const normalizer = createCursorNormalizer({ model });
-    const capCtrl = new AbortController();
-    let toolCalls = 0; let capped = false; let sawSession = false;
-    const spawnSignal = cap ? (signal ? AbortSignal.any([signal, capCtrl.signal]) : capCtrl.signal) : signal;
-    const args = buildCursorArgs({ prompt: positional, model, resumeChatId, approveMcps: !!servers });
-    let res;
-    try {
-      res = await superviseSpawn({
-        cli: CURSOR_CLI,
-        file: exe, args, displayBin: bin, cwd, env: childEnv, stdin: null, signal: spawnSignal, asAgent: remote ? false : asAgent, stagedDir, onEvent,
-        execEnv: remote,
-        cleanup: () => {},
-        stdoutErrorDetail: () => normalizer.finish().error || '',
-        classify: (m) => classifyCursorError(m),
-        redactText: redactor ? (t) => redactor.text(t) : null,
-        spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
-        onDone: (code) => ({ code }),
-        onStdoutLine: (line) => {
-          for (const e of normalizer.push(line)) {
-            safeEmit(onEvent, e);
-            if (cap && !capped && e.type === 'tool' && (e.parentId ?? null) === null && (toolCalls += e.calls.length) > cap) { capped = true; capCtrl.abort(); }
-            // Pause/Resume: the runner's own session event (no `init`) is the one the harness stamps on the step.
-            if (e.type === 'session') { sawSession = true; safeEmit(onEvent, { type: 'session', sessionId: e.sessionId }); }
-          }
-        },
-      }).catch((err) => {
-        if (capped && !signal?.aborted) throw turnCap();
-        const f = normalizer.finish();
-        if (f.error && err?.name !== 'AbortError' && err?.stream === 'err') {
-          err.message = `${bin}: ${f.error}; ${err.message}`;
-          err.errorClass = strongestClass(err.errorClass ?? null, classifyCursorError(f.error));
-        }
-        err.sawSession = sawSession;
-        throw err;
-      });
-    } finally {
-      await restore();
-    }
-    const final = normalizer.finish();
-    if (capped && !signal?.aborted) throw turnCap();
-    if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyCursorError(final.error), sawSession });
-    return { text: final.text, exitCode: res.code };
-  };
+  return runEngineTurn({
+    cli: CURSOR_CLI, name: 'cursor', sessionOf: cursorChatOf, sessionKind: 'a Cursor chat', classify: classifyCursorError,
+    refuse: () => {
+      if (askLockdown) throw new Error(`${bin}: Cursor cannot be locked down for a chat (no switch for its shell or file tools). Chat on Cursor is unavailable`);
+      if (sandbox === 'read-only') throw new Error(`${bin}: Cursor has no read-only mode; a read-only job runs on Claude instead`);
+    },
+    gone: { re: CURSOR_RESUME_NOT_FOUND_RE, noun: 'chat' },
+    mergeError: (err, final) => (err.stream === 'err' ? `${bin}: ${final.error}; ${err.message}` : null),
+    afterAttempt: ({ emit }) => restore(emit),
+    prepare: async ({ emit, defer }) => {
+      // The checkout's .cursor files: deny rules and MCP servers (D3). Written before the spawn; a tracked file throws.
+      const rules = cursorRulePlan(permissionRules);
+      if (rules.deny.length) files['.cursor/cli.json'] = `${JSON.stringify({ permissions: { deny: rules.deny } }, null, 2)}\n`;
+      let servers = null;
+      if (mcpConfigPath) {
+        let doc = readMcpConfig(mcpConfigPath, bin);
+        if (remote) doc = sandboxMcpConfig(doc).config;
+        servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers && Object.keys(doc.mcpServers).length ? doc.mcpServers : null;
+        if (servers) files['.cursor/mcp.json'] = `${JSON.stringify(cursorMcpDocument(servers), null, 2)}\n`;
+      }
+      writeCursorProjectFiles(cwd, files, { git: !noGit });
 
-  try {
-    let out;
-    try {
-      out = await attempt(chat);
-    } catch (err) {
-      // A resumed chat Cursor no longer knows (before any session started): one fresh attempt, said out loud.
-      if (!chat || err?.sawSession || err?.name === 'AbortError' || !CURSOR_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, sessionGoneEvent('cursor', chat, { noun: 'chat' }));
-      chat = null;
-      out = await attempt(null);
-    }
-    return { text: redactor ? redactor.text(out.text) : out.text, exitCode: out.exitCode };
-  } catch (err) {
-    throw redacted(err);
-  } finally {
-    if (stagedDir) rmSync(stagedDir, { recursive: true, force: true });
-    if (relayRoute) remote.closeEngineRoute(relayRoute.id, onEvent);
-  }
+      if (remote && bin !== 'cursor-agent') emit({ type: 'stderr', stream: 'err', text: `[worca] cursor: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned cursor-agent` });
+      const exe = remote ? 'cursor-agent' : bin;
+      const guardOn = hostGuardEnabled() && !remote;
+      // CURSOR_API_KEY (and any CURSOR_ var) survives scrub; the run env carries the MCP servers' ${env:…} values, and a
+      // workflow test's try its outward guard (stand-ins first on PATH, git with no sign-in).
+      const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: ['CURSOR_'], runEnv: cleanRunEnv(runSpawnEnv) ?? undefined, hostPid: guardOn ? process.pid : null,
+        ...(tryGuard ? { tryGuard } : {}) });
+      // In a sandbox only the kept MCP servers' ${env:…} values ride along (the run env holds every registry secret).
+      // The relay route and the template's cursor-agent come first, then its config dir (CURSOR_CONFIG_DIR: the HTTP/1.1
+      // agent stream the relay can carry) and the .cursor files: a refusal leaves nothing in the sandbox.
+      let childEnv = env;
+      let route = null;
+      if (remote) {
+        route = remote.openEngineRoute('cursor', { spawnEnv: env, model });
+        defer(() => remote.closeEngineRoute(route.id, emit));
+        const routed = remote.envFor(env, { engine: 'cursor', keep: remote.mcpEnvRefs, route });
+        await remote.ensureCli(exe);
+        childEnv = { ...routed, ...(await remote.engineHome('cursor', { files: [{ rel: 'cli-config.json', data: CURSOR_CLI_CONFIG }] })) };
+        await syncFiles();
+      }
+      const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : systemPrompt;
+      // No system-prompt flag (capability false): the system prompt is folded into the prompt.
+      const full = foldSystemPrompt(sys, prompt);
+      let stagedDir = null;
+      let positional = full;
+      if (Buffer.byteLength(full, 'utf8') > CURSOR_ARGV_LIMIT) {
+        // One fresh dir per spawn: superviseSpawn shares it with the agent user (stagedDir) when the spawn runs as one.
+        const base = join(worcaHome(), 'tmp', 'cursor-prompts');
+        mkdirSync(base, { recursive: true });
+        stagedDir = mkdtempSync(join(base, `prompt-${process.pid}-`));
+        defer(() => rmSync(stagedDir, { recursive: true, force: true }));
+        const staged = join(stagedDir, 'prompt.md');
+        writeFileSync(staged, full, { mode: 0o600 });
+        positional = `Your complete instructions are too long for the command line: read the whole file ${staged} first, then follow it exactly as if it were this message.`;
+      }
+      return {
+        file: exe, cwd, env: childEnv, asAgent: remote ? false : asAgent, stagedDir, execEnv: remote, cap: turnCapOf(maxTurns),
+        ...(route ? { wrapEvents: (on) => remote.meteredEvents(route.id, on) } : {}),
+        attempt: (chat) => ({
+          args: buildCursorArgs({ prompt: positional, model, resumeChatId: chat, approveMcps: !!servers }),
+          normalizer: createCursorNormalizer({ model }),
+        }),
+      };
+    },
+  }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
 // ── chat ─────────────────────────────────────────────────────────────────────

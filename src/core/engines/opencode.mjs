@@ -1,7 +1,7 @@
 // src/core/engines/opencode.mjs
 // The OpenCode CLI adapter (sst/opencode): `opencode run --format json` argv, the JSON event stream normalized into
 // worca's event vocabulary, the cost and tokens OpenCode prices per step, error classes, the run-start preflight, the
-// guardrail rule plan, and the spawn path on the shared supervisor (engines/spawn.mjs). Everything worca configures
+// guardrail rule plan, and the spawn path on the shared turn runner (engines/turn.mjs). Everything worca configures
 // rides the OPENCODE_CONFIG_CONTENT env var: worca writes nothing into the run checkout.
 //
 // OpenCode 1 and OpenCode 2 share the `opencode` command and the `run --format json` stream; the major version, read
@@ -77,22 +77,21 @@
 // - OpenCode Zen's free models (`opencode/…`) refuse a request without the shell, so a chat never runs on them.
 import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
-import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
+import { execCli, cliRefusal, installHint, probeCli } from './exec-cli.mjs';
 import { OPENCODE_CLI } from './cli-specs.mjs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
-import { readRegularTextSync } from '../regular-file.mjs';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, carryRunScratch, safeEmit } from './spawn.mjs';
-import { sessionGoneEvent } from './session-errors.mjs';
-import { createRedactor } from '../redact.mjs';
-import { classifyEngineError, strongestClass } from '../recoverable-error.mjs';
+import { composeSpawnEnv, cleanRunEnv, carryRunScratch } from './spawn.mjs';
+import { runEngineTurn, readMcpConfig, turnCapOf } from './turn.mjs';
+import { classifyEngineError } from '../recoverable-error.mjs';
 import { envFlag, OPENCODE_ZEN_RE } from '../model-env.mjs';
 import { makeChatDescriptor, providerEnvPrefixes, providerListRates } from './chat-descriptor.mjs';
 import { chatSelfTest } from './chat-selftest.mjs';
 import { parseJsonc } from '../workspace-import.mjs';
+import { sleep } from '../async-util.mjs';
 
 /** Read at call time (not import time), so a test or a server child can point it at a fake after import. */
 export const opencodeDefaultBin = () => process.env.WORCA_OPENCODE_BIN || 'opencode';
@@ -130,11 +129,11 @@ export function opencodeVersion(bin = opencodeDefaultBin(), { timeoutMs = 15000,
   const hit = versions.get(key);
   if (hit && Date.now() - hit.at < maxAgeMs) return hit.value;
   const entry = { at: Date.now(), value: null };
-  entry.value = new Promise((resolve) => {
-    execCli(OPENCODE_CLI, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }, (err, stdout) => {
-      resolve(err ? null : parseVersion(stdout));
-    });
-  }).then((v) => { if (!v && versions.get(key) === entry) versions.delete(key); return v; });
+  entry.value = probeCli(OPENCODE_CLI, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }).then((r) => {
+    const v = r.code === 0 ? parseVersion(r.stdout) : null;
+    if (!v && versions.get(key) === entry) versions.delete(key);
+    return v;
+  });
   versions.set(key, entry);
   return entry.value;
 }
@@ -164,7 +163,7 @@ export async function opencodeModelIds({ bin = opencodeDefaultBin(), timeoutMs =
     execCli(OPENCODE_CLI, bin, ['models'], { timeout: timeoutMs, env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' } },
       (err, stdout) => {
         if (err) {
-          reject(new Error(cliRefusal({ bin, err, install: 'install OpenCode (opencode.ai), or point WORCA_OPENCODE_BIN at it' })));
+          reject(new Error(cliRefusal({ bin, err, install: installHint(OPENCODE_CLI) })));
           return;
         }
         resolve(parseOpencodeModels(String(stdout)));
@@ -193,7 +192,7 @@ export function opencodeSessionOf(sessionId) {
 const OPENCODE_FALSE = new Set(['allowedTools', 'hookTelemetry']);
 export const opencodeCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !OPENCODE_FALSE.has(k)])));
 
-/** The `--variant` values worca offers (model-env.mjs, the zero-import leaf settings validate against): the union of
+/** The `--variant` values worca offers (model-env.mjs, the leaf settings validate against): the union of
  *  the providers' reasoning variants (OpenAI minimal…high, Anthropic high/max, Google low/high). A variant the model
  *  lacks fails the spawn on OpenCode 2.3.1+ (Zen's `opencode/…` models take none at all), so buildOpencodeArgs
  *  attaches one only for a model that can take it. */
@@ -729,33 +728,27 @@ export const OPENCODE_SIGNED_OUT_HINT = 'run `opencode auth login`, or set a pro
  * credentials come from `auth list --standalone --format json` (the shared service is not needed); 1.x reads
  * `providers list`.
  */
-export function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 15000, envScrub, envAllowlist, defaultModel } = {}) {
+export async function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 15000, envScrub, envAllowlist, defaultModel } = {}) {
   const allowed = defaultModelAllowed();
   const signedOut = { warning: `no provider credentials in the agent's environment; only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}` };
   const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: OPENCODE_ENV_PREFIXES });
-  const run = (args) => new Promise((resolve) => {
-    execCli(OPENCODE_CLI, bin, args, { timeout: timeoutMs, env: { ...env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }, (err, stdout, stderr) => resolve({ err, stdout, stderr }));
-  });
-  return (async () => {
-    const v = await run(['--version']);
-    if (v.err) {
-      return /^(ENOENT|EACCES|EINVAL)$/.test(String(v.err.code)) || typeof v.err.code === 'number'
-        ? { refusal: cliRefusal({ bin, err: v.err, install: 'install OpenCode (opencode.ai), or point WORCA_OPENCODE_BIN at it' }), cause: cliCause(v.err) }
-        : { warning: `could not check ${bin} (${v.err.message})` };
-    }
-    if (defaultModel === true && !allowed) return { refusal: `a step of this run names no model: ${DEFAULT_MODEL_RISK}` };
-    if (opencodeMajorOf(noteOpencodeVersion(bin, v.stdout)) >= 2) {
-      // 2.x needs `--standalone`: without it `auth list` attaches to the shared service, which may be busy elsewhere.
-      const p = await run(['auth', 'list', '--standalone', '--format', 'json']);
-      const counts = p.err ? null : parseOpencodeAuth(p.stdout);
-      if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} auth list\` said nothing recognizable)` };
-      return !counts.credentials && !counts.env ? signedOut : {};
-    }
-    const p = await run(['providers', 'list']);
-    const counts = p.err ? null : parseOpencodeProviders(`${p.stdout}\n${p.stderr}`);
-    if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} providers list\` said nothing recognizable)` };
+  const run = (args) => probeCli(OPENCODE_CLI, bin, args, { timeout: timeoutMs, env: { ...env, OPENCODE_DISABLE_AUTOUPDATE: '1' } });
+  const v = await run(['--version']);
+  if (v.refusal) return v;
+  if (v.code) return { refusal: cliRefusal({ bin, err: v, install: installHint(OPENCODE_CLI) }), cause: 'cli' };
+  if (v.code === null) return { warning: `could not check ${bin} (${v.message})` };
+  if (defaultModel === true && !allowed) return { refusal: `a step of this run names no model: ${DEFAULT_MODEL_RISK}` };
+  if (opencodeMajorOf(noteOpencodeVersion(bin, v.stdout)) >= 2) {
+    // 2.x needs `--standalone`: without it `auth list` attaches to the shared service, which may be busy elsewhere.
+    const p = await run(['auth', 'list', '--standalone', '--format', 'json']);
+    const counts = p.code === 0 ? parseOpencodeAuth(p.stdout) : null;
+    if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} auth list\` said nothing recognizable)` };
     return !counts.credentials && !counts.env ? signedOut : {};
-  })();
+  }
+  const p = await run(['providers', 'list']);
+  const counts = p.code === 0 ? parseOpencodeProviders(`${p.stdout}\n${p.stderr}`) : null;
+  if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} providers list\` said nothing recognizable)` };
+  return !counts.credentials && !counts.env ? signedOut : {};
 }
 
 // ── spawn ────────────────────────────────────────────────────────────────────
@@ -787,140 +780,17 @@ const instructionFiles = (cwd) => OPENCODE_INSTRUCTION_FILES.map((f) => join(cwd
  * agent's tool steps with the agent's `steps` (OpenCode's own cap), and its tool calls, counted as codex counts them.
  */
 export async function runOpencodeProcess({
-  cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent = () => {}, signal,
+  cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent, signal,
   bin = opencodeDefaultBin(), resumeSessionId, sandbox, askLockdown, envScrub, envAllowlist, asAgent,
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, permissionRules, allowedTools, appendSubagentSystemPrompt,
   scratchBase = null, probe = null, tryGuard = null, serverAliasSeed = null,
 } = {}) {
-  if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
   // A chat (askLockdown): OPENCODE_ASK_LOCKDOWN, on a model it names (never OpenCode's default, never OpenCode Zen).
   const ask = !!askLockdown;
-  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: OpenCode has no verified read-only mode; a read-only job runs on Claude instead`);
-  if (ask && !(typeof model === 'string' && model.trim())) throw new Error(`${bin}: a chat on OpenCode needs a model`);
-  if (ask && OPENCODE_ZEN_RE.test(model)) throw new Error(`${bin}: OpenCode Zen's free models refuse a chat (it has no shell); pick a model of another provider`);
-  if (!(typeof model === 'string' && model.trim()) && !defaultModelAllowed()) throw new Error(`${bin}: refusing to start OpenCode without a model: ${DEFAULT_MODEL_RISK}`);
-  // The major decides the argv (--standalone, no --variant/--pure), the normalizer's sub-agent lifecycle and the
-  // sub-session export command; a recent reading is reused (opencodeVersion).
-  const version = await opencodeVersion(bin);
-  const major = opencodeMajorOf(version);
-  const secrets = Array.isArray(redactValues) ? redactValues : [];
-  const redactor = secrets.length ? createRedactor(secrets) : null;
-  const sniffed = { cause: null };
-  { const emit = onEvent; onEvent = (e) => {
-    if (e?.type === 'stderr' && typeof e.text === 'string') { const m = LOG_CAUSE_RE.exec(e.text); if (m) sniffed.cause = m[1]; }
-    emit(redactor ? redactor.deep(e) : e);
-  }; }
-  const redacted = (err) => {
-    if (redactor && err && typeof err.message === 'string') err.message = redactor.text(err.message);
-    if (redactor && err && typeof err.stack === 'string') err.stack = redactor.text(err.stack);
-    return err;
-  };
-
-  if (major >= 2 && effort && !(typeof model === 'string' && model.trim())) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: effort ${effort} is not applied; OpenCode 2 takes it on the model id, and this spawn names no model` });
-
-  let session = opencodeSessionOf(resumeSessionId);
-  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not an OpenCode session; starting a fresh one` });
-
-  let realCwd = cwd;
-  try { realCwd = realpathSync(cwd); } catch { /* not there: the spawn says so */ }
-  const rules = opencodeRulePlan(ask ? null : permissionRules, { cwd: realCwd });
-  const rand = () => Math.random().toString(36).slice(2, 8);
-  // A chat's server alias is STABLE per thread (`serverAliasSeed`: the thread id), not random per spawn. OpenCode names
-  // MCP tools `<alias>_<tool>`, and a resumed session keeps calling the aliases it learned; a fresh random alias on
-  // every spawn made those calls stale ("No tool named <oldalias>_<tool>"). The suffix is keyed by this install's own
-  // secret (threadAliasSuffix), so knowing the thread id does not give the name: a user server still cannot take it.
-  // Absent a seed (the self-test, a run) or a secret, it stays random.
-  const stableSuffix = ask ? threadAliasSuffix(serverAliasSeed) : null;
-  let mcp = null;
-  const serverNames = {};   // a chat's per-spawn server name -> the server's own
-  if (mcpConfigPath) {
-    let doc;
-    try { doc = JSON.parse(readRegularTextSync(mcpConfigPath)); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
-    let servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
-    if (ask) {
-      // The chat's MCP child gets the spawn env (the command bridge token, SSH_AUTH_SOCK, the web search key) by
-      // reference; the names no user server can take: a stable one per thread (the self-test's is fixed).
-      const refNames = [...new Set([...Object.keys(cleanRunEnv(runSpawnEnv) || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])];
-      servers = Object.fromEntries(Object.entries(servers).map(([n, srv]) => {
-        const alias = (probe && probe.serverAlias && probe.serverAlias(n)) || `${aliasBase(n)}${stableSuffix || rand()}`;
-        serverNames[alias] = n;
-        const withRefs = srv && typeof srv.command === 'string' && refNames.length
-          ? { ...srv, env: { ...Object.fromEntries(refNames.map((k) => [k, `\${${k}}`])), ...(srv.env && typeof srv.env === 'object' ? srv.env : {}) } } : srv;
-        return [alias, withRefs];
-      }));
-    }
-    mcp = opencodeMcpServers(servers);
-    if (!Object.keys(mcp).length) mcp = null;
-  }
-
-  const guardOn = hostGuardEnabled();
-  const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
-  const fanOut = !ask && Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task');
-  // A chat's agent has a name no user config can know (its permission would merge into one it did know).
-  const nodeAgent = ask ? `worca-chat-${rand()}${rand()}` : OPENCODE_NODE_AGENT;
-
-  // Scratch folder: the agents' prompt files (read by OpenCode through `{file:…}`), removed after the spawn.
-  const scratch = join(scratchBase || join(worcaHome(), 'tmp', 'opencode'), `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-  const cleanup = () => { try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } };
-  const agent = { [nodeAgent]: { mode: 'primary', description: ask ? 'worca chat' : 'The worca pipeline agent for this call.', prompt: `{file:${join(scratch, 'node.md')}}` } };
-  try {
-    mkdirSync(scratch, { recursive: true });
-    writeFileSync(join(scratch, 'node.md'), sys || 'You are an agent of a worca pipeline. Follow the task you are given.', { mode: 0o600 });
-    if (fanOut) {
-      writeFileSync(join(scratch, 'investigator.md'), [INVESTIGATOR_PROMPT, appendSubagentSystemPrompt].filter(Boolean).join('\n\n'), { mode: 0o600 });
-      // Read-only for real (no sandbox here): every tool denied but reading and searching, so a tool a newer OpenCode
-      // adds stays off too. Its permission lands after the global one (last match wins), so `read` allows `*` first and
-      // then repeats the run's own read rules; a bare `Read` deny keeps reading off. `external_directory` stays open (as
-      // --auto leaves it for the node): a workspace's other repos, the memory mount and the scratch folder are outside
-      // the cwd, and the read rules still apply there.
-      const runRead = rules.permission.read;
-      const read = runRead === 'deny' ? 'deny' : { '*': 'allow', ...(runRead && typeof runRead === 'object' ? runRead : {}) };
-      agent[OPENCODE_INVESTIGATOR_AGENT] = { mode: 'subagent', description: 'Read-only investigator for a worca pipeline agent: give it an area, a question and the directories to look in.', prompt: `{file:${join(scratch, 'investigator.md')}}`,
-        permission: { '*': 'deny', read, glob: 'allow', grep: 'allow', list: 'allow', external_directory: 'allow' } };
-    }
-  } catch (err) {
-    cleanup();
-    throw new Error(`${bin}: cannot prepare the spawn: ${err.message}`);
-  }
-  const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
-  if (cap) agent[nodeAgent].steps = cap + 1;   // cap tool steps, then the text-only step OpenCode forces
-  if (cap && agent[OPENCODE_INVESTIGATOR_AGENT]) agent[OPENCODE_INVESTIGATOR_AGENT].steps = cap + 1;
-  // The node reaches worca's investigator on a fan-out node and no sub-agent otherwise: OpenCode's built-in ones (no step
-  // cap, sub-agents of their own) are removed, and `task` reaches no agent of the user's config either.
-  agent.general = { disable: true };
-  agent.explore = { disable: true };
-  // OpenCode 2's `execute` (Code Mode) reaches `tools.opencode.session_move` and the worktree tools: a session moved
-  // out of the checkout leaves every cwd-relative read/edit rule behind (checked on 2.3.2), so worca's agents never get
-  // it. A chat's lockdown already denies every tool but worca's server.
-  agent[nodeAgent].permission = ask ? OPENCODE_ASK_LOCKDOWN.allow(Object.keys(mcp || {}))
-    : { task: fanOut ? { '*': 'deny', [OPENCODE_INVESTIGATOR_AGENT]: 'allow' } : 'deny', execute: 'deny' };
-  const instructions = ask ? [] : instructionFiles(realCwd);
-  // The chat self-test's model endpoint, as an OpenAI-compatible provider of its own (engines/chat-selftest.mjs).
-  const provider = probe && probe.url ? { [model.split('/')[0]]: { npm: '@ai-sdk/openai-compatible', name: 'worca self-test',
-    options: { baseURL: `${probe.url}/v1`, apiKey: 'worca-self-test' }, models: { [model.split('/').slice(1).join('/')]: { name: 'worca self-test', tool_call: true, attachment: true, modalities: { input: ['text', 'image', 'pdf'], output: ['text'] } } } } } : null;
-  const config = { agent, ...(Object.keys(rules.permission).length ? { permission: rules.permission } : {}), ...(mcp ? { mcp } : {}),
-    ...(instructions.length ? { instructions } : {}), ...(provider ? { provider } : {}) };
-
-  // OPENCODE_ vars and the provider keys in worca's env survive no scrub but their own prefix; the MCP servers'
-  // {env:…} values join from the run env.
-  // A chat keeps its model's provider env too (its key in worca's environment): it has no shell to read it.
-  const envOpts = { envScrub, envAllowlist, prefixes: [...OPENCODE_ENV_PREFIXES, ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
-  const refEnv = {};
-  if (mcp) {
-    const from = { ...composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env, ...(ask ? Object.fromEntries((envAllowlist || []).filter((k) => typeof process.env[k] === 'string').map((k) => [k, process.env[k]])) : {}) };
-    for (const n of envRefNames(mcp)) if (typeof from[n] === 'string') refEnv[n] = from[n];
-  }
-  // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
-  const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(refEnv).length ? { runEnv: refEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  // The run env stays out of this child's env (only the MCP servers' {env:…} values join it), but the run's scratch
-  // folders and the git ceiling of a run without a project must reach the agent.
-  carryRunScratch(env, runSpawnEnv);
-  // OpenCode takes its project folder from PWD, not from its process cwd: an inherited PWD (worca's own) would put the
-  // agent in the wrong folder.
-  Object.assign(env, { PWD: cwd, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_SHARE: '1' },
-    probe ? probe.env : {});
-
-  const turnCap = () => Object.assign(new Error(`${bin}: stopped after ${cap} turns (the turn cap)`), { turnCap: true });
+  const named = typeof model === 'string' && !!model.trim();
+  let major = 1;
+  let rules = null; let mcp = null; let env = null;   // what `prepare` makes and the turn's end still needs
+  let logCause = null;   // what the error log says an `UnknownError` event hides
   // The variant actually sent: `effort`, unless a "Variant unavailable" refusal (OpenCode 2.3.1+) drops it for the
   // retry — the model runs at its own default then. A chat's turn calls this once, so the retry needs no turn-level
   // cooperation.
@@ -928,68 +798,11 @@ export async function runOpencodeProcess({
   // The model id as spawned: the retry also drops a `#variant` the id names itself.
   let spawnModel = model;
   const idVariantOf = (m) => (m && String(m).includes('#') ? String(m).split('#')[1] : '');
-  if (major >= 2 && model) {
-    const known = [variant, idVariantOf(spawnModel)].find((v) => v && refusedVariants.has(`${bareModel(model)}#${v}`));
-    if (known) {
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(model)} takes no "${known}" variant; running without it` });
-      variant = null;
-      spawnModel = bareModel(model);
-    }
-  }
-  const attempt = async (sessionId) => {
-    const normalizer = createOpencodeNormalizer({ model: model || null, mcpServers: Object.keys(mcp || {}), serverNames, backgroundSubagents: major >= 2 });
-    const capCtrl = new AbortController();
-    let toolCalls = 0; let capped = false; let sawSession = false;
-    const spawnSignal = cap ? (signal ? AbortSignal.any([signal, capCtrl.signal]) : capCtrl.signal) : signal;
-    const args = buildOpencodeArgs({ agent: nodeAgent, model: spawnModel, effort: variant, sessionId, major });
-    // A failed attempt reads no export: the rows still open close here, as errors.
-    const abandon = () => {
-      for (const o of normalizer.finish().openSubagents) safeEmit(onEvent, { type: 'subagent', event: 'error', toolUseId: o.toolUseId, errorText: o.errorText || 'the run ended before this sub-agent reported back' });
-    };
-    const res = await superviseSpawn({
-      cli: OPENCODE_CLI,
-      file: bin, args, displayBin: bin, cwd, env, stdin: String(prompt ?? ''), signal: spawnSignal, asAgent, stagedDir: asAgent ? scratch : null, onEvent,
-      cleanup: () => {},
-      isBenignStderr,
-      stdoutErrorDetail: () => normalizer.finish().error || '',
-      classify: (m) => classifyOpencodeError(m),
-      redactText: redactor ? (t) => redactor.text(t) : null,
-      spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
-      onDone: (code) => ({ code }),
-      onStdoutLine: (line) => {
-        for (const e of normalizer.push(line)) {
-          safeEmit(onEvent, e);
-          if (cap && !capped && e.type === 'tool' && (toolCalls += e.calls.length) > cap) { capped = true; capCtrl.abort(); }
-          // Pause/Resume: the runner's own session event (no `init`) is the one the harness stamps on the step.
-          if (e.type === 'session') { sawSession = true; safeEmit(onEvent, { type: 'session', sessionId: e.sessionId }); }
-        }
-      },
-    }).catch((err) => {
-      abandon();
-      if (capped && !signal?.aborted) throw turnCap();
-      const f = normalizer.finish();
-      if (err?.name !== 'AbortError') {
-        const lead = f.error && /Unexpected server error/i.test(f.error) && sniffed.cause ? sniffed.cause : f.error;
-        if (lead && !String(err.message).includes(lead)) err.message = `${bin}: ${lead}: ${err.message}`;
-        if (f.error) err.errorClass = strongestClass(err.errorClass ?? null, classifyOpencodeError({ name: f.errorName, type: f.errorType, statusCode: f.statusCode, message: f.error }));
-        if (/free tier can only be used/i.test(String(f.error)) && rules.permission.bash === 'deny') err.message += ` (${FREE_TIER_NOTE})`;
-      }
-      err.sawSession = sawSession;
-      throw err;
-    });
-    const final = normalizer.finish();
-    // Past `cap` steps the last one was OpenCode's forced text reply: the agent was stopped, not finished.
-    if (((capped || (cap && final.steps > cap)) && !signal?.aborted) || final.error) abandon();
-    if ((capped || (cap && final.steps > cap)) && !signal?.aborted) throw turnCap();
-    if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyOpencodeError({ name: final.errorName, type: final.errorType, statusCode: final.statusCode, message: final.error }), sawSession });
-    return { final, exitCode: res.code };
-  };
 
   // A sub-agent's steps are not in the stream: its session's export carries its tool calls (emitted under the sub-agent
   // call, for the audit), cost and tokens. 2.x returns from `subagent` while the child still runs, so its export also
   // closes the sub-agent row the normalizer left open, and is retried until the child settles (the parent `run` waits
   // for it, so this is a backstop). The sessions are read side by side; their events go out in call order.
-  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const readSub = async ({ sessionId: id, toolUseId }) => {
     const args = major >= 2 ? ['session', 'export', id] : ['export', id];
     let parsed = null;
@@ -1000,74 +813,196 @@ export async function runOpencodeProcess({
       if (text == null) break;
       parsed = readSubsession(text, { parentId: toolUseId, mcpServers: Object.keys(mcp || {}) });
       if (!parsed || parsed.settled) break;   // not a session document: asking again will not make it one
-      if (n < 5) await delay(1000);
+      if (n < 5) await sleep(1000);
     }
     return parsed;
   };
   /** Reads every sub-session; on 2.x closes each row whose export could be read. @returns the spend and the rows closed. */
-  const subSpend = async (subs) => {
+  const subSpend = async (subs, emit) => {
     let costUsd = 0; let usage = { ...ZERO_USAGE }; const missed = []; const closed = new Set();
     const read = await Promise.all(subs.map(readSub));
     subs.forEach(({ sessionId: id, toolUseId }, i) => {
       const parsed = read[i];
       if (!parsed) { missed.push(id); return; }
-      for (const e of parsed.events) safeEmit(onEvent, e);
+      for (const e of parsed.events) emit(e);
       costUsd += parsed.costUsd; usage = addUsage(usage, parsed.usage);
       if (major < 2) return;
       // 2.x returned from `subagent` at once, so the stream left the sub-agent row open; close it on the export.
       const errorText = parsed.failed ? `the sub-agent's session ended as ${parsed.outcome}${parsed.errorText ? `: ${parsed.errorText}` : ''}`
         : !parsed.settled ? 'the sub-agent was still running when the run ended' : null;
-      safeEmit(onEvent, { type: 'subagent', event: errorText ? 'error' : 'finish', toolUseId,
+      emit({ type: 'subagent', event: errorText ? 'error' : 'finish', toolUseId,
         ...(errorText ? { errorText } : {}), ...(parsed.costUsd ? { costUsd: parsed.costUsd } : {}) });
       closed.add(toolUseId);
     });
-    if (missed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: could not read sub-agent session(s) ${missed.join(', ')}; their tool calls and cost are not counted` });
+    if (missed.length) emit({ type: 'stderr', stream: 'err', text: `[worca] opencode: could not read sub-agent session(s) ${missed.join(', ')}; their tool calls and cost are not counted` });
     return { costUsd, usage, closed };
   };
 
-  try {
-    let out;
-    try {
-      out = await attempt(session);
-    } catch (err) {
-      // OpenCode 2.3.1+ refuses a variant a model does not offer (provider.no-route "Variant unavailable for
-      // <model>: <variant>") where 1.x ignored it; the catalog can advertise variants the model does not take.
-      // Retry once without the variant — the model runs at its own default. `variant` is falsy on a second failure,
-      // so this can never loop, and a second "Variant unavailable" is a real error.
-      const idVariant = idVariantOf(spawnModel);
-      if ((variant || idVariant) && major >= 2 && OPENCODE_VARIANT_UNAVAILABLE_RE.test(String(err?.message || ''))) {
-        if (spawnModel) refusedVariants.add(`${bareModel(spawnModel)}#${variant || idVariant}`);
-        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(spawnModel) || 'the model'} takes no "${variant || idVariant}" variant; retrying without it` });
-        variant = null;
-        if (idVariant) spawnModel = bareModel(spawnModel);
-        out = await attempt(session);
-      } else if (ask || !session || err?.sawSession || err?.name === 'AbortError' || !OPENCODE_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) {
-        throw err;
-      } else {
-        // A resumed session OpenCode no longer knows (before any event): one fresh attempt, said out loud.
-        safeEmit(onEvent, sessionGoneEvent('opencode', session, { keep: 16 }));
-        session = null;
-        out = await attempt(null);
+  return runEngineTurn({
+    cli: OPENCODE_CLI, name: 'opencode', sessionOf: opencodeSessionOf, sessionKind: 'an OpenCode session', classify: classifyOpencodeError,
+    refuse: async ({ emit }) => {
+      if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: OpenCode has no verified read-only mode; a read-only job runs on Claude instead`);
+      if (ask && !named) throw new Error(`${bin}: a chat on OpenCode needs a model`);
+      if (ask && OPENCODE_ZEN_RE.test(model)) throw new Error(`${bin}: OpenCode Zen's free models refuse a chat (it has no shell); pick a model of another provider`);
+      if (!named && !defaultModelAllowed()) throw new Error(`${bin}: refusing to start OpenCode without a model: ${DEFAULT_MODEL_RISK}`);
+      // The major decides the argv (--standalone, no --variant/--pure), the normalizer's sub-agent lifecycle and the
+      // sub-session export command; a recent reading is reused (opencodeVersion).
+      major = opencodeMajorOf(await opencodeVersion(bin));
+      if (major >= 2 && effort && !named) emit({ type: 'stderr', stream: 'err', text: `[worca] opencode: effort ${effort} is not applied; OpenCode 2 takes it on the model id, and this spawn names no model` });
+    },
+    tap: (e) => { const m = e?.type === 'stderr' && typeof e.text === 'string' && LOG_CAUSE_RE.exec(e.text); if (m) logCause = m[1]; },
+    prepare: ({ emit, defer }) => {
+      let realCwd = cwd;
+      try { realCwd = realpathSync(cwd); } catch { /* not there: the spawn says so */ }
+      rules = opencodeRulePlan(ask ? null : permissionRules, { cwd: realCwd });
+      const rand = () => Math.random().toString(36).slice(2, 8);
+      // A chat's server alias is STABLE per thread (`serverAliasSeed`: the thread id), not random per spawn. OpenCode names
+      // MCP tools `<alias>_<tool>`, and a resumed session keeps calling the aliases it learned; a fresh random alias on
+      // every spawn made those calls stale ("No tool named <oldalias>_<tool>"). The suffix is keyed by this install's own
+      // secret (threadAliasSuffix), so knowing the thread id does not give the name: a user server still cannot take it.
+      // Absent a seed (the self-test, a run) or a secret, it stays random.
+      const stableSuffix = ask ? threadAliasSuffix(serverAliasSeed) : null;
+      const serverNames = {};   // a chat's per-spawn server name -> the server's own
+      if (mcpConfigPath) {
+        const doc = readMcpConfig(mcpConfigPath, bin);
+        let servers = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
+        if (ask) {
+          // The chat's MCP child gets the spawn env (the command bridge token, SSH_AUTH_SOCK, the web search key) by
+          // reference; the names no user server can take: a stable one per thread (the self-test's is fixed).
+          const refNames = [...new Set([...Object.keys(cleanRunEnv(runSpawnEnv) || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])];
+          servers = Object.fromEntries(Object.entries(servers).map(([n, srv]) => {
+            const alias = (probe && probe.serverAlias && probe.serverAlias(n)) || `${aliasBase(n)}${stableSuffix || rand()}`;
+            serverNames[alias] = n;
+            const withRefs = srv && typeof srv.command === 'string' && refNames.length
+              ? { ...srv, env: { ...Object.fromEntries(refNames.map((k) => [k, `\${${k}}`])), ...(srv.env && typeof srv.env === 'object' ? srv.env : {}) } } : srv;
+            return [alias, withRefs];
+          }));
+        }
+        mcp = opencodeMcpServers(servers);
+        if (!Object.keys(mcp).length) mcp = null;
       }
-    }
-    const { final } = out;
-    const sub = final.subSessions.length ? await subSpend(final.subSessions) : null;
-    // A row no export closed (unreadable, or the call named no session) closes on the call's own status: the run is over.
-    for (const o of final.openSubagents) {
-      if (sub?.closed.has(o.toolUseId)) continue;
-      safeEmit(onEvent, { type: 'subagent', event: o.isError ? 'error' : 'finish', toolUseId: o.toolUseId, ...(o.isError ? { errorText: o.errorText || '' } : {}) });
-    }
-    const costUsd = final.costUsd == null && !sub ? undefined : (final.costUsd || 0) + (sub ? sub.costUsd : 0);
-    const usage = sub ? addUsage(final.usage, sub.usage) : final.usage;
-    const text = redactor ? redactor.text(final.text) : final.text;
-    safeEmit(onEvent, { type: 'result', text, isError: false, ...(final.sessionId ? { sessionId: OPENCODE_SESSION_PREFIX + final.sessionId } : {}),
-      usage, ...(costUsd !== undefined ? { costUsd } : {}) });
-    return { text, exitCode: out.exitCode };
-  } catch (err) {
-    throw redacted(err);
-  } finally {
-    cleanup();
-  }
+
+      const guardOn = hostGuardEnabled();
+      const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
+      const fanOut = !ask && Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task');
+      // A chat's agent has a name no user config can know (its permission would merge into one it did know).
+      const nodeAgent = ask ? `worca-chat-${rand()}${rand()}` : OPENCODE_NODE_AGENT;
+
+      // Scratch folder: the agents' prompt files (read by OpenCode through `{file:…}`), removed after the spawn.
+      const scratch = join(scratchBase || join(worcaHome(), 'tmp', 'opencode'), `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+      defer(() => rmSync(scratch, { recursive: true, force: true }));
+      const agent = { [nodeAgent]: { mode: 'primary', description: ask ? 'worca chat' : 'The worca pipeline agent for this call.', prompt: `{file:${join(scratch, 'node.md')}}` } };
+      try {
+        mkdirSync(scratch, { recursive: true });
+        writeFileSync(join(scratch, 'node.md'), sys || 'You are an agent of a worca pipeline. Follow the task you are given.', { mode: 0o600 });
+        if (fanOut) {
+          writeFileSync(join(scratch, 'investigator.md'), [INVESTIGATOR_PROMPT, appendSubagentSystemPrompt].filter(Boolean).join('\n\n'), { mode: 0o600 });
+          // Read-only for real (no sandbox here): every tool denied but reading and searching, so a tool a newer OpenCode
+          // adds stays off too. Its permission lands after the global one (last match wins), so `read` allows `*` first and
+          // then repeats the run's own read rules; a bare `Read` deny keeps reading off. `external_directory` stays open (as
+          // --auto leaves it for the node): a workspace's other repos, the memory mount and the scratch folder are outside
+          // the cwd, and the read rules still apply there.
+          const runRead = rules.permission.read;
+          const read = runRead === 'deny' ? 'deny' : { '*': 'allow', ...(runRead && typeof runRead === 'object' ? runRead : {}) };
+          agent[OPENCODE_INVESTIGATOR_AGENT] = { mode: 'subagent', description: 'Read-only investigator for a worca pipeline agent: give it an area, a question and the directories to look in.', prompt: `{file:${join(scratch, 'investigator.md')}}`,
+            permission: { '*': 'deny', read, glob: 'allow', grep: 'allow', list: 'allow', external_directory: 'allow' } };
+        }
+      } catch (err) {
+        throw new Error(`${bin}: cannot prepare the spawn: ${err.message}`);
+      }
+      const cap = turnCapOf(maxTurns);
+      if (cap) agent[nodeAgent].steps = cap + 1;   // cap tool steps, then the text-only step OpenCode forces
+      if (cap && agent[OPENCODE_INVESTIGATOR_AGENT]) agent[OPENCODE_INVESTIGATOR_AGENT].steps = cap + 1;
+      // The node reaches worca's investigator on a fan-out node and no sub-agent otherwise: OpenCode's built-in ones (no step
+      // cap, sub-agents of their own) are removed, and `task` reaches no agent of the user's config either.
+      agent.general = { disable: true };
+      agent.explore = { disable: true };
+      // OpenCode 2's `execute` (Code Mode) reaches `tools.opencode.session_move` and the worktree tools: a session moved
+      // out of the checkout leaves every cwd-relative read/edit rule behind (checked on 2.3.2), so worca's agents never get
+      // it. A chat's lockdown already denies every tool but worca's server.
+      agent[nodeAgent].permission = ask ? OPENCODE_ASK_LOCKDOWN.allow(Object.keys(mcp || {}))
+        : { task: fanOut ? { '*': 'deny', [OPENCODE_INVESTIGATOR_AGENT]: 'allow' } : 'deny', execute: 'deny' };
+      const instructions = ask ? [] : instructionFiles(realCwd);
+      // The chat self-test's model endpoint, as an OpenAI-compatible provider of its own (engines/chat-selftest.mjs).
+      const provider = probe && probe.url ? { [model.split('/')[0]]: { npm: '@ai-sdk/openai-compatible', name: 'worca self-test',
+        options: { baseURL: `${probe.url}/v1`, apiKey: 'worca-self-test' }, models: { [model.split('/').slice(1).join('/')]: { name: 'worca self-test', tool_call: true, attachment: true, modalities: { input: ['text', 'image', 'pdf'], output: ['text'] } } } } } : null;
+      const config = { agent, ...(Object.keys(rules.permission).length ? { permission: rules.permission } : {}), ...(mcp ? { mcp } : {}),
+        ...(instructions.length ? { instructions } : {}), ...(provider ? { provider } : {}) };
+
+      // OPENCODE_ vars and the provider keys in worca's env survive no scrub but their own prefix; the MCP servers'
+      // {env:…} values join from the run env.
+      // A chat keeps its model's provider env too (its key in worca's environment): it has no shell to read it.
+      const envOpts = { envScrub, envAllowlist, prefixes: [...OPENCODE_ENV_PREFIXES, ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
+      const refEnv = {};
+      if (mcp) {
+        const from = { ...composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env, ...(ask ? Object.fromEntries((envAllowlist || []).filter((k) => typeof process.env[k] === 'string').map((k) => [k, process.env[k]])) : {}) };
+        for (const n of envRefNames(mcp)) if (typeof from[n] === 'string') refEnv[n] = from[n];
+      }
+      // A workflow test's try brings its outward guard (stand-ins first on PATH, git with no sign-in).
+      ({ env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(refEnv).length ? { runEnv: refEnv } : {}), ...(tryGuard ? { tryGuard } : {}) }));
+      // The run env stays out of this child's env (only the MCP servers' {env:…} values join it), but the run's scratch
+      // folders and the git ceiling of a run without a project must reach the agent.
+      carryRunScratch(env, runSpawnEnv);
+      // OpenCode takes its project folder from PWD, not from its process cwd: an inherited PWD (worca's own) would put the
+      // agent in the wrong folder.
+      Object.assign(env, { PWD: cwd, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_SHARE: '1' },
+        probe ? probe.env : {});
+
+      if (major >= 2 && model) {
+        const known = [variant, idVariantOf(spawnModel)].find((v) => v && refusedVariants.has(`${bareModel(model)}#${v}`));
+        if (known) {
+          emit({ type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(model)} takes no "${known}" variant; running without it` });
+          variant = null;
+          spawnModel = bareModel(model);
+        }
+      }
+
+      return {
+        file: bin, cwd, env, stdin: String(prompt ?? ''), asAgent, stagedDir: asAgent ? scratch : null, cap, spawn: { isBenignStderr },
+        attempt: (session) => ({
+          args: buildOpencodeArgs({ agent: nodeAgent, model: spawnModel, effort: variant, sessionId: session, major }),
+          normalizer: createOpencodeNormalizer({ model: model || null, mcpServers: Object.keys(mcp || {}), serverNames, backgroundSubagents: major >= 2 }),
+        }),
+      };
+    },
+    // Past the cap by its own count, the last step was OpenCode's forced text reply: the agent was stopped, not finished.
+    capped: (final, cap) => final.steps > cap, capUnit: 'turns',
+    classifyFinal: (final) => classifyOpencodeError({ name: final.errorName, type: final.errorType, statusCode: final.statusCode, message: final.error }),
+    mergeError: (err, final) => {
+      const lead = /Unexpected server error/i.test(final.error) && logCause ? logCause : final.error;
+      const note = /free tier can only be used/i.test(final.error) && rules.permission.bash === 'deny' ? ` (${FREE_TIER_NOTE})` : '';
+      return `${String(err.message).includes(lead) ? '' : `${bin}: ${lead}: `}${err.message}${note}`;
+    },
+    // A failed process reads no export: the rows still open close here, as errors.
+    afterAttempt: ({ ok, capped, final, emit }) => {
+      if (ok && !capped && !final.error) return;
+      for (const o of final.openSubagents) emit({ type: 'subagent', event: 'error', toolUseId: o.toolUseId, errorText: o.errorText || 'the run ended before this sub-agent reported back' });
+    },
+    // A resumed session OpenCode no longer knows: refused before any event.
+    gone: { re: OPENCODE_RESUME_NOT_FOUND_RE, keep: 16 },
+    // OpenCode 2.3.1+ refuses a variant a model does not offer (provider.no-route "Variant unavailable for
+    // <model>: <variant>") where 1.x ignored it; the catalog can advertise variants the model does not take.
+    // Run once more without the variant — the model runs at its own default. A second refusal is a real error.
+    retry: (err, { emit }) => {
+      const refused = variant || idVariantOf(spawnModel);
+      if (!refused || major < 2 || !OPENCODE_VARIANT_UNAVAILABLE_RE.test(String(err?.message || ''))) return false;
+      if (spawnModel) { refusedVariants.add(`${bareModel(spawnModel)}#${refused}`); spawnModel = bareModel(spawnModel); }
+      emit({ type: 'stderr', stream: 'err', text: `[worca] opencode: ${spawnModel || 'the model'} takes no "${refused}" variant; retrying without it` });
+      variant = null;
+      return true;
+    },
+    finish: async ({ final, text, emit }) => {
+      const sub = final.subSessions.length ? await subSpend(final.subSessions, emit) : null;
+      // A row no export closed (unreadable, or the call named no session) closes on the call's own status: the run is over.
+      for (const o of final.openSubagents) {
+        if (sub?.closed.has(o.toolUseId)) continue;
+        emit({ type: 'subagent', event: o.isError ? 'error' : 'finish', toolUseId: o.toolUseId, ...(o.isError ? { errorText: o.errorText || '' } : {}) });
+      }
+      const costUsd = final.costUsd == null && !sub ? undefined : (final.costUsd || 0) + (sub ? sub.costUsd : 0);
+      emit({ type: 'result', text, isError: false, ...(final.sessionId ? { sessionId: OPENCODE_SESSION_PREFIX + final.sessionId } : {}),
+        usage: sub ? addUsage(final.usage, sub.usage) : final.usage, ...(costUsd !== undefined ? { costUsd } : {}) });
+    },
+  }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
 // ── chat ─────────────────────────────────────────────────────────────────────
@@ -1078,20 +1013,18 @@ export const OPENCODE_ASK_MIN_V2 = '2.3.2';
 
 /** Can this opencode be locked down for a chat? OpenCode 1.x at least OPENCODE_ASK_MIN_VERSION, or 2.x at least
  *  OPENCODE_ASK_MIN_V2. Never rejects. */
-export function opencodeAskSupport({ bin = opencodeDefaultBin(), timeoutMs = 15000 } = {}) {
-  return new Promise((resolve) => {
-    execCli(OPENCODE_CLI, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }, (err, stdout) => {
-      if (err) { resolve({ refusal: /^(ENOENT|EACCES|EINVAL)$/.test(String(err.code)) ? cliRefusal({ bin, err, install: 'install OpenCode (opencode.ai), or point WORCA_OPENCODE_BIN at it' }) : `could not ask ${bin} its version (${err.message})` }); return; }
-      noteOpencodeVersion(bin, stdout);
-      const v = VERSION_RE.exec(String(stdout));
-      const n = v ? v.slice(1).map(Number) : null;
-      if (!n) return resolve({ refusal: `could not tell what ${bin} is (${String(stdout).trim() || '(no version)'}); a chat needs OpenCode ${OPENCODE_ASK_MIN_VERSION} or newer (1.x) or ${OPENCODE_ASK_MIN_V2} or newer (2.x)` });
-      const is2 = n[0] >= 2;
-      const min = (is2 ? OPENCODE_ASK_MIN_V2 : OPENCODE_ASK_MIN_VERSION).split('.').map(Number);
-      const older = n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
-      resolve(older ? { refusal: `this ${bin} is ${v[0]}; a chat needs OpenCode ${min.join('.')} or newer (${is2 ? '2.x' : '1.x'}); update it (npm i -g ${is2 ? '@opencode/cli@latest' : 'opencode-ai@1'})` } : {});
-    });
-  });
+export async function opencodeAskSupport({ bin = opencodeDefaultBin(), timeoutMs = 15000 } = {}) {
+  const r = await probeCli(OPENCODE_CLI, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' } });
+  if (r.refusal) return { refusal: r.refusal };
+  if (r.code !== 0) return { refusal: `could not ask ${bin} its version (${r.message})` };
+  noteOpencodeVersion(bin, r.stdout);
+  const v = VERSION_RE.exec(r.stdout);
+  if (!v) return { refusal: `could not tell what ${bin} is (${r.stdout.trim() || '(no version)'}); a chat needs OpenCode ${OPENCODE_ASK_MIN_VERSION} or newer (1.x) or ${OPENCODE_ASK_MIN_V2} or newer (2.x)` };
+  const n = v.slice(1).map(Number);
+  const is2 = n[0] >= 2;
+  const min = (is2 ? OPENCODE_ASK_MIN_V2 : OPENCODE_ASK_MIN_VERSION).split('.').map(Number);
+  const older = n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
+  return older ? { refusal: `this ${bin} is ${v[0]}; a chat needs OpenCode ${min.join('.')} or newer (${is2 ? '2.x' : '1.x'}); update it (npm i -g ${is2 ? '@opencode/cli@latest' : 'opencode-ai@1'})` } : {};
 }
 
 /** The user config an OpenCode chat reads (a change re-runs the self-test): ~/.config/opencode (or OPENCODE_CONFIG),

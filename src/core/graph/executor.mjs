@@ -62,6 +62,7 @@ import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
 // Skills registry §4.1: the CLI's refusal of `--plugin-dir` under managed `disableSideloadFlags` (P3's one regex).
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { initVerdict } from '../model-guard.mjs';
+import { parseJsonOr } from '../json-file.mjs';
 
 /** The reserved synthesized gate input. Scheduler-only: it never reaches `bindings`,
  *  is never listed in the Ports block, selects no mode, and carries no renderer. */
@@ -622,7 +623,7 @@ export function buildAgentPrompt(ctx) {
 // ── the agent executor ────────────────────────────────────────────────────────
 
 async function readJsonMaybe(path) {
-  try { return JSON.parse(await readRegularText(path)); } catch { return null; }
+  try { return parseJsonOr(await readRegularText(path), null); } catch { return null; }
 }
 
 /** The answers already given, read off the bound `as:'answers'` port. */

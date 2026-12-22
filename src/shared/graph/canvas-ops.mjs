@@ -22,6 +22,7 @@ import { portsOf } from './ports.mjs';
 import { KINDS, KEYED_KINDS, NODE_ID_RE, WIRE_ID_RE, LIMITS, SESSION_ID_RE } from './constants.mjs';
 import { pruneSessions, remintSessions } from './sessions.mjs';
 import { MIN_TIMEOUT_MS, MAX_TIMEOUT_MS } from './script-meta.mjs';
+import { isObj } from '../is.mjs';
 
 export const CANVAS_OPS = Object.freeze(['add_node', 'remove_node', 'connect', 'disconnect', 'set_node', 'set_wire', 'move_node', 'layout']);
 export const MAX_OPS = 40;
@@ -31,7 +32,6 @@ const COL_DX = RANK_DX;      // one layout column
 const GAP = 24;              // clear space kept around a placed card (the layout's ROUTE_CLEARANCE band)
 const MAX_CYCLES = LIMITS.maxCycles;   // 20 — the same cap assemble.mjs and the run limits use
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 // One line, no control characters (C0, DEL, C1 incl. U+0085, U+2028/U+2029): a setting rides every later [composer
 // canvas] block, so a planted line break must never reach the canvas (canvas-summary.mjs flattens it too).
 const isStr = (v) => typeof v === 'string' && v.length > 0 && v.length <= 120 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v);

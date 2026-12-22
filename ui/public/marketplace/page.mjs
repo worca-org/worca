@@ -5,6 +5,7 @@ import { buildCatalog } from './catalog.mjs';
 import { chip } from './kinds.mjs';
 import { LAYER_CLOSED } from './layers.mjs';
 import { dialogOpen } from '../modal-guard.mjs';
+import { h } from '../dom.mjs';
 
 export const TABS = ['browse', 'installed', 'marketplaces'];
 const LABELS = { browse: 'Browse', installed: 'Installed', marketplaces: 'Marketplaces' };
@@ -73,7 +74,7 @@ export function createMarketplacePage({ doc, win, host, deps }) {
   const specs = new Map();
   const providers = new Map();
   const listeners = new Set();
-  const make = (tag, cls) => { const n = doc.createElement(tag); n.className = cls; return n; };
+  const make = (tag, cls) => h(doc, tag, cls);
 
   const head = make('div', 'mk-head');
   const nav = make('nav', 'tabs mk-tabs');

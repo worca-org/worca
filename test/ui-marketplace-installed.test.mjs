@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -386,6 +387,25 @@ test('P6: "Set up" → Save: the reload takes the Set up row away and focus land
   assert.deepEqual([doc.getElementById('mk-sheet-host').classList.contains('hidden'),
     doc.querySelector('section.mk-attention button[data-act="setup"][data-name="slack-chat"]')], [true, null], 'saved, closed, the row left');
   assert.equal(doc.activeElement, doc.querySelector('.mk-tab[data-tab="installed"]'));
+});
+
+test('a Save whose second section got no answer says to check what was changed, not that nothing was', async () => {
+  const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
+  let n = 0;
+  const { doc, go, calls } = await boot({
+    'GET /api/plugins/slack-chat': ok({ plugin: {}, inventory: {}, repo: null, subdir: '', sha: 'a'.repeat(40), installedAt: null, updatedAt: null, webUrl: null }),
+    'GET /api/plugins/slack-chat/references': ok({ references: [] }),
+    'GET /api/plugins/slack-chat/config': ok({ sources: [src('a'), src('b')], channels: [] }),
+    'PUT /api/plugins/slack-chat/config': () => { n += 1; if (n > 1) throw new TypeError('Failed to fetch'); return ok({ ok: true }); },
+  });
+  await go('marketplace/installed');
+  doc.querySelector('section.mk-attention li.mk-row[data-name="slack-chat"] button[data-act]').click(); await settle();
+  for (const el of doc.querySelectorAll('#mk-sheet input[data-key="url"]')) { el.value = 'https://a.example'; el.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); }
+  doc.querySelector('#mk-sheet-host [data-act="save"]').click(); await settle();
+  assert.deepEqual(calls.filter((c) => c.key.startsWith('PUT ')).map((c) => c.body.sourceId), ['a', 'b']);
+  const said = doc.querySelector('#mk-sheet .mk-save-err').textContent.trim();
+  assert.equal(said, UNREACHABLE_DETAIL);
+  assert.doesNotMatch(said, /Nothing/, 'the first section is saved');
 });
 
 test('P6: a row Update or ⋯ Check for update whose preview lands after the person left #marketplace opens no sheet over that page (SM70)', async () => {

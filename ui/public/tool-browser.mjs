@@ -4,7 +4,10 @@
 // sandboxed without allow-same-origin, so the app cannot reach Worca's API. Other sites load directly in their own
 // origin. With no address, the tab offers the scope's running services and the project's dev server ("Use this"
 // saves it as a project Action, then starts it). Slice 3 (open_tab, screenshot_tab, read_tab) reads `tab.state.url`.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { jsonResult, refusalText } from './http.mjs';
+import { bareReason } from './action-errors.mjs';
 import { runQuery } from './tool-tabs.mjs';
 import { isLoopbackName, classifyUrl } from '../../src/shared/preview-url.mjs';
 export { isLoopbackName, classifyUrl };
@@ -95,27 +98,15 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
   // tab id → { instanceId, queued }: a Use this start still waiting for its ready check. Kept across a remount (the
   // person switched tabs or hid the panel), which then waits again instead of losing the auto-open.
   const pending = new Map();
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const iconButton = (name, label, onClick) => {
-    const b = make('button', 'btn btn-sm btn-quiet btn-icon');
-    b.type = 'button';
-    b.setAttribute('aria-label', label);
-    b.title = label;
-    b.append(icon(doc, name, 14));
-    b.addEventListener('click', onClick);
-    return b;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
+  const iconButton = (name, label, onClick) => button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon', icon: icon(doc, name, 14),
+    title: label, label, onClick });
   const external = (url) => (openExternal ? openExternal(url) : win.open(url, '_blank', 'noopener,noreferrer'));
-  async function call(method, url, body) {
-    let res;
-    try {
-      res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch {   // Worca restarting or the network gone: say so, never leave the tab blank or Use this disabled
-      return { ok: false, status: 0, data: { error: 'Worca did not answer. Try again in a moment.' } };
-    }
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
-    return { ok: res.ok, status: res.status, data: data || {} };
+  /** `asks`: a POST that changes nothing (a preview session), so a lost answer leaves nothing to check. */
+  async function call(method, url, body, { asks = method === 'GET' } = {}) {
+    const r = await jsonResult(method, url, body, { fetch });
+    // Worca restarting or the network gone: say so, never leave the tab blank or Use this disabled.
+    return r.status === 0 ? { ...r, data: { error: refusalText(0, null, asks ? 'GET' : method) } } : r;
   }
   const pageIsLocal = () => isLoopbackName(win.location?.hostname || '');
 
@@ -198,7 +189,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       const url = state().url;
       const viewport = { width: Math.round(l.frame?.clientWidth || 0) || 1280, height: Math.round(l.frame?.clientHeight || 0) || 800 };
       const t = Date.now();
-      const r = await call('POST', '/api/tools/browser/pick', { url, selector, viewport });
+      const r = await call('POST', '/api/tools/browser/pick', { url, selector, viewport }, { asks: true });
       if (!current()) return;
       const files = [];
       if (r.ok && typeof r.data.png === 'string') {
@@ -271,7 +262,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
         }, () => {});
         return;
       }
-      const r = await call('POST', '/api/preview/sessions', { port: c.port });
+      const r = await call('POST', '/api/preview/sessions', { port: c.port }, { asks: true });
       if (!current() || l.epoch !== epoch) return;
       if (!r.ok) { note(r.data.error || NOTE[r.data.code] || `The preview did not open (HTTP ${r.status}).`, { outside: pageIsLocal() }); return; }
       l.nav = { kind: 'local', port: c.port, base: r.data.base, path: c.path, remint: 0, moved: false };
@@ -309,7 +300,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       const c = classifyUrl(s.url);
       if (c.error) { note(c.error); return; }   // never window.open a javascript: or data: address a tab state carries
       if (c.kind !== 'local' || pageIsLocal()) { external(c.url); return; }
-      const r = await call('POST', '/api/preview/sessions', { port: c.port });
+      const r = await call('POST', '/api/preview/sessions', { port: c.port }, { asks: true });
       if (r.ok) external(`${win.location.origin}${r.data.base}${c.path.slice(1)}`);
       else note(r.data.error || 'The preview did not open.');
     }
@@ -406,7 +397,11 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       const action = saved.data.action;
       say(`Saved as the project Action "${action.label}". Starting it…`);
       const started = await start(key, action.id);
-      if (!started.ok) { say(started.data.error || `Saved, but it did not start (HTTP ${started.status}).`); return; }
+      if (!started.ok) {
+        const why = started.data.error;
+        say(started.status === 0 ? `Saved, but it may not have started: ${bareReason(why)}.` : why || `Saved, but it did not start (HTTP ${started.status}).`);
+        return;
+      }
       const wait = { instanceId: started.data.instanceId, queued: started.data.queued === true };
       if (!api.tab(tab.id)) return;   // closed meanwhile
       pending.set(tab.id, wait);

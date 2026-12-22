@@ -1,7 +1,7 @@
 // src/shared/workflow-tests/project-text.mjs — workflow tests 3a: the words for examples that work on a project (canvas
 // boards 32–39; plans/workflow-tests-part3a-plan.md). Shared by the server (its refusals) and the browser (cards, rows,
 // dialogs), so the two never say it differently. Pure and browser-safe.
-import { andList } from './checks.mjs';
+import { andList, plural } from '../text.mjs';
 
 // Board 39: the example's project cannot be used.
 export const FOLDER_MISSING_TITLE = 'The project folder is missing';
@@ -169,8 +169,7 @@ export const BOTH_STARTED_FROM = ' · both started from ';
 export const DEV_SBS_HINT = "Each try worked in Worca's own copy of the project, which was deleted after the checks. The list of changes and the full diff of each try are kept here.";
 export const DEV_START_LEAD = 'Start point: ';
 export const DEV_SETUP_LEAD = 'Setup: ';
-const n1 = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-export const changesLine = (label, c) => `${label}: ${n1(c.total, 'file', 'files')}, ${n1(c.added, 'line', 'lines')} added, ${c.removed} removed`;
+export const changesLine = (label, c) => `${label}: ${plural(c.total, 'file', 'files')}, ${plural(c.added, 'line', 'lines')} added, ${c.removed} removed`;
 export const notMetFor = (label) => `Not met for ${label}:`;
 export const COMMAND_ENDED = ' the command ended with an error.';
 // P32 (not drawn; decided 2026-10-30 by the controller): a command its time limit stopped.
@@ -191,9 +190,9 @@ export const MET_DESPITE_TEXT = ' the command ended with an error, but every tes
 export function metWhyText(w) {
   const n = Number(w && w.n) || 0;
   switch (w && w.why) {
-    case 'broke': return ` it broke ${n1(n, 'test', 'tests')} that passed before.`;
-    case 'lost': return ` ${n1(n, 'test', 'tests')} that passed before ${n === 1 ? 'no longer runs' : 'no longer run'}.`;
-    case 'failing-now': return ` ${n1(n, 'test fails', 'tests fail')} now that did not fail before.`;
+    case 'broke': return ` it broke ${plural(n, 'test', 'tests')} that passed before.`;
+    case 'lost': return ` ${plural(n, 'test', 'tests')} that passed before ${n === 1 ? 'no longer runs' : 'no longer run'}.`;
+    case 'failing-now': return ` ${plural(n, 'test fails', 'tests fail')} now that did not fail before.`;
     case 'fewer-pass': return ` fewer tests pass now: ${w.before} before, ${w.after} now.`;
     case 'more-skipped': return ` more tests are skipped now: ${w.before} before, ${w.after} now.`;
     case 'broke-exit': return ' it passed before the change and fails now.';
@@ -216,7 +215,7 @@ export const NO_FILE_DIFF_TEXT = 'No changes to show for this file.';
 export const BINARY_FILE_TEXT = 'This file is not text, so its changes are not shown.';
 export const CHANGES_UNREAD_TEXT = 'Worca could not read the changes of this try. Read all the changes to try again.';
 export const DIFF_SHORTENED_TEXT = 'Shortened here: read all the changes.';
-export const moreFilesText = (n) => `And ${n1(n, 'more file', 'more files')}: read all the changes.`;
+export const moreFilesText = (n) => `And ${plural(n, 'more file', 'more files')}: read all the changes.`;
 // P31 (not drawn; decided 2026-10-30 by the controller): Read all the changes.
 export const CHANGES_NOT_READ_TITLE = 'Could not read the changes';
 export const NO_DIFF_TEXT = 'Worca kept no record of what this try changed.';

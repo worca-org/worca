@@ -8,6 +8,7 @@
 // `Could not retry` in its row or card, with the server's word as the title, until the next press. Every string reaches
 // the DOM through `textContent`; a dot's colour is only ever `var(<crew token>)`. Pure: DOM only through `doc`,
 // nothing at import time.
+import { button, h as make, setAttr } from '../dom.mjs';
 
 const TOKEN_RE = /^--[a-z0-9-]+$/i;
 
@@ -32,24 +33,6 @@ const errorText = (err) => (typeof err === 'string' ? err : typeof err?.message 
 
 // Heading ids for the failed cards' `aria-labelledby`, unique within the document.
 let headSeq = 0;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
-
-function setTitle(node, text) {
-  if (text) node.title = text;
-  else node.removeAttribute('title');
-}
 
 /**
  * @param {{doc: Document, onRetry?: (sectionId: string) => (void|Promise<unknown>), onDetails?: (agentId: string) => void}} o
@@ -136,7 +119,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
   function makeRetryRow(id) {
     const e = {
       row: make(doc, 'div', 'dz-retry-row'), name: doc.createTextNode(''), state: make(doc, 'small', null, 'stopped'),
-      button: button(doc, 'btn btn-sm', 'Retry'),
+      button: button(doc, 'Retry', { size: 'sm' }),
     };
     const label = make(doc, 'span');
     label.append(e.name, e.state);
@@ -150,7 +133,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     const ref = refused.has(id);
     e.state.className = ref ? 'dz-retry-err' : '';
     e.state.textContent = ref ? RETRY_REFUSED : 'stopped';
-    setTitle(e.state, ref ? refused.get(id) : '');
+    setAttr(e.state, 'title', refused.get(id) || null);
   }
 
   function fillRetryRow(e, s) {
@@ -168,8 +151,8 @@ export function createPlanList({ doc, onRetry, onDetails }) {
       intro: make(doc, 'p', 'gate-intro'),
       note: make(doc, 'p', 'dz-retry-err', RETRY_REFUSED),
       foot: make(doc, 'div', 'qpanel-foot gate-actions'),
-      retry: button(doc, 'btn btn-sm btn-primary', 'Retry'),
-      details: button(doc, 'btn btn-sm btn-quiet', 'Details'),
+      retry: button(doc, 'Retry', { size: 'sm', variant: 'primary' }),
+      details: button(doc, 'Details', { size: 'sm', variant: 'quiet' }),
       agentId: null,
     };
     e.head.id = headId;
@@ -189,9 +172,9 @@ export function createPlanList({ doc, onRetry, onDetails }) {
 
   function fillFailState(e, id, canRetry) {
     e.retry.disabled = !canRetry || pending.has(id);
-    setTitle(e.retry, canRetry ? '' : RETRY_WAIT);
+    setAttr(e.retry, 'title', canRetry ? null : RETRY_WAIT);
     e.note.hidden = !refused.has(id);
-    setTitle(e.note, refused.get(id) ?? '');
+    setAttr(e.note, 'title', refused.get(id) || null);
   }
 
   function fillFailCard(e, f, canRetry) {

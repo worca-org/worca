@@ -10,15 +10,10 @@
 // `mem-*`: `mv-*` belongs to the Models page (models-view.mjs). Every string that came from disk
 // (names, hooks, bodies, reasons) is a textContent / value — never innerHTML.
 
+import { button, h, svg } from './dom.mjs';
 import { setRunButton, icon } from './icons.mjs';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+import { stamp as formatWhen } from '../../src/shared/format.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 /** The ONE name rule, shared by the editor's pre-check and the server's 400 text, so a user never
  *  sees two spellings of the same rule. The server (isValidMemoryName) stays the authority — this
@@ -37,15 +32,7 @@ export function healthBadge(level) {
   return { text, cls };
 }
 
-/** `YYYY-MM-DD HH:MM` in LOCAL time (like fmtDate everywhere else in the app), or '' for anything
- *  unparsable — these dates are display-only. */
-export function formatWhen(iso) {
-  const t = Date.parse(iso || '');
-  if (!Number.isFinite(t)) return '';
-  const d = new Date(t);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+export { formatWhen };
 
 // Plain words for a memory source (docs/design-system.md › Patterns: ids in a tooltip).
 const SLUG_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(.+?)(?:-(\d{2}))?$/;
@@ -112,18 +99,8 @@ export function defragModelPhrase(dm) {
 
 /** The defragment glyph: three rows of blocks, the lower ones fragmented. Pure SVG elements (no
  *  text node), so the button's textContent stays its label alone. */
-function defragIcon(doc) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = doc.createElementNS(NS, 'svg');
-  svg.setAttribute('width', '13'); svg.setAttribute('height', '13'); svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'currentColor'); svg.setAttribute('aria-hidden', 'true');
-  for (const [x, y, w] of [[3, 4, 18], [3, 10, 8], [13, 10, 8], [3, 16, 5], [10, 16, 11]]) {
-    const r = doc.createElementNS(NS, 'rect');
-    r.setAttribute('x', String(x)); r.setAttribute('y', String(y)); r.setAttribute('width', String(w)); r.setAttribute('height', '4'); r.setAttribute('rx', '1');
-    svg.appendChild(r);
-  }
-  return svg;
-}
+const defragIcon = (doc) => svg(doc, 'svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': 'true' },
+  [[3, 4, 18], [3, 10, 8], [13, 10, 8], [3, 16, 5], [10, 16, 11]].map(([x, y, width]) => svg(doc, 'rect', { x, y, width, height: 4, rx: 1 })));
 
 /**
  * The health card: badge + reasons + counters + the ONE Defragment control (spec §10). `host` is
@@ -489,8 +466,8 @@ function teamStartRefusal(err) {
   }
 }
 function teamButton(doc, cls, label, name, busy) {
-  const b = h(doc, 'button', `btn btn-sm btn-quiet ${cls}`, label);
-  b.type = 'button'; b.dataset.name = name; b.disabled = !!busy;
+  const b = button(doc, label, { size: 'sm', variant: 'quiet', cls, data: { name } });
+  b.disabled = !!busy;
   return b;
 }
 function teamRowDetail(n, load) {

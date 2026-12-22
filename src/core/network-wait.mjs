@@ -6,7 +6,7 @@
 //    the endpoint answers again, inside the same window.
 // The window is counted from the run's FIRST network failure (resumePoint.network.since).
 // Pure apart from the injected probe / sleep / clock.
-import { sleepAbortable } from './recovery-backoff.mjs';
+import { sleep as sleepAbortable } from './async-util.mjs';
 
 /** The actor of everything the network wait does by itself (audit lines, the Retry answer,
  *  the watcher's resume). A system actor like night mode's — never a person. */

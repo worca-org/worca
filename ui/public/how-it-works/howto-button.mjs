@@ -2,6 +2,7 @@
 // "New" dot. No words: the name is its title and its accessible name. The controller (how-it-works.mjs) places it.
 // The dot carries no text: a visually hidden "New" inside the button would count as a word of its label and as
 // text on the dot's slate. The accessible name says it instead ("How Runs works, new").
+import { escapeHtml as esc } from '../../../src/shared/html.mjs';
 
 const LABEL = 'How it works';
 const TIP = 'How this area works';
@@ -9,8 +10,6 @@ const questionIcon = (px) => `<svg width="${px}" height="${px}" viewBox="0 0 24 
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 9a3.2 3.2 0 1 1 5 2.7c-1.2.8-1.8 1.4-1.8 2.8"></path>'
   + '<path d="M12 18.5h.01"></path></svg>';
 const MARK = '<span class="howto-new" aria-hidden="true" hidden></span>';
-
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The button's HTML: a quiet icon button with the question icon and a trailing hidden "New" mark.
  *  With `area` it is a page's own button (its top row): `label` names the page ("How Runs works") as the title and

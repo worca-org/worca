@@ -22,6 +22,7 @@ import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
 import { askWordsOf } from '../../../src/shared/run-card.mjs';
 import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, isFinishingRun, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
+import { ENDED_SET } from '../../../src/shared/run-status.mjs';
 import { sendError } from '../http.mjs';
 import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
@@ -184,7 +185,7 @@ app.get('/api/ask/runs/:id', async (req, res) => {
   const state = readPipelineStateById(row.id);
   const extras = await askRunCardExtras(row);
   // Chat widgets fixes C1: the saved ending is in and the run's teardown has not settled yet (the card says Finishing).
-  const ended = ['done', 'stopped', 'error'].includes(String((state && state.status) || '').toLowerCase());
+  const ended = ENDED_SET.has(String((state && state.status) || '').toLowerCase());
   res.json({ state, live: askRunLive(entry, state), extras, finishing: ended && isFinishingRun(row.id) === true });
 });
 /** One run for a chip, by History id or app run id: the live entry's title, status and pause cause first (fresher

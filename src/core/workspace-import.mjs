@@ -16,12 +16,13 @@
 // with GIT_OPTIONAL_LOCKS=0. It never writes into a folder it reads, and never touches the project
 // registry: the caller passes the registered projects in.
 
-import { execFile } from 'node:child_process';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeProjectPath } from './projects.mjs';
 import { readRegularText } from './regular-file.mjs';
+import { mapLimit } from './async-util.mjs';
+import { runGit } from './git-run.mjs';
 import { projectKey } from './store.mjs';
 
 /** Paths one request may name (picked plus pasted lines); the route answers 400 past it. */
@@ -155,14 +156,12 @@ const closed = (p) => readdir(p).then(() => false, denied);
 // The promise realpath, which is realpath(3), as scanMemberProblems compares.
 const realOrSelf = (p) => realpath(p).catch(() => resolve(p));
 
-// Read-only git: GIT_OPTIONAL_LOCKS=0 keeps even an index refresh from writing into the repository.
-function git(cwd, args) {
-  return new Promise((done) => {
-    try {
-      execFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
-        (err, stdout) => done(err ? null : String(stdout).trim()));
-    } catch { done(null); }
-  });
+// Read-only git: GIT_OPTIONAL_LOCKS=0 keeps even an index refresh from writing into the repository. No guard: rev-parse
+// runs no program a repository can name, and a repository whose config the guard refuses must not read as "not a git
+// repository".
+async function git(cwd, args) {
+  const r = await runGit(cwd, args, { timeout: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: '0' }, kill: 'close', guard: false });
+  return r.ok ? r.stdout.trim() : null;
 }
 
 // One request's git probes, memoized by folder: inputs that name one folder probe it once. The workspace scan's
@@ -189,15 +188,6 @@ export async function probeContext(projects, outsideProblem = null) {
     // Spent, a folder inside a repository simply stands for that repository again.
     probe: { dirs: IMPORT_SCAN_MAX_DIRS, cut: false, outside: outsideProblem },
   };
-}
-
-// fn over items, at most `limit` at a time; answers in input order.
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const worker = async () => { while (next < items.length) { const i = next; next += 1; out[i] = await fn(items[i]); } };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
 }
 
 // ── Sources ───────────────────────────────────────────────────────────────────

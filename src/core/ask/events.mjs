@@ -28,6 +28,7 @@ import { createSpokenSplitter, splitSpoken } from './spoken.mjs';
 import { isNormalized } from '../engines/events.mjs';
 import { createClaudeNormalizer } from '../engines/claude-events.mjs';
 import { parseMcpToolName } from '../../shared/mcp-tool-name.mjs';
+import { PROPOSAL_KINDS } from './proposal-kinds.mjs';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const ZERO = () => ({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
@@ -49,8 +50,8 @@ const COMMENT_WRITE_TOOLS = new Set([
 // the REST DELETE route emits (ui/server.mjs emitAskWorktrees). `git` counts
 // only when its subcommand is one noteNav acts on; a `log`/`status` never pokes.
 const WORKTREE_TOOLS = new Set(['mcp__worca__open_worktree', 'mcp__worca__remove_worktree', 'mcp__worca__git']);
-// The environment cards' tools (env-proposal.mjs ENV_PROPOSAL_TOOLS; events.mjs imports no proposal module).
-const ENV_PROPOSAL_NAMES = new Set(['mcp__worca__propose_environment_spec_change', 'mcp__worca__propose_environment_build']);
+// The settings cards' tools, each to its row (proposal-kinds.mjs): main stream only, so a sub-agent's call mints nothing.
+const KIND_BY_TOOL = new Map(PROPOSAL_KINDS.flatMap((kind) => kind.tools.map((tool) => [`mcp__worca__${tool}`, kind])));
 // The proposal cards' tools: a run and several runs in a row (proposal-check.mjs PROPOSAL_TOOLS, 05-5).
 const PROPOSAL_NAMES = new Set(['mcp__worca__propose_run', 'mcp__worca__propose_run_sequence']);
 const GIT_NAV_SUBCOMMANDS = new Set(['checkout', 'switch', 'fetch']);
@@ -66,8 +67,11 @@ const SCRIPT_WRITE_TOOLS = new Set(['mcp__worca__save_script']);
 // …and the widget writer (plan 01 C9): set_widgets writes the chat's widget column in the CHILD (or in the server under
 // the relay), so the parent turns a change into the `ask-widgets` frame (ui/server.mjs, for every chat that has widgets).
 export const WIDGET_WRITE_TOOLS = new Set(['mcp__worca__set_widgets']);
-// G6: the two calls that wait on the user's card — main stream only (a sub-agent's call mints nothing and ran nothing).
-const SCRIPT_APPROVAL_TOOLS = new Set(['mcp__worca__save_script', 'mcp__worca__test_script']);
+// G6: whether a script call waits on the user's card; any other answer of the two tools wrote or ran something already.
+const waitsForCard = (text, isError) => {
+  if (isError) return false;
+  try { const parsed = JSON.parse(text); return parsed?.ok === true && parsed.pending === true; } catch { return false; }
+};
 // The direct schedule writes (docs/scheduled-runs.md "Chat"): reversible, never a run start.
 const SCHEDULE_WRITE_TOOLS = new Set(['mcp__worca__pause_schedule', 'mcp__worca__resume_schedule',
   'mcp__worca__skip_next_run', 'mcp__worca__mark_schedule_activity_read']);
@@ -388,16 +392,6 @@ export function createTurnReducer({
   onToolSeen = null,             // chat flow C5: every tool call, main stream and helpers (the turn's outside-text mark)
   onWorkflowStart = null,
   onWorkflowResult = null,
-  onMetricsProposal = null,      // propose_metrics_change RESULT (team metrics card; the parent re-validates the input)
-  onPolicyProposal = null,       // propose_policy_change RESULT (team policy card; same split)
-  onScheduleProposal = null,     // propose_schedule_change RESULT (schedule card; the parent re-validates the input)
-  onModelProposal = null,        // propose_model_change RESULT (model card; same split)
-  onCloneProposal = null,        // propose_clone_project RESULT (clone card; same split)
-  onProjectProposal = null,      // propose_project_change RESULT (project card; same split)
-  onWorkspaceProposal = null,    // propose_workspace_change RESULT (workspace card; same split)
-  onActionsProposal = null,      // propose_actions_change RESULT (actions card; same split)
-  onMcpProposal = null,          // propose_mcp_change RESULT (MCP card; the parent re-validates the input)
-  onWebProposal = null,          // propose_web_access RESULT (web card; same split)
   onScopeSwitch = null,          // propose_scope_switch RESULT (P4: the scope ask card; same split)
   onQuestion = null,             // ask_question RESULT (freeform chat D5: the question card; same split)
   onScheduleMutation = null,     // a direct schedule write succeeded in the MCP child
@@ -406,17 +400,12 @@ export function createTurnReducer({
   onShowFiles = null,            // show_files RESULT: the files card
   onAwaySwitch = null,           // set_away_now / set_run_away_mode RESULT (the parent applies the switch)
   onChatAction = null,           // worca Chat P2: a CHAT_ACTION_TOOLS RESULT (the parent applies it and posts its card)
-  onAwayProposal = null,         // propose_away_mode_change RESULT (Away mode card; the parent re-validates the input)
-  onProxyProposal = null,        // propose_network_proxy_change RESULT (proxy card; the parent re-validates the input)
-  onProxyFlagProposal = null,    // propose_corporate_proxy_on RESULT (proxy flag card; same split)
-  onEnvProposal = null,          // propose_environment_spec_change / propose_environment_build RESULT (environment card; same split)
   onCommentMutation = null,
   onWorktreeMutation = null,
   onMemoryMutation = null,
   onMemoryRead = null,           // read_memory RESULT → { scope, projectKey, name, layer } (memory usage counts; never the body)
   onScriptMutation = null,        // save_script RESULT { ok: true, key, created } → { key, action }
   onWidgetMutation = null,        // set_widgets RESULT { ok: true, changed: true, rev } → { rev } (main stream and sub-agents)
-  onScriptApproval = null,        // G6: save_script / draft test_script RESULT { ok: true, pending: true } → the approval card
   onComposerResult = null,     // Workflows chat: edit_canvas / build_workflow / draft_* RESULT → a composer card (turn.mjs)
   onDesignAction = null,       // Design chat: start_design_build / change_design / design_questions RESULT → the parent acts (turn.mjs)
   estimateLiveCost = null,
@@ -425,6 +414,7 @@ export function createTurnReducer({
   costBaseline = null,
   limits = ASK_LIMITS,
   emitWholeMessages = false,
+  ...cardHooks                 // the settings cards' callbacks, by the `hook` names of proposal-kinds.mjs (onMetricsProposal, …): one per RESULT
 } = {}) {
   const startedAt = now();
   const emit = (type, payload) => { try { onFrame({ type, ...payload }); } catch { /* a UI/WS failure never breaks the stream */ } };
@@ -461,7 +451,14 @@ export function createTurnReducer({
   let reducerErrors = 0;
   let summary = null;
   let cliErrorText = '';          // what a <synthetic> CLI message said (its API-error line)
-  const pendingHooks = [];         // promises returned by onProposal — settle() awaits them
+  const pendingHooks = [];         // promises returned by the hooks — settle() awaits them
+  /** A hook whose work the turn waits for: one that throws or rejects is counted, and never breaks the stream. */
+  const runHook = (hook, call) => {
+    try {
+      const ret = hook(call);
+      if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
+    } catch { reducerErrors += 1; }
+  };
 
   // ── helpers ──
   const label = (l) => { if (!l || l === lastLabel) return; lastLabel = l; labels.push(l); emit('ask-label', { label: l }); };
@@ -863,10 +860,7 @@ export function createTurnReducer({
         if (CHAT_ACTION_TOOLS.has(ct.name) && !c.is_error && typeof onChatAction === 'function') {
           // worca Chat P2: a sub-agent's ok result — the turn says "not applied" (only the assistant's own call acts;
           // pause_schedule / resume_schedule already acted in the child, so theirs still get the receipt).
-          try {
-            const ret = onChatAction({ toolUseId: c.tool_use_id, name: short(ct.name), input: ct.input ?? {}, text, isError: false, sub: true });
-            if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-          } catch { reducerErrors += 1; }
+          runHook(onChatAction, { toolUseId: c.tool_use_id, name: short(ct.name), input: ct.input ?? {}, text, isError: false, sub: true });
         }
         continue;
       }
@@ -884,188 +878,54 @@ export function createTurnReducer({
       if (PROPOSAL_NAMES.has(b.name) && typeof onProposal === 'function') {
         let childOk = null;
         try { const parsed = JSON.parse(text); childOk = typeof parsed?.ok === 'boolean' ? parsed.ok : null; } catch { childOk = null; }
-        try {
-          const ret = onProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, childOk, tool: short(b.name) });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onProposal, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, childOk, tool: short(b.name) });
       }
       if (b.name === 'mcp__worca__propose_workflow' && typeof onWorkflowResult === 'function') {
         // The RAW result text: the parent re-validates from the returned shape (spec §8.2, PD1); an isError result
         // carries "error: <message>" and flips the card to failed.
-        try {
-          const ret = onWorkflowResult({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onWorkflowResult, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
-      if (SCRIPT_APPROVAL_TOOLS.has(b.name) && !c.is_error && typeof onScriptApproval === 'function') {
-        // The parent mints the card from the INPUT only when the child said pending (script-approval.mjs).
-        let pending = false;
-        try { const parsed = JSON.parse(text); pending = parsed?.ok === true && parsed.pending === true; } catch { pending = false; }
-        if (pending) {
-          try {
-            const ret = onScriptApproval({ toolUseId: b.id, name: short(b.name), input: fullInputs.get(b.id) ?? {} });
-            if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-          } catch { reducerErrors += 1; }
-        }
+      const kind = KIND_BY_TOOL.get(b.name);
+      if (kind && typeof cardHooks[kind.hook] === 'function') {
+        // The child's answer is only a hint: the parent validates the INPUT again and mints the card (turn.mjs _onCardProposal).
+        const call = { toolUseId: b.id, ...(kind.tools.length > 1 ? { name: short(b.name) } : {}), input: fullInputs.get(b.id) ?? {} };
+        if (kind.type !== 'script-approval') runHook(cardHooks[kind.hook], { ...call, text, isError: !!c.is_error });
+        else if (waitsForCard(text, c.is_error)) runHook(cardHooks[kind.hook], call);
       }
       if (COMPOSER_CARD_TOOLS.has(b.name) && typeof onComposerResult === 'function') {
         // The RAW result text: the parent builds the card from what the child simulated and validated (D13).
-        try {
-          const ret = onComposerResult({ toolUseId: b.id, name: b.name, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onComposerResult, { toolUseId: b.id, name: b.name, text, isError: !!c.is_error });
       }
       if (DESIGN_ACTION_TOOLS.has(b.name) && typeof onDesignAction === 'function') {
         // Main stream only (a sub-agent's result never gets here: the !isMain branch above continues). settle() awaits it.
-        try {
-          const ret = onDesignAction({ toolUseId: b.id, name: short(b.name), text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_metrics_change' && typeof onMetricsProposal === 'function') {
-        // The parent re-validates from the tool INPUT (metrics-proposal.mjs is pure over the real readers);
-        // the raw result text only says whether the child accepted it.
-        try {
-          const ret = onMetricsProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_away_mode_change' && typeof onAwayProposal === 'function') {
-        try {
-          const ret = onAwayProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_policy_change' && typeof onPolicyProposal === 'function') {
-        // Same split as the metrics card: the parent re-validates from the INPUT (policy-proposal.mjs).
-        try {
-          const ret = onPolicyProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_schedule_change' && typeof onScheduleProposal === 'function') {
-        // Same split as the metrics card: the parent re-validates the INPUT against the live rows.
-        try {
-          const ret = onScheduleProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_model_change' && typeof onModelProposal === 'function') {
-        // Same split as the metrics card: the parent re-validates the INPUT over the real catalog (model-proposal.mjs).
-        try {
-          const ret = onModelProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_web_access' && typeof onWebProposal === 'function') {
-        // Same split as the clone card: the parent re-validates the INPUT against this turn's web access (web-proposal.mjs).
-        try {
-          const ret = onWebProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onDesignAction, { toolUseId: b.id, name: short(b.name), text, isError: !!c.is_error });
       }
       if (b.name === 'mcp__worca__propose_scope_switch' && typeof onScopeSwitch === 'function') {
         // Same split as the web card: the parent re-checks the INPUT against this turn's scope and the thread's scope cards (scope.mjs).
-        try {
-          const ret = onScopeSwitch({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onScopeSwitch, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       if (b.name === 'mcp__worca__ask_question' && typeof onQuestion === 'function') {
         // Same split as the scope card: the parent re-validates the INPUT and mints the question card (question-card.mjs).
-        try {
-          const ret = onQuestion({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_clone_project' && typeof onCloneProposal === 'function') {
-        // Same split as the model card: the parent re-validates the INPUT and adds how GitHub is reached (clone-proposal.mjs).
-        try {
-          const ret = onCloneProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_project_change' && typeof onProjectProposal === 'function') {
-        // Same split as the clone card: the parent re-validates the INPUT with dry runs (project-proposal.mjs).
-        try {
-          const ret = onProjectProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_workspace_change' && typeof onWorkspaceProposal === 'function') {
-        // Same split as the model card: the parent re-validates the INPUT against the live registry (workspace-proposal.mjs).
-        try {
-          const ret = onWorkspaceProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_actions_change' && typeof onActionsProposal === 'function') {
-        // Same split as the workspace card: the parent re-validates the INPUT against the stored config (actions-proposal.mjs).
-        try {
-          const ret = onActionsProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_mcp_change' && typeof onMcpProposal === 'function') {
-        // Same split as the actions card: the parent re-validates the INPUT against the registry (mcp-proposal.mjs).
-        try {
-          const ret = onMcpProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_network_proxy_change' && typeof onProxyProposal === 'function') {
-        // The parent re-validates the INPUT against the flag and the stored settings (proxy-proposal.mjs).
-        try {
-          const ret = onProxyProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (ENV_PROPOSAL_NAMES.has(b.name) && typeof onEnvProposal === 'function') {
-        // The parent re-validates the INPUT against the project as it is now (env-proposal.mjs).
-        try {
-          const ret = onEnvProposal({ toolUseId: b.id, name: b.name.slice('mcp__worca__'.length), input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
-      }
-      if (b.name === 'mcp__worca__propose_corporate_proxy_on' && typeof onProxyFlagProposal === 'function') {
-        try {
-          const ret = onProxyFlagProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onQuestion, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       if (b.name === 'mcp__worca__track_run' && typeof onTrackRun === 'function') {
         // The parent owns the runs Map, the link rows and the followers: it re-resolves the id itself (D4).
-        try {
-          const ret = onTrackRun({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onTrackRun, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       if (b.name === 'mcp__worca__run_command' && typeof onRunCommand === 'function') {
         // Agent mode (#574): the result names the block; the card's live state comes from ask-command frames.
-        try {
-          const ret = onRunCommand({ toolUseId: b.id, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onRunCommand, { toolUseId: b.id, text, isError: !!c.is_error });
       }
       if ((b.name === 'mcp__worca__show_files' || b.name === 'mcp__worca__screenshot_tab') && typeof onShowFiles === 'function') {
         // show_files and screenshot_tab: the parent re-reads every item from THIS thread's attachment rows (turn.mjs _onShowFiles).
-        try {
-          const ret = onShowFiles({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onShowFiles, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       if ((b.name === 'mcp__worca__set_away_now' || b.name === 'mcp__worca__set_run_away_mode') && typeof onAwaySwitch === 'function') {
-        try {
-          const ret = onAwaySwitch({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onAwaySwitch, { toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       if (CHAT_ACTION_TOOLS.has(b.name) && typeof onChatAction === 'function') {
         // The main stream's call: the parent applies it. A sub-agent's arrives from the !isMain branch above, marked sub.
-        try {
-          const ret = onChatAction({ toolUseId: b.id, name: short(b.name), input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
-          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
-        } catch { reducerErrors += 1; }
+        runHook(onChatAction, { toolUseId: b.id, name: short(b.name), input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
       }
       pokeCommentWrite(b.name, text, c.is_error);
       pokeWorktreeMutation(b.name, fullInputs.get(b.id), c.is_error);

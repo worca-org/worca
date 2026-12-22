@@ -25,7 +25,7 @@ const dialogShown = (doc) => !!doc.querySelector('#mk-dialog-host.viewer-modal:n
 function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], channelStatus = [], api = {} } = {}) {
   const { window } = new JSDOM('<!doctype html><body><a class="tab mk-tab" data-tab="installed" href="#marketplace/installed">Installed</a><div id="head"></div><div id="host"></div></body>', { url: 'http://localhost/' });
   const doc = window.document;
-  const log = { calls: [], toasts: [], menus: [], acts: [], loads: [] };
+  const log = { calls: [], asked: [], toasts: [], menus: [], acts: [], loads: [] };
   const provided = {};
   const tabs = {};
   const page = {
@@ -37,8 +37,9 @@ function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], ch
     setTab: (tab) => log.acts.push(['setTab', tab]),
   };
   const deps = {
-    api: async (method, url, body) => {
+    api: async (method, url, body, opts) => {
       log.calls.push([method, url, body]);
+      if (opts?.asks) log.asked.push(url);
       const h = api[`${method} ${url}`];
       return (typeof h === 'function' ? h(body) : h) || no(404, { error: `no route ${method} ${url}` });
     },
@@ -494,6 +495,7 @@ test('Team policy card: Install opens the plugin sheet on the snapshot the polic
   click('section.mk-policy [data-act="policy-update"][data-name="jira"]');
   await settle();
   assert.deepEqual([log.calls.at(-1), log.toasts.at(-1)], [['POST', '/api/plugins/jira/update', {}], { tone: 'ok', title: 'jira is up to date.' }]);
+  assert.deepEqual(log.asked, ['/api/plugins/jira/update'], 'a preview stores nothing');
   const ps = click('section.mk-policy [data-act="policy-setup"][data-name="slack-chat"]');
   assert.deepEqual(log.acts.at(-1), ['openManage', 'slack-chat', { section: 'settings', seeds: { notifyChatIds: 'C07Q2M4KD1' }, opener: ps }]);
   click('section.mk-policy button.mk-policy-setup');

@@ -14,18 +14,14 @@
 import { createFlyout } from './side-flyout.mjs';
 import { activityModel, badgeState, SEEN_KEY, SECTION_EMPTY } from './activity-model.mjs';
 import { icon } from './icons.mjs';
+import { h } from './dom.mjs';
 
 export function createActivityMenu({
   doc = globalThis.document, win = globalThis.window, button, badge, pop,
   getCounts, getRuns, navigate, storage = null, now = () => Date.now(),
 }) {
   const ui = { sig: '', seen: null };
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   function readSeen() {
     if (ui.seen != null) return ui.seen;

@@ -11,6 +11,7 @@ import { readRegularTextSync } from './regular-file.mjs';
 import { listMemory, readMemory, memoryRoot, projectScope } from './memory-store.mjs';
 import { listMemberFiles, readText, isTestPath } from './workspace-map/files.mjs';
 import { proseWords } from '../shared/human-estimate.mjs';
+import { parseJsonOr } from './json-file.mjs';
 
 export const HOUSE_BRIEF_WORD_BUDGET = 2000;
 export const HOUSE_BRIEF_FILE = 'house-brief.json';
@@ -102,11 +103,11 @@ export function componentLine(rel, text) {
   return desc ? flat(`${rel} — ${desc}`) : rel;
 }
 
-// ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] ──
+// ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] | new Set(['t', …]) ──
 const CARD_RES = [
   /\bregister\w*Card\(\s*['"]([\w-]+)['"]/g,
   /\bcard\.type\s*===?\s*['"]([\w-]+)['"]/g,
-  /\b[A-Z_]*CARD_TYPES?\s*=\s*(?:Object\.freeze\()?\s*(\[[^\]]*\]|['"][\w-]+['"])/g,
+  /\b[A-Z_]*CARD_TYPES?\s*=\s*(?:(?:Object\.freeze|new Set)\(\s*)*(\[[^\]]*\]|['"][\w-]+['"])/g,
 ];
 export function cardTypeNames(text) {
   const out = new Set();
@@ -276,7 +277,7 @@ export function renderHouseBrief(lines, pinned = [], { budget = HOUSE_BRIEF_WORD
 
 const briefPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF_FILE);
 const pinsPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF_PINS_FILE);
-const readJson = (file) => { try { return JSON.parse(readRegularTextSync(file)); } catch { return null; } };
+const readJson = (file) => { try { return parseJsonOr(readRegularTextSync(file), null); } catch { return null; } };
 
 /** → { pins } or { error } (the route answers 400 with it). Blank lines dropped, duplicates collapsed. */
 export function normalisePins(input) {

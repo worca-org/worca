@@ -9,9 +9,11 @@
 
 import { IMAGE_SHAPES, pictureSeconds } from '../../../src/shared/image-services.mjs';
 import { DESIGN_PICTURE_NAME_RE } from '../../../src/shared/design-names.mjs';
+import { fmtUsd } from '../../../src/shared/format.mjs';
 import { icon } from '../icons.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { h as el } from '../dom.mjs';
 
 /** The shapes a picture can take (the shared list itself, not a copy). */
 export const PICTURE_SHAPES = IMAGE_SHAPES;
@@ -167,7 +169,7 @@ export function factsLine(p) {
   if (p.model) parts.push(p.model);
   if (p.w != null && p.h != null) parts.push(`${p.w}×${p.h}`);
   if (p.ms != null) parts.push(`${pictureSeconds(p.ms)} s`);
-  if (p.costUsd != null) parts.push(`$${p.costUsd.toFixed(2)}`);
+  if (p.costUsd != null) parts.push(fmtUsd(p.costUsd, { round: 'fixed' }));
   return parts.join(SEP);
 }
 
@@ -180,13 +182,6 @@ export function madeWords(n) {
 export function failedWords(n) {
   return n === 1 ? `${n} picture failed` : `${n} pictures failed`;
 }
-
-const el = (doc, tag, cls, txt) => {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (txt != null) n.textContent = txt;
-  return n;
-};
 
 /**
  * A round's pictures as small tiles. A made picture is a real button holding its kept copy and its name (a click

@@ -2,11 +2,11 @@
 // The card is built from the run page's own model and line (src/shared), so nothing here loads a file under ui/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runModel, PAUSE_WORD } from '../src/shared/run-model.mjs';
+import { runModel } from '../src/shared/run-model.mjs';
 import { runLine } from '../src/shared/run-line.mjs';
 import { runHeadlineMs } from '../src/shared/run-elapsed.mjs';
 import {
-  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf, workingAgentsOf, fileOf, PAUSE_TEXT,
+  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf, workingAgentsOf, fileOf,
 } from '../src/shared/run-card.mjs';
 import { stopperOf as followStopperOf } from '../src/core/ask/follow.mjs';
 
@@ -368,15 +368,15 @@ test('an interrupted run that can never resume: Open, and it cannot be resumed',
 });
 
 // Chat widgets fixes C5: a parked run says why it paused when the run model names the cause.
-test('paused for a cause the run model names: the cause as a sentence, one per PAUSE_WORD key', () => {
-  assert.deepEqual(Object.keys(PAUSE_TEXT).sort(), Object.keys(PAUSE_WORD).sort(), 'one sentence per reason the model names');
+test('paused for a cause the run model names: the cause as a sentence', () => {
   const want = {
     usage_limit: 'Usage limit reached', cost_pipeline: 'Cost limit reached', cost_total: 'Total budget reached',
     cost_pipeline_policy: 'Team cap reached', cost_total_policy: 'Team total reached', drain: 'Paused for a restart',
   };
-  assert.deepEqual({ ...PAUSE_TEXT }, want);
   for (const [reason, text] of Object.entries(want)) {
-    const c = card(RUN({ status: 'paused', pauseReason: reason, elapsedSince: null }));
+    const paused = RUN({ status: 'paused', pauseReason: reason, elapsedSince: null });
+    assert.match(runModel(paused).line, /paused · [a-z ]+$/i, `${reason}: the run page's line names it too`);
+    const c = card(paused);
     assert.equal(c.wait.title, 'Paused', reason);
     assert.equal(c.wait.text, text, reason);
     assert.deepEqual(c.wait.act, { id: 'resume', label: 'Resume' }, reason);

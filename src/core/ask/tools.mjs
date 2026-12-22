@@ -426,6 +426,9 @@ export function createAskTools(deps) {
   const hasChat = typeof deps.pinnedScope === 'function';
   const targetOf = (input) => (str(input?.projectKey) ? { projectKey: str(input.projectKey) }
     : str(input?.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);
+  /** A change that names no target takes the chat's (tool-deps.mjs PROPOSAL_PINS, by card type); a bundle without them
+   *  hands the input on as it is. */
+  const withPin = (type, input) => (typeof deps.pins?.[type] === 'function' ? deps.pins[type](input, pinnedScope()) : input);
   /** null when `target` may be acted on, else the refusal text (no tool prefix). */
   async function scopeError(target) {
     if (!hasChat || !target) return null;
@@ -490,7 +493,7 @@ export function createAskTools(deps) {
   // Tool families in their own modules (security-tools.mjs): each gets this closure's helpers and adds its defs and
   // handlers, listed and called like the rest (no import: deps.toolFamilies carries them).
   const families = (Array.isArray(deps.toolFamilies) ? deps.toolFamilies : []).filter((f) => typeof f === 'function')
-    .map((make) => make({ deps, SCHEMA, str, AskToolError, scopeError, pinnedScope, withStart }));
+    .map((make) => make({ deps, SCHEMA, str, AskToolError, targetOf, scopeError, pinnedScope, withStart }));
   const defs = [
     { name: 'list_projects',
       description: 'List the registered projects (key, name, path) and workspaces (id, name, member project keys). Use the key / id in the other tools. Each project with a remote carries sync: {base, ahead, behind, dirty, fetchedAt} from the last fetch (no network).',
@@ -1602,15 +1605,6 @@ export function createAskTools(deps) {
     if (!deps.policy || typeof deps.policy !== 'object') throw new AskToolError(`${tool}: team policy is unavailable in this session`);
     return deps.policy;
   };
-  /** A target omitted for a kind falls back to the pinned scope of a kind that fits (turn.mjs replays this). */
-  const fillPolicyPin = (input, pin) => {
-    const inp = { ...input };
-    if (str(input.projectKey) || str(input.workspaceId) || !pin) return inp;
-    const kind = str(input.kind);
-    if (pin.projectKey && (kind === 'enable' || kind === 'edit')) inp.projectKey = pin.projectKey;
-    if (pin.workspaceId && (kind === 'edit' || kind === 'workspace_home' || kind === 'route_members')) inp.workspaceId = pin.workspaceId;
-    return inp;
-  };
   const tpCaps = (c) => (c ? { pipeline: c.pipeline ?? null, total: c.total ?? null, resetPeriod: c.resetPeriod ?? null, pooled: c.pooled ?? null } : null);
   const tpProject = (x) => {
     if (!x) return null;
@@ -1770,13 +1764,6 @@ export function createAskTools(deps) {
   const mcpServersOf = (tool) => {
     if (!deps.mcpServers) throw new AskToolError(`${tool}: MCP servers are unavailable`);
     return deps.mcpServers;
-  };
-  /** The pinned project / workspace fills a missing target (actions-proposal.mjs actionsProposalInput, replayed by turn.mjs). */
-  const actionsProposalInput = (input, pin) => {
-    const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    if (str(inp.kind) === 'project' && !str(inp.projectKey) && pin?.projectKey) return { ...inp, projectKey: pin.projectKey };
-    if (str(inp.kind) === 'stacks' && !str(inp.workspaceId) && pin?.workspaceId) return { ...inp, workspaceId: pin.workspaceId };
-    return inp;
   };
   const modelsOf = (tool) => {
     if (!deps.models) throw new AskToolError(`${tool}: models are unavailable`);
@@ -2031,7 +2018,7 @@ export function createAskTools(deps) {
       try {
         const err = await scopeError(targetOf(input));   // P4: a named target outside the chat scope is refused
         if (err) return { ok: false, errors: [err] };
-        return await pol.validateChange(fillPolicyPin(input, pinnedScope()));
+        return await pol.validateChange(withPin('policy', input));
       } catch (err) { throw tmError('propose_policy_change', err); }
     },
     async get_away_mode(input) {
@@ -2078,9 +2065,7 @@ export function createAskTools(deps) {
         const err = await scopeError({ projectKey: str(input.projectKey) });   // P4: a user-level change names no project target
         if (err) return { ok: false, errors: [err] };
       }
-      const pin = pinnedScope();
-      const inp = input.level === 'project' && !str(input.projectKey) && pin && pin.projectKey ? { ...input, projectKey: pin.projectKey } : input;
-      return deps.away.validateChange(inp);
+      return deps.away.validateChange(withPin('away', input));
     },
     async get_team_metrics(input) {
       const { read, agg } = await tmRead('get_team_metrics', input);
@@ -2134,20 +2119,10 @@ export function createAskTools(deps) {
     },
     async propose_metrics_change(input) {
       const m = tmRequire('propose_metrics_change');
-      const kind = str(input.kind);
-      // A target omitted for a kind falls back to the pinned scope, of the matching kind only
-      // (a pinned workspace is no target for "enable"). The parent turn applies the same
-      // default before its authoritative re-validation, so the card matches the tool result.
-      let inp = { ...input };
-      if (!str(input.projectKey) && !str(input.workspaceId)) {
-        const pin = pinnedScope();
-        if (pin && pin.projectKey && (kind === 'enable' || kind === 'record')) inp = { ...inp, projectKey: pin.projectKey };
-        if (pin && pin.workspaceId && (kind === 'workspace_home' || kind === 'route_members')) inp = { ...inp, workspaceId: pin.workspaceId };
-      }
       try {
         const err = await scopeError(targetOf(input));   // P4: a named target outside the chat scope is refused
         if (err) return { ok: false, errors: [err] };
-        return await m.validateChange(inp);
+        return await m.validateChange(withPin('metrics', input));
       } catch (err) { throw tmError('propose_metrics_change', err); }
     },
     async list_workflows() {
@@ -3011,10 +2986,7 @@ export function createAskTools(deps) {
         const err = await scopeError({ workspaceId: str(input.workspaceId) });   // P4: projectKey here is a member, not a target
         if (err) return { ok: false, errors: [err] };
       }
-      // A change to a workspace falls back to the pinned one (turn.mjs replays this); a create names its own members.
-      const pin = pinnedScope();
-      const inp = pin && pin.workspaceId && str(input.kind) !== 'create' && !str(input.workspaceId) ? { ...input, workspaceId: pin.workspaceId } : input;
-      return deps.workspaceChanges.validateChange(inp);
+      return deps.workspaceChanges.validateChange(withPin('workspace', input));
     },
     async get_project_actions(input) {
       const a = actionsOf('get_project_actions');
@@ -3046,8 +3018,7 @@ export function createAskTools(deps) {
       const err = await scopeError(kind === 'project' && str(input.projectKey) ? { projectKey: str(input.projectKey) }
         : kind === 'stacks' && str(input.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);   // P4
       if (err) return { ok: false, errors: [err] };
-      // A change falls back to the pinned project / workspace (turn.mjs replays this, actionsProposalInput).
-      return a.validateChange(actionsProposalInput(input, pinnedScope()));
+      return a.validateChange(withPin('actions', input));
     },
     async list_mcp_servers() {
       return redactDeep(await mcpServersOf('list_mcp_servers').list());

@@ -2,7 +2,7 @@
 // Task 10). textContent only; dialogs on the shared createDialog layout (marketplace/layers.mjs).
 import { createDialog } from '../marketplace/layers.mjs';
 import { icon } from '../icons.mjs';
-import { h as el } from '../dom.mjs';
+import { button, h as el } from '../dom.mjs';
 
 /** G19, D37: the hint beside a start button while a test of the workflow runs (the server's BUSY_TEXT). */
 export const BUSY_HINT = 'A test of this workflow is running. Wait for it, or stop it first.';
@@ -55,12 +55,7 @@ export function mockNote(doc) {
 }
 
 export { el };
-export const btn = (doc, label, onClick, cls = 'btn btn-sm') => {
-  const b = el(doc, 'button', cls, label);
-  b.type = 'button';
-  if (onClick) b.addEventListener('click', onClick);
-  return b;
-};
+export const btn = (doc, label, onClick, cls = 'btn btn-sm') => button(doc, label, { cls, onClick });
 
 /** A button that is only an icon from icons.mjs, never a glyph (docs/design-system.md › Icons). `label` is its aria-label. */
 export const iconBtn = (doc, name, label, onClick, cls = 'btn btn-sm btn-quiet btn-icon', size = 16) => {

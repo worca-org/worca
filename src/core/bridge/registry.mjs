@@ -1,7 +1,7 @@
 // src/core/bridge/registry.mjs
 // Which catalog entries are bridged, and with what (model-bridge-design.md
 // §4.2/§6). Import contract: settings.mjs, plugin-models.mjs, the policy
-// cache, the zero-import model-env.mjs leaf and the pure secrets/refs.mjs only — config.mjs imports the
+// cache, the model-env.mjs leaf (it imports only src/shared) and the pure secrets/refs.mjs only — config.mjs imports the
 // bridge (for resolveModelEnv), so nothing under src/core/bridge/ may import
 // config.mjs.
 

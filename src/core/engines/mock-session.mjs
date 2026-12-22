@@ -8,6 +8,7 @@ import { safeEmit } from './spawn.mjs';
 import { createClaudeNormalizer } from './claude-events.mjs';
 import { BRIEF_DIVIDER, CHILD_PROMPT } from './session-dispatch.mjs';
 import { priceUsage } from '../session-cost.mjs';
+import { abortError } from '../async-util.mjs';
 
 /** Only a turn's FIRST host message carries usage, so the mock's host spend per turn is exactly one of these. */
 export const MOCK_HOST_USAGE = Object.freeze({ input_tokens: 1000, output_tokens: 20 });
@@ -52,7 +53,6 @@ export const _testing = {
  *  SessionHost on the mock transport reads it as its HOST_CUT_COST_RESTORED: the mock is the CLI it drives (Task 50). */
 export const mockRestoresCutCost = () => _testing.restoreCutCost !== false;
 
-const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const waitForKill = (signal) => new Promise((_, reject) => {
   if (!signal) { reject(new Error('mock-session: this behaviour waits for the kill, but the turn has no signal')); return; }
   if (signal.aborted) { reject(abortError()); return; }

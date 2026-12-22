@@ -3,6 +3,7 @@
 // Pure; `now` is passed in. Copy: plans/away-mode-wording.md §3.1 A, §3.2, §3.3, §3.4.
 import { inWindow, nightState, decideDelayMs, parseWindow, windowStartMs } from './activation.mjs';
 import { kindLabel, pillText } from './labels.mjs';
+import { andList } from '../text.mjs';
 
 const MIN = 60_000;
 
@@ -17,7 +18,6 @@ export function zoneOf(config, localZone) {
 export function fmtHHMM(ms, tz) {
   return new Intl.DateTimeFormat('en-GB', { timeZone: tz || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
 }
-const joinAnd = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 function hoursOf(config) {
   const w = parseWindow(config.window);
@@ -88,7 +88,7 @@ export function describeAwayMode({ config, toggle = 'auto', now, localZone = nul
     const sched = scheduleLines(config);
     const lines = [tag(s.text, 'status'), ...sched.map((l, i) => tag(l, i === 0 ? 'schedule' : 'byDay'))];
     const kinds = Array.isArray(config.neverDecide) ? config.neverDecide : [];
-    if (kinds.length) lines.push(tag(`${joinAnd(kinds.map(kindLabel))} always wait for you, even when you are away.`, 'kinds'));   // wording §3.1 A line 4, fixed text
+    if (kinds.length) lines.push(tag(`${andList(kinds.map(kindLabel))} always wait for you, even when you are away.`, 'kinds'));   // wording §3.1 A line 4, fixed text
     const decider = deciderLine(config, modelLabel);
     if (decider) lines.push(tag(decider, 'decider'));
     if (projectName) lines[0] = `For ${projectName}: ${lines[0]}`;

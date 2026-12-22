@@ -15,9 +15,9 @@ import { readPipelineByKey } from './artifacts.mjs';
 import { archivePipeline } from './pipeline-delete.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { gitAnswered, gitAvailable } from './git-available.mjs';
+import { ENDED } from '../shared/run-status.mjs';
 
 const run = promisify(execFile);
-const FINISHED = ['done', 'error', 'stopped'];
 const MAX_PER_SWEEP = 50;   // archives per sweep: one sweep never holds the server for long; the next one carries on
 
 /** [repoDir, feature] for every branch this run kept, single project or workspace member. Pure. */
@@ -57,8 +57,8 @@ export async function pruneOldRuns({ days, now = Date.now() } = {}) {
   let rows;
   try {
     rows = getDb().prepare(`SELECT id, project_key, workspace_key, target FROM pipelines
-      WHERE archived_at IS NULL AND status IN (${FINISHED.map(() => '?').join(', ')}) AND COALESCE(updated_at, started_at) < ?
-      ORDER BY updated_at`).all(...FINISHED, cutoff);
+      WHERE archived_at IS NULL AND status IN (${ENDED.map(() => '?').join(', ')}) AND COALESCE(updated_at, started_at) < ?
+      ORDER BY updated_at`).all(...ENDED, cutoff);
   } catch { return out; }
   for (const row of rows) {
     if (out.archived.length >= MAX_PER_SWEEP) break;

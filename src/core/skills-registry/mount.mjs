@@ -9,6 +9,7 @@
 import { chmodSync, copyFileSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PLUGIN_NAME_RE, RESERVED_SKILL_NAMES, SKILL_NAME_MAX, SKILL_NAME_RE } from './ids.mjs';
+import { pathInside } from '../fs-scope.mjs';
 import { SKILL_LIMITS } from './inspect.mjs';
 import { skillsDir } from './library.mjs';
 import { worcaHome } from '../projects.mjs';
@@ -36,18 +37,14 @@ function folderAbove(base) {
  *  cannot be resolved (node:test without WORCA_HOME) protects nothing more. */
 function protectedBase(base, env = process.env) {
   if (base.split(/[\\/]/).some((seg) => seg.toLowerCase() === '.claude')) return true;
-  const fold = (p) => (process.platform === 'linux' ? p : p.toLowerCase());
-  const within = (p, root) => {
-    const r = relative(fold(root), fold(p));
-    return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
-  };
   const roots = [];
   if (typeof env?.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()) {
     const cfg = resolve(env.CLAUDE_CONFIG_DIR);
     roots.push(join(cfg, 'skills'), join(cfg, 'plugins'));
   }
   try { roots.push(resolve(skillsDir())); } catch { /* no Worca home: nothing more to protect */ }
-  return roots.some((root) => within(base, root) || within(root, base));
+  const fold = process.platform !== 'linux';
+  return roots.some((root) => pathInside(root, base, { fold }) || pathInside(base, root, { fold }));
 }
 
 /** Copy one skill folder with explicit dereferencing (never fs.cpSync, which can leave nested links pointing into the

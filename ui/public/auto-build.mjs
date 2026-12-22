@@ -3,7 +3,8 @@
 // propose_workflow runs (heuristic timing — no child→parent IPC, PD13) and the staged reveal of the REAL graph once
 // the proposed payload lands (cards in placement order, a wire after both ends, badges + match line last).
 // Pure DOM + injected timers; prefers-reduced-motion ⇒ everything lands at once. Names no agent key.
-const SVG_NS = 'http://www.w3.org/2000/svg';
+import { h, svg } from './dom.mjs';
+
 const EASE_NODE_MS = 140;     // stagger between cards
 const WIRE_AFTER_MS = 120;    // a wire draws this long after its later end landed
 const TAIL_MS = 420;          // badges + match line after the last card
@@ -21,17 +22,15 @@ export function prefersReducedMotion(win) {
   try { return !!(win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { return false; }
 }
 
-const h = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-
 /** The trace list of the building card. */
 export function buildTrace(doc, { mode = 'task' } = {}) {
   const ul = h(doc, 'ul', 'ask-wfcard-trace');
   ul.setAttribute('aria-live', 'polite');
   const steps = BUILD_STEPS.map(([labelText, meter], i) => {
     const li = h(doc, 'li', 'ask-wfcard-step');
-    const ico = h(doc, 'span', 'st-ico'); ico.appendChild(h(doc, 'span', 'st-dot'));
-    const check = doc.createElementNS(SVG_NS, 'svg'); check.setAttribute('viewBox', '0 0 24 24'); check.setAttribute('class', 'st-check'); check.setAttribute('aria-hidden', 'true');
-    const path = doc.createElementNS(SVG_NS, 'path'); path.setAttribute('d', 'M5 13l4 4L19 7'); check.appendChild(path); ico.appendChild(check);
+    const ico = h(doc, 'span', 'st-ico');
+    ico.append(h(doc, 'span', 'st-dot'),
+      svg(doc, 'svg', { viewBox: '0 0 24 24', class: 'st-check', 'aria-hidden': 'true' }, svg(doc, 'path', { d: 'M5 13l4 4L19 7' })));
     const label = h(doc, 'span', 'st-label', mode === 'shape' && i === 1 ? 'Checking the shape' : labelText);
     const met = h(doc, 'span', 'st-meter', '');
     li.append(ico, label, met); ul.appendChild(li);

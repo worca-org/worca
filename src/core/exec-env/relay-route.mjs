@@ -5,8 +5,8 @@
 // Refuses (errorClass 'config') what a relay cannot carry.
 import { createHash } from 'node:crypto';
 import { modelCredential, engineCredential, ENGINE_SANDBOX, SECRET_VAR_NAME, withArticle } from './policy.mjs';
-import { OAUTH_BETA, mergeBetas } from '../../broker/service.mjs';
-import { isCopilotHost } from '../../broker/copilot.mjs';
+import { OAUTH_BETA, mergeBetas } from '../../broker/wire.mjs';
+import { isGithubCopilotOrigin } from '../bridge/providers/copilot.mjs';
 import { isVaultRef } from '../secrets/refs.mjs';
 import { pinnedEngineClis } from './backends/e2b-template.mjs';
 
@@ -179,7 +179,7 @@ export function copilotWire(model) {
 }
 
 /** The Copilot API host for a fine-grained PAT, as the CLI finds it: `endpoints.api` of GET copilot_internal/user,
- *  GitHub's own host only (isCopilotHost). Cached per token in `cache`; a failed lookup is not cached. */
+ *  GitHub's own host only (isGithubCopilotOrigin). Cached per token in `cache`; a failed lookup is not cached. */
 function copilotHost({ pat, upstreams, fetchImpl, cache }) {
   if (upstreams?.copilotApi) return Promise.resolve(upstreams.copilotApi);
   const key = `copilot-host:${sha(pat)}`;
@@ -191,7 +191,7 @@ function copilotHost({ pat, upstreams, fetchImpl, cache }) {
       redirect: 'manual', signal: AbortSignal.timeout(HOST_LOOKUP_MS) });
     if (!r.ok) throw new Error(`GitHub answered ${r.status} to the Copilot account lookup${r.status === 401 || r.status === 403 ? ': check that COPILOT_GITHUB_TOKEN has the Copilot Requests permission' : ''}`);
     const api = String((await r.json())?.endpoints?.api || '').replace(/\/+$/, '');
-    if (!isCopilotHost(api)) throw new Error('GitHub named no Copilot API host for this account');
+    if (!isGithubCopilotOrigin(api)) throw new Error('GitHub named no Copilot API host for this account');
     return new URL(api).origin;
   })();
   cache.set(key, p);

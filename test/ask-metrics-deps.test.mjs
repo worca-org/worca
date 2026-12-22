@@ -17,18 +17,19 @@ useTempHome(after);
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));
 
-let projects, workspaces, sync, readTesting, config, deps, applyMetricsChange, validateMetricsChange;
+let projects, workspaces, sync, teamGit, readTesting, config, deps, applyMetricsChange, validateMetricsChange;
 before(async () => {
   projects = await import('../src/core/projects.mjs');
   workspaces = await import('../src/core/workspaces.mjs');
   sync = await import('../src/core/metrics/sync.mjs');
+  teamGit = (await import('../src/core/team-branch.mjs'))._testing;
   readTesting = (await import('../src/core/metrics/read.mjs'))._testing;
   config = await import('../src/core/config.mjs');
   ({ defaultMetricsDeps, applyMetricsChange, validateMetricsChange } = await import('../src/core/ask/metrics-deps.mjs'));
   deps = defaultMetricsDeps({ threadId: null }).metrics;
 });
 let defaultMetricsDeps;
-afterEach(() => { readTesting.reset(); sync._testing.reset(); });
+afterEach(() => { readTesting.reset(); sync._testing.reset(); teamGit.reset(); });
 
 let gw, dr, gwKey, drKey, wsId;
 

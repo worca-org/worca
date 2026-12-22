@@ -1,9 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gitEnvFor, stripHostCredentials, hostLookupNeeded, githubOnlyEnv, TRACKER_STRIP_ONLY_KEYS, isTrackerTokenKey, pickBackendSecrets } from '../src/core/host-credentials.mjs';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gitEnvFor, stripHostCredentials, hostLookupNeeded, githubOnlyEnv, stripAllForgesExcept, TRACKER_STRIP_ONLY_KEYS, isTrackerTokenKey, pickBackendSecrets } from '../src/core/host-credentials.mjs';
 import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { credentialEnv, tokenMode, GIT_CREDENTIAL_HELPER } from '../src/core/github-credentials.mjs';
+import { azureEnv, ADO_GIT_CREDENTIAL_HELPER, ADO_HELPER_KEYS } from '../src/core/azure-credentials.mjs';
+import { bitbucketEnv, BB_GIT_CREDENTIAL_HELPER, BB_HELPER_KEY } from '../src/core/bitbucket-credentials.mjs';
+import { bitbucketServerEnv } from '../src/core/bitbucket-server-credentials.mjs';
+import { withSafeGitConfig } from '../src/core/workflow-tests/try-guard-env.mjs';
+import { _testing as gitInfo } from '../src/core/git-info.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined,
   WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined };
@@ -115,4 +124,85 @@ test('githubOnlyEnv: the closed-gate env keeps the GitHub token and drops the Bo
   assert.equal(r.env.GH_TOKEN, 'ghp_x');
   assert.equal(r.env.WORCA_ADO_BOARDS_TOKEN, undefined);
   assert.equal(r.env.WORCA_BB_GIT_TOKEN, undefined, 'no Bitbucket helper variable on a GitHub-only env');
+});
+
+/** One value under every kind of name a git child of worca's own must not see beside its forge's. */
+const EVERY = { PATH: '/bin', GH_TOKEN: 'g', WORCA_ADO_TOKEN: 'a', WORCA_ADO_BOARDS_TOKEN: 'ab', WORCA_BB_TOKEN: 'b', WORCA_BB_SERVER_TOKEN: 's',
+  WORCA_JIRA_TOKEN: 'j', E2B_API_KEY: 'e', WORCA_E2B_TEMPLATE: 't' };
+
+test('stripAllForgesExcept keeps the keys of one forge and nothing else that is secret', async () => {
+  await checkRows([
+    ['github', { GH_TOKEN: 'g' }],
+    ['azure', { WORCA_ADO_TOKEN: 'a', WORCA_ADO_BOARDS_TOKEN: 'ab' }],
+    ['bitbucket', { WORCA_BB_TOKEN: 'b' }],
+    ['bitbucket-server', { WORCA_BB_SERVER_TOKEN: 's' }],
+    [null, {}],
+  ].map(([forge, kept]) => ({ name: String(forge), run: () => assert.deepEqual(stripAllForgesExcept(forge, EVERY), { PATH: '/bin', ...kept }) })));
+  assert.deepEqual(stripHostCredentials(EVERY), { PATH: '/bin' });
+});
+
+test('every git env drops the execution-backend keys too', async () => {
+  const githubEnvImpl = async (role, o) => ({ env: { ...o.base }, error: null });
+  const left = (env) => Object.keys(env).filter((k) => /E2B|JIRA/.test(k));
+  await checkRows([
+    ...['https://github.com/o/r.git', 'https://dev.azure.com/acme/Shop/_git/api', 'git@bitbucket.org:acme/api.git', 'https://gitlab.com/g/r.git'].map((url) => (
+      { name: url, run: async () => assert.deepEqual(left((await gitEnvFor('read', url, { base: EVERY, githubEnvImpl })).env), []) })),
+    { name: 'a Bitbucket Server', run: () => withEnv({ WORCA_BB_SERVER_HOSTS: 'bbs.example.com' }, async () => {
+      const { env } = await gitEnvFor('read', 'https://bbs.example.com/scm/ops/api.git', { base: EVERY });
+      assert.deepEqual(left(env), []);
+      assert.equal(env.GIT_CONFIG_VALUE_1, 'Authorization: Bearer s');
+    }) },
+    { name: 'the host-blind GitHub env', run: () => withEnv({ ...CLOSED_GATES, WORCA_JIRA_TOKEN: 'j', E2B_API_KEY: 'e' }, async () =>
+      assert.deepEqual(left((await githubOnlyEnv('read', { repo: null })).env), [])) },
+  ]);
+});
+
+test("each forge's git settings follow the ones already there: an empty value first, then its own", async () => {
+  const there = { PATH: '/bin', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.proxy', GIT_CONFIG_VALUE_0: 'p' };
+  const pairs = (env) => Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]]);
+  const helper = (key, value) => [[key, ''], [key, value]];
+  const BBS = 'http.https://bbs.example.com/.extraHeader';
+  await checkRows([
+    ['GitHub', (b) => credentialEnv('read', { ...b, GH_TOKEN: 'g' }), helper('credential.https://github.com.helper', GIT_CREDENTIAL_HELPER)],
+    ['Azure DevOps', (b) => azureEnv('read', { ...b, WORCA_ADO_TOKEN: 'a' }), ADO_HELPER_KEYS.flatMap((k) => helper(k, ADO_GIT_CREDENTIAL_HELPER))],
+    ['Bitbucket', (b) => bitbucketEnv('read', { ...b, WORCA_BB_TOKEN: 'b' }), helper(BB_HELPER_KEY, BB_GIT_CREDENTIAL_HELPER)],
+    ['Bitbucket Server', (b) => bitbucketServerEnv('read', 'bbs.example.com', { ...b, WORCA_BB_SERVER_TOKEN: 's' }), helper(BBS, 'Authorization: Bearer s')],
+  ].flatMap(([name, envOf, own]) => [
+    { name, run: () => assert.deepEqual(pairs(envOf({ PATH: '/bin' })), own) },
+    { name: `${name}, after a setting that is there`, run: () => assert.deepEqual(pairs(envOf(there)), [['http.proxy', 'p'], ...own]) },
+    { name: `${name}: a count that is no number starts at 0`, run: () => assert.deepEqual(pairs(envOf({ PATH: '/bin', GIT_CONFIG_COUNT: 'x' })), own) },
+  ]));
+  const home = tmpDir('host-credentials-');
+  const keys = ['core.hooksPath', 'core.fsmonitor', 'commit.gpgsign'];
+  assert.deepEqual(pairs(withSafeGitConfig(there, home)).map(([k]) => k), ['http.proxy', ...keys]);
+  await withEnv({ GIT_CONFIG_COUNT: undefined, WORCA_ROW: 'x' }, () => {
+    const env = withSafeGitConfig(null, home);   // no env given: this process's own
+    assert.equal(env.WORCA_ROW, 'x');
+    assert.deepEqual(pairs(env).map(([k]) => k), keys);
+  });
+});
+
+test('tokenMode: one token for both roles, or one per role with the shared one filling the gap', async () => {
+  await checkRows([
+    [[null, null, null], { mode: 'none', read: null, write: null }],
+    [['s', null, null], { mode: 'single', read: 's', write: 's' }],
+    [[null, 'r', null], { mode: 'split', read: 'r', write: null }],
+    [[null, null, 'w'], { mode: 'split', read: null, write: 'w' }],
+    [['s', 'r', null], { mode: 'split', read: 'r', write: 's' }],
+    [['s', 'r', 'w'], { mode: 'split', read: 'r', write: 'w' }],
+  ].map(([args, want]) => ({ name: JSON.stringify(args), run: () => assert.deepEqual(tokenMode(...args), want) })));
+});
+
+test("gh, which runs git itself, sees GitHub's credential and no other host's", { skip: process.platform === 'win32' && 'the stand-in gh is a shell script' }, async () => {
+  const bin = tmpDir('host-credentials-gh-');
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nenv\n');
+  chmodSync(join(bin, 'gh'), 0o755);
+  const seen = async (env) => {
+    const r = await gitInfo.defaultRun('gh', ['api', 'x'], env ? { env } : {});
+    return Object.keys(EVERY).filter((k) => k !== 'PATH' && new RegExp(`^${k}=`, 'm').test(r.stdout));
+  };
+  await withEnv({ ...EVERY, PATH: `${bin}:${process.env.PATH}` }, async () => {
+    assert.deepEqual(await seen({ ...process.env }), ['GH_TOKEN'], 'with the env the caller made');
+    assert.deepEqual(await seen(), ['GH_TOKEN'], "with this process's own");
+  });
 });

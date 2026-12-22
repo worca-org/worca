@@ -6,6 +6,7 @@
 // moves by itself. kind-chrome.mjs decides the mode.
 
 import { icon } from '../icons.mjs';
+import { h, setText, setAttr } from '../dom.mjs';
 
 // The mockup's `_blockRect`: the lane's margin on either side of the bar.
 const MARGIN = 16;
@@ -88,17 +89,7 @@ export function sceneAt(blocks, t) {
  *   setSound: (o: {on: boolean, muted: boolean}) => void, destroy: () => void}}
  */
 export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colorOf }) {
-  const make = (tag, cls) => {
-    const el = doc.createElement(tag);
-    el.className = cls;
-    return el;
-  };
-  const setText = (el, text) => {
-    if (el.textContent !== text) el.textContent = text;
-  };
-  const setAttr = (el, name, value) => {
-    if (el.getAttribute(name) !== value) el.setAttribute(name, value);
-  };
+  const make = (tag, cls) => h(doc, tag, cls);
 
   const bar = make('div', 'dz-film-timeline');
   const tickRow = make('div', 'dz-tl-ticks');

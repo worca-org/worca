@@ -8,9 +8,10 @@
 import { layoutMap, pairsOf } from '../../src/shared/workspace-map/layout.mjs';
 import { KINDS, KIND_LABELS, CONFIDENCE, EDGE_STATES } from '../../src/shared/workspace-map/schema.mjs';
 import { mapSummary } from '../../src/shared/workspace-map/summary.mjs';
+import { button, h, svg } from './dom.mjs';
 import { setRunButton } from './icons.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const CONF_TONE = { exact: 'green', verified: 'blue', heuristic: 'amber', inferred: 'grey' };
 const STATE_TONE = { auto: 'grey', confirmed: 'green', rejected: 'red', manual: 'slate', missing: 'amber', stale: 'amber' };
 const ACTIONS = {
@@ -25,26 +26,9 @@ const NAME_MAX = 20;
 const ROW_MAX = 500;   // table rows painted per repaint (thousands of edges are realistic); the badge still counts all
 
 const str = (v) => (typeof v === 'string' ? v : '');
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const kindOf = (k) => (KINDS.includes(k) ? k : 'other');
 const kindLabel = (k) => KIND_LABELS[kindOf(k)] || kindOf(k);
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = String(text);
-  return n;
-}
-function btn(doc, cls, text) {
-  const b = h(doc, 'button', `btn btn-sm ${cls}`, text);
-  b.type = 'button';
-  return b;
-}
-function svg(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
 function select(doc, { cls, name, filter, label, options, value }) {
   const wrap = h(doc, 'div', 'select-wrap');
   const s = h(doc, 'select', cls ? `select ${cls}` : 'select');
@@ -91,7 +75,7 @@ export function renderMapTab(data, { doc = globalThis.document, filters = emptyM
   if (!map) {
     if (str(d.error)) return root;                     // unknown, not empty: no Re-scan offer
     const card = h(doc, 'section', 'card wm-empty');
-    card.append(h(doc, 'b', null, 'No map yet'), setRunButton(btn(doc, 'wm-rescan'), 'Re-scan'));
+    card.append(h(doc, 'b', null, 'No map yet'), setRunButton(button(doc, null, { size: 'sm', cls: 'wm-rescan' }), 'Re-scan'));
     root.appendChild(card);
     return root;
   }
@@ -122,7 +106,7 @@ function renderTop(doc, map, overrides, origin) {
   const at = str(map.scannedAt);
   if (/^\d{4}-\d{2}-\d{2}/.test(at)) parts.push(`scanned ${at.slice(0, 10)}`);
   top.appendChild(h(doc, 'small', 'wm-meta', parts.join(' · ')));
-  if (origin === 'edited') top.appendChild(btn(doc, 'wm-regen', 'Regenerate description'));
+  if (origin === 'edited') top.appendChild(button(doc, 'Regenerate description', { size: 'sm', cls: 'wm-regen' }));
   return top;
 }
 
@@ -289,7 +273,7 @@ function renderRow(doc, e, nameOf) {
   const acts = h(doc, 'td', 'wm-actions');
   const what = `${nameOf(e.from)} → ${nameOf(e.to)} ${str(e.display)}`.trim();
   for (const [cls, text] of ACTIONS[state]) {
-    const b = btn(doc, cls, text);
+    const b = button(doc, text, { size: 'sm', cls });
     b.dataset.edge = str(e.id);
     b.setAttribute('aria-label', `${text} ${what}`);
     acts.appendChild(b);
@@ -311,14 +295,14 @@ function renderEdges(doc, { members, edges, nameOf, f }) {
     select(doc, { cls: 'wm-filter', filter: 'state', label: 'State', value: f.state, options: [['', 'All states'], ...EDGE_STATES.map((s) => [s, s])] }),
   );
   if (f.pair) {
-    const chip = btn(doc, 'wm-filter wm-pair-chip', `${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} ×`);
+    const chip = button(doc, `${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} ×`, { size: 'sm', cls: 'wm-filter wm-pair-chip' });
     chip.dataset.filter = 'pair';
     chip.dataset.value = '';
     chip.setAttribute('aria-label', `Clear the ${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} filter`);
     bar.appendChild(chip);
   }
   if (f.member || f.kind || f.confidence || f.state || f.pair) {
-    const clear = btn(doc, 'wm-filter', 'Clear filters');
+    const clear = button(doc, 'Clear filters', { size: 'sm', cls: 'wm-filter' });
     clear.dataset.filter = 'all';
     clear.dataset.value = '';
     bar.appendChild(clear);

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { pin as awayPin } from '../src/core/ask/away-proposal.mjs';
 import { createAwayReader } from '../src/core/ask/away-deps.mjs';
 import { resolveNightConfig } from '../src/core/night/config.mjs';
 import { describeAwayMode } from '../src/shared/away-mode/describe.mjs';
@@ -96,7 +97,7 @@ test('away writers: set_away_now mapping, set_run_away_mode run resolution/refus
     // Task 11: the stored-settings card. The child validates; the parent re-validates and mints the card.
     { name: 'propose_away_mode_change: validates through deps, fills the pinned project, unavailable without deps', run: async () => {
       const seen = [];
-      const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ projectKey: 'shop-1' }),
+      const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ projectKey: 'shop-1' }), pins: { away: awayPin },
         away: { validateChange: async (i) => { seen.push(i); return { ok: true, card: { type: 'away' } }; } } });
       assert.deepEqual(await tools.call('propose_away_mode_change', { level: 'project', set: { enabled: true } }), { ok: true, card: { type: 'away' } });
       assert.equal(seen[0].projectKey, 'shop-1', 'the pinned project');

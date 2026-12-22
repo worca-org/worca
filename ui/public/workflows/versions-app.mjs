@@ -4,6 +4,7 @@
 // functions; the Tests page is tests-app.mjs.
 import { notify } from '../feedback.mjs';
 import { flagOn, onFlagChange } from '../flags.mjs';
+import { jsonResult, refusalText } from '../http.mjs';
 import { isReservedWorkflowId, pluginOriginName } from '../graph/composer.mjs';
 import { openSaveVersionDialog, openUseVersionDialog, statusText } from './version-dialogs.mjs';
 import { renderVersionsPage } from './versions-view.mjs';
@@ -16,35 +17,21 @@ export function workflowCanHaveVersions(w) {
   return !!w && Number(w.version) === 2 && !isReservedWorkflowId(w.id) && !String(w.origin || '').startsWith('plugin:');
 }
 
-/** The versions calls app.js spreads into gvApi. `fetch` and `safeJson` are app.js's. */
-export function workflowVersionsApi({ fetch, safeJson }) {
+/** The versions calls app.js spreads into gvApi, over app.js's `fetch`. None of them throws. */
+export function workflowVersionsApi({ fetch }) {
+  const ask = (method, id, tail, body) => jsonResult(method, `/api/workflows/${encodeURIComponent(id)}/${tail}`, body, { fetch });
+  const overviewOf = ({ ok, status, data }, method) => (ok ? { ok, overview: data } : { ok, status, error: refusalText(status, data, method) });
   const api = {
-    // {ok, overview} | {ok: false, status, error}: never throws (a refused fetch is status 0). 400 = this row cannot
-    // have versions (a plugin's, or not a graph).
-    versionsRead: async (id) => {
-      try {
-        const res = await fetch(`/api/workflows/${encodeURIComponent(id)}/versions`);
-        const d = await safeJson(res);
-        return res.ok ? { ok: true, overview: d } : { ok: false, status: res.status, error: (d && d.error) || `versions failed (${res.status})` };
-      } catch (e) { return { ok: false, status: 0, error: `Worca did not answer (${e.message}).` }; }
-    },
+    // {ok, overview} | {ok: false, status, error}: status 0 is no answer, 400 a row that cannot have versions (a
+    // plugin's, or not a graph).
+    versionsRead: async (id) => overviewOf(await ask('GET', id, 'versions'), 'GET'),
     versions: async (id) => { const r = await api.versionsRead(id); return r.ok ? r.overview : null; },
-    saveVersion: async (id, body) => {
-      const res = await fetch(`/api/workflows/${encodeURIComponent(id)}/versions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-      const d = await safeJson(res);
-      return res.ok ? { ok: true, overview: d } : { ok: false, error: d && d.error };
-    },
-    useVersion: async (id, no) => {
-      const res = await fetch(`/api/workflows/${encodeURIComponent(id)}/versions/${no}/use`, { method: 'POST' });
-      const d = await safeJson(res);
-      return res.ok ? { ok: true, overview: d } : { ok: false, error: d && d.error };
-    },
+    saveVersion: async (id, body) => overviewOf(await ask('POST', id, 'versions', body || {})),
+    useVersion: async (id, no) => overviewOf(await ask('POST', id, `versions/${no}/use`)),
+    // A refusal without the server's words stays without them: wfvRestoreRefusal reads `errors` and says it better.
     restoreRevision: async (id, rev) => {
-      try {
-        const res = await fetch(`/api/workflows/${encodeURIComponent(id)}/history/${rev}/restore`, { method: 'POST' });
-        const d = await safeJson(res);
-        return res.ok ? { ok: true, ...d } : { ok: false, status: res.status, error: d && d.error, errors: d && d.errors };
-      } catch (e) { return { ok: false, status: 0, error: `Worca did not answer (${e.message}).` }; }
+      const { ok, status, data } = await ask('POST', id, `history/${rev}/restore`);
+      return ok ? { ok, ...data } : { ok, status, error: status ? data.error : refusalText(0), errors: data.errors };
     },
   };
   return api;

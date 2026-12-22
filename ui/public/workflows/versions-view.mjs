@@ -1,5 +1,7 @@
 // ui/public/workflows/versions-view.mjs — the Versions page of a workflow (plans/workflow-tests-plan.md Task 8;
 // canvas board 7). Pure DOM: app.js owns data and actions. Words per D10.
+import { button, h as el } from '../dom.mjs';
+
 // A history entry is the row as it was just BEFORE a write (workflow-revisions.mjs snapshotRowTx), stamped with the
 // write's time: each line says what Restore gives back, never the state after that write.
 const BEFORE_TEXT = {
@@ -9,8 +11,7 @@ const BEFORE_TEXT = {
   delete: (at) => `As it was when deleted, ${at}`,
 };
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const btn = (doc, label, onClick, cls = 'btn btn-sm') => { const b = el(doc, 'button', cls, label); b.type = 'button'; b.addEventListener('click', onClick); return b; };
+const btn = (doc, label, onClick, cls = 'btn btn-sm') => button(doc, label, { cls, onClick });
 /** Row buttons share a short label; the accessible name says which version or save it acts on. */
 const named = (b, label) => { b.setAttribute('aria-label', label); return b; };
 /** A data-focus-key per button: app.js puts the focus back on it after a repaint, and a closing dialog finds it (layers.mjs). */

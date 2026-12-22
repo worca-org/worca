@@ -8,6 +8,7 @@ import {
 import { statTile, statDeltaChip, STAT_ICONS, signedUsd, SAVED_NOTE, DEFAULT_FMT } from './stats-view.mjs';
 import { createAreaChart } from './cost-area-chart.mjs';
 import { openDimensionPicker } from './cost-dimension-picker.mjs';
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 
 export const COST_STATE_KEY = 'worca-cc.stats.cost.v1';
@@ -17,18 +18,6 @@ const MAX_FILTERS = 10;
 /** The table's columns after the row name: the head, and each cell's label when the rows stack on phones. */
 const VALUE_HEADS = ['Share', 'AI spend', 'Human hours', 'Saved', '$ per hour', 'Runs'];
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function btn(doc, cls, text, aria) {
-  const b = h(doc, 'button', cls, text);
-  b.type = 'button';
-  if (aria) b.setAttribute('aria-label', aria);
-  return b;
-}
 function readJson(storage, key, fallback) {
   try { const v = JSON.parse(storage?.getItem(key) ?? 'null'); return v ?? fallback; } catch { return fallback; }
 }
@@ -138,28 +127,29 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   function paintBar() {
     const chips = st.filters.map((f, i) => {
       const chip = h(doc, 'span', 'tag-chip cr-chip', `${dimLabel(f.dim)} = ${filterLabel(f)}`);
-      const x = btn(doc, 'tag-x cr-chip-x', null, `Remove filter ${dimLabel(f.dim)} = ${filterLabel(f)}`);
+      const x = button(doc, null, { cls: 'tag-x cr-chip-x', label: `Remove filter ${dimLabel(f.dim)} = ${filterLabel(f)}` });
       x.dataset.i = String(i);
       x.append(icon(doc, 'x', 12));
       chip.append(x);
       return chip;
     });
-    bar.replaceChildren(...chips, btn(doc, 'btn btn-sm btn-quiet cr-add-filter', 'Add filter'));
+    bar.replaceChildren(...chips, button(doc, 'Add filter', { size: 'sm', variant: 'quiet', cls: 'cr-add-filter' }));
   }
 
   function paintControls() {
     const views = loadViews(storage, viewsKey);
-    const by = btn(doc, 'btn btn-sm cr-dim', dimLabel(st.by), `Allocate by: ${dimLabel(st.by)}`);
+    const by = button(doc, dimLabel(st.by), { size: 'sm', cls: 'cr-dim', label: `Allocate by: ${dimLabel(st.by)}` });
     by.dataset.role = 'by';
     by.setAttribute('aria-haspopup', 'dialog');
-    const then = btn(doc, 'btn btn-sm cr-dim', st.thenBy ? dimLabel(st.thenBy) : 'None', `Then by: ${st.thenBy ? dimLabel(st.thenBy) : 'none'}`);
+    const then = button(doc, st.thenBy ? dimLabel(st.thenBy) : 'None', { size: 'sm', cls: 'cr-dim',
+      label: `Then by: ${st.thenBy ? dimLabel(st.thenBy) : 'none'}` });
     then.dataset.role = 'thenBy';
     then.setAttribute('aria-haspopup', 'dialog');
     const seg = h(doc, 'div', 'seg seg-sm cr-metric');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Chart shows');
     for (const [m, text] of [['spend', 'AI spend'], ['hours', 'Human hours']]) {
-      const b = btn(doc, st.metric === m ? 'on' : '', text);
+      const b = button(doc, text, { cls: st.metric === m ? 'on' : '' });
       b.dataset.metric = m;
       b.setAttribute('aria-pressed', String(st.metric === m));
       seg.append(b);
@@ -171,10 +161,10 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     sel.value = views.some((v) => v.name === st.view) ? st.view : '';
     const wrap = h(doc, 'div', 'select-wrap');
     wrap.append(sel);
-    const del = btn(doc, 'btn btn-sm btn-quiet cr-delete-view', 'Delete view');
+    const del = button(doc, 'Delete view', { size: 'sm', variant: 'quiet', cls: 'cr-delete-view' });
     del.hidden = !sel.value;
     controls.replaceChildren(h(doc, 'span', 'hint', 'Allocate by'), by, h(doc, 'span', 'hint', 'then by'), then, seg, wrap,
-      btn(doc, 'btn btn-sm cr-save-view', 'Save view'), del, btn(doc, 'btn btn-sm cr-csv', 'Download CSV'));
+      button(doc, 'Save view', { size: 'sm', cls: 'cr-save-view' }), del, button(doc, 'Download CSV', { size: 'sm', cls: 'cr-csv' }));
   }
 
   function shareCell(row) {
@@ -205,18 +195,20 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     const kids = row.kind === 'other' ? row.members : row.children;
     if (kids.length) {
       const openNow = st.expanded.has(path);
-      const x = btn(doc, 'btn btn-quiet btn-sm btn-icon cr-expand', null, `${openNow ? 'Hide' : 'Show'} rows under ${row.label}`);
+      const x = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon cr-expand',
+        label: `${openNow ? 'Hide' : 'Show'} rows under ${row.label}` });
       x.setAttribute('aria-expanded', String(openNow));
       x.append(icon(doc, openNow ? 'chevron-down' : 'chevron', 14));
       name.append(x);
     } else name.append(h(doc, 'span', 'cr-expand-gap'));
     if (row.kind === 'value' || row.kind === 'none') {
-      const v = btn(doc, 'linkish cr-value', row.label, `Filter by ${dimLabel(row.dim)} = ${row.label}`);
+      const v = button(doc, row.label, { cls: 'linkish cr-value', label: `Filter by ${dimLabel(row.dim)} = ${row.label}` });
       name.append(v);
     } else name.append(h(doc, 'span', 'cr-value-text', row.label));
     const savedTd = h(doc, 'td', `num${row.savedUsd < 0 ? ' is-neg' : ''}`, signedUsd(fmt, row.savedUsd));
     const runsTd = h(doc, 'td', 'num');
-    if (row.runIds.length && canOpen) runsTd.append(btn(doc, 'linkish cr-runs', `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`, `Open the ${row.runIds.length} runs of ${row.label} in the Runs list`));
+    if (row.runIds.length && canOpen) runsTd.append(button(doc, `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`, { cls: 'linkish cr-runs',
+      label: `Open the ${row.runIds.length} runs of ${row.label} in the Runs list` }));
     else if (!canOpen && row.runs) runsTd.textContent = `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`;
     else runsTd.textContent = '—';
     tr.append(nameTd, shareCell(row),
@@ -301,7 +293,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     tailEl.hidden = true;
     if (empty) {
       emptyCard.replaceChildren(h(doc, 'p', 'chart-empty hint', st.filters.length ? 'No runs match these filters.' : 'No spend in this period.'),
-        ...(st.filters.length ? [btn(doc, 'btn btn-sm cr-clear-filters', 'Clear filters')] : []));
+        ...(st.filters.length ? [button(doc, 'Clear filters', { size: 'sm', cls: 'cr-clear-filters' })] : []));
       return;
     }
     chartHead.replaceChildren(h(doc, 'h2', null, 'Cost and value'), h(doc, 'small', 'hint', st.rangeLabel));
@@ -396,7 +388,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     const name = h(doc, 'input', 'input cr-view-name');
     Object.assign(name, { type: 'text', maxLength: 60, placeholder: 'View name' });
     name.setAttribute('aria-label', 'View name');
-    form.append(name, Object.assign(btn(doc, 'btn btn-sm btn-primary', 'Save'), { type: 'submit' }), btn(doc, 'btn btn-sm btn-quiet cr-save-cancel', 'Cancel'));
+    form.append(name, Object.assign(button(doc, 'Save', { size: 'sm', variant: 'primary' }), { type: 'submit' }), button(doc, 'Cancel', { size: 'sm', variant: 'quiet', cls: 'cr-save-cancel' }));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!name.value.trim()) return;

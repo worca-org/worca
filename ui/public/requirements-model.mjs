@@ -4,28 +4,21 @@
 // colours and spacing live in requirements.css.
 import { effortsOn, runsOn } from '../../src/shared/connections.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { fmtUsd } from '../../src/shared/format.mjs';
+import { andList } from '../../src/shared/text.mjs';
 import { appendModelGroups } from './model-options.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const INFO_SHAPES = [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 8h.01M11 12h1v5h1' }]];
+import { button, h as node, svg } from './dom.mjs';
+import { strokeSvg } from './icons.mjs';
 
 /** The info icon the page's notes lead with (the same drawing as requirements-view's ICONS.info). */
 export function infoIcon(doc, size = 14) {
-  const set = (e, attrs) => { for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
-  const svg = set(doc.createElementNS(SVG_NS, 'svg'), { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-    'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
-  for (const [tag, attrs] of INFO_SHAPES) svg.append(set(doc.createElementNS(SVG_NS, tag), attrs));
-  return svg;
+  const s = strokeSvg(doc, [], { size });
+  s.append(svg(doc, 'circle', { cx: 12, cy: 12, r: 9 }), svg(doc, 'path', { d: 'M12 8h.01M11 12h1v5h1' }));
+  return s;
 }
 
-const node = (doc, tag, cls, text) => {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
-};
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
 
 /** One estimate as a price: "$0.16", "no estimate yet" or "cost unknown" (a model without a price; never $0.00). */
 export function priceWords(est) {
@@ -196,10 +189,7 @@ export function defaultLine(doc, { choice, defaultChoice, labels = {}, lead = ''
   const differs = !!choice && !!defaultChoice && !(choice.engine === defaultChoice.engine && choice.model === defaultChoice.model);
   if (!differs) return lead ? node(doc, 'p', 'hint req-new-default', lead.trim()) : null;
   const p = node(doc, 'p', 'hint req-new-default', `${lead}Your default: ${labels.model} on ${labels.harness}. `);
-  const use = node(doc, 'button', 'link-btn req-new-use', 'Use the default');
-  use.type = 'button';
-  use.addEventListener('click', () => onUse());
-  p.append(use);
+  p.append(button(doc, 'Use the default', { cls: 'link-btn req-new-use', onClick: () => onUse() }));
   return p;
 }
 
@@ -218,19 +208,10 @@ export function otherHarnessPrivacy(modelLabel, harnessName) {
 
 /** The button after the cost button (board 3): a button that names the model and harness and opens the dialog. */
 export function modelButton(doc, f, onOpen = () => {}) {
-  const b = node(doc, 'button', 'btn btn-sm req-model-btn');
-  b.type = 'button';
+  const b = button(doc, null, { size: 'sm', cls: 'req-model-btn', data: { ui: 'model-btn' }, onClick: () => onOpen(b) });
   b.setAttribute('aria-haspopup', 'dialog');
-  b.setAttribute('data-ui', 'model-btn');
-  b.append(node(doc, 'span', 'req-model-btn-label', f.modelLabel));   // its own box, so a long label ends in … on a narrow page
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of Object.entries({ width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
-    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, String(v));
-  const path = doc.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'M6 9l6 6 6-6');
-  svg.append(path);
-  b.append(svg);
-  b.addEventListener('click', () => onOpen(b));
+  b.append(node(doc, 'span', 'req-model-btn-label', f.modelLabel),   // its own box, so a long label ends in … on a narrow page
+    strokeSvg(doc, 'M6 9l6 6 6-6', { size: 12 }));
   return b;
 }
 
@@ -244,7 +225,6 @@ export function sentTo(harness, entry, label) {
 }
 
 const TEXT_INLINE_BYTES = 24 * 1024;   // a harness other than Claude gets a text file of at most 24 KB (gap 8)
-const joinAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /**
  * The switch confirm (board 4, D11, D17) in engineSwitchConfirm's format: { title, message, confirmLabel } for confirmModal, or null
@@ -265,7 +245,7 @@ export function switchConfirm({ from, to, harnesses = [], models = [], files, fe
   if (hf.files && !ht.files) {
     const all = Array.isArray(files) ? files : (feature && feature.attachments) || [];
     const skipped = all.filter((a) => a && !(a.kind === 'text' && Number(a.bytes) <= TEXT_INLINE_BYTES)).map((a) => a.name);
-    if (skipped.length) lines.push(`Attached files go as text: ${joinAnd(skipped)} ${skipped.length === 1 ? 'is' : 'are'} skipped.`);
+    if (skipped.length) lines.push(`Attached files go as text: ${andList(skipped)} ${skipped.length === 1 ? 'is' : 'are'} skipped.`);
   }
   if (move && ht.keepsCopy && !hf.keepsCopy) lines.push(`${name} keeps its own copy of each step in its history on this computer.`);
   const a = sentTo(hf, entry(from.model), label(from.model));
@@ -339,12 +319,6 @@ const dialogCard = (doc, cls, titleText) => {
   title.id = id;
   return { card, title };
 };
-const button = (doc, cls, text, ui) => {
-  const b = node(doc, 'button', cls, text);
-  b.type = 'button';
-  if (ui) b.setAttribute('data-ui', ui);
-  return b;
-};
 
 /** The feature's model dialog (board 3): role=dialog "Model for this feature". Returns { card, first, value(), save }. */
 export function modelDialog(doc, { catalog, choice, defaultChoice = null, fetchEstimate, onSave = () => {}, onCancel = () => {} } = {}) {
@@ -352,8 +326,8 @@ export function modelDialog(doc, { catalog, choice, defaultChoice = null, fetchE
   const box = choiceBox(doc, { catalog, choice, defaultChoice, fetchEstimate, legend: 'Model',
     extra: [node(doc, 'p', 'hint req-model-applies', 'Applies from the next step. Steps already done keep the model that ran them.')] });
   box.el.querySelector('legend').className = 'sr-only';
-  const cancel = button(doc, 'btn', 'Cancel', 'model-cancel');
-  const save = button(doc, 'btn btn-primary', 'Save', 'model-save');
+  const cancel = button(doc, 'Cancel', { cls: 'btn', data: { ui: 'model-cancel' } });
+  const save = button(doc, 'Save', { variant: 'primary', data: { ui: 'model-save' } });
   cancel.addEventListener('click', () => onCancel());
   save.addEventListener('click', () => onSave(box.value(), save));
   const btns = node(doc, 'div', 'req-dlg-btns');
@@ -374,8 +348,8 @@ export function briefRefreshDialog(doc, { catalog, choice, defaultChoice = null,
   const lead = madeWith && madeWith.model ? `Last made with ${madeWith.label || labelOf(madeWith.model)} on ${engineLabel(madeWith.engine)}. ` : '';
   const box = choiceBox(doc, { catalog, choice, defaultChoice, lead, kind: 'brief', legend: 'Who makes it', repoOnly: true, hint: false, fetchEstimate });
   box.el.querySelector('legend').className = 'sr-only';
-  const cancel = button(doc, 'btn', 'Cancel', 'brief-refresh-cancel');
-  const go = button(doc, 'btn btn-primary', 'Refresh the brief', 'brief-refresh-go');
+  const cancel = button(doc, 'Cancel', { cls: 'btn', data: { ui: 'brief-refresh-cancel' } });
+  const go = button(doc, 'Refresh the brief', { variant: 'primary', data: { ui: 'brief-refresh-go' } });
   cancel.addEventListener('click', () => onCancel());
   go.addEventListener('click', () => onSave(box.value(), go));
   const btns = node(doc, 'div', 'req-dlg-btns');
@@ -438,7 +412,7 @@ export function costSentence(data) {
   const period = data.resetPeriod === 'weekly' ? 'week' : 'month';
   const none = !(Number(data.totalUsd) > 0);
   const total = none ? 'nothing' : `${data.anyEstimated ? '≈' : ''}${usd(data.totalUsd)}`;
-  const limit = typeof data.limitUsd === 'number' ? ` of ${usd(data.limitUsd)}` : '';
+  const limit = typeof data.limitUsd === 'number' ? ` of $${data.limitUsd.toFixed(2)}` : '';
   const who = unknown === 1 ? 'the step' : `the ${unknown} steps`;
   const budget = `The Requirements budget counts ${total}${limit} this ${period}${unknown ? `; ${who} with cost unknown ${unknown === 1 ? 'is' : 'are'} not counted` : ''}.`;
   return `${first ? `${first}. ` : ''}${budget}`;
@@ -469,7 +443,7 @@ export function costDialog(doc, { data, onClose = () => {} } = {}) {
   sum.append(label, node(doc, 'td', 'req-cost-num', Number(data.totalUsd) > 0 ? `${data.anyEstimated ? '≈' : ''}${usd(data.totalUsd)}` : Number(data.unknownSteps) > 0 ? 'cost unknown' : usd(0)));
   body.append(sum);
   table.append(thead, body);
-  const close = button(doc, 'btn btn-primary', 'Close', 'cost-close');
+  const close = button(doc, 'Close', { variant: 'primary', data: { ui: 'cost-close' } });
   close.addEventListener('click', () => onClose());
   const btns = node(doc, 'div', 'req-dlg-btns');
   btns.append(close);

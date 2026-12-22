@@ -1,16 +1,19 @@
 // test/run-manifest.test.mjs — writeRunManifest: the run root is the run's agents' to write, so what they plant beside
 // run.json must never decide where the manifest's bytes go.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import {
-  CLAUDE_MD_FENCE_END, _resetManifestWarnsForTests, claudeMdFenceBegin, copyRunManifestTo, readRunManifest,
+  CLAUDE_MD_FENCE_END, _resetManifestWarnsForTests, appendRunManifestWarnings, claudeMdFenceBegin, copyRunManifestTo, readRunManifest,
   rescueModifiedMounts, runManifestPath, scanStrayEntries, updateRunManifest, writeRunManifest,
 } from '../src/core/run-manifest.mjs';
 
+useTempHome(after);
 const LINKS = { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false };
 
 test('a manifest lands whole in a run root it makes, replaces the last one and leaves no temp file', async () => {
@@ -273,4 +276,107 @@ test('a mount rescued twice (a pause, then the end of the run) keeps its links b
     assert.doesNotMatch(w, /not copied/);
     assert.equal(readlinkSync(join(pipelineDir, 'stray', 'runRoot', 'skill', 'latest')), target);
   }
+});
+
+test('warnings added at the same moment, beside other updates of the manifest, are all kept', async () => {
+  const root = tmpDir('worca-run-manifest-');
+  await writeRunManifest(root, { pipelineId: 'run00008', warnings: ['first'] });
+  const said = await Promise.all([
+    appendRunManifestWarnings(root, ['a']),
+    updateRunManifest(root, { mcpStatus: { github: 'failed' } }),
+    appendRunManifestWarnings(join(root, '.'), ['b', 'c']),          // the same run root, spelled another way
+    updateRunManifest(root, { readiness: 'ok' }),
+    appendRunManifestWarnings(root, ['d'], { skillMount: { layer: 'x' } }),
+  ]);
+  assert.deepEqual(said, [true, true, true, true, true]);
+  assert.deepEqual(await readRunManifest(root), {
+    pipelineId: 'run00008', warnings: ['first', 'a', 'b', 'c', 'd'], mcpStatus: { github: 'failed' }, readiness: 'ok', skillMount: { layer: 'x' },
+  });
+});
+
+test('a warning the manifest has is not added again, whoever adds it', async () => {
+  const root = tmpDir('worca-run-manifest-');
+  await writeRunManifest(root, { warnings: ['one', 'two', 'one'] });
+  await Promise.all([appendRunManifestWarnings(root, ['two', 'three', 'three']), appendRunManifestWarnings(root, ['three', 'one', 'four'])]);
+  assert.deepEqual((await readRunManifest(root)).warnings, ['one', 'two', 'one', 'three', 'four'], 'what stood there stays as it was');
+});
+
+test('nothing new writes nothing; a key given as undefined goes, and only a key that is there is worth a write', async () => {
+  const root = tmpDir('worca-run-manifest-');
+  const file = runManifestPath(root);
+  assert.equal(await appendRunManifestWarnings(root, []), true);
+  assert.equal(await appendRunManifestWarnings(root, [], { skillMount: undefined }), true);
+  assert.equal(existsSync(file), false, 'no manifest is made for nothing');
+  writeFileSync(file, '{"skillMount":{"a":1},"pipelineId":"run00009","warnings":["w"]}');   // not the bytes a write would leave
+  const id = lstatSync(file).ino;
+  const before = readFileSync(file, 'utf8');
+  for (const [lines, patch] of [[[], undefined], [['w'], {}], [['w'], { other: undefined }], [[], { skillMount: { a: 1 } }]]) {
+    assert.equal(await appendRunManifestWarnings(root, lines, patch), true);
+    assert.deepEqual([lstatSync(file).ino, readFileSync(file, 'utf8')], [id, before], JSON.stringify([lines, patch]));
+  }
+  assert.equal(await appendRunManifestWarnings(root, ['w'], { skillMount: undefined }), true);
+  assert.deepEqual(await readRunManifest(root), { pipelineId: 'run00009', warnings: ['w'] });
+  assert.equal(await appendRunManifestWarnings(root, [], { skillMount: { b: 2 } }), true);
+  assert.deepEqual((await readRunManifest(root)).skillMount, { b: 2 });
+});
+
+test('a manifest without a list of warnings gets one with the first warning; no run root is no write and no throw', async () => {
+  const root = join(tmpDir('worca-run-manifest-'), 'run00010');
+  assert.equal(await appendRunManifestWarnings(root, ['made with it']), true);
+  assert.deepEqual(await readRunManifest(root), { warnings: ['made with it'] });
+  await writeRunManifest(root, { warnings: 'no list' });
+  await appendRunManifestWarnings(root, ['x']);
+  assert.deepEqual((await readRunManifest(root)).warnings, ['x']);
+  for (const none of [null, undefined, '']) {
+    assert.equal(await appendRunManifestWarnings(none, ['x']), false);
+    assert.equal(await updateRunManifest(none, { a: 1 }), false);
+  }
+});
+
+test('an update that cannot be written answers false and holds the next one up for nothing', async () => {
+  const file = join(tmpDir('worca-run-manifest-'), 'a-file');
+  writeFileSync(file, 'no folder');
+  const warned = await warnsOf(async () => {
+    assert.deepEqual(await Promise.all([appendRunManifestWarnings(file, ['x']), updateRunManifest(file, { a: 1 }), appendRunManifestWarnings(file, ['y'])]), [false, false, false]);
+  });
+  assert.ok(warned.length <= 1, warned.join('\n'));
+});
+
+// ── what the run harness writes through ──────────────────────────────────────
+
+/** A harness at `runRoot` that never ran. */
+function harnessAt(runRoot) {
+  const orch = createOrchestrator({ projectDir: tmpDir('worca-run-manifest-project-'), workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
+  Object.assign(orch, { runRoot, _log: () => {} });
+  return orch;
+}
+
+test('a run warning recorded while an MCP server reports its state loses neither, and is kept once', async () => {
+  const root = tmpDir('worca-run-manifest-');
+  await writeRunManifest(root, { warnings: [] });
+  const orch = harnessAt(root);
+  orch.mcpLayer = { redact: [], copies: [{ name: 'a__b', setName: 'Set' }] };
+  orch._recordMcpInit([{ name: 'a__b', status: 'failed' }]);
+  await Promise.all([orch._recordRunWarning('disk is low'), orch._recordRunWarning('disk is low'), orch._recordRunWarning('git is old'), orch._mcpTail]);
+  const m = await readRunManifest(root);
+  assert.deepEqual(m.mcpStatus, { a__b: 'failed' });
+  assert.deepEqual(m.warnings.filter((w) => !w.includes('Set')), ['disk is low', 'git is old']);
+  assert.equal(m.warnings.length, 3, m.warnings.join('\n'));
+});
+
+test('the state of a run whose commit failed goes through the one state write, is timed there, and a failing write is only logged', async () => {
+  const orch = harnessAt(null);
+  const [writes, times, logs] = [[], [], []];
+  orch._log = (source, level, text) => logs.push([level, text]);
+  orch.telemetry = { persisted: (ms, steps) => times.push([Number.isFinite(ms) && ms >= 0, steps]) };
+  orch.state.steps = [{}, {}];
+  const failed = () => orch._recordCommitFailure({ ok: false, step: 'commit', message: 'hook failed' }, { info: { worktreeDir: '/wt', branch: 'b' }, branchRecord: { feature: 'b' } });
+  orch._persistWrite = async (dir, st) => { writes.push([dir, st === orch.state]); };
+  assert.equal(await failed(), true);
+  assert.deepEqual([writes, times], [[[null, true]], [[true, 2]]]);
+  logs.length = 0;
+  orch._persistWrite = async () => { throw new Error('disk full'); };
+  assert.equal(await failed(), true, 'the checkout is kept all the same');
+  assert.deepEqual(times.length, 1, 'a write that failed is not timed');
+  assert.match(logs.find(([level]) => level === 'error')?.[1] ?? '', /retention stamp could not be persisted \(disk full\)/);
 });

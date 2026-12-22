@@ -96,9 +96,8 @@ for (const name of ['copilot', 'cursor', 'gemini', 'qwen']) {
   });
 }
 
-test('every engine adapter\'s run is its process function, which takes tryGuard to composeSpawnEnv', async () => {
-  const { readFileSync: read } = await import('node:fs');
-  const src = (f) => read(new URL(`../src/core/engines/${f}`, import.meta.url), 'utf8');
+// The rows above ran codex, goose and opencode by their process function: a turn calls the same one.
+test('every engine adapter\'s run is its process function', async () => {
   const copilot = await import('../src/core/engines/copilot.mjs');
   const cursor = await import('../src/core/engines/cursor.mjs');
   const gemini = await import('../src/core/engines/gemini.mjs');
@@ -110,8 +109,4 @@ test('every engine adapter\'s run is its process function, which takes tryGuard 
   assert.equal(getEngine('codex').run, runCodexProcess);
   assert.equal(getEngine('goose').run, runGooseProcess);
   assert.equal(getEngine('opencode').run, runOpencodeProcess);
-  for (const f of ['copilot.mjs', 'cursor.mjs', 'gemini.mjs', 'gemini-family.mjs', 'codex.mjs', 'goose.mjs', 'opencode.mjs']) {
-    assert.match(src(f), /composeSpawnEnv\(\{[^;]*\.\.\.\(tryGuard \? \{ tryGuard \} : \{\}\)/, `${f} hands tryGuard to composeSpawnEnv`);
-  }
-  for (const f of ['qwen.mjs']) assert.match(src(f), /runFamilyProcess\([A-Z_]+_SPEC, \{ \.\.\.opts,/, `${f} forwards every option`);
 });

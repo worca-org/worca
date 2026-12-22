@@ -7,7 +7,8 @@
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { chooseSyncRefusal } from './branch-sync.mjs';
-import { formatInstant } from '../../src/shared/schedule/recurrence.mjs';
+import { relTime } from '../../src/shared/format.mjs';
+import { plural } from '../../src/shared/text.mjs';
 import { createThreadModel } from './ask-model.mjs';
 import { fmtBytes } from './run-telemetry-view.mjs';
 import { credentialBadge } from './credential-badges.mjs';
@@ -18,11 +19,12 @@ import { createDotOrbs, turnPhase } from './dot-orb.mjs';
 import { renderAutoProposal, AUTO_PROPOSAL_ORDER_CARD } from './auto-proposal.mjs';
 import { PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
 import { buildRunLineCard } from './chat/run-line-row.mjs';
+import { createRunReads } from './chat/run-source.mjs';
 import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-command-card.mjs';
 import { commandRuns } from './ask-command-group.mjs';
 import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
-import { runsOn, modelGroups, connectionOf, connectionLabel } from '../../src/shared/connections.mjs';
+import { runsOn, modelGroups, connectionOf, connectionLabel, HARNESS_EFFORTS } from '../../src/shared/connections.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
 import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from './ask-engine.mjs';
@@ -33,6 +35,7 @@ import { notify, dismissSubject, chatSubject } from './feedback.mjs';
 import { DESIGN_GONE } from './tool-design.mjs';
 import { currentLevel, levelShows } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
+import { CARD_ICO, CHANGE_CARD_BUILDERS, CHANGE_CARD_TYPES } from './chat/change-cards.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
 import { flagOn, onFlagChange } from './flags.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
@@ -56,19 +59,23 @@ import { isSilentRunReply } from '../../src/shared/run-replies.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds, buildRunProposalCard } from './chat/run-proposal-card.mjs';
 import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
+import { echoAttachments } from './chat/surface-client.mjs';
 import { closedProposal } from '../../src/shared/old-shaper-card.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
-import { icon, ICONS as ICON_NAMES, setRunButton } from './icons.mjs';
+import { icon, ICONS as ICON_NAMES, strokeSvg } from './icons.mjs';
+import { appendDraftText, buildQuoteChip, checkMark, coerceEffort, iconButton, sizeInput } from './ask/composer-parts.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-cards.mjs';
 import { cardKit, scriptApprovalCardView } from './workflows/card-views.mjs';
+import { jsonFetch, jsonResult, refusalText } from './http.mjs';
 import {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT, kTok,
   fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
 } from './ask-meter.mjs';
 import { renderContextDetails, ctxRing, paintCtxRing, validContexts, fmtElapsed } from './ask-context-view.mjs';
 import { HARNESS_MARKS, markTile } from './models/brand-marks.mjs';
+import { splitModels } from './models/model-family.mjs';
 export {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT,
   fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
@@ -111,21 +118,9 @@ export function fmtAgents(n) {
   return Number.isFinite(n) && n > 0 ? `${n} agent${n === 1 ? '' : 's'}` : null;
 }
 
-/** When a chat was started: relative while it is recent, a short absolute date
- *  once it is older than a month. Mirrors plugins-view.mjs relTime's thresholds,
- *  but returns null — not the raw input — for a missing or unparsable stamp, so
- *  threadMeter skips the date element and the row shows nothing rather than
- *  "Invalid Date". Pure; callers pass the injected now() to stay jsdom-safe. */
-export function fmtStarted(iso, now = Date.now()) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return null;
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60); if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24); if (d < 30) return `${d}d ago`;
-  return String(iso).slice(0, 10);
-}
+/** When a chat was started: relative while it is recent, a short date once it is older than a month. null for a missing or
+ *  unreadable stamp, so threadMeter leaves the date out. Callers pass the injected now(). */
+export const fmtStarted = (iso, now = Date.now()) => relTime(iso, { now, empty: null });
 
 function mmss(ms) {
   const s = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
@@ -398,15 +393,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } catch { /* ignore */ }
   }
 
-  /**
-   * Size the composer textarea to its content, one line minimum, 120px maximum.
-   * Bound to the input event; every programmatic write to el.input.value (the
-   * post-send clear, appendToComposer) must call it too, since assignment
-   * fires no input event and the box would keep the previous draft's height.
-   */
+  /** The composer's text changed: size its box and keep the draft. Bound to the input event; every write from code (the
+   *  clear after a send, appendToComposer) must call it too. */
   function fitInput() {
-    el.input.style.height = 'auto';
-    el.input.style.height = `${Math.min(el.input.scrollHeight || 0, 120)}px`;
+    sizeInput(el.input);
     saveDraft();
   }
 
@@ -458,45 +448,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- tiny DOM helpers -----------------------------------------------------
-  /** The ✓ beside the current pick in a menu: a stroke icon, not a character (spec §1.3). */
-  function checkMark() {
-    const n = make('span', 'ask-model-check');
-    n.append(icon(doc, 'check', 12));
-    return n;
-  }
   function make(tag, className, text) {
     const n = doc.createElement(tag);
     if (className) n.className = className;
     if (text != null) n.textContent = text;
     return n;
   }
-  function svgIcon(d, size = 17, sw = 1.9) {
-    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', String(sw));
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const part of Array.isArray(d) ? d : [d]) {
-      const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', part);
-      svg.appendChild(path);
-    }
-    return svg;
-  }
-  function iconButton(className, title, icon, onClick) {
-    const b = make('button', className);
-    b.type = 'button';
-    b.title = title;
-    b.setAttribute('aria-label', title);
-    b.appendChild(icon && icon.nodeType ? icon : svgIcon(icon));
-    b.addEventListener('click', onClick);
-    return b;
-  }
+  /** Path data (ICONS) drawn in the panel's own weight. */
+  function lineIcon(d, size = 17, stroke = 1.9) { return strokeSvg(doc, d, { size, stroke }); }
   /** The compact composer row's styled tooltip (composer-bar.css draws `data-tip`): it replaces the native `title`,
    *  and never touches the accessible name. */
   function setTip(btn, text) {
@@ -505,7 +464,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** The History toggle's glyph: a page with a folded corner and lines of text (the saved chats). */
   function historyIcon() {
-    return svgIcon(['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v4a1 1 0 0 0 1 1h4',
+    return lineIcon(['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v4a1 1 0 0 0 1 1h4',
       'M9 9h2', 'M9 13h6', 'M9 17h6'], 20, 1.5);
   }
 
@@ -538,7 +497,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.convo = convo;
     const head = make('header', 'chat-head');
     el.head = head;                                   // mountChats adds the head's New chat + and meter
-    const threadsBtn = iconButton('btn btn-quiet btn-icon chat-head-btn chat-history-toggle', 'History', historyIcon(), () => toggleHistory());
+    const threadsBtn = iconButton(doc, 'btn btn-quiet btn-icon chat-head-btn chat-history-toggle', 'History', historyIcon(), () => toggleHistory());
     threadsBtn.setAttribute('data-ask-threads-btn', '');
     threadsBtn.setAttribute('aria-controls', 'chat-history');
     el.historyBtn = threadsBtn;
@@ -559,10 +518,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.sideThread.setAttribute('aria-controls', 'chat-history');
     el.sideThread.setAttribute('aria-expanded', 'false');
     el.sideThreadLabel = make('span', 'ask-side-thread-t', 'New chat');
-    el.sideThread.append(el.sideThreadLabel, svgIcon(ICONS.chevronDown, 14, 2));
+    el.sideThread.append(el.sideThreadLabel, lineIcon(ICONS.chevronDown, 14, 2));
     el.sideThread.addEventListener('click', () => toggleHistory());
     head.appendChild(el.sideThread);
-    const sideNew = iconButton('btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'New chat', ICONS.plus, () => {
+    const sideNew = iconButton(doc, 'btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'New chat', ICONS.plus, () => {
       if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
       newThread();
       route(null);
@@ -570,12 +529,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     sideNew.setAttribute('data-ask-new-btn', '');
     sideNew.setAttribute('data-ask-side-new', '');
     head.appendChild(sideNew);
-    const inChat = iconButton('btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'Open in Chat', ICONS.expand, () => {
+    const inChat = iconButton(doc, 'btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'Open in Chat', ICONS.expand, () => {
       if (sideActions && typeof sideActions.openInChat === 'function') sideActions.openInChat(threadIdNow());
     });
     inChat.setAttribute('data-ask-open-in-chat', '');
     head.appendChild(inChat);
-    const hide = iconButton('btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'Hide chat', ICONS.sideHide, () => {
+    const hide = iconButton(doc, 'btn btn-quiet btn-icon chat-head-btn ask-side-btn', 'Hide chat', ICONS.sideHide, () => {
       if (sideActions && typeof sideActions.hide === 'function') sideActions.hide();
     });
     hide.setAttribute('data-ask-side-hide', '');
@@ -622,7 +581,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
     el.jump = make('button', 'ask-jump');
     el.jump.type = 'button';
-    el.jump.appendChild(svgIcon(ICONS.down, 12, 2.2));
+    el.jump.appendChild(lineIcon(ICONS.down, 12, 2.2));
     el.jump.appendChild(make('span', null, 'Jump to latest'));
     el.jump.hidden = true;
     el.jump.addEventListener('click', jumpToLatest);
@@ -662,7 +621,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function renderChips() {
     el.chips.replaceChildren();
     el.chips.hidden = !st.pendingFiles.length && !st.quote;
-    if (st.quote) el.chips.appendChild(buildQuoteChip(st.quote));
+    // Pinpoint (#669): the quote the next message carries, above the attachments.
+    if (st.quote) el.chips.appendChild(buildQuoteChip(doc, st.quote, () => { setQuote(null); focusComposer(); }));
     for (const f of st.pendingFiles) {
       const chip = make('span', 'ask-chip');
       if (f.attKind === 'image' && f.dataBase64) {
@@ -689,22 +649,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       el.chips.appendChild(chip);
     }
     saveDraft();
-  }
-
-  /** Pinpoint (#669): the quote the next message carries — a card above the attachments, removable. */
-  function buildQuoteChip(q) {
-    const chip = make('div', 'ask-chip ask-chip-quote');
-    chip.setAttribute('role', 'group');
-    chip.setAttribute('aria-label', 'Quoted text');
-    const m = make('div', 'ask-chip-quote-m');
-    m.append(make('div', 'ask-chip-quote-k', q.src ? `From ${q.src}` : 'Quoting'), make('div', `ask-chip-quote-t${q.code ? ' mono' : ''}`, q.text));
-    const x = make('button', 'ask-chip-x');
-    x.append(icon(doc, 'x', 12));
-    x.type = 'button';
-    x.setAttribute('aria-label', 'Remove quote');
-    x.addEventListener('click', () => { setQuote(null); focusComposer(); });
-    chip.append(m, x);
-    return chip;
   }
 
   /** Set (or clear, with null) the quote the next message carries. */
@@ -971,7 +915,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     caret.setAttribute('data-ask-voice-caret', '');
     caret.setAttribute('aria-label', 'Voice options');
     setTip(caret, 'Voice options');
-    caret.appendChild(svgIcon(ICONS.chevronDown, 11, 2));
+    caret.appendChild(lineIcon(ICONS.chevronDown, 11, 2));
     caret.addEventListener('click', () => openVoicePopover(caret));
     wrap.appendChild(caret);
     return wrap;
@@ -986,9 +930,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const item = (label, mode, onPick) => {
         const it = menuItem('ask-voice-item', () => { closePopover({ focusTrigger: false }); onPick(); });
         it.dataset.mode = mode;
-        if (VOICE_MODE_ICONS[mode]) it.appendChild(svgIcon(VOICE_MODE_ICONS[mode], 16, 1.9));
+        if (VOICE_MODE_ICONS[mode]) it.appendChild(lineIcon(VOICE_MODE_ICONS[mode], 16, 1.9));
         it.appendChild(make('span', 'ask-model-name', label));
-        if (mode === current) it.appendChild(checkMark());
+        if (mode === current) it.appendChild(checkMark(doc));
         return it;
       };
       p.appendChild(item('Dictate once', 'dictate', () => startVoice('dictate')));
@@ -1030,7 +974,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  never the controller's own flag. */
   function paintMicMode(shown, on) {
     if (!el.mic) return;
-    el.mic.replaceChildren(svgIcon(VOICE_MODE_ICONS[shown] || ICONS.mic, 16, 1.9));
+    el.mic.replaceChildren(lineIcon(VOICE_MODE_ICONS[shown] || ICONS.mic, 16, 1.9));
     const next = lastVoiceMode();
     setTip(el.mic, on ? 'Stop listening' : `${VOICE_MODE_NAMES[next]}${next === 'handsfree' ? '' : ' · hold for hands-free'}`);
   }
@@ -1295,13 +1239,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (switched && typeof switched === 'object' && switched.pinned === true && typeof switched.projectKey === 'string') {
         applyServerScope(switched, switched.label);
       }
-      // Prefer the server's rows: they carry the store-minted ids that key the
-      // image thumbnail (#398) and the thread's attachment ledger. The pending
-      // files are the fallback for a server that predates the field.
-      const echoAtts = Array.isArray(stored)
-        ? stored.map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, attKind: a.kind ?? 'text', mime: a.mime ?? null }))
-        : draft.files.map((f) => ({ name: f.name, bytes: f.bytes, attKind: f.attKind, mime: f.mime }));
-      st.model.noteLocalUserMessage({ id: userMessageId, text, attachments: echoAtts });
+      st.model.noteLocalUserMessage({ id: userMessageId, text, attachments: echoAttachments(stored, draft.files) });
       // The server took a voice send: its reply is this turn, whatever else runs in the chat (an event, another tab).
       if (draft.voiceSendId && st.voice && st.voice.active() && st.voice.noteSent) st.voice.noteSent({ sendId: draft.voiceSendId, userMessageId, assistantMessageId });
       // A voice merge replaced the turn just sent: its bubble and its reply leave the chat (kept on the server, hidden).
@@ -1441,7 +1379,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       b.dataset.askExtPill = p.key;
       b.setAttribute('aria-haspopup', 'menu');
       b.setAttribute('aria-expanded', 'false');
-      b.append(make('span', 'ask-scope-label'), svgIcon(ICONS.chevronDown, 11, 2));
+      b.append(make('span', 'ask-scope-label'), lineIcon(ICONS.chevronDown, 11, 2));
       b.addEventListener('click', () => openExtPill(p, b));
       return b;
     });
@@ -1511,7 +1449,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           row.appendChild(make('span', 'ask-model-name', it.text));
           const slot = make('span', 'ask-scope-check');
           slot.setAttribute('aria-hidden', 'true');
-          if (it.checked) slot.appendChild(checkMark());
+          if (it.checked) slot.appendChild(checkMark(doc));
           row.appendChild(slot);
           pop.appendChild(row);
         }
@@ -1626,7 +1564,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const ta = make('textarea', 'ask-queue-edit');
     ta.rows = 1;
     ta.value = item.text;
-    ta.addEventListener('input', () => fitQueueEdit(ta));
+    ta.addEventListener('input', () => sizeInput(ta));
     ta.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); endQueueEdit(true); }
@@ -1640,12 +1578,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     renderQueue();
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
-    fitQueueEdit(ta);
-  }
-
-  function fitQueueEdit(ta) {
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight || 0, 120)}px`;
+    sizeInput(ta);
   }
 
   /** Drop the open edit's field; with `save` its text becomes the item's (non-empty only). Paints nothing.
@@ -1739,7 +1672,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     txt.setAttribute('aria-label', `Queued message ${pos} of ${total}${pos === 1 ? ', sends next' : ''}: ${queueExcerpt(item.text)}. Edit`);
     if (pen.dataset.mode !== (editing ? 'save' : 'edit')) {
       pen.dataset.mode = editing ? 'save' : 'edit';
-      pen.replaceChildren(svgIcon(editing ? ICONS.check : ICONS.pencil, 13, 2));
+      pen.replaceChildren(lineIcon(editing ? ICONS.check : ICONS.pencil, 13, 2));
     }
     pen.setAttribute('aria-label', `${editing ? 'Save' : 'Edit'} queued message ${pos}`);
     pen.title = editing ? 'Save' : 'Edit';
@@ -1904,7 +1837,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     let count = button.querySelector(':scope > .ask-bar-n');
     if (!count) {
       count = make('span', 'ask-bar-n');
-      button.replaceChildren(svgIcon(ICONS.requirements, 16, 1.9), count);
+      button.replaceChildren(lineIcon(ICONS.requirements, 16, 1.9), count);
     }
     count.textContent = n ? String(n) : '';
     count.hidden = !n;
@@ -2283,7 +2216,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     scopeBtn.addEventListener('click', () => openScopePopover(scopeBtn));
     el.scopeBtn = scopeBtn;
     row.appendChild(scopeBtn);
-    const attach = iconButton('btn btn-quiet btn-icon', 'Attach files', ICONS.plus, () => el.fileInput.click());
+    const attach = iconButton(doc, 'btn btn-quiet btn-icon', 'Attach files', ICONS.plus, () => el.fileInput.click());
     attach.setAttribute('data-ask-attach-btn', '');
     setTip(attach, 'Attach files');
     row.appendChild(attach);
@@ -2323,7 +2256,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     mcpBtn.hidden = true;
     mcpBtn.dataset.minLevel = 'advanced';
     el.mcpBtnLabel = make('span', 'ask-scope-label ask-bar-n', '0');
-    mcpBtn.append(svgIcon(ICONS.layers, 16, 1.9), el.mcpBtnLabel);
+    mcpBtn.append(lineIcon(ICONS.layers, 16, 1.9), el.mcpBtnLabel);
     mcpBtn.addEventListener('click', () => openMcpPopover(mcpBtn));
     el.mcpBtn = mcpBtn;
     row.appendChild(mcpBtn);
@@ -2366,7 +2299,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     modelBtn.appendChild(el.modelBtnEngine);
     modelBtn.appendChild(el.modelBtnLabel);
     modelBtn.appendChild(el.modelBtnEffort);
-    modelBtn.appendChild(svgIcon(ICONS.chevronDown, 12, 2));
+    modelBtn.appendChild(lineIcon(ICONS.chevronDown, 12, 2));
     modelBtn.addEventListener('click', () => openModelPopover(modelBtn));
     row.appendChild(modelBtn);
     // The extension's end (setComposerExt `endNodes`): a view's own buttons after the model, before the voice and Send.
@@ -2386,7 +2319,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.send.setAttribute('data-ask-send', '');
     el.send.setAttribute('aria-label', 'Send');
     setTip(el.send, 'Send');   // updateSendStop() rewrites both while a reply runs; it does not run on a fresh open
-    el.send.appendChild(svgIcon(ICONS.send, 15, 2.2));
+    el.send.appendChild(lineIcon(ICONS.send, 15, 2.2));
     el.send.addEventListener('click', () => sendMessage());   // the click event must never reach sendMessage(queued)
     if (createVoice) row.appendChild(buildVoiceControls());
     row.appendChild(el.send);
@@ -2518,8 +2451,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function appendToComposer(text) {
     const add = String(text ?? '').trim();
     if (!add || st.destroyed) return false;
-    const cur = el.input.value;
-    el.input.value = cur ? `${cur.replace(/\s*$/, '')}\n${add}` : add;
+    el.input.value = appendDraftText(el.input.value, add);
     st.hist = { idx: -1, draft: '' };              // an edit ends a history walk, as typing does
     fitInput();                                    // a programmatic write fires no input event
     focusComposer();
@@ -3030,8 +2962,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
     // The list's New under View › Show › Designs (st.listDesigns) goes to the Chat home's Design tab (app.js's alias).
-    const b = iconButton('btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
-      svgIcon(ICONS.plus, 14, 2), () => {
+    const b = iconButton(doc, 'btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
+      lineIcon(ICONS.plus, 14, 2), () => {
         if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
         if (list && st.listDesigns) { route(null, { design: true }); return; }
         newThread();
@@ -3331,11 +3263,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.fitBar) el.fitBar();
   }
 
-  function coerceEffort(entry, effort) {
-    if (!entry || !Array.isArray(entry.efforts) || entry.efforts.includes(effort)) return effort;
-    return entry.efforts.includes('high') ? 'high' : entry.efforts[0];
-  }
-
   /** The backend's D8 default, or the cold-start literal for a payload without one. */
   function catalogDefault() {
     const d = st.catalog && st.catalog.default;
@@ -3448,41 +3375,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (stored && !st.threadId) switchThread(stored);
   }
 
-  /**
-   * Primary-list grouping key. Claude ids group by family; a PLUGIN model groups by
-   * its plugin, so a plugin shipping ten ids contributes one primary row and the rest
-   * land under "More models" — instead of each foreign id becoming its own "family"
-   * (the old `|| m.id` fallback) and flooding the list. A Copilot built-in (copilot/<id>) groups by its model family
-   * (claude-sonnet, gpt, gemini, …), so the newest of each is up front. Anything else shares one 'other' bucket.
-   */
-  function familyKey(m) {
-    if ((m.engine || 'claude') === 'copilot' && m.id.startsWith('copilot/')) {
-      return `copilot:${(m.id.slice('copilot/'.length).match(/^[a-z]+(?:-[a-z]+)*/) || ['other'])[0]}`;
-    }
-    const fam = (m.id.match(/^claude-(opus|fable|sonnet|haiku)-/) || [])[1];
-    if (fam) return `claude:${fam}`;
-    const codexFam = (m.engine || 'claude') === 'codex' && (m.id.match(/^gpt-[\d.]+-([a-z][a-z0-9-]*)$/) || [])[1];
-    if (codexFam) return `codex:${codexFam}`;
-    if (m.custom === 'plugin' && m.plugin) return `plugin:${m.plugin}`;
-    return 'other';
-  }
-
-  function splitCatalog(list = st.catalog ? st.catalog.models : []) {
-    const primary = [];
-    const rest = [];
-    const seen = new Set();
-    for (const m of list) {
-      if (!m || typeof m.id !== 'string') continue;
-      if (m.hidden && m.id !== st.picker.model) continue;         // hidden built-in (#422); the current pick stays
-      if (m.needsSignIn && m.id !== st.picker.model) continue;    // bridged, provider not usable (model-bridge §8.5)
-      if (m.custom === 'global') { primary.push(m); continue; }   // user models are never demoted
-      const fam = familyKey(m);
-      // The picked model always shows up front so its ✓ is visible and it is one click away.
-      if (seen.has(fam) && m.id !== st.picker.model) rest.push(m);
-      else { seen.add(fam); primary.push(m); }
-    }
-    return { primary, rest };
-  }
+  const splitCatalog = (list) => splitModels(list, { current: st.picker.model });
 
   function setPickerModel(id) {
     st.picker = { model: id, effort: coerceEffort(catalogEntry(id), st.picker.effort) };
@@ -3641,7 +3534,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // Credential broker: whether the signed-in person has the key this model spends from.
       const cb = credentialBadge(m.id);
       if (cb) item.appendChild(tag(cb.text, cb.missing ? 'is-err' : 'is-key', cb.title));
-      if (m.id === st.picker.model && !moves) item.appendChild(checkMark());   // #943: never on the same model in another engine's section
+      if (m.id === st.picker.model && !moves) item.appendChild(checkMark(doc));   // #943: never on the same model in another engine's section
       return item;
     };
     // Inside an engine's section the models group by connection, like every model picker (modelGroups); a sub-heading
@@ -3754,10 +3647,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         panel.appendChild(back);
         panel.appendChild(make('div', 'ask-pop-divider'));
         const entry = catalogEntry(st.picker.model);
-        for (const eff of entry && Array.isArray(entry.efforts) ? entry.efforts : ['medium', 'high', 'xhigh', 'max']) {
+        for (const eff of entry && Array.isArray(entry.efforts) ? entry.efforts : HARNESS_EFFORTS.claude) {
           const item = menuItem('ask-effort-item', () => setPickerEffort(eff));
           item.appendChild(make('span', 'ask-model-name', eff));
-          if (eff === st.picker.effort) item.appendChild(checkMark());
+          if (eff === st.picker.effort) item.appendChild(checkMark(doc));
           panel.appendChild(item);
         }
       } else if (pane === 'harnesses') {
@@ -3946,7 +3839,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return item;
   }
 
-  const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
   /** Skills registry §6.8: a level-1 set row's small line — "2 servers · 1 skill · pinned". */
   function setSummary(x) {
     const route = x.routes[0]?.route;               // the resolver sorts a set's routes by rank
@@ -4281,7 +4173,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const slot = make('span', 'ask-scope-check');
         slot.setAttribute('aria-hidden', 'true');
         if (on) {
-          const check = checkMark();
+          const check = checkMark(doc);
           check.setAttribute('aria-hidden', 'true');
           slot.appendChild(check);
         }
@@ -4680,10 +4572,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return { extras };
   }
 
-  const localWhen = (iso) => { const ms = Date.parse(iso || ''); return Number.isFinite(ms) ? formatInstant(ms, browserTimeZone()) : 'later'; };
-
   // ---- Workflow card (spec §8.3, mockup 2026-09-05 §A-§C, plan PD4/PD7/PD12-15) ---------------------------------
-  const WF_ICO = { check: 'M5 13l4 4L19 7', save: 'M5 12l5 5L20 7' };
   const TUNABLE_KEYS = ['model', 'effort', 'fanOut', 'askQuestions'];
   /** The answer's `nodes`: a DIFF against the proposal (the qpanel's rule, app.js renderWorkflowBody). */
   function diffNodes(base, edits) {
@@ -4798,7 +4687,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     });
     if (!proposed) {
       const saved = make('div', 'ask-wfcard-saved');
-      saved.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
+      saved.appendChild(lineIcon(CARD_ICO.check, 15, 2.4));
       saved.appendChild(make('span', null, name));
       handle.parts.name.replaceWith(saved);
       // The chip says Saved and the tag says Auto: the line stays only when it says something new.
@@ -4813,13 +4702,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const actions = make('div', 'ask-wfcard-actions');
     const btn = (cls, text, attr, icon) => {
       const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-      if (icon) b.prepend(svgIcon(icon, 12, 2.2));
+      if (icon) b.prepend(lineIcon(icon, 12, 2.2));
       return b;
     };
     if (proposed) {
       const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-wf-decline');
       decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const save = btn('btn btn-sm btn-primary', card.thenRun ? 'Save & propose' : 'Save as workflow', 'data-ask-wf-save', WF_ICO.save);
+      const save = btn('btn btn-sm btn-primary', card.thenRun ? 'Save & propose' : 'Save as workflow', 'data-ask-wf-save', CARD_ICO.save);
       // A 200 means the row exists now: drop the cached option lists so every later consumer sees it.
       save.addEventListener('click', () => postCard(block, rootEl, { state: 'saved', name: handle.getName(), nodes: diffNodes(card.nodes, wf.nodes) }, save)
         .then((out) => { if (out) st.cardOptions = null; }));
@@ -4846,784 +4735,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     rootEl.__wf = { handle, wf };                                  // tests (like the qpanel's panel.__wf)
     return { el: rootEl, handle, dispose: () => handle.destroy(), animate: proposed && !!prev && prev.state === 'building' };
-  }
-
-  // ---- Metrics card (docs/team-metrics.md "Chat"): a proposed team-metrics configuration change --------------
-  const MC_KIND_LABEL = { enable: 'Enable team metrics', record: 'Include my runs', workspace_home: 'Metrics home', route_members: 'Route members' };
-  const MC_APPLY_LABEL = { enable: 'Enable', record: 'Apply', workspace_home: 'Set home', route_members: 'Route members' };
-  // A team-policy card (docs/team-policy.md "Chat") is the same component: other words, plus the
-  // before → after list of an edit.
-  const PC_KIND_LABEL = { enable: 'Set up team policy', edit: 'Edit team policy', workspace_home: 'Policy home', route_members: 'Route members' };
-  const pcApplyLabel = (card) => (card.kind === 'enable' ? (card.mode === 'follow' ? 'Follow' : 'Set up') : card.kind === 'edit' ? 'Publish'
-    : card.kind === 'workspace_home' ? 'Set home' : card.kind === 'route_members' ? 'Route members' : 'Apply');
-  function buildMetricsCard(block) {
-    const card = block.card || {};
-    const isPolicy = card.type === 'policy';
-    const noun = isPolicy ? 'policy change' : 'metrics change';
-    const Noun = isPolicy ? 'Policy change' : 'Metrics change';
-    const summary = card.summary || noun;
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard${isPolicy ? ' ask-pcard' : ''} is-${block.state}`);
-    rootEl.setAttribute(isPolicy ? 'data-ask-pcard' : 'data-ask-mcard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? `Applied ${noun}` : block.state === 'failed' ? `${Noun} failed` : `Proposed ${noun}`));
-    head.appendChild(make('span', 'ask-mcard-kind', (isPolicy ? PC_KIND_LABEL : MC_KIND_LABEL)[card.kind] || card.kind || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const target = card.workspaceName ? `workspace ${card.workspaceName}` : card.projectName ? `project ${card.projectName}` : '';
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (target) body.appendChild(make('div', 'ask-mcard-target', target));
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    if (isPolicy && Array.isArray(card.changes) && card.changes.length) {
-      const ul = make('ul', 'ask-mcard-changes');
-      for (const c of card.changes) {
-        const li = make('li');
-        li.appendChild(make('span', 'ask-mcard-change-label', c.label || c.key || ''));
-        const val = make('span', 'ask-mcard-change-val');
-        val.appendChild(make('span', c.before ? 'ask-mcard-before' : 'ask-mcard-before is-unset', c.before || 'unset'));
-        val.appendChild(make('span', 'ask-mcard-arrow', '→'));
-        val.appendChild(make('span', c.after ? 'ask-mcard-after' : 'ask-mcard-after is-unset', c.after || 'unset'));
-        li.appendChild(val);
-        ul.appendChild(li);
-      }
-      body.appendChild(ul);
-    }
-    if (Array.isArray(card.effects) && card.effects.length && block.state === 'proposed') {
-      const ul = make('ul', 'ask-mcard-effects');
-      for (const e of card.effects) ul.appendChild(make('li', null, e));
-      body.appendChild(ul);
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') {
-      body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-      if (result && result.hint) body.appendChild(make('div', 'ask-mcard-hint', result.hint));
-    } else if (block.state === 'applied' && result) {
-      if (result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-      if (Array.isArray(result.results) && result.results.length) {
-        const ul = make('ul', 'ask-mcard-results');
-        for (const r of result.results) {
-          const li = make('li', `is-${r.result || 'unknown'}`);
-          li.appendChild(make('span', 'mono', r.slug || r.path || ''));
-          li.appendChild(make('span', null, ` · ${r.result || ''}${r.reason ? ` · ${r.reason}` : ''}${r.error ? ` · ${r.error}` : ''}`));
-          if (r.hint) li.appendChild(make('div', 'ask-mcard-hint', r.hint));
-          ul.appendChild(li);
-        }
-        body.appendChild(ul);
-      }
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-mc-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const apply = btn('btn btn-sm btn-primary', isPolicy ? pcApplyLabel(card) : (MC_APPLY_LABEL[card.kind] || 'Apply'), 'data-ask-mc-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- Away mode card (plans/away-mode-wording.md §3.7): a proposed change to the stored Away mode settings -------
-  // The metrics card's frame (ask-mcard) with its own body: the summary lines before and after, the changed words
-  // marked, one line per changed field.
-  /** One After line, each word that its Before line (same index) lacks wrapped in <mark>. */
-  function awayLineWithMarks(after, before) {
-    const line = make('div', 'ask-awcard-line');
-    const had = new Set(String(before || '').split(/\s+/).filter(Boolean));
-    for (const part of String(after || '').split(/(\s+)/)) {
-      if (!part) continue;
-      if (/^\s+$/.test(part) || had.has(part)) line.appendChild(doc.createTextNode(part));
-      else line.appendChild(make('mark', null, part));
-    }
-    return line;
-  }
-  /** The corporate proxy card (propose_network_proxy_change / propose_corporate_proxy_on): before → after, the live note.
-   *  kind 'flag' is a card stored before the proxy left Labs: it applies as 'enable', so it renders as one. */
-  function buildProxyCard(block) {
-    const card = block.card || {};
-    const LIVE_NOTE = 'New connections use it now.';
-    const turnOn = card.kind === 'enable' || card.kind === 'flag';
-    const note = card.kind === 'flag' ? LIVE_NOTE : (card.restartNote || LIVE_NOTE);
-    const changes = card.kind === 'flag' ? [{ label: 'Network proxy', before: 'Off', after: 'On' }] : (Array.isArray(card.changes) ? card.changes : []);
-    const summary = card.summary || '';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-pxcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-pxcard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', turnOn ? 'Turn on the corporate proxy?' : 'Change the network proxy?'));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const list = make('ul', 'ask-mcard-changes');
-    for (const c of changes) list.appendChild(make('li', '', `${c.label}: ${c.before} → ${c.after}`));
-    body.appendChild(list);
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied') {
-      body.appendChild(make('div', 'ask-awcard-saved', result && result.detail ? result.detail : `Saved. ${note}`));
-      const open = make('a', 'ask-card-sched-link', 'Open Settings › General › Network proxy');
-      open.href = '#settings/general/network-proxy';
-      body.appendChild(open);
-    } else body.appendChild(make('div', 'ask-pxcard-restart', note));
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));   // postCard writes a failed POST here (every card has one)
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const keep = btn('btn btn-sm btn-quiet ask-card-not-now', 'Keep as is', 'data-ask-px-decline');
-      keep.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, keep));
-      const apply = btn('btn btn-sm btn-primary', 'Apply', 'data-ask-px-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), keep, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  function buildAwayCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'Away mode change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-awcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-awcard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', 'Change Away mode?'));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    // The scope is the target line, as on the other receipt cards: a long project name never widens the title.
-    body.appendChild(make('div', 'ask-mcard-target', card.level === 'project' ? `project ${card.projectName || card.projectKey || ''}` : 'user settings'));
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const before = Array.isArray(card.before) ? card.before : [];
-    const after = Array.isArray(card.after) ? card.after : [];
-    const now = make('div', 'ask-awcard-now');
-    now.appendChild(make('b', null, 'Now: '));
-    for (const l of before) now.appendChild(make('div', 'ask-awcard-line', l));
-    const next = make('div', 'ask-awcard-after');
-    next.appendChild(make('b', null, 'After: '));
-    after.forEach((l, i) => next.appendChild(awayLineWithMarks(l, before[i])));
-    body.append(now, next);
-    if (Array.isArray(card.changes) && card.changes.length) {
-      const changed = make('div', 'ask-awcard-changed');
-      changed.appendChild(make('b', null, 'Changed:'));
-      const ul = make('ul', 'ask-awcard-changes');
-      for (const c of card.changes) ul.appendChild(make('li', null, `${c.label || c.field || ''}: ${c.before ?? ''} → ${c.after ?? ''}`));
-      changed.appendChild(ul);
-      body.appendChild(changed);
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied') body.appendChild(make('div', 'ask-awcard-saved', `Saved.${result && result.detail ? ` ${result.detail}` : ''}`));
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const keep = btn('btn btn-sm btn-quiet ask-card-not-now', 'Keep as is', 'data-ask-ac-decline');
-      keep.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, keep));
-      const apply = btn('btn btn-sm btn-primary', 'Apply', 'data-ask-ac-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), keep, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- Schedule card (docs/scheduled-runs.md "Chat"): a proposed change to an existing schedule ------------
-  const SC_ACTION_LABEL = { run_now: 'Run now', move: 'Change time', edit: 'Edit schedule', cancel: 'Cancel run', delete: 'Delete schedule' };
-  const SC_APPLY_LABEL = { run_now: 'Run now', move: 'Move', edit: 'Apply', cancel: 'Cancel run', delete: 'Delete' };
-  function buildScheduleCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'schedule change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-scard is-${block.state}`);
-    rootEl.setAttribute('data-ask-scard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? 'Applied schedule change' : block.state === 'failed' ? 'Schedule change failed' : 'Proposed schedule change'));
-    head.appendChild(make('span', 'ask-mcard-kind', SC_ACTION_LABEL[card.action] || card.action || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.targetName) body.appendChild(make('div', 'ask-mcard-target', card.targetName));
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    if (block.state === 'proposed' && (card.before || card.after)) {
-      const kv = make('div', 'ask-scard-kv');
-      const row = (k, v) => { if (!v) return; kv.append(make('span', 'ask-scard-k', k), make('span', 'ask-scard-v', v)); };
-      const b = card.before || {};
-      const a = card.after || {};
-      if (card.action === 'edit') {
-        row('Now', b.sentence);
-        if (a.sentence && a.sentence !== b.sentence) row('Becomes', a.sentence);
-        if (Array.isArray(a.next) && a.next.length) row('Next runs', a.next.map((n) => localWhen(n.at)).join(' · '));
-      } else if (card.action === 'move') {
-        // Run chains: a move to AFTER another run has no instant on either side — say what it is.
-        row('From', b.at ? localWhen(b.at) : b.when || '');
-        row('To', a.at ? localWhen(a.at) : a.text || '');
-      } else if (b.at) row(card.itemKind === 'recurring' ? 'Next run' : 'Scheduled for', localWhen(b.at));
-      if (kv.childNodes.length) body.appendChild(kv);
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied' && result && result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-    if (block.state !== 'proposed') {
-      const open = make('a', 'ask-card-sched-link', 'Schedules');
-      open.href = '#schedules';
-      body.appendChild(open);
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-sc-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const destructive = card.action === 'cancel' || card.action === 'delete';
-      const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', SC_APPLY_LABEL[card.action] || 'Apply', 'data-ask-sc-apply',
-        card.action === 'run_now' ? null : WF_ICO.save);
-      if (card.action === 'run_now') setRunButton(apply, 'Run now');
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- Model card (docs/models.md "Chat"): a proposed catalog or provider change ------------------------------
-  const MOD_KIND_LABEL = { add_model: 'Add model', edit_model: 'Edit model', remove_model: 'Remove model', provider: 'Provider', import_copilot: 'From Copilot' };
-  const MOD_APPLY_LABEL = { add_model: 'Add', edit_model: 'Apply', remove_model: 'Remove', provider: 'Apply', import_copilot: 'Import' };
-  function buildModelCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'model change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-modcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-modcard', block.state);
-    const noun = card.kind === 'provider' ? 'provider change' : 'model change';
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? `Applied ${noun}` : block.state === 'failed' ? `${noun[0].toUpperCase()}${noun.slice(1)} failed` : `Proposed ${noun}`));
-    head.appendChild(make('span', 'ask-mcard-kind', MOD_KIND_LABEL[card.kind] || card.kind || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    if (block.state === 'proposed' && Array.isArray(card.rows) && card.rows.length) {
-      const ul = make('ul', 'ask-mcard-changes');
-      const oneSided = card.kind === 'add_model' || card.kind === 'remove_model';
-      for (const r of card.rows) {
-        const li = make('li');
-        li.appendChild(make('span', 'ask-mcard-change-label', r.field || ''));
-        const val = make('span', 'ask-mcard-change-val');
-        if (oneSided) val.appendChild(make('span', card.kind === 'remove_model' ? 'ask-mcard-before' : 'ask-mcard-after', (card.kind === 'remove_model' ? r.before : r.after) || ''));
-        else {
-          val.appendChild(make('span', r.before ? 'ask-mcard-before' : 'ask-mcard-before is-unset', r.before || 'unset'));
-          val.appendChild(make('span', 'ask-mcard-arrow', '→'));
-          val.appendChild(make('span', r.after ? 'ask-mcard-after' : 'ask-mcard-after is-unset', r.after || 'unset'));
-        }
-        li.appendChild(val);
-        ul.appendChild(li);
-      }
-      body.appendChild(ul);
-    }
-    if (block.state === 'proposed' && Array.isArray(card.warnings) && card.warnings.length) {
-      const ul = make('ul', 'ask-mcard-effects ask-modcard-warn');
-      for (const w of card.warnings) ul.appendChild(make('li', null, w));
-      body.appendChild(ul);
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied' && result && result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-    if (block.state !== 'proposed') {
-      const open = make('a', 'ask-card-sched-link', 'Models');
-      open.href = '#models';
-      body.appendChild(open);
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-mod-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const destructive = card.kind === 'remove_model';
-      const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', MOD_APPLY_LABEL[card.kind] || 'Apply', 'data-ask-mod-apply', destructive ? null : WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  /** The web card (propose_web_access): proposed → applied | failed, or declined. The exact URL is shown, so a
-   *  request that smuggles data is visible before the click. Every value is text. */
-  function buildWebCard(block) {
-    const card = block.card || {};
-    const host = card.host || 'a website';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${card.summary || `Read ${host}`}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-webcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-webcard', block.state);
-    const result = card.result || null;
-    const head = make('div', 'ask-mcard-head');
-    const title = block.state === 'failed' ? 'Web access not granted'
-      : block.state === 'applied' ? (result && result.scope === 'always' ? 'Always allowed' : 'Allowed for this chat')
-        : 'Chat wants to read a new site';
-    head.appendChild(make('span', 'ask-mcard-title', title));
-    head.appendChild(make('span', 'ask-mcard-kind', 'Web'));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, host));
-    body.appendChild(sum);
-    if (card.reason) body.appendChild(make('div', 'ask-mcard-note', card.reason));
-    const ul = make('ul', 'ask-mcard-changes');
-    const li = make('li');
-    li.appendChild(make('span', 'ask-mcard-change-label', 'URL'));
-    const val = make('span', 'ask-mcard-change-val');
-    val.appendChild(make('span', 'ask-mcard-after', String(card.url || '')));
-    li.appendChild(val);
-    ul.appendChild(li);
-    body.appendChild(ul);
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not allow: ${block.error || (result && result.error) || 'unknown error'}`));
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr) => { const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, ''); return b; };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Deny', 'data-ask-web-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const always = btn('btn btn-sm btn-quiet ask-card-not-now', 'Always allow', 'data-ask-web-always');
-      always.title = `Adds ${host} to Settings → Chat → Web access`;
-      always.addEventListener('click', () => postCard(block, rootEl, { state: 'applied', scope: 'always' }, always));
-      const chat = btn('btn btn-sm btn-primary', 'Allow in chat', 'data-ask-web-chat');
-      chat.addEventListener('click', () => postCard(block, rootEl, { state: 'applied', scope: 'chat' }, chat));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, always, chat);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  /** The clone card (propose_clone_project): proposed → cloning → applied | failed, or declined. Every value is text. */
-  function buildCloneCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'clone a repository';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-clonecard is-${block.state}`);
-    rootEl.setAttribute('data-ask-clonecard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    const title = block.state === 'applied' ? 'Project cloned' : block.state === 'failed' ? 'Clone failed'
-      : block.state === 'cloning' ? 'Cloning…' : 'Proposed project';
-    head.appendChild(make('span', 'ask-mcard-title', title));
-    head.appendChild(make('span', 'ask-mcard-kind', 'Clone'));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const cardUrl = String(card.url || '');
-    const hostLabel = /^https:\/\/dev\.azure\.com\//i.test(cardUrl) ? 'Azure DevOps' : /^https:\/\/bitbucket\.org\//i.test(cardUrl) ? 'Bitbucket' : 'GitHub';
-    const rows = [['Repository', card.url], ['Branch', card.branch || 'default branch'], ['Folder', card.dir],
-      [hostLabel, card.github]];
-    const ul = make('ul', 'ask-mcard-changes');
-    for (const [label, value] of rows) {
-      if (!value) continue;
-      const li = make('li');
-      li.appendChild(make('span', 'ask-mcard-change-label', label));
-      const val = make('span', 'ask-mcard-change-val');
-      val.appendChild(make('span', 'ask-mcard-after', String(value)));
-      li.appendChild(val);
-      ul.appendChild(li);
-    }
-    body.appendChild(ul);
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not clone: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied' && result && result.project && result.project.path) {
-      body.appendChild(make('div', 'ask-mcard-detail', `Registered as ${result.project.name || card.name} at ${result.project.path}`));
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-clone-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const apply = btn('btn btn-sm btn-primary', 'Clone', 'data-ask-clone-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  /** The project card (propose_project_change, ChatCreate board): proposed → applied | failed, or declined. New makes a
-   *  folder by name, Folder adds one that exists. Every value is text; paths are shown as sent, never parsed (S22). */
-  function buildProjectCard(block) {
-    const card = block.card || {};
-    const add = card.kind === 'add';
-    const summary = card.summary || (add ? 'add a project' : 'create a project');
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-projectcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-projectcard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    const title = block.state === 'applied' ? (add ? 'Project added' : 'Project created')
-      : block.state === 'failed' ? (add ? 'Add failed' : 'Create failed') : 'Proposed project';
-    head.appendChild(make('span', 'ask-mcard-title', title));
-    head.appendChild(make('span', 'ask-mcard-kind', add ? 'Folder' : 'New'));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const ul = make('ul', 'ask-mcard-changes');
-    const row = (label, fill) => {
-      const li = make('li');
-      li.appendChild(make('span', 'ask-mcard-change-label', label));
-      const val = make('span', 'ask-mcard-change-val');
-      fill(val);
-      li.appendChild(val);
-      ul.appendChild(li);
-    };
-    row('Name', (val) => val.appendChild(make('span', 'ask-mcard-after', String(card.name || ''))));
-    row('Folder', (val) => {
-      if (card.path) val.title = String(card.path);
-      val.appendChild(make('span', 'ask-mcard-after', String(card.displayPath || card.path || '')));
-    });
-    row('Kind', (val) => { const chip = kindChip(doc, card.vcs === 'git' ? 'git' : 'folder'); if (chip) val.appendChild(chip); });
-    body.appendChild(ul);
-    const result = card.result || null;
-    if (block.state === 'failed') {
-      body.appendChild(make('div', 'ask-mcard-failed', `Could not ${add ? 'add' : 'create'}: ${block.error || (result && result.error) || 'unknown error'}`));
-    } else if (block.state === 'applied' && result && result.project) {
-      const p = result.project;
-      body.appendChild(make('div', 'ask-mcard-detail', `Registered as ${p.name || card.name} at ${p.displayPath || p.path}`));
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-project-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const apply = btn('btn btn-sm btn-primary', add ? 'Add' : 'Create', 'data-ask-project-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- Workspace card (propose_workspace_change): create, add / remove members, rename ------------------------------
-  const WS_KIND_LABEL = { create: 'Create', add_members: 'Add members', remove_member: 'Remove member', rename: 'Rename' };
-  const WS_APPLY_LABEL = { create: 'Create', add_members: 'Add', remove_member: 'Remove', rename: 'Rename' };
-  const WS_RESCAN = ['none', 'partial', 'full'];
-  const WS_RESCAN_LABEL = { none: 'no re-scan', partial: 'partial re-scan', full: 'full re-scan' };
-  const WS_RESCAN_TITLE = { none: 'No re-scan', partial: 'Partial re-scan', full: 'Full re-scan' };
-  const WS_RESCAN_HINT = {
-    none: 'Keep the pruned map. Instant, no agent runs.',
-    partial: 'One agent rewrites the overview and notes from the pruned map. A few minutes.',
-    full: 'Scan every member left again. The slowest; runs in the background.',
-  };
-  /** proposed → applied | failed, or declined. Every value is text. */
-  function buildWorkspaceCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'workspace change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-wscard is-${block.state}`);
-    rootEl.setAttribute('data-ask-wscard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? 'Applied workspace change' : block.state === 'failed' ? 'Workspace change failed' : 'Proposed workspace change'));
-    head.appendChild(make('span', 'ask-mcard-kind', WS_KIND_LABEL[card.kind] || card.kind || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const member = (m) => (m && m.path ? `${m.name || ''} · ${m.path}` : (m && m.name) || '');
-    const rows = [
-      ['Workspace', card.kind === 'create' ? card.name : card.workspaceName],
-      ...(card.kind === 'create' ? (card.members || []).map((m) => ['Member', member(m), m]) : []),
-      ...(card.kind === 'add_members' ? (card.added || []).map((m) => ['Add', member(m), m]) : []),
-      ...(card.kind === 'remove_member' && card.removed ? [['Remove', member(card.removed), card.removed]] : []),
-      ...(card.kind === 'rename' ? [['New name', card.name]] : []),
-    ];
-    const ul = make('ul', 'ask-mcard-changes');
-    for (const [label, value, m] of rows) {
-      if (!value) continue;
-      const li = make('li');
-      li.appendChild(make('span', 'ask-mcard-change-label', label));
-      const val = make('span', 'ask-mcard-change-val');
-      val.appendChild(make('span', label === 'Remove' ? 'ask-mcard-before' : 'ask-mcard-after', String(value)));
-      if (m && m.vcs === 'none') val.appendChild(kindChip(doc, 'folder'));   // P5: a Folder member (P4b's kindChip binding, S59)
-      li.appendChild(val);
-      ul.appendChild(li);
-    }
-    body.appendChild(ul);
-    let rescanPick = null;
-    if (block.state === 'proposed') {
-      for (const [items, cls] of [[card.warnings, 'ask-mcard-effects ask-wscard-warn'], [card.effects, 'ask-mcard-effects ask-wscard-effects']]) {
-        if (!Array.isArray(items) || !items.length) continue;
-        const list = make('ul', cls);
-        for (const w of items) list.appendChild(make('li', null, w));
-        body.appendChild(list);
-      }
-      // A removal: worca's recommended re-scan and its reason (shown only here), and the three options, recommended preselected.
-      if (card.kind === 'remove_member' && card.recommendation) {
-        const rec = card.recommendation;
-        const box = make('fieldset', 'ask-wscard-rescan');
-        box.setAttribute('data-ask-ws-rescan', '');
-        box.appendChild(make('div', 'ask-wscard-rescan-reason', `Recommended: ${WS_RESCAN_LABEL[rec.level] || rec.level}. ${rec.reason || ''}`.trim()));
-        // The card's pick, unless it is the disabled partial (then worca's level) — never an empty group.
-        const chosen = WS_RESCAN.includes(card.rescan) && !(card.rescan === 'partial' && !rec.partialAvailable) ? card.rescan : rec.level;
-        for (const value of WS_RESCAN) {
-          const off = value === 'partial' && !rec.partialAvailable;
-          const lab = make('label', `radio-card${off ? ' disabled' : ''}`);
-          const input = make('input');
-          input.type = 'radio'; input.name = `ask-ws-rescan-${block.id}`; input.value = value;
-          input.checked = value === chosen && !off; input.disabled = off;
-          const text = make('span', 'radio-card-text');
-          text.append(make('b', null, `${WS_RESCAN_TITLE[value]}${value === rec.level ? ' (recommended)' : ''}`), make('small', 'hint', WS_RESCAN_HINT[value]));
-          lab.append(input, text);
-          box.appendChild(lab);
-        }
-        rescanPick = () => (box.querySelector('input[type="radio"]:checked') || {}).value || null;
-        body.appendChild(box);
-      }
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied' && result && result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-    const wid = (result && result.workspaceId) || card.workspaceId;
-    if (block.state === 'applied' && wid) {
-      const open = make('a', 'ask-card-sched-link', 'Open the workspace');
-      open.href = `#workspaces/${encodeURIComponent(wid)}`;
-      body.appendChild(open);
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-ws-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const destructive = card.kind === 'remove_member';
-      const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', WS_APPLY_LABEL[card.kind] || 'Apply', 'data-ask-ws-apply', destructive ? null : WF_ICO.save);
-      apply.addEventListener('click', () => {
-        const pick = rescanPick ? rescanPick() : null;
-        postCard(block, rootEl, { state: 'applied', ...(pick ? { rescan: pick } : {}) }, apply);
-      });
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- Actions card (propose_actions_change): a project's setup + actions, or a workspace's stacks ----------------
-  // Every command the card would store is shown word for word (docs/actions.md "Chat"): applying stores config,
-  // and a person's Start is what later runs it. Every value is text.
-  const ACT_KIND_LABEL = { project: 'Project actions', stacks: 'Workspace stacks' };
-  const ACT_OP_LABEL = { add: 'Add', change: 'Change', remove: 'Remove' };
-  /** proposed → applied | failed, or declined. */
-  function buildActionsCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'actions change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-acard is-${block.state}`);
-    rootEl.setAttribute('data-ask-acard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? 'Applied actions change' : block.state === 'failed' ? 'Actions change failed' : 'Proposed actions change'));
-    head.appendChild(make('span', 'ask-mcard-kind', ACT_KIND_LABEL[card.kind] || card.kind || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const ul = make('ul', 'ask-mcard-changes');
-    for (const c of Array.isArray(card.changes) ? card.changes : []) {
-      const li = make('li', 'ask-acard-change');
-      li.setAttribute('data-op', c.op || '');
-      li.appendChild(make('span', 'ask-mcard-change-label', `${ACT_OP_LABEL[c.op] || ''} ${c.label || c.id || ''}`.trim()));
-      const val = make('span', 'ask-mcard-change-val');
-      const both = c.before != null && c.after != null;
-      if (c.before != null && block.state === 'proposed') {
-        if (both) val.appendChild(make('span', 'ask-acard-tag', 'Now'));
-        val.appendChild(make('span', 'ask-mcard-before ask-acard-cmd', String(c.before)));
-      }
-      if (c.after != null) {
-        if (both && block.state === 'proposed') val.appendChild(make('span', 'ask-acard-tag', 'New'));
-        val.appendChild(make('span', 'ask-mcard-after ask-acard-cmd', String(c.after)));
-      }
-      li.appendChild(val);
-      ul.appendChild(li);
-    }
-    body.appendChild(ul);
-    if (block.state === 'proposed') {
-      for (const [items, cls] of [[card.warnings, 'ask-mcard-effects ask-wscard-warn'], [card.effects, 'ask-mcard-effects ask-wscard-effects']]) {
-        if (!Array.isArray(items) || !items.length) continue;
-        const list = make('ul', cls);
-        for (const w of items) list.appendChild(make('li', null, w));
-        body.appendChild(list);
-      }
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') body.appendChild(make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`));
-    else if (block.state === 'applied' && result && result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-    if (block.state === 'applied') {
-      const href = card.kind === 'stacks' && card.workspaceId ? `#workspaces/${encodeURIComponent(card.workspaceId)}`
-        : card.projectKey ? `#projects/${encodeURIComponent(card.projectKey)}/actions` : null;
-      if (href) {
-        const open = make('a', 'ask-card-sched-link', card.kind === 'stacks' ? 'Open the workspace' : 'Open the Actions tab');
-        open.href = href;
-        body.appendChild(open);
-      }
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr, icon) => {
-        const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, '');
-        if (icon) b.prepend(svgIcon(icon, 12, 2.2));
-        return b;
-      };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-act-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const apply = btn('btn btn-sm btn-primary', 'Save', 'data-ask-act-apply', WF_ICO.save);
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
-  }
-
-  // ---- MCP server card (propose_mcp_change): add, edit or remove a Manual server ------------------------------
-  // Every command, argument, URL, env and header name the card would save is shown word for word (docs/mcp-servers.md
-  // "Chat"). Applying saves a definition only; the user turns it on in a set on Connectors › MCP servers.
-  const MCP_KIND_LABEL = { add: 'Add server', edit: 'Edit definition', remove: 'Remove server', import: 'Import servers' };
-  const MCP_APPLY_LABEL = { add: 'Add', edit: 'Save', remove: 'Remove', import: 'Import' };
-  /** proposed → applied | failed, or declined. */
-  function buildMcpCard(block) {
-    const card = block.card || {};
-    const summary = card.summary || 'MCP server change';
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
-    const rootEl = make('div', `ask-card ask-mcard ask-acard ask-mcpcard is-${block.state}`);
-    rootEl.setAttribute('data-ask-mcpcard', block.state);
-    const head = make('div', 'ask-mcard-head');
-    head.appendChild(make('span', 'ask-mcard-title', block.state === 'applied' ? 'Applied MCP server change' : block.state === 'failed' ? 'MCP server change failed' : 'Proposed MCP server change'));
-    head.appendChild(make('span', 'ask-mcard-kind', MCP_KIND_LABEL[card.kind] || card.kind || ''));
-    rootEl.appendChild(head);
-    const body = make('div', 'ask-mcard-body');
-    const sum = make('div', 'ask-mcard-summary');
-    if (block.state === 'applied') sum.appendChild(svgIcon(WF_ICO.check, 15, 2.4));
-    sum.appendChild(make('span', null, summary));
-    body.appendChild(sum);
-    if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
-    const ul = make('ul', 'ask-mcard-changes');
-    for (const c of Array.isArray(card.changes) ? card.changes : []) {
-      const li = make('li', 'ask-acard-change');
-      li.setAttribute('data-op', c.op || '');
-      li.appendChild(make('span', 'ask-mcard-change-label', c.label || ''));
-      const val = make('span', 'ask-mcard-change-val');
-      const both = c.before != null && c.after != null;
-      if (c.before != null && (block.state === 'proposed' || !both)) {
-        if (both) val.appendChild(make('span', 'ask-acard-tag', 'Now'));
-        val.appendChild(make('span', 'ask-mcard-before ask-acard-cmd', String(c.before)));
-      }
-      if (c.after != null) {
-        if (both && block.state === 'proposed') val.appendChild(make('span', 'ask-acard-tag', 'New'));
-        val.appendChild(make('span', 'ask-mcard-after ask-acard-cmd', String(c.after)));
-      }
-      li.appendChild(val);
-      ul.appendChild(li);
-    }
-    body.appendChild(ul);
-    if (block.state === 'proposed') {
-      for (const [items, cls] of [[card.warnings, 'ask-mcard-effects ask-wscard-warn'], [card.effects, 'ask-mcard-effects ask-wscard-effects']]) {
-        if (!Array.isArray(items) || !items.length) continue;
-        const list = make('ul', cls);
-        for (const w of items) list.appendChild(make('li', null, w));
-        body.appendChild(list);
-      }
-      // An import card: discovered servers worca already has (same name and command or URL); the card adds none of
-      // them. ask-mcard-present is a test hook only: the list takes the effects styling it rides on.
-      if (Array.isArray(card.alreadyPresent) && card.alreadyPresent.length) {
-        const have = make('ul', 'ask-mcard-effects ask-wscard-effects ask-mcard-present');
-        for (const p of card.alreadyPresent) have.appendChild(make('li', null, `Already in worca: ${p.name || ''} (${p.from || ''})`));
-        body.appendChild(have);
-      }
-    }
-    const result = card.result || null;
-    if (block.state === 'failed') {
-      const failed = make('div', 'ask-mcard-failed', `Could not apply: ${block.error || (result && result.error) || 'unknown error'}`);
-      failed.setAttribute('role', 'alert');
-      body.appendChild(failed);
-    } else if (block.state === 'applied' && result && result.detail) body.appendChild(make('div', 'ask-mcard-detail', result.detail));
-    if (block.state !== 'proposed') {
-      const open = make('a', 'ask-card-sched-link', 'Manage in Connectors › MCP servers');
-      open.href = '#connectors/servers';
-      body.appendChild(open);
-    }
-    rootEl.appendChild(body);
-    rootEl.appendChild(make('div', 'ask-card-err'));
-    if (block.state === 'proposed') {
-      const actions = make('div', 'ask-mcard-actions');
-      const btn = (cls, text, attr) => { const b = make('button', cls, text); b.type = 'button'; b.setAttribute(attr, ''); return b; };
-      const decline = btn('btn btn-sm btn-quiet ask-card-not-now', 'Decline', 'data-ask-mcp-decline');
-      decline.addEventListener('click', () => postCard(block, rootEl, { state: 'declined' }, decline));
-      const apply = btn(`btn btn-sm ${card.kind === 'remove' ? 'btn-danger' : 'btn-primary'}`, MCP_APPLY_LABEL[card.kind] || 'Apply', 'data-ask-mcp-apply');
-      apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
-      actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
-      rootEl.appendChild(actions);
-    }
-    return { el: rootEl };
   }
 
   /** The model · effort picker (mockup §C): the panel's popover chrome, anchored under the chip. Rows are menuitems (PD28). */
@@ -5653,7 +4764,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             t.title = cb.title;
             item.appendChild(t);
           }
-          if (m.id === cur().model) item.appendChild(checkMark());
+          if (m.id === cur().model) item.appendChild(checkMark(doc));
           p.appendChild(item);
         }
         p.appendChild(make('div', 'ask-pop-divider'));
@@ -5692,29 +4803,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // `posting` marks OUR disable so the per-flush run-button sync leaves it alone.
     if (btn) { btn.disabled = true; btn.dataset.posting = '1'; }
     const release = () => { if (btn) { btn.disabled = false; delete btn.dataset.posting; } };
-    let res = null;
-    try {
-      res = await fetch(`/api/ask/threads/${st.threadId}/cards/${block.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    } catch { if (err) err.textContent = 'network error'; release(); return null; }
-    if (!res.ok) {
-      let msg = `request failed (${res.status})`;
-      try { const b = await res.json(); if (b && b.error) msg = b.error; } catch { /* keep */ }
-      // One turn per thread: the route refuses every card verb that starts one while a
-      // reply streams. Say what to do instead of echoing the wire's `turn in flight`.
-      if (res.status === 409 && msg === 'turn in flight') msg = 'Chat is still replying. Try again once the answer lands.';
-      if (err) err.textContent = msg;
-      release();
-      return null;
-    }
-    let out = null;
-    try { out = await res.json(); } catch { out = null; }
+    const { ok, status, data: out } = await jsonResult('POST', `/api/ask/threads/${st.threadId}/cards/${block.id}`, body, { fetch });
     // v6: re-enable on success for EVERY verb. For save/decline the flip frame replaces this element within milliseconds anyway;
     // a click landing in that window is answered 409 by the route's state check (+ askCardBusy) — harmless.
     release();
+    if (!ok) {
+      const why = refusalText(status, out);
+      // One turn per thread: the route refuses every card verb that starts one while a
+      // reply streams. Say what to do instead of echoing the wire's `turn in flight`.
+      if (err) err.textContent = status === 409 && why === 'turn in flight' ? 'Chat is still replying. Try again once the answer lands.' : why;
+      return null;
+    }
     // A failed event turn ALSO posts a system notice row (the server's failedEventTurn):
     // for save/decline the flip has already rebuilt this element, so the row is the only
     // message that survives. This line is what the run verb — which never flips — shows.
-    if (out && out.turn && out.turn.error && err) err.textContent = `Chat could not reply: ${out.turn.error}`;
+    if (out.turn && out.turn.error && err) err.textContent = `Chat could not reply: ${out.turn.error}`;
     return out;
   }
 
@@ -5731,49 +4834,22 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const fn = chatDeps && typeof chatDeps[name] === 'function' ? chatDeps[name] : null;
     return fn ? fn(...args) : undefined;
   }
-  /** ctx.postCard: POST the card route; resolves with the parsed body, throws an Error with .status and .body on a
-   *  refusal (status 0 and body null when there is no chat or the network failed). */
-  async function postCardJson(block, body) {
-    const id = st.threadId;
-    if (!id || !block || !block.id) {
-      const e = new Error('no chat to post to');
-      e.status = 0;
-      e.body = null;
-      throw e;
-    }
-    let res = null;
+  /** POST under the open chat's route; resolves with the parsed body, throws an Error with .status and .body on a
+   *  refusal (status 0 and body null when there is no chat, no `tail` or the network failed). */
+  async function postThreadJson(tail, body) {
+    if (!st.threadId || !tail) throw Object.assign(new Error('no chat to post to'), { status: 0, body: null });
     try {
-      res = await fetch(`/api/ask/threads/${id}/cards/${block.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-    } catch {
-      const e = new Error('network error');          // the built-in cards' word for it, never the browser's TypeError
-      e.status = 0;
-      e.body = null;
-      throw e;
-    }
-    let out = null;
-    try { out = await res.json(); } catch { out = null; }
-    if (!res.ok) {
-      const e = new Error((out && out.error) || `request failed (${res.status})`);
-      e.status = res.status;
-      e.body = out;
-      throw e;
-    }
-    return out;
+      return await jsonFetch('POST', `/api/ask/threads/${st.threadId}/${tail}`, body, { fetch });
+    } catch (e) { throw Object.assign(e, { body: e.status ? e.data : null }); }
+  }
+  /** ctx.postCard: POST the card route. */
+  function postCardJson(block, body) {
+    return postThreadJson(block && block.id ? `cards/${block.id}` : '', body || {});
   }
   /** Shaper s5: ctx.postChanges — "Ask for changes" from a finished card (`ref` = {pipelineId} or {featureId}). The
    *  server mints the changes card; it arrives through the thread's ask-message frame. Throws {status, body} when refused. */
-  async function postChangesJson(ref, text) {
-    const id = st.threadId;
-    const fail = (status, body, msg) => { const e = new Error(msg); e.status = status; e.body = body; return e; };
-    if (!id) throw fail(0, null, 'no chat to post to');
-    let res = null;
-    try {
-      res = await fetch(`/api/ask/threads/${id}/changes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(ref || {}), text }) });
-    } catch { throw fail(0, null, 'network error'); }
-    let out = null;
-    try { out = await res.json(); } catch { out = null; }
-    if (!res.ok) throw fail(res.status, out, (out && out.error) || `request failed (${res.status})`);
-    return out;
+  function postChangesJson(ref, text) {
+    return postThreadJson('changes', { ...(ref || {}), text });
   }
   /** The open chat's run link for a card / pipeline / run — pipeline id first, then the card id, then the run id —
    *  as { runId, pipelineId, status }, or null (chat flow C18: a run's line reads its status word from it before its
@@ -5788,11 +4864,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const proposalHolds = createCardHolds();
   /** The source branch a person picked on a proposed card, by card id: a card built again (a chat switch) shows it. */
   const proposalPicks = new Map();
+  /** The panel's one set of run reads: a run's line, its card and its widget rows ask the server once a period. */
+  const runReads = createRunReads({ fetch, now });
   /** The ONE ctx every registered card builder gets (CONTRACT §2, plus openShipIt for P2 and runLinkFor for P3). */
   const cardCtx = {
-    doc, win, fetch,
+    doc, win, fetch, runReads, now,
     threadId: () => st.threadId,
     postCard: (block, body) => postCardJson(block, body),
+    pressCard: postCard,   // a button's press: the button is held while the post is out, a refusal is written on the card
     postChanges: (ref, text) => postChangesJson(ref, text),                               // Shaper s5
     confirm,
     runStore,
@@ -6079,18 +5158,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       }
     }
     const isWorkflow = !!(block.card && block.card.type === 'workflow');
-    // A policy card is a metrics card with different words (buildMetricsCard branches on the type).
-    const isMetrics = !!(block.card && (block.card.type === 'metrics' || block.card.type === 'policy'));
-    const isSchedule = !!(block.card && block.card.type === 'schedule');
-    const isModel = !!(block.card && block.card.type === 'model');
-    const isClone = !!(block.card && block.card.type === 'clone');
-    const isProject = !!(block.card && block.card.type === 'project');
-    const isWorkspace = !!(block.card && block.card.type === 'workspace');
-    const isWeb = !!(block.card && block.card.type === 'web');
-    const isActions = !!(block.card && block.card.type === 'actions');
-    const isMcp = !!(block.card && block.card.type === 'mcp');
-    const isAway = !!(block.card && block.card.type === 'away');
-    const isProxy = !!(block.card && block.card.type === 'proxy');
+    const changeCard = block.card && CHANGE_CARD_TYPES.includes(block.card.type) ? CHANGE_CARD_BUILDERS[block.card.type] : null;
     const isCommand = !!(block.card && block.card.type === COMMAND_CARD_TYPE);
     const isComposer = !!(block.card && ASK_COMPOSER_CARD_TYPES.includes(block.card.type));
     const isScriptApproval = !!(block.card && block.card.type === SCRIPT_APPROVAL_TYPE);
@@ -6100,20 +5168,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask's draft cards also change with the cards AROUND them (a newer draft of the key replaces one): rebuilt when
     // what they show changes, not only their state.
     const view = isComposer ? composerCards().view(block) : '';
-    if (cached && !sumStale && cached.state === block.state && (cached.view || '') === view && (isWorkflow || isMetrics || isSchedule || isModel || isClone || isProject || isWeb || isWorkspace || isActions || isMcp || isAway || isProxy || isCommand || isComposer || isScriptApproval || isProgress || block.state === 'proposed')) return cached.el;
+    if (cached && !sumStale && cached.state === block.state && (cached.view || '') === view && (isWorkflow || changeCard || isCommand || isComposer || isScriptApproval || isProgress || block.state === 'proposed')) return cached.el;
     if (cached) disposeCardEntry(cached);
     const built = isWorkflow ? buildWorkflowCard(block, cached)
-      : isMetrics ? buildMetricsCard(block)
-      : isSchedule ? buildScheduleCard(block)
-      : isModel ? buildModelCard(block)
-      : isClone ? buildCloneCard(block)
-      : isProject ? buildProjectCard(block)
-      : isWeb ? buildWebCard(block)
-      : isWorkspace ? buildWorkspaceCard(block)
-      : isActions ? buildActionsCard(block)
-      : isMcp ? buildMcpCard(block)
-      : isAway ? buildAwayCard(block)
-      : isProxy ? buildProxyCard(block)
+      : changeCard ? changeCard(block, cardCtx)
       : isCommand ? buildCommandCard(block)
       : isComposer ? composerCards().render(block)
       : isScriptApproval ? buildScriptApprovalCard(block)
@@ -7691,7 +6749,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // The chat's widgets (plan 02 C7, C8): app.js's host paints the aside; the panel tells it the chat, the view and every
   // change of the page's width; the chip's slot, the head's slot and the scrim are the sheet's (02-3).
   const widgetsCtx = {
-    doc, win,
+    doc, win, runReads,
     threadId: () => threadIdNow(),
     view: () => el.page.dataset.view,
     host: () => st.host,

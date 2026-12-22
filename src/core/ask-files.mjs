@@ -34,10 +34,11 @@
 import { createHash } from 'node:crypto';
 import { constants as fsc, createReadStream } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
+import { pathInside } from './fs-scope.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { inRealFolder } from './real-folder.mjs';
 import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
@@ -283,12 +284,7 @@ function sniffBinaryOnly(head) {
 /** Is `candidate` (already realpath'd) inside `root` (already realpath'd)? Exported so the
  *  case-fold arm is testable directly: macOS realpath() preserves whatever case it was
  *  handed, so no on-disk fixture can prove the fold on one host. */
-export function isInside(root, candidate, { fold = false } = {}) {
-  const a = fold ? root.toLowerCase() : root;
-  const b = fold ? candidate.toLowerCase() : candidate;
-  const prefix = a.endsWith(sep) ? a : a + sep;
-  return b === a || b.startsWith(prefix);
-}
+export { pathInside as isInside };
 
 /** sha256 of a file, streamed (a 25 MB body must never be buffered to be hashed). */
 function hashFile(abs) {
@@ -355,7 +351,7 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
     for (const root of realRoots) {
       let candidate;
       try { candidate = await realpath(resolve(root, ...segments)); } catch { continue; }
-      if (!isInside(root, candidate, { fold })) continue;     // a symlink out of the tree refuses itself
+      if (!pathInside(root, candidate, { fold })) continue;     // a symlink out of the tree refuses itself
       abs = candidate;
       top = root;
       break;

@@ -303,7 +303,7 @@ test('the deny rules: Ask\'s, plus Worca\'s attachments, Ask\'s threads, credent
   }
   // Every tmp folder the code makes, other than requirements/, is denied: a new one fails here until it is listed.
   const src = fileURLToPath(new URL('../src', import.meta.url));
-  const names = new Set(['gemini', 'qwen']);   // gemini-family.mjs: join(worcaHome(), 'tmp', name) for these two engines
+  const names = new Set(['gemini', 'qwen']);   // engines/turn.mjs: join(worcaHome(), 'tmp', name) for these two engines
   const walk = (d) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       if (e.isDirectory()) walk(join(d, e.name));

@@ -5,19 +5,11 @@ import { createSheet } from './layers.mjs';
 import { withButton, fieldError, clearFieldErrors } from '../feedback.mjs';
 import { setupSections, renderSetupFields, collectSetupFields, flagMissing } from './setup-fields.mjs';
 import { renderSheetHead, renderReview, renderSetupStep, renderDone, errorWash } from './install-view.mjs';
+import { button } from '../dom.mjs';
 
 export const STALE_SNAPSHOT = 'This plugin snapshot is stale; Refresh the marketplace and try again.';
 const STALE_RE = /not a valid object name|not a tree object|does not exist/;
 const list = (v) => (Array.isArray(v) ? v : []);
-
-function button(doc, act, label, cls) {
-  const b = doc.createElement('button');
-  b.type = 'button';
-  b.className = cls;
-  b.dataset.act = act;
-  b.textContent = label;
-  return b;
-}
 
 /** The install sheet controller. open(target) takes a CatalogItem or { name, marketplace }; it returns true when the
  *  sheet opened (false: installed → openManage, or not found → a toast). */
@@ -77,9 +69,9 @@ export function createInstallSheet({ doc, win, page, deps }) {
   }
 
   function paintReview({ step = 0, error = null, retry = false } = {}) {
-    const cancel = button(doc, 'cancel', 'Cancel', 'btn btn-quiet');
+    const cancel = button(doc, 'Cancel', { variant: 'quiet', data: { act: 'cancel' } });
     const canInstall = !needsGit && !!item.source?.sha && !installing;   // another install still out: Cancel only (LC-P4-30)
-    const buttons = canInstall ? [cancel, button(doc, 'install', retry ? 'Try again' : 'Install', 'btn btn-primary')] : [cancel];
+    const buttons = canInstall ? [cancel, button(doc, retry ? 'Try again' : 'Install', { variant: 'primary', data: { act: 'install' } })] : [cancel];
     paint(step, renderReview(doc, item, { needsGit, error }), buttons);
   }
 
@@ -90,8 +82,8 @@ export function createInstallSheet({ doc, win, page, deps }) {
     if (installing) return;   // one install at a time (LC-P4-30): SM70 may close the sheet mid-install, ✓ Install turns idle
     installing = true;
     try {
-      const cancel = button(doc, 'cancel', 'Cancel', 'btn btn-quiet');
-      const go = button(doc, 'install', 'Install', 'btn btn-primary');
+      const cancel = button(doc, 'Cancel', { variant: 'quiet', data: { act: 'cancel' } });
+      const go = button(doc, 'Install', { variant: 'primary', data: { act: 'install' } });
       paint(1, renderReview(doc, item, { needsGit }), [cancel, go], { focus: go });
       cancel.disabled = true;
       sheet.setBusy(true);
@@ -128,7 +120,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
   async function enterSetup(e) {
     const r = await deps.api('GET', url(item, '/config'));
     if (!live(e)) return;
-    const skip = button(doc, 'skip', 'Skip for now', 'btn btn-quiet mk-foot-start');
+    const skip = button(doc, 'Skip for now', { variant: 'quiet', cls: 'mk-foot-start', data: { act: 'skip' } });
     if (!r?.ok) {
       paint(2, renderSetupStep(doc, item, [], { error: r?.data?.error || 'config load failed' }), [skip]);
       return;
@@ -137,7 +129,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
     const sections = setupSections(r.data, { names });
     if (!sections.length) { await goDone(e); return; }
     const body = renderSetupStep(doc, item, sections);
-    paint(2, body, [skip, button(doc, 'save', 'Save', 'btn btn-primary')], { focus: body.querySelector('input, select') });
+    paint(2, body, [skip, button(doc, 'Save', { variant: 'primary', data: { act: 'save' } })], { focus: body.querySelector('input, select') });
   }
 
   async function save(btn) {
@@ -216,8 +208,8 @@ export function createInstallSheet({ doc, win, page, deps }) {
       if (!live(e)) return;
       channels = r?.ok ? list(r.data?.channels) : [];
     }
-    const done = button(doc, 'done', 'Done', 'btn btn-primary');
-    const buttons = chat.length ? [button(doc, 'test', 'Send test message', 'btn'), done] : [done];
+    const done = button(doc, 'Done', { variant: 'primary', data: { act: 'done' } });
+    const buttons = chat.length ? [button(doc, 'Send test message', { cls: 'btn', data: { act: 'test' } }), done] : [done];
     paint(3, renderDone(doc, item, { channels, values: saved }), buttons, { focus: done });
   }
 

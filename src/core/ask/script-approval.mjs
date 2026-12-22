@@ -1,24 +1,22 @@
 // src/core/ask/script-approval.mjs
-// G6: the chat's approval card for the script calls that would put code the user did not write to work on this
+// The chat's approval card for the script calls that would put code the user did not write to work on this
 // machine — test_script with an unsaved `draft`; test_script by key when the call sets a `command`/`code` param or
 // the script is not the user's own (a built-in `shell`/`js`/`py` takes its whole program as a param, a plugin's
 // script is the plugin's code); and save_script (which only ever replaces a saved script).
 // The MCP child checks the request and answers "pending" (tools.mjs); the parent turn mints this card from the
-// tool INPUT (turn.mjs _onScriptApproval); the card route in ui/server.mjs runs or saves behind the user's
+// tool INPUT (turn.mjs _scriptCard); the card route (ui/routes/chat/thread-cards.mjs) runs or saves behind the user's
 // click through applyScriptCard and starts the event turn with scriptEventPrompt. Running the user's own saved
 // script by its key, with no command/code param set, needs no card. The card shows every value that decides
-// what runs (V4): the program, each command/code param as the run resolves it, and meta.command. Pure: the
+// what runs: the program, each command/code param as the run resolves it, and meta.command. Pure: the
 // script bundle (script-deps.mjs), the saved script and the pin are injected.
 import { ASK_LIMITS } from './limits.mjs';
 import { CONFIRM_PARAM_TYPES, effectiveScriptParams } from '../../shared/graph/script-meta.mjs';
 import { defDigest } from '../mcp/definitions.mjs';
 import { redactAskText } from './redact.mjs';
+import { clip, eventText, cardEventPrompt } from './card-event-text.mjs';
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 const clampInt = (v, lo, hi, dflt) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : dflt; };
 const EVENT_RESULT_MAX_CHARS = 6000;
 
@@ -41,7 +39,7 @@ export function executedValues(meta, params) {
   return out;
 }
 
-/** test_script by key (V1): whether the call needs the user's click — the script (read by key) is not the
+/** test_script by key: whether the call needs the user's click — the script (read by key) is not the
  *  user's own, or the call sets one of its command/code params. A key no layer holds needs none (the run refuses it). */
 export function savedRunNeedsCard(saved, params) {
   if (!saved) return false;
@@ -153,16 +151,14 @@ export async function applyScriptCard(card, { scripts, pin = null, redact = reda
   return { ok: true, result: redactDeep(out.result, redact) };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca (context|event)\]/gi, '($1worca $2)');
-
 /** `[worca event] …` — the synthetic turn's prompt after the user answered a script card. */
-export function scriptEventPrompt({ cardId, state, card = {}, result = null }) {
+export function scriptEventPrompt(answer) {
+  const { cardId, state, card = {}, result = null } = answer;
   const key = eventText(card.key, 64);
   const what = card.kind === 'save' ? 'save' : 'run';
-  if (state === 'declined') {
-    return `[worca event] script card ${cardId} declined: the user did not ${what} it — do not ${what} it another way; "${eventText(card.summary, 200)}"`;
+  if (state === 'declined' || state === 'failed') {
+    return cardEventPrompt('script', answer, { summary: 200, error: 300, declined: `: the user did not ${what} it — do not ${what} it another way` });
   }
-  if (state === 'failed') return `[worca event] script card ${cardId} failed: ${eventText(result?.error || 'unknown error', 300)}; "${eventText(card.summary, 200)}"`;
   if (what === 'save') {
     const warn = Array.isArray(result?.warnings) && result.warnings.length ? ` Warnings: ${eventText(result.warnings.join('; '), 400)}.` : '';
     return `[worca event] script card ${cardId} applied: the user saved script ${key}.${warn}`;

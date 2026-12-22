@@ -4,6 +4,7 @@
 // only validated and labelled here; src/core/workflow-tests/result.mjs runs it on the script bench.
 
 import { quotesCheck, numbersCheck, personalCheck } from './exact-checks.mjs';
+import { andList } from '../text.mjs';
 
 export const CHECK_KINDS = Object.freeze(['words', 'sections', 'mentions', 'not-mentions', 'file', 'script', 'command', 'under', 'unchanged', 'max-files',
   'quotes', 'numbers', 'no-personal', 'links']);
@@ -303,9 +304,6 @@ export function normaliseCheck(raw) {
   }
   return done({ key, params });
 }
-
-/** "A", "A and B", "A, B and C" (C20, D34). */
-export const andList = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** The check in plain words, as the editor and the results list it (C5 for a script). */
 export function checkLabel(check, { scriptName = null } = {}) {

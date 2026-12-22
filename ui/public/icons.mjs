@@ -1,6 +1,8 @@
 // ui/public/icons.mjs — Worca's one stroke icon set (runs-redesign spec §1.3): 24×24, stroke 2, round caps,
 // sized 12–16px with the text. The markup is this module's own literal, never data.
-const open = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`;
+import { svg } from './dom.mjs';
+
+const open = (size, stroke, fill) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`;
 
 export const ICONS = Object.freeze({
   run: '<path d="M8 5.5v13l10.5-6.5z"></path>',
@@ -131,6 +133,8 @@ export const ICONS = Object.freeze({
   target: '<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1"></circle>',
   'book-open': '<path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"></path><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"></path>',
   'file-check': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6M9 15l2 2 4-4"></path>',
+  // A plain clock face, unlike `schedule`'s calendar: a start time on the Schedules page.
+  clock: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
   // The Models page's Jobs and Providers tabs (models/page-tabs.mjs); a plain cloud, unlike `remote`'s arrow.
   briefcase: '<rect x="4" y="8" width="16" height="11" rx="2"></rect><path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8M4 13h16"></path>',
   cloud: '<path d="M7.5 18a4 4 0 0 1-.6-7.96 5.5 5.5 0 0 1 10.6 1.02A3.5 3.5 0 0 1 17 18z"></path>',
@@ -138,20 +142,43 @@ export const ICONS = Object.freeze({
 
 const px = (size) => (Number(size) > 0 ? Number(size) : 16);
 
-/** The SVG markup for icon `name` at `size` px. An unknown name gives an empty box, as homeIcon did. */
-export function iconSvg(name, size = 16) {
-  return `${open(px(size))}${Object.hasOwn(ICONS, name) ? ICONS[name] : ''}</svg>`;
+/** `sizeOrOpts` is a size in px or `{ size, stroke = 2, fill }`, for a place that draws the icon thinner, bolder or filled. */
+const drawing = (sizeOrOpts) => {
+  const { size, stroke = 2, fill = 'none' } = sizeOrOpts && typeof sizeOrOpts === 'object' ? sizeOrOpts : { size: sizeOrOpts };
+  return { size: px(size), stroke, fill };
+};
+
+/** The SVG markup for icon `name`. An unknown name gives an empty box, as homeIcon did. */
+export function iconSvg(name, sizeOrOpts) {
+  const { size, stroke, fill } = drawing(sizeOrOpts);
+  return `${open(size, stroke, fill)}${Object.hasOwn(ICONS, name) ? ICONS[name] : ''}</svg>`;
 }
 
-/** A `span` (class `cls`, `size` px square, aria-hidden) holding icon `name`; the button around it carries the label. */
-export function icon(doc, name, size = 16, cls = 'ic') {
+/** A `span` (class `cls`, as large as its icon, aria-hidden) holding icon `name`; the button around it carries the label. */
+export function icon(doc, name, sizeOrOpts = 16, cls = 'ic') {
+  const { size } = drawing(sizeOrOpts);
   const span = doc.createElement('span');
   span.className = cls;
   span.setAttribute('aria-hidden', 'true');
-  span.style.width = `${px(size)}px`;
-  span.style.height = `${px(size)}px`;
-  span.innerHTML = iconSvg(name, size);
+  span.style.width = `${size}px`;
+  span.style.height = `${size}px`;
+  span.innerHTML = iconSvg(name, sizeOrOpts);
   return span;
+}
+
+/**
+ * A bare `<svg>` in the set's look, for a place whose styles size or place the drawing itself. `shapes` is an icon name, a
+ * path string or a list of them; a text that is no icon name is only ever a path's `d`. With no `size` the stylesheet
+ * decides. An empty list gives the frame alone.
+ */
+export function strokeSvg(doc, shapes, { size, stroke = 2, cls } = {}) {
+  const node = svg(doc, 'svg', { class: cls || null, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    'stroke-width': stroke, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  for (const shape of [shapes].flat()) {
+    if (Object.hasOwn(ICONS, shape)) node.insertAdjacentHTML('beforeend', ICONS[shape]);
+    else node.append(svg(doc, 'path', { d: shape }));
+  }
+  return node;
 }
 
 /** The run icon's name, for the painters that take one (menu rows, run-head buttons). */

@@ -13,6 +13,7 @@
 //
 // Levels are cumulative: advanced shows everything simple shows, expert shows all.
 import { guardModal } from './modal-guard.mjs';
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
 export const UI_LEVELS = Object.freeze(['simple', 'advanced', 'expert']);
 export const DEFAULT_UI_LEVEL = 'expert';   // no attribute (tests, an old shell) ⇒ gate nothing
@@ -119,8 +120,6 @@ export function applyLevel(level, doc) {
   }
   return next;
 }
-
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** The three radio cards of the dialog. */
 export function levelCardsHtml(level) {

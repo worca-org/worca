@@ -138,7 +138,10 @@ test('the relay end to end: an allowed host is reached through the proxy, others
   const loop = await connectThrough(relay.port, '127.0.0.1:4317', 'x');
   assert.equal(loop.status, 403, 'Worca\'s own server port is never reachable');
   assert.deepEqual(proxy.targets, ['api.acme.example:443'], 'refused targets never reached the proxy');
-  assert.ok(logs.some((l) => /refused other\.acme\.example/.test(l)), logs.join('\n'));
+  const refused = logs.find((l) => /refused other\.acme\.example/.test(l));
+  assert.ok(refused, `the refusal is logged: ${logs.join('\n')}`);
+  // Either name can hold the list in force (sandbox-egress.mjs sandboxAllowList).
+  for (const name of ['WORCA_SANDBOX_EGRESS_ALLOW', 'WORCA_EGRESS_ALLOW', 'WORCA_EGRESS_DENY']) assert.match(refused, new RegExp(`\\b${name}\\b`));
 
   // Open mode: any public host, still never this machine.
   const open = new EgressRelay({ network: null, env: { HTTPS_PROXY: `http://127.0.0.1:${proxy.port}` }, lookup, exec: async () => spawn(process.execPath, [RELAY, '0'], { stdio: ['pipe', 'pipe', 'pipe'] }) });

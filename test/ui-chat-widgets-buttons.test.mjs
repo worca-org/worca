@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const A = 'ask_0000000a';
 const B = 'ask_0000000b';
@@ -216,7 +217,7 @@ test('buttons: busy, refused, network and no answer, with C12\'s words; the butt
   const cases = [
     [() => json(409, { error: 'busy' }), { tone: 'warn', title: 'The chat is replying. Try again in a moment.' }],
     [() => json(409, { error: 'refused', reason: 'the project is gone' }), { tone: 'warn', title: "This can't be started any more: the project is gone" }],
-    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: 'Could not press "Build all in a row".', detail: 'Failed to fetch' }],
+    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: 'Could not press "Build all in a row".', detail: UNREACHABLE_DETAIL }],
     [() => new Promise(() => {}), { tone: 'err', title: 'Could not press "Build all in a row".', detail: 'No answer' }],
   ];
   for (const [ans, want] of cases) {

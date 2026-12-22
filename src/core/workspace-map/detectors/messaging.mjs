@@ -19,7 +19,7 @@
 // A topic that is a variable not bound in the same file → unresolved ('dynamic topic', ≤ 50);
 // a ${…} placeholder → unresolved ('config placeholder').
 import { splitLines, fact, lineIndex } from './lib/text.mjs';
-import { isSource, isMinified, langOf, stripComments, argAt, stringsIn, firstPerKey, fileUnresolved } from './lib/code.mjs';
+import { isSource, isMinified, langOf, stripComments, argAt, spanToClose, stringsIn, firstPerKey, fileUnresolved } from './lib/code.mjs';
 
 const JVM = ['java', 'kotlin'];
 const ANY = ['js', 'py', 'java', 'kotlin', 'go', 'cs', 'rb', 'php'];
@@ -170,16 +170,7 @@ function literalArgs(code, pos, lang, max = 4) {
   return out;
 }
 
-function callText(code, pos) {
-  let depth = 0;
-  let j = pos;
-  for (; j < code.length && j - pos < 800; j += 1) {
-    const c = code[j];
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth -= 1; }
-  }
-  return code.slice(pos, j);
-}
+const callText = (code, pos) => code.slice(pos, spanToClose(code, pos, { max: 800 }));
 
 function detect({ rel, text }, ctx) {
   const lang = langOf(rel);

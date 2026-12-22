@@ -1,7 +1,7 @@
 // ui/public/ship-group-dialog.mjs — one ship flow, slice 2: the Create PR dialog's Pull requests zone for a Run-after
 // chain, or a user group (slice 3). One or N stacked; the title and the confirm follow the pick (createPrLabel). Pure
 // DOM over the shared #shipit-modal; app.js opens, posts and closes it.
-import { createPrLabel, PR_CREATED } from './ship-words.mjs';
+import { createPrLabel, PR_CREATED } from '../../src/shared/ship-words.mjs';
 
 export const PER_RUN_NOTE = 'Each PR takes its own run summary';
 export const ONE_OFF_REASON = 'A run already has a PR';

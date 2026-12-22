@@ -8,10 +8,11 @@
 // a line by its key, so its motion never starts again. No state in module scope: the widgets column owns it
 // (widgets-column.mjs) and paints it with the runs it follows.
 import { icon } from '../icons.mjs';
+import { setText, setAttr, setHidden } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** The tree's marks, drawn with box characters: a branch, the last branch, and the room under each. */
 const TEE = '├─ ';
@@ -64,10 +65,6 @@ export function agentsLineOf(runs) {
   }
   return { main: plural(working, 'agent working', 'agents working'), more: groups.length > 1 ? `· ${groups.length} runs` : '', still: false, groups };
 }
-
-function setText(n, text) { const t = String(text ?? ''); if (n.textContent !== t) n.textContent = t; }
-function setHidden(n, hidden) { if (n.hidden !== !!hidden) n.hidden = !!hidden; }
-function setAttr(n, name, value) { if (n.getAttribute(name) !== value) n.setAttribute(name, value); }
 
 /**
  * @param {Document} doc

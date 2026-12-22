@@ -18,7 +18,8 @@ import process from 'node:process';
 import { createProxy, readEgressPolicy, parseAllow } from '../core/egress-proxy.mjs';
 import { createUpstreamConnector, resolveUpstream } from '../core/upstream-proxy.mjs';
 import { watchProxyLogin, markLoginRejected, redactProxyLine } from '../core/proxy-credentials.mjs';
-import { readSecretVar, MIN_SECRET, EGRESS_SECRET_VAR } from '../core/egress-sidecar-client.mjs';
+import { readSecretVar } from '../core/secret-env.mjs';
+import { MIN_SECRET, EGRESS_SECRET_VAR } from '../core/egress-sidecar-client.mjs';
 import { readSidecarSettings, createLoginSource } from './store.mjs';
 import { createSidecarApi } from './api.mjs';
 

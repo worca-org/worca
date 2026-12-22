@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements/new' });
 for (const k of ['document', 'location', 'Event', 'KeyboardEvent', 'HTMLElement', 'window']) {
@@ -679,6 +680,35 @@ test('board 36 (phone): past three comments the rest fold behind "Show all 6 com
   assert.ok(rows.every((r) => !r.classList.contains('folded')));
   assert.equal(all.hidden, true);
   assert.equal(document.activeElement, q('ipv-com-c3'), 'the focus goes to the first comment it unfolded, not <body>');
+  m.view.destroy();
+});
+
+test('the import dialogs: an unticked row is asked about before Escape drops it; Show all alone and the ticket pick never are', async () => {
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, author: 'Ann Example', authorKind: 'person', created: '2026-10-21T09:30:00.000Z',
+    when: '21 Oct', body: `Comment ${i}`, bytes: 40, picked: true }));
+  const routes = () => ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ comments: six }) });
+  let m = await openNew(routes());
+  await toPreview(m);
+  q('ipv-showall').click();
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null], 'Show all alone: Escape closes');
+  m.view.destroy();
+  m = await openNew(routes());
+  await toPreview(m);
+  q('ipv-crit-0').click();
+  backdropClick(window, dlg().closest('.req-dlg-wrap'));
+  assert.ok(dlg() && !discardPrompt(document), 'a click outside does nothing');
+  pressEscape(window);
+  assert.ok(discardPrompt(document) && dlg(), 'an unticked row: Escape asks');
+  discardChanges(document);
+  await settle();
+  assert.equal(dlg(), null);
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('cancel');
+  q('pick-SHOP-124').click();
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null], 'the ticket pick loses nothing');
   m.view.destroy();
 });
 

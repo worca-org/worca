@@ -4,6 +4,7 @@
 // counts; the first match wins. Also: which tools answer with text from outside, which run reads count, the chat's
 // mark, and what a card needs from the person. Pure, browser-safe.
 import { cardTarget } from './run-card-body.mjs';
+import { isObj } from './is.mjs';
 
 /** `settings.chat.runStart` (C1): 'auto' (the default) starts by itself, 'ask' always posts the card. */
 export const RUN_START_MODES = Object.freeze(['auto', 'ask']);
@@ -35,14 +36,13 @@ const OPEN_TAB_INSIDE = new Set(['files', 'terminal']);
 const OUTSIDE_WHY = 'This chat read a web page or another outside source, so it asks first.';
 const LIMIT_WHY = 'Several runs were started from this chat already, so this one asks first.';
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** Whether a tool call, by its full name and input, reads text from outside (C2). */
 export function toolReadsOutside(fullName, input = {}) {
   const name = typeof fullName === 'string' ? fullName : '';
   if (name.startsWith(WORCA_PREFIX)) {
     const tool = name.slice(WORCA_PREFIX.length);
-    if (tool === 'open_tab') return !(isObject(input) && OPEN_TAB_INSIDE.has(input.kind));
+    if (tool === 'open_tab') return !(isObj(input) && OPEN_TAB_INSIDE.has(input.kind));
     return OUTSIDE_TOOLS.includes(tool);
   }
   if (name.startsWith('mcp__')) return !ENGINE_LISTING_RE.test(name);
@@ -61,7 +61,7 @@ export const RUN_READER_TOOLS = Object.freeze({
 /** The run a run reader names, by its full tool name and input → string | null (any other tool, or no id). */
 export function runReaderId(fullName, input = {}) {
   const name = typeof fullName === 'string' ? fullName : '';
-  if (!name.startsWith(WORCA_PREFIX) || !isObject(input)) return null;
+  if (!name.startsWith(WORCA_PREFIX) || !isObj(input)) return null;
   const tool = name.slice(WORCA_PREFIX.length);
   if (!Object.hasOwn(RUN_READER_TOOLS, tool)) return null;
   for (const key of RUN_READER_TOOLS[tool]) {
@@ -91,11 +91,11 @@ export function runReaderIds(fullName, input = {}) {
   const one = runReaderId(fullName, input);
   if (one) return [one];
   const tool = worcaTool(fullName);
-  if (tool == null || !Object.hasOwn(RUN_COPY_TOOLS, tool) || !isObject(input)) return [];
+  if (tool == null || !Object.hasOwn(RUN_COPY_TOOLS, tool) || !isObj(input)) return [];
   const ids = new Set();
   for (const key of RUN_COPY_TOOLS[tool]) {
     for (const item of Array.isArray(input[key]) ? input[key] : []) {
-      const v = isObject(item) ? item.runId : null;
+      const v = isObj(item) ? item.runId : null;
       const id = v ? String(v).trim() : '';
       if (id) ids.add(id);
     }
@@ -121,10 +121,10 @@ function runLinks(row) {
   if (typeof row.rerun_of === 'string' && row.rerun_of) out.push(row.rerun_of);
   let branch = row.branch;
   if (typeof branch === 'string') { try { branch = JSON.parse(branch); } catch { branch = null; } }
-  if (!isObject(branch)) return out;
-  const of = isObject(branch.roundOf) ? branch.roundOf.pipelineId : null;
+  if (!isObj(branch)) return out;
+  const of = isObj(branch.roundOf) ? branch.roundOf.pipelineId : null;
   if (typeof of === 'string' && of) out.push(of);
-  const resolves = isObject(branch.resolves) ? branch.resolves.runId : null;
+  const resolves = isObj(branch.resolves) ? branch.resolves.runId : null;
   if (typeof resolves === 'string' && resolves) out.push(resolves);
   return out;
 }
@@ -135,7 +135,7 @@ function runLinks(row) {
  * the row itself is judged. A throw from `rowOf` propagates: the caller fails closed. → boolean
  */
 export function runRowFromOutside(row, rowOf = null) {
-  if (!isObject(row)) return false;
+  if (!isObj(row)) return false;
   if (rowOutside(row)) return true;
   if (typeof rowOf !== 'function') return false;
   const queue = runLinks(row);
@@ -147,7 +147,7 @@ export function runRowFromOutside(row, rowOf = null) {
     seen.add(id);
     hops += 1;
     const r = rowOf(id);
-    if (!isObject(r)) continue;
+    if (!isObj(r)) continue;
     if (rowOutside(r)) return true;
     queue.push(...runLinks(r));
   }
@@ -167,7 +167,7 @@ export function threadReadOutside(thread, messages, { runFromOutside = null } = 
       if (!b || b.kind !== 'tool') continue;
       if (toolReadsOutside(b.name, b.input)) return true;
       if (typeof runFromOutside !== 'function' || !readsRuns(b.name)) continue;
-      if (isObject(b.input) && b.input._truncated) return true;
+      if (isObj(b.input) && b.input._truncated) return true;
       for (const id of runReaderIds(b.name, b.input)) {
         if (judged.has(id)) continue;
         judged.add(id);
@@ -186,9 +186,9 @@ export function cardAwaitsPerson(block) {
 /** What a card needs from the person before anything runs: a warning line, a schedule of any kind, or a project whose
  *  folder is not known (what makes runBodyFromCard answer null). → null | { code }. A sequence card reads the same. */
 export function cardNeedsPerson(card) {
-  const c = isObject(card) ? card : {};
+  const c = isObj(card) ? card : {};
   if (c.warning || c.sourceWarning || (Array.isArray(c.warnings) && c.warnings.length > 0)) return { code: 'warning' };
-  if (isObject(c.schedule)) return { code: 'schedule' };
+  if (isObj(c.schedule)) return { code: 'schedule' };
   const target = cardTarget(c);
   if (target !== 'none' && target !== 'workspace' && !c.projectDir) return { code: 'folder' };
   return null;

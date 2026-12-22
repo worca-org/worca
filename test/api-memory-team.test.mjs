@@ -489,8 +489,8 @@ test('E10: Add and the bulk import check origin in the background; the project l
 });
 
 test('E10: a remote that never answers does not hold or fail the add', { skip }, async () => {
-  const { _testing: mt } = await import('../src/core/metrics/sync.mjs');
-  mt.setGit(() => new Promise(() => {}));   // every network git call hangs
+  const { _testing: teamGit } = await import('../src/core/team-branch.mjs');
+  teamGit.setGit(() => new Promise(() => {}));   // every network git call hangs
   try {
     const bare = makeOrigin(root, 'hangs');
     const t0 = Date.now();
@@ -498,7 +498,7 @@ test('E10: a remote that never answers does not hold or fail the add', { skip },
     assert.equal(r.status, 200);
     assert.ok(Date.now() - t0 < 5000, 'answered without waiting for origin');
     assert.ok(r.json.projects.some((p) => p.name === 'hangs'));
-  } finally { mt.reset(); }
+  } finally { teamGit.reset(); }
 });
 
 test('E10: Not now is guarded, closes the offer for good; Turn on is the normal switch and the line goes', { skip }, async () => {

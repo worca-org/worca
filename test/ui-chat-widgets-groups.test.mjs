@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
@@ -370,8 +371,9 @@ test('the fold is the run card\'s top row: a press is posted to …/widgets/grou
   assert.equal(r.toasts.at(-1).detail, 'invalid group key');
   r.handle.destroy();
   // A fold the server refuses is put back too: the group is open again.
+  let offline = false;
   const r2 = rig({ docs: { [A]: doc0([]) }, follows: { [A]: [follow()] }, snaps: [held('r7', P, moment(3))],
-    post: () => json(500, { error: 'disk full' }) });
+    post: () => { if (offline) throw new TypeError('Failed to fetch'); return json(500, { error: 'disk full' }); } });
   r2.handle.relayout();
   await settle();
   const g2 = r2.group('card:card_1a2b3c4d');
@@ -383,6 +385,10 @@ test('the fold is the run card\'s top row: a press is posted to …/widgets/grou
   assert.equal(cardOf(g2).hasAttribute('data-folded'), false);
   assert.equal(r2.toasts.at(-1).title, 'Could not fold the run.');
   assert.equal(r2.toasts.at(-1).detail, 'disk full');
+  offline = true;
+  r2.click(foldOf(g2));
+  await settle();
+  assert.equal(r2.toasts.at(-1).detail, UNREACHABLE_DETAIL);
   r2.handle.destroy();
 });
 

@@ -4,8 +4,8 @@
 // remembers that it was seen (POST /api/onboarding {workspaceGuideSeen:true}); this module paints.
 import { openGuideDialog } from './how-it-works/guide-dialog.mjs';
 import { changeOrder } from '../../src/shared/workspace-map/order.mjs';
+import { h, svg as svgEl } from './dom.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const NODE_W = 132;
 const NODE_H = 36;
 const VIEW_W = 620;
@@ -81,12 +81,7 @@ function linkGeometry(a, b) {
 
 /** The sample map as an <svg>: four boxes, three labelled, coloured, arrowed links (R-po-14). */
 export function buildSampleMap(doc) {
-  const s = (tag, attrs = {}, text = null) => {
-    const n = doc.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const s = (tag, attrs, text) => svgEl(doc, tag, attrs, text);
   const svg = s('svg', { class: 'wg-map', viewBox: `0 0 ${VIEW_W} ${VIEW_H}`, role: 'img', 'aria-labelledby': 'wg-map-title' });
   svg.append(s('title', { id: 'wg-map-title' }, sampleMapSummary()));
   const defs = s('defs');
@@ -118,7 +113,7 @@ export function buildSampleMap(doc) {
 }
 
 function buildArt(doc, kind) {
-  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const el = (tag, cls, text) => h(doc, tag, cls, text);
   if (kind === 'map') {
     const fig = el('figure', 'wg-art wg-art-map');
     fig.append(buildSampleMap(doc), el('figcaption', 'wg-caption', SAMPLE_CAPTION));

@@ -8,6 +8,7 @@
 
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { button, h as el } from '../dom.mjs';
 
 let seq = 0;   // ids for the dialog titles on one page
 
@@ -22,12 +23,7 @@ let seq = 0;   // ids for the dialog titles on one page
  * @returns {{close: () => void}}
  */
 export function openEngineGateDialog({ doc, label, overridable, reasons = [], notes = [], onAllow, onClaude, onCancel }) {
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => el(doc, tag, cls, text);
   const lines = (list) => (Array.isArray(list) ? list.filter((t) => typeof t === 'string' && t) : []);
   const name = String(label);
 
@@ -60,16 +56,11 @@ export function openEngineGateDialog({ doc, label, overridable, reasons = [], no
     close();
     if (typeof handler === 'function') handler();
   };
-  const button = (cls, text, onClick) => {
-    const b = make('button', cls, text);
-    b.type = 'button';
-    b.addEventListener('click', onClick);
-    return b;
-  };
-  const cancel = button('btn', 'Cancel', choose(onCancel));
+  const cancel = button(doc, 'Cancel', { cls: 'btn', onClick: choose(onCancel) });
   actions.append(cancel);
-  if (typeof onClaude === 'function') actions.append(button(overridable ? 'btn' : 'btn btn-primary', 'Use Claude', choose(onClaude)));
-  if (overridable) actions.append(button('btn btn-primary', 'Allow unguarded', choose(onAllow)));
+  if (typeof onClaude === 'function') actions.append(button(doc, 'Use Claude', { cls: overridable ? 'btn' : 'btn btn-primary',
+    onClick: choose(onClaude) }));
+  if (overridable) actions.append(button(doc, 'Allow unguarded', { variant: 'primary', onClick: choose(onAllow) }));
 
   guard = guardModal(modal, { kind: 'decision', close: choose(onCancel) });
   doc.body.append(modal);

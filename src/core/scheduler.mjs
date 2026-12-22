@@ -29,10 +29,12 @@ import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
 import { projectKey, isNoProjectKey } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
+import { LIVE } from '../shared/run-status.mjs';
 import { addNotification, resolveNotifications } from './notifications.mjs';
 import { usageLimitSwitches, engineList } from '../shared/engine-switch.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
 import { readRunTags } from './run-tags-store.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import {
   normalizeRule, nextOccurrence, countOccurrences, isSubDaily, describeRule, OVERLAP_POLICIES, MISSED_POLICIES,
 } from '../shared/schedule/recurrence.mjs';
@@ -55,7 +57,7 @@ export const ON_TIME_SLACK_MS = 90_000;
 /** A late start beyond this is worth a feed item. */
 export const LATE_NOTICE_MS = 5 * 60_000;
 /** Pipeline statuses under which a previous occurrence still counts as overlapping. */
-const LIVE_PIPELINE = ['created', 'starting', 'running', 'pausing'];
+const LIVE_PIPELINE = LIVE;
 /** A fired ticket whose pipeline id is not known yet counts as live this long. */
 export const FIRED_UNKNOWN_LIVE_MS = 3 * 60_000;
 export const TICKET_RETENTION_DAYS = 30;
@@ -64,7 +66,6 @@ const FOREIGN_OWNER_FRESH_MS = 2 * 60_000;
 const STALE_FIRING_MS = 10 * 60_000;
 
 const iso = (ms) => new Date(ms).toISOString();
-const parseJson = (s, fallback = null) => { try { return JSON.parse(s); } catch { return fallback; } };
 
 /** True when `pid` is a live process on THIS host (EPERM = alive, not ours). */
 export function defaultPidAlive(pid) {
@@ -107,7 +108,7 @@ export function summarizeRequest(req) {
 
 function rowToTicket(r, { withRequest = false } = {}) {
   if (!r) return null;
-  const request = parseJson(r.request, {});
+  const request = parseJsonOr(r.request, {});
   const t = {
     id: r.id,
     kind: 'once',
@@ -150,8 +151,8 @@ function rowToTicket(r, { withRequest = false } = {}) {
 
 function rowToSchedule(r, { withRequest = false } = {}) {
   if (!r) return null;
-  const request = parseJson(r.request, {});
-  const rule = parseJson(r.rule, null);
+  const request = parseJsonOr(r.request, {});
+  const rule = parseJsonOr(r.rule, null);
   const s = {
     id: r.id,
     kind: 'recurring',
@@ -513,8 +514,8 @@ export const MERGE_BACK_WAIT_MS = 10 * 60_000;
 function mergeBackPending(row, now = Date.now()) {
   if (!row || row.status !== 'done') return false;
   const records = row.target === 'workspace'
-    ? Object.values(parseJson(row.workspace_meta, null)?.branches || {})
-    : [parseJson(row.branch, null)];
+    ? Object.values(parseJsonOr(row.workspace_meta, null)?.branches || {})
+    : [parseJsonOr(row.branch, null)];
   if (!records.some((b) => b && b.sameAsSource === true && b.worktreeDir && !b.mergeBack)) return false;
   const age = now - Date.parse(row.updated_at);
   return !(age >= MERGE_BACK_WAIT_MS);   // no updated_at (NaN) → still within the bound
@@ -579,7 +580,7 @@ export function previousBranchesOf(pipelineId, { now = Date.now() } = {}) {
   if (!row) return null;
   if (mergeBackPending(row, now)) return { pending: true };
   if (row.target === 'workspace') {
-    const meta = parseJson(row.workspace_meta, null);
+    const meta = parseJsonOr(row.workspace_meta, null);
     const branches = meta && meta.branches && typeof meta.branches === 'object' ? meta.branches : null;
     if (!branches) return null;
     const byKey = {};
@@ -589,7 +590,7 @@ export function previousBranchesOf(pipelineId, { now = Date.now() } = {}) {
     }
     return Object.keys(byKey).length ? { sourceBranchByKey: byKey } : null;
   }
-  const br = workBranchOf(parseJson(row.branch, null));
+  const br = workBranchOf(parseJsonOr(row.branch, null));
   return typeof br === 'string' && br ? { sourceBranch: br } : null;
 }
 
@@ -690,7 +691,7 @@ function chainPredecessorOf(pipelineId) {
  */
 export function chainBaseBranchesOf(pipelineId) {
   const branchOf = (row) => {
-    const b = row && row.target !== 'workspace' ? parseJson(row.branch, null) : null;
+    const b = row && row.target !== 'workspace' ? parseJsonOr(row.branch, null) : null;
     return b && typeof b === 'object' ? b : null;
   };
   const row = pipelineRefRow(pipelineId);
@@ -833,7 +834,7 @@ export function runChains({ isLive = null, keepDone = false, stoppedOnly = false
     else if (t.status === 'fired') state = 'current';   // fired, its pipeline not linked yet
     else state = 'failed';                              // canceled | skipped | failed | missed
     const projectKey = (row && row.target === 'project' ? row.project_key : null) || (t && t.project_key) || null;
-    const branch = row && row.target === 'project' ? parseJson(row.branch, null) : null;
+    const branch = row && row.target === 'project' ? parseJsonOr(row.branch, null) : null;
     if (branch && typeof branch.source === 'string' && branch.source) sources.set(n.key, branch.source);
     return {
       ticketId: t ? t.id : null, pipelineId: n.pipelineId, title: (t && t.title) || (row && row.title) || null, state,

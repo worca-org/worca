@@ -6,6 +6,7 @@
 // (createWorkflowTests) and calls it from its own functions.
 import { notify } from '../feedback.mjs';
 import { flagOn } from '../flags.mjs';
+import { jsonResult, refusalText } from '../http.mjs';
 import { bytesToBase64 } from '../attach-files.mjs';
 import { isGitRun, isNoProjectRun } from '../run-kind.mjs';
 import { isReservedWorkflowId } from '../graph/composer.mjs';
@@ -32,24 +33,22 @@ export const DELETED_MEANWHILE = 'This example was deleted, perhaps in another t
 const wftDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
 
 /**
- * The Tests page controller. deps: { doc, win, fetch, safeJson, composer: () => gvComposer, api: gvApi,
+ * The Tests page controller. deps: { doc, win, fetch, composer: () => gvComposer, api: gvApi,
  * versions: () => the versions-app.mjs controller, currentView, confirmModal, openNewPipeline, hdMarkdown,
  * mock: () => serverMock.on, runPageShows: (pipelineId) => whether that run's saved page is still open }.
  */
 export function createWorkflowTests(deps) {
-  const { doc, win, safeJson, api: gvApi, currentView, confirmModal, openNewPipeline, hdMarkdown } = deps;
+  const { doc, win, api: gvApi, currentView, confirmModal, openNewPipeline, hdMarkdown } = deps;
   const composer = () => deps.composer();
   const wfvEls = () => ({ tests: doc.getElementById('wfv-tests') });   // the Tests page (workflows.html)
   const wfvShowPage = (page) => deps.versions().showPage(page);
   const mock = () => deps.mock();
   let wft = { ...WFT_EMPTY };
-  /** {ok, data} | {ok:false, status, error} (the server's reason as a sentence); never throws. */
-  async function wftCall(method, path, body) {
-    try {
-      const res = await deps.fetch(path, { method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-      const d = await safeJson(res);
-      return res.ok ? { ok: true, data: d } : { ok: false, status: res.status, error: wftSentence((d && d.error) || `That did not work (${res.status})`), body: d };
-    } catch (e) { return { ok: false, status: 0, error: `Worca did not answer (${e.message}).` }; }
+  /** {ok, data} | {ok:false, status, error} (the server's reason as a sentence); never throws. `asks`: a POST that
+   *  stores nothing, so a lost one leaves nothing to look up. */
+  async function wftCall(method, path, body, { asks = false } = {}) {
+    const { ok, status, data } = await jsonResult(method, path, body, { fetch: deps.fetch });
+    return ok ? { ok, data } : { ok, status, error: wftSentence(refusalText(status, data, asks ? 'GET' : method)), body: data };
   }
   const wftWorkflowId = () => { const t = composer() && composer().template(); return t && t.id ? t.id : null; };
   const wftStorage = () => { try { return win.localStorage; } catch { return null; } };
@@ -74,7 +73,8 @@ export function createWorkflowTests(deps) {
     const r = view === 'list' ? await wftCall('GET', wftBase(id)) : await wftReadView(id);
     if (wftWorkflowId() !== id || wft.view !== view || `${wft.runId}|${wft.exampleId}|${wft.roundId}` !== page) return;   // another workflow, view or test meanwhile
     if (!r.ok && r.status === 404 && view !== 'list') { wftShow('list', { overview: null }); return; }   // F35: an address naming a test that is gone: the list
-    if (view === 'list') wft.overview = r.ok ? r.data : null; else wft.data = r.ok ? r.data : null;
+    const got = r.ok && r.data && Object.keys(r.data).length ? r.data : null;   // an answer that says nothing paints nothing
+    if (view === 'list') wft.overview = got; else wft.data = got;
     wft.error = r.ok ? null : r.error;
     wftRender();
   }
@@ -220,7 +220,7 @@ export function createWorkflowTests(deps) {
       wft.reworded = null;
       wftRender();
       try {
-        const r = await wftCall('POST', `${base}/reword`, {});
+        const r = await wftCall('POST', `${base}/reword`, {}, { asks: true });
         if (!still()) return;
         wft.reworded = r.ok ? { text: String(r.data.text || '') } : { error: r.error, limit: r.status === 422 };
       } finally { if (wft.rewording === roundId) wft.rewording = null; }
@@ -463,7 +463,7 @@ export function createWorkflowTests(deps) {
     if (!past.testable) { notify({ tone: 'err', title: 'This run cannot become a test example', detail: past.reasonText || '' }); return; }
     // Task 24 (P4-M7, D102): the criteria Worca reads in the note, a paid call the dialog sends one at a time; only offered.
     const onSuggest = async (note) => {
-      const s = await wftCall('POST', '/api/workflow-tests/suggest-criteria', { workflowId: past.workflowId, pipelineId: past.pipelineId, note });
+      const s = await wftCall('POST', '/api/workflow-tests/suggest-criteria', { workflowId: past.workflowId, pipelineId: past.pipelineId, note }, { asks: true });
       return s.ok ? { suggestions: Array.isArray(s.data.suggestions) ? s.data.suggestions : [] } : { error: s.error };
     };
     openFromRunDialog({ doc, win, past, dateText: wftDate, onSuggest, onSubmit: async (body) => {

@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from '../projects.mjs';
+import { withGitConfig } from '../git-guard.mjs';
 import { TRY_GUARD_JSON_ENV, TRY_GUARD_LOG_ENV } from './try-guard.mjs';
 
 export const TRY_GUARD_PATH = fileURLToPath(new URL('./try-guard.mjs', import.meta.url));
@@ -55,11 +56,7 @@ export function withSafeGitArgs(args, home = worcaHome()) {
 }
 /** `env` with the same settings as GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n entries (they reach every git process a git spawns). */
 export function withSafeGitConfig(env, home = worcaHome()) {
-  const out = { ...(env ?? process.env) };
-  let n = Number.parseInt(out.GIT_CONFIG_COUNT || '0', 10) || 0;
-  for (const [k, v] of safeGitPairs(home)) { out[`GIT_CONFIG_KEY_${n}`] = k; out[`GIT_CONFIG_VALUE_${n}`] = v; n += 1; }
-  out.GIT_CONFIG_COUNT = String(n);
-  return out;
+  return withGitConfig(env ?? process.env, safeGitPairs(home));
 }
 /** The env Worca's own git runs with in a try's copy: the outward guard (no token, no sign-in; `logFile` or the scratch log)
  *  and the safe git settings. */

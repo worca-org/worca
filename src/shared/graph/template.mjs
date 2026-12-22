@@ -4,8 +4,8 @@
 // Map lookup plus a type check — never a Tarjan walk).
 import { TEMPLATE_VERSION, KEYED_KINDS, SESSION_ID_RE } from './constants.mjs';
 import { portsOf, findPort, resolveOrOutType, inboundWires } from './ports.mjs';
+import { isObj } from '../is.mjs';
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const ARITY_SET = new Set(['and', 'or', 'combine']);
 
 /** Canonicalize an authored or fetched template: numeric coordinates, a
@@ -13,14 +13,14 @@ const ARITY_SET = new Set(['and', 'or', 'combine']);
  *  kept only where V3 allows it. Unknown config keys are PRESERVED (V17 warns
  *  and ignores them; it never strips them). */
 export function normalizeTemplate(raw) {
-  const t = isObject(raw) ? raw : {};
+  const t = isObj(raw) ? raw : {};
   const template = {
     id: String(t.id ?? ''),
     name: String(t.name ?? ''),
     version: TEMPLATE_VERSION,
     domain: String(t.domain ?? ''),
-    nodes: (Array.isArray(t.nodes) ? t.nodes : []).filter(isObject).map(normalizeNode),
-    wires: (Array.isArray(t.wires) ? t.wires : []).filter(isObject).map(normalizeWire),
+    nodes: (Array.isArray(t.nodes) ? t.nodes : []).filter(isObj).map(normalizeNode),
+    wires: (Array.isArray(t.wires) ? t.wires : []).filter(isObj).map(normalizeWire),
   };
   // The top-level extras — the viewport, the code-graph opt-out, the session settings — through the ONE picker every
   // copy site uses (spec §4), so none of them can be dropped by a hand-written copy again.
@@ -41,13 +41,13 @@ export const TEMPLATE_EXTRAS = Object.freeze(['canvas', 'codeGraph', 'sessions']
  *  savedHash; unknown keys inside an entry are PRESERVED (V17 warns and ignores them, like node config). null when
  *  nothing is left: absent means every session at its defaults. */
 export function normalizeSessions(raw, nodes) {
-  if (!isObject(raw)) return null;
+  if (!isObj(raw)) return null;
   const named = new Set();
   for (const n of Array.isArray(nodes) ? nodes : []) {
-    if (isObject(n) && n.kind === 'agent' && isObject(n.config) && typeof n.config.session === 'string') named.add(n.config.session);
+    if (isObj(n) && n.kind === 'agent' && isObj(n.config) && typeof n.config.session === 'string') named.add(n.config.session);
   }
   const kept = Object.keys(raw).sort()
-    .filter((sid) => SESSION_ID_RE.test(sid) && named.has(sid) && isObject(raw[sid]) && Object.keys(raw[sid]).length)
+    .filter((sid) => SESSION_ID_RE.test(sid) && named.has(sid) && isObj(raw[sid]) && Object.keys(raw[sid]).length)
     .map((sid) => [sid, { ...raw[sid] }]);
   return kept.length ? Object.fromEntries(kept) : null;
 }
@@ -56,7 +56,7 @@ export function normalizeSessions(raw, nodes) {
  *  none), codeGraph only when `false` (absent = build the per-run code graph), sessions per normalizeSessions against
  *  `nodes`. Every copy site spreads THIS — never a hand list (the two codeGraph drops were hand lists). */
 export function pickTemplateExtras(src, nodes = src?.nodes) {
-  if (!isObject(src)) return {};
+  if (!isObj(src)) return {};
   const canvas = normalizeCanvas(src.canvas);
   const sessions = normalizeSessions(src.sessions, nodes);
   return {
@@ -71,7 +71,7 @@ function normalizeNode(node) {
   if (KEYED_KINDS.includes(out.kind) && node.key !== undefined) out.key = String(node.key);
   out.x = Number(node.x);
   out.y = Number(node.y);
-  out.config = isObject(node.config) ? { ...node.config } : {};
+  out.config = isObj(node.config) ? { ...node.config } : {};
   return out;
 }
 
@@ -81,13 +81,13 @@ function normalizeWire(wire) {
     from: { node: String(wire.from?.node ?? ''), port: String(wire.from?.port ?? '') },
     to: { node: String(wire.to?.node ?? ''), port: String(wire.to?.port ?? '') },
   };
-  if (isObject(wire.config) && Object.keys(wire.config).length) out.config = { ...wire.config };
+  if (isObj(wire.config) && Object.keys(wire.config).length) out.config = { ...wire.config };
   return out;
 }
 
 /** All three fields or nothing — a half-written canvas is worse than none. */
 function normalizeCanvas(canvas) {
-  if (!isObject(canvas)) return null;
+  if (!isObj(canvas)) return null;
   const { x, y, zoom } = canvas;
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(zoom)) return null;
   return { x, y, zoom };
@@ -121,7 +121,7 @@ export function newWire(from, to, config, taken) {
     from: { node: from.node, port: from.port },
     to: { node: to.node, port: to.port },
   };
-  if (isObject(config) && Object.keys(config).length) wire.config = { ...config };
+  if (isObj(config) && Object.keys(config).length) wire.config = { ...config };
   return wire;
 }
 
@@ -151,7 +151,7 @@ export function newWire(from, to, config, taken) {
  */
 export function canWire({ tpl, portsFn, from, to }) {
   const nodes = Array.isArray(tpl?.nodes) ? tpl.nodes : [];
-  const byId = new Map(nodes.filter(isObject).map((n) => [n.id, n]));
+  const byId = new Map(nodes.filter(isObj).map((n) => [n.id, n]));
   const source = byId.get(from?.node);
   const target = byId.get(to?.node);
   const outPort = source ? findPort(portsOf(portsFn, source), from.port, 'out') : null;

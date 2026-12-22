@@ -1,6 +1,5 @@
 // src/core/metrics/sync.mjs
 // Team metrics write side + discovery (team-metrics-design.md §4.5–§4.8).
-import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
@@ -10,31 +9,15 @@ import { randomBytes } from 'node:crypto';
 import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
 import { listRemotes, parseRemoteUrl } from '../git-info.mjs';
-import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripHostCredentials } from '../host-credentials.mjs';
-import { gitAvailable, gitMissingResult, gitMissingMessage, GIT_MISSING, onGitChange } from '../git-available.mjs';
-import { guardedGitEnv, guardedWorktreeAdd } from '../git-guard.mjs';
+import { gitAvailable, gitMissingMessage, onGitChange } from '../git-available.mjs';
+import {
+  runTeamGit, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, withQueuedLock, pushHint, samePath, createDiscovery,
+  DISCOVERY_TTL_MS, DISCOVERY_RETRY_MS, MISSING_REMOTE_REF,
+} from '../team-branch.mjs';
 import { teamOverHttps, projectSlugHttps } from '../git-free/team-repo.mjs';
 import { repoOfSlug, lsRemoteHttps, readBranchFile, createOrphanBranch, commitFiles, syncSnapshot, TEAM_FLUSH_BATCH } from '../git-free/team-branch.mjs';
-
-const NETWORK_GIT = new Set(['fetch', 'push', 'ls-remote', 'clone', 'pull']);
-
-/** The URL of origin in `cwd`, or '' (no cwd, no origin, not a repo). */
-async function originUrl(cwd) {
-  if (!cwd || !gitAvailable()) return '';
-  try {
-    return await new Promise((ok) => execFile('git', ['remote', 'get-url', 'origin'], { cwd, timeout: 10_000 }, (e, out) => ok(e ? '' : String(out).trim())));
-  } catch { return ''; }
-}
-
-/** worca's own credential for a metrics/policy network git call in `cwd`: team data, never "push as me". */
-export async function metricsGitEnv(cwd) {
-  if (!hostLookupNeeded()) return githubOnlyEnv('write', { repo: null, asPerson: false });
-  const url = await originUrl(cwd);
-  return parseRemoteUrl(url) ? gitEnvFor('write', url, { asPerson: false }) : githubOnlyEnv('write', { repo: null, asPerson: false });
-}
 import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../config.mjs';
 import { readWorkspace, listWorkspaces, isGitRepo, primeGitRepoFacts } from '../workspaces.mjs';
-import { withLock } from './lock.mjs';
 import { writeRunLedger, readRunLedger, sweepRunLedger } from './ledger.mjs';
 import { matchesWorkspace } from '../../shared/team-metrics/workspace-match.mjs';
 import { isAzureHost } from '../../shared/azure-remote.mjs';
@@ -45,8 +28,6 @@ export { canonicalMetricsSlug, sameMetricsSlug };
 export const METRICS_BRANCH = 'worca-metrics';
 export const METRICS_DIR = '.worca-metrics';
 export const REMOTE_REF = `refs/remotes/origin/${METRICS_BRANCH}`;
-export const FETCH_REFSPEC = `+refs/heads/${METRICS_BRANCH}:${REMOTE_REF}`;
-export const DISCOVERY_TTL_MS = 60 * 60_000;
 export const OUTBOX_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const MAX_PUSH_ATTEMPTS = 5;
 export const PROTECTION_HINT = `exempt \`${METRICS_BRANCH}\` from branch protection in the repository rules. Worca pushes to it directly, without a pull request`;
@@ -85,71 +66,6 @@ export function readableBranchDir(slug, projectDir) {
   if (dir === worktreePath(slug) || existsSync(dir)) return dir;
   return existsSync(worktreePath(slug)) ? worktreePath(slug) : dir;
 }
-/** Empty hooks directory: metrics git commands must never run the project's hooks (decision 26). */
-export function noHooksDir() { return join(metricsRoot(), 'no-hooks'); }
-
-// ---- git ----------------------------------------------------------------------
-// Env that must never leak into metrics git calls (e.g. when Worca itself runs under a git hook).
-const STRIP_ENV = [
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX',
-  // The identity must come from `git config` or the Worca fallback, never from the ambient
-  // environment: these beat `-c user.name=…`, so under attribution:'none' a shell/CI that exports
-  // GIT_AUTHOR_NAME stamped the developer's real name onto the shared branch (verified).
-  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE',
-  'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE',
-];
-
-/** Applied to EVERY metrics git call (decision 33): no project hooks (reference-transaction fires on
- *  fetch/reset too), no signing prompts. A hooksPath that does not exist yet simply has no hooks. */
-function hookFreeArgs() {
-  let dir;
-  try { dir = noHooksDir(); } catch { return ['-c', 'commit.gpgsign=false', '-c', 'push.gpgSign=false']; } // no worcaHome (bare unit test): nothing to write anyway
-  return ['-c', `core.hooksPath=${dir}`, '-c', 'commit.gpgsign=false', '-c', 'push.gpgSign=false'];
-}
-
-/** `base` without STRIP_ENV, non-interactive and untranslated. */
-function gitBaseEnv(base) {
-  const out = { ...base };
-  for (const k of STRIP_ENV) delete out[k];
-  // No GIT_SSH_COMMAND override: it would silently beat the user's core.sshCommand (agents, keys).
-  // A passphrase prompt is bounded by the per-command timeout instead.
-  return { ...out, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_ASKPASS: '', SSH_ASKPASS: '' };
-}
-
-async function defaultGit(cwd, args, { timeoutMs = 60_000, env = null } = {}) {
-  // The write credential (it reads too): metrics and policy branches are fetched and pushed.
-  // In App mode a fresh token per call; a failed mint degrades to no credential (git then
-  // reports the auth failure the sync already handles) and is logged once per call.
-  // Local commands (commit, worktree, read-tree…) get no credential at all.
-  let base;
-  if (NETWORK_GIT.has(args[0])) {
-    // Team data, not a person's work: always worca's own credential, never "push as me".
-    const cred = await metricsGitEnv(cwd);
-    if (cred.error) console.warn(`[worca] metrics/policy git ${args[0]}: ${cred.error}`);
-    base = cred.env;
-  } else {
-    base = stripHostCredentials(process.env);
-  }
-  // The metrics worktree shares the project's .git: no planted hook or config command runs (git-guard.mjs, G2).
-  let guarded;
-  try { guarded = await guardedGitEnv(cwd, { env: { ...gitBaseEnv(base), ...(env || {}) } }); }
-  catch (err) { return { ok: false, code: -1, stdout: '', stderr: err.message }; }
-  return new Promise((done) => {
-    execFile('git', [...hookFreeArgs(), ...args], {
-      cwd, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024,
-      // Non-interactive and untranslated (isNonFastForward/pushHint parse stderr); same hardening as worktree.mjs ASK_GIT_ENV.
-      env: guarded,
-    }, (err, stdout, stderr) => done({
-      ok: !err,
-      code: err ? (typeof err.code === 'number' ? err.code : -1) : 0,
-      stdout: String(stdout || ''),
-      stderr: String(stderr || '') || (err ? String(err.message) : ''),
-    }));
-  });
-}
-let _worktreeAddImpl = guardedWorktreeAdd;
-let _gitImpl = defaultGit; const _git = (cwd, args, o) => (gitAvailable() ? _gitImpl(cwd, args, o) : Promise.resolve(gitMissingResult()));
-export function runGit(cwd, args, opts) { return _git(cwd, args, opts); }
 
 function metricsError(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra });
@@ -223,13 +139,13 @@ export function folderProjectSlug(projectDir) {
 }
 
 export async function gitUserName(dir) {
-  const r = await _git(dir, ['config', 'user.name'], { timeoutMs: 10_000 });
+  const r = await runTeamGit(dir, ['config', 'user.name'], { timeoutMs: 10_000 });
   return r.ok ? r.stdout.trim() || null : null;
 }
 
 /** `git config user.email` — only ever hashed into a record (record.mjs personKey), never stored. */
 export async function gitUserEmail(dir) {
-  const r = await _git(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
+  const r = await runTeamGit(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
   return r.ok ? r.stdout.trim() || null : null;
 }
 
@@ -238,7 +154,7 @@ export async function gitUserEmail(dir) {
  *  Exported for the team-policy branch (policy/sync.mjs), which commits under the same rules. */
 export async function identityArgs(dir, attribution) {
   if (attribution !== 'none' && await gitUserName(dir)) {
-    const email = await _git(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
+    const email = await runTeamGit(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
     if (email.ok && email.stdout.trim()) return [];
   }
   return ['-c', 'user.name=Worca', '-c', 'user.email=worca@local'];
@@ -247,75 +163,14 @@ export async function identityArgs(dir, attribution) {
 const normAttribution = (a) => (a === 'none' ? 'none' : 'git-user');
 const iso = (ms) => new Date(ms).toISOString();
 
-// ---- discovery (§4.6) ---------------------------------------------------------------
-// Two fetches of the SAME repository can collide on refs/remotes/origin/worca-metrics: discovery
-// fetches outside the slug lock (background tick, page open, POST /discover, validateDelegateTarget,
-// readScope, the CLI) while a flush fetches inside it. Observed: "cannot lock ref
-// 'refs/remotes/origin/worca-metrics': is at … but expected …" (git 2.50) and "fetching ref … failed:
-// incorrect old value provided" (git 2.53) — the flush then aborted with records ready to push.
-const LOCAL_REF_RACE = /cannot lock ref|incorrect old value provided|unable to update local ref|Unable to create '[^']*\.lock'/;
-
-// ---- team branches (metrics, team memory) ---------------------------------------------
-/** origin has no such branch — fetch / ls-remote wordings across git versions. */
-export const MISSING_REMOTE_REF = /couldn't find remote ref|no such ref|not our ref/i;
-
-/** Fetch ONE team branch into refs/remotes/origin/<branch>: never FETCH_HEAD, never another ref (§4.5). */
-export async function fetchTeamBranch(dir, branch, { timeoutMs = 120_000 } = {}) {
-  const refspec = `+refs/heads/${branch}:refs/remotes/origin/${branch}`;
-  let r;
-  for (let i = 0; i < 3; i++) {
-    // --no-write-fetch-head (git ≥ 2.29, below MIN_GIT): a team-branch fetch must not overwrite the
-    // developer's .git/FETCH_HEAD, which a concurrent `git pull` in the project reads (§4.5).
-    r = await _git(dir, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', refspec], { timeoutMs });
-    if (r.ok || !LOCAL_REF_RACE.test(r.stderr)) return r;
-    await new Promise((res) => setTimeout(res, 50 + Math.floor(Math.random() * 200)));
-  }
-  return r;
-}
+// ---- the branch: fetch, worktree, lock, write loop (§4.5) ---------------------------
 export function fetchMetricsBranch(dir, opts) { return fetchTeamBranch(dir, METRICS_BRANCH, opts); }
 
-/** A git worktree of the project repo at `dir`, detached at origin/<branch> (the branch must exist on origin).
- *  A corrupted checkout is removed and recreated (§4.7 — it holds nothing not on the remote/outbox). */
-export async function ensureBranchWorktree(dir, projectDir, branch, { onRecreated = null } = {}) {
-  if (existsSync(dir)) {
-    if (!gitAvailable()) return dir;   // no git: a health check that cannot run finds no broken checkout — keep the cache
-    const top = await _git(dir, ['rev-parse', '--show-toplevel'], { timeoutMs: 10_000 });
-    let healthy = false;
-    // .native on both sides: JS realpathSync keeps the caller's case, git reports the on-disk case
-    // (a WORCA_HOME spelled with different case / 8.3 names would otherwise recreate it on every flush).
-    try { healthy = top.ok && realpathSync.native(top.stdout.trim()) === realpathSync.native(dir); } catch { healthy = false; }
-    if (healthy) return dir;
-    await removeWorktreeDir(dir, projectDir);
-    onRecreated?.();
-  }
-  await mkdir(dirname(dir), { recursive: true });
-  const f = await fetchTeamBranch(projectDir, branch);
-  if (!f.ok) throw metricsError('FETCH_FAILED', firstLine(f.stderr) || 'git fetch failed', { stderr: f.stderr });
-  const err = await addBranchWorktree(projectDir, dir, `refs/remotes/origin/${branch}`);
-  if (err) throw metricsError('WORKTREE_FAILED', firstLine(err), { stderr: err });
-  return dir;
-}
 /** git worktree of the project repo at metrics/repos/<slug>, detached at origin/worca-metrics. */
 export async function ensureWorktree(slug, projectDir) {
   return ensureBranchWorktree(worktreePath(slug), projectDir, METRICS_BRANCH, { onRecreated: () => emit(slug, 'worktree-recreated') });
 }
 
-export async function removeWorktreeDir(dir, projectDir) {   // now exported (team memory's switch-off cleanup)
-  if (projectDir) await _git(projectDir, ['worktree', 'remove', '--force', dir]);
-  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
-  if (projectDir) await _git(projectDir, ['worktree', 'prune']);
-}
-
-// In-process serialization per lock file, then the cross-process lock file (§4.5).
-const _queues = new Map();
-export function withQueuedLock(lockFile, fn) {
-  const prev = _queues.get(lockFile) || Promise.resolve();
-  const run = prev.catch(() => {}).then(() => withLock(lockFile, fn));
-  const tail = run.catch(() => {});
-  _queues.set(lockFile, tail);
-  tail.then(() => { if (_queues.get(lockFile) === tail) _queues.delete(lockFile); });
-  return run;
-}
 export function withSlugLock(slug, fn) { return withQueuedLock(join(outboxDir(slug), '.lock'), fn); }
 
 /**
@@ -331,27 +186,27 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const f = await fetchTeamBranch(dir, branch);
     if (!f.ok) return { ok: false, code: 'FETCH_FAILED', stderr: f.stderr, attempts: attempt, missing: MISSING_REMOTE_REF.test(f.stderr) };
-    const reset = await _git(dir, ['reset', '--hard', ref]);
+    const reset = await runTeamGit(dir, ['reset', '--hard', ref]);
     if (!reset.ok) {
       await removeWorktreeDir(dir, projectDir);   // recreated on the next trigger (§4.7)
       return { ok: false, code: 'WORKTREE_FAILED', stderr: reset.stderr, attempts: attempt };
     }
-    await _git(dir, ['clean', '-fdq']);
+    await runTeamGit(dir, ['clean', '-fdq']);
     const stop = await apply(dir);
     if (stop) return { ok: false, code: stop.code || 'COMMIT_FAILED', stderr: stop.stderr || '', attempts: attempt };
     // Nothing STAGED is nothing to commit. Not `status --porcelain`: a case-insensitive checkout (macOS, Windows) of a
     // branch holding case twins (`Deploy.md`, `deploy.md`) reads as modified right after the reset, and a commit of
     // nothing then fails on every flush. Exit 1 (staged changes) or a git error goes on to the commit, which says why.
-    const staged = await _git(dir, ['diff', '--cached', '--quiet']);
+    const staged = await runTeamGit(dir, ['diff', '--cached', '--quiet']);
     if (staged.ok) {
       const problem = verify ? await verify(dir) : null;
       if (problem) return { ok: false, code: 'COMMIT_FAILED', stderr: problem, attempts: attempt };
       return { ok: true, attempts: attempt, pushed: false };
     }
-    const commit = await _git(dir, [...identity, 'commit', '-q', '--no-verify', '-m', message]);
+    const commit = await runTeamGit(dir, [...identity, 'commit', '-q', '--no-verify', '-m', message]);
     if (!commit.ok) return { ok: false, code: 'COMMIT_FAILED', stderr: commit.stderr, attempts: attempt };
     if (hooks.beforePush) await hooks.beforePush({ attempt, dir });
-    const push = await _git(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${branch}`], { timeoutMs: 120_000 });
+    const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${branch}`], { timeoutMs: 120_000 });
     if (push.ok) return { ok: true, attempts: attempt, pushed: true };
     if (!isNonFastForward(push.stderr)) return { ok: false, code: 'PUSH_REJECTED', stderr: push.stderr, attempts: attempt };
     if (attempt === MAX_PUSH_ATTEMPTS) return { ok: false, code: 'PUSH_RETRIES_EXHAUSTED', stderr: push.stderr, attempts: attempt };
@@ -360,8 +215,9 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
   return { ok: false, code: 'PUSH_RETRIES_EXHAUSTED', stderr: '', attempts: MAX_PUSH_ATTEMPTS };   // unreachable
 }
 
+// ---- discovery (§4.6) ---------------------------------------------------------------
 async function readRemoteConfig(dir) {
-  const r = await _git(dir, ['show', `${REMOTE_REF}:${METRICS_DIR}/config.json`], { timeoutMs: 10_000 });
+  const r = await runTeamGit(dir, ['show', `${REMOTE_REF}:${METRICS_DIR}/config.json`], { timeoutMs: 10_000 });
   return r.ok ? parseRemoteConfig(r.stdout) : null;
 }
 
@@ -415,7 +271,7 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
   }
   const https = teamOverHttps(projectDir);
   // P6: a repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`) is asked nothing — a host slug's answer.
-  const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, METRICS_BRANCH, { timeoutMs: lsTimeoutMs })) : await _git(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: lsTimeoutMs });
+  const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, METRICS_BRANCH, { timeoutMs: lsTimeoutMs })) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: lsTimeoutMs });
   if (!ls.ok) {
     // Offline ≠ disabled: keep the previous verdict. checkedAt is NOT advanced, so the next
     // trigger (flush, page open, hourly tick) retries instead of waiting an hour.
@@ -463,43 +319,10 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
 /** Enabled, config actually read, and not a delegation marker (decision 32). */
 export const recordsLocally = (prefs) => !!prefs?.enabled && !!prefs.configKnown && !prefs.config?.delegateTo;
 
-/** Every registered project plus every workspace metrics home (homes may be unregistered paths). */
-export async function discoverAll({ force = false } = {}) {
-  const paths = new Set((await listProjects()).filter((p) => p.exists).map((p) => p.path));
-  for (const w of await listWorkspaces()) if (w.metricsProject) paths.add(w.metricsProject);
-  const out = [];
-  for (const p of paths) {
-    try { out.push({ path: p, prefs: await discoverProject(p, { force }) }); }
-    catch (err) { out.push({ path: p, error: String(err?.message || err) }); }
-  }
-  return out;
-}
-
-const isStale = (prefs) => !prefs?.checkedAt || Date.now() - Date.parse(prefs.checkedAt) >= DISCOVERY_TTL_MS;
-
-/**
- * discover: true        → rediscover when the cache is older than DISCOVERY_TTL_MS
- *           false       → cache only (UI status calls)
- *           'if-missing'→ cache only, unless there is no cache entry at all; then one bounded
- *                         discovery (10 s ls-remote, 15 s fetch). Used by the terminal hook
- *                         (decision 25) so a run's `done` never waits on the network.
- */
-export const DISCOVERY_RETRY_MS = 5 * 60_000;
-
-async function prefsFor(projectDir, { discover = true } = {}) {
-  let prefs = readTeamMetricsPrefs(projectKey(projectDir));
-  if (discover === 'if-missing') {
-    // A FAILED first discovery writes lastDiscoveryAt but no checkedAt, so keying only off
-    // checkedAt made every terminal hook pay 10 s ls-remote + 15 s fetch while offline —
-    // exactly what decision 25 forbids. A recent failed attempt counts as "tried".
-    const triedRecently = prefs?.checkedAt
-      || (prefs?.lastDiscoveryAt && Date.now() - Date.parse(prefs.lastDiscoveryAt) < DISCOVERY_RETRY_MS);
-    if (!triedRecently) prefs = await discoverProject(projectDir, { lsTimeoutMs: 10_000, fetchTimeoutMs: 15_000 }).catch(() => prefs);
-  } else if (discover && isStale(prefs)) {
-    prefs = await discoverProject(projectDir).catch(() => prefs);
-  }
-  return prefs;
-}
+/** Discovery over every project and metrics home, and one project's cached prefs (createDiscovery says when origin is
+ *  asked). The terminal hook reads with 'if-missing', so a run's `done` never waits on the network. */
+const { discoverAll, prefsFor } = createDiscovery({ readPrefs: readTeamMetricsPrefs, discover: discoverProject, homeField: 'metricsProject' });
+export { discoverAll };
 
 /** P6 (OS-1): with git installed, a Folder whose team repository was typed — its branch copy goes over HTTPS. */
 const typedWithGit = (dir) => gitAvailable() && teamOverHttps(dir);
@@ -598,12 +421,6 @@ export async function resolveProjectSink(projectDir, { discover = true } = {}) {
   return { ok: true, slug: t.slug, projectDir: target.path, attribution: normAttribution(t.config?.attribution), record, delegated: true, from: own.slug };
 }
 
-const samePath = (a, b) => {
-  if (!a || !b) return false;
-  if (resolve(a) === resolve(b)) return true;
-  try { return canonicalProjectRoot(a) === canonicalProjectRoot(b); } catch { return false; }
-};
-
 /** Where a workspace run is recorded: its local metrics home, which must record locally (§4.8). */
 export async function resolveWorkspaceSink(workspaceId, { discover = true } = {}) {
   const ws = workspaceId ? await readWorkspace(workspaceId) : null;
@@ -623,27 +440,10 @@ export async function resolveWorkspaceSink(workspaceId, { discover = true } = {}
 }
 
 // ---- worktree, enable/join, delegation marker (§5.7) --------------------------
-/** Detached worktree of `ref` at `dir`, for the metrics, policy and memory branches: null, or git's stderr.
- *  Through guardedWorktreeAdd (G2), hook-free like every metrics git call. */
-export async function addBranchWorktree(projectDir, dir, ref) {
-  if (!gitAvailable()) return GIT_MISSING.message;
-  const add = () => _worktreeAddImpl(projectDir, dir, ref, {
-    detach: true, force: true, env: gitBaseEnv(stripHostCredentials(process.env)), configArgs: hookFreeArgs(), timeout: 60_000,
-  });
-  let r = await add();
-  if (!r.ok) {
-    // A half-created directory from the first attempt makes the retry fail with "already exists".
-    await rm(dir, { recursive: true, force: true, maxRetries: 10 });
-    await _git(projectDir, ['worktree', 'prune']);
-    r = await add();
-  }
-  return r.ok ? null : r.stderr;
-}
-
 /** Build a parentless commit holding `files` ({relPath: content}) in projectDir's object store.
  *  Exported for the team-policy branch (policy/sync.mjs): same orphan-branch enable recipe. */
 export async function orphanCommit(projectDir, files, message, attribution) {
-  const gitDir = (await _git(projectDir, ['rev-parse', '--absolute-git-dir'])).stdout.trim();
+  const gitDir = (await runTeamGit(projectDir, ['rev-parse', '--absolute-git-dir'])).stdout.trim();
   await mkdir(join(metricsRoot(), 'tmp'), { recursive: true });
   const stage = await mkdtemp(join(metricsRoot(), 'tmp', 'enable-'));
   const env = { GIT_DIR: gitDir, GIT_WORK_TREE: stage, GIT_INDEX_FILE: `${stage}.index` };
@@ -653,7 +453,7 @@ export async function orphanCommit(projectDir, files, message, attribution) {
       await writeFile(join(stage, rel), content, 'utf8');
     }
     const must = async (args) => {
-      const r = await _git(stage, args, { env });
+      const r = await runTeamGit(stage, args, { env });
       if (!r.ok) throw metricsError('COMMIT_FAILED', firstLine(r.stderr), { stderr: r.stderr });
       return r.stdout.trim();
     };
@@ -679,13 +479,6 @@ export function isNonFastForward(stderr) {
     //   git ≥ 2.51:  "[remote rejected] … (incorrect old value provided)"
     || /\[remote rejected\][^\n]*\((cannot lock ref|failed to update ref|incorrect old value provided)/.test(s)
     || /cannot lock ref [^\n]*is at [0-9a-f]+ but expected/.test(s);
-}
-
-/** Exported: the page's sync chip must show the same §4.7 hint the Projects cell does. */
-export function pushHint(stderr, hint = PROTECTION_HINT) {
-  // GH006 = protected branch, GH013 = repository rulesets, GL-HOOK-ERR = GitLab, pre-receive = bare/self-hosted.
-  // `hint`: another team branch's own wording (team memory) — the same rejection classes.
-  return /protected|hook declined|pre-receive|GH006|GH013|rule violation|push declined|GL-HOOK|denied/i.test(String(stderr || '')) ? hint : null;
 }
 
 /** @returns {Promise<{slug:string, attribution:'git-user'|'none'}>} the validated delegate. */
@@ -732,7 +525,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
 
   const https = teamOverHttps(projectDir);
   const result = await withSlugLock(slug, async () => {
-    const ls = https ? await lsRemoteHttps(slug, METRICS_BRANCH) : await _git(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: 20_000 });
+    const ls = https ? await lsRemoteHttps(slug, METRICS_BRANCH) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: 20_000 });
     if (!ls.ok) throw metricsError('REMOTE_UNREACHABLE', firstLine(ls.stderr), https ? moreStderr(ls.stderr) : { stderr: ls.stderr });
     if (ls.stdout.trim()) {
       if (change && mode === 'delegate') return https ? rewriteDelegationHttps(slug, config) : rewriteDelegation(slug, projectDir, config, attr);
@@ -746,16 +539,16 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
       });
       if (made.ok) return { action: 'created' };
       if (made.exists) return { action: 'joined' };   // a teammate won the race
-      throw metricsError('PUSH_REJECTED', firstLine(made.stderr), { ...moreStderr(made.stderr), hint: pushHint(made.stderr) });
+      throw metricsError('PUSH_REJECTED', firstLine(made.stderr), { ...moreStderr(made.stderr), hint: pushHint(made.stderr, PROTECTION_HINT) });
     }
     const commit = await orphanCommit(projectDir, {
       'README.md': README_TEXT,
       [`${METRICS_DIR}/config.json`]: JSON.stringify(config, null, 2) + '\n',
     }, mode === 'delegate' ? `metrics: delegate to ${target}` : 'metrics: enable team metrics', attr);
-    const push = await _git(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
+    const push = await runTeamGit(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
     if (!push.ok) {
       if (isNonFastForward(push.stderr)) { await ensureWorktree(slug, projectDir); return { action: 'joined' }; } // a teammate won the race
-      throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr) });
+      throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
     }
     await ensureWorktree(slug, projectDir);
     return { action: 'created' };
@@ -771,20 +564,20 @@ async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const f = await fetchMetricsBranch(dir);
     if (!f.ok) throw metricsError('FETCH_FAILED', firstLine(f.stderr), { stderr: f.stderr });
-    const reset = await _git(dir, ['reset', '--hard', REMOTE_REF]);
+    const reset = await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
     if (!reset.ok) throw metricsError('WORKTREE_FAILED', firstLine(reset.stderr), { stderr: reset.stderr });
     const cur = await readFile(join(dir, METRICS_DIR, 'config.json'), 'utf8').then(JSON.parse).catch(() => ({}));
     if (!cur.delegateTo) throw metricsError('DELEGATE_INVALID', 'this project records locally; its branch is not a delegation marker');
     if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' }; // already points there: nothing to commit
     await writeFile(join(dir, METRICS_DIR, 'config.json'), JSON.stringify({ ...cur, enabledAt: config.enabledAt, enabledBy: config.enabledBy, delegateTo: config.delegateTo }, null, 2) + '\n');
-    await _git(dir, ['add', '-A', '-f', METRICS_DIR]);   // single segment: no separator to normalise
+    await runTeamGit(dir, ['add', '-A', '-f', METRICS_DIR]);   // single segment: no separator to normalise
     // Same policy as enableTeamMetrics: the marker commit follows the DELEGATE's attribution,
     // which enableTeamMetrics already validated and passes in as `attr`.
-    const c = await _git(dir, [...(await identityArgs(projectDir, attr)), 'commit', '-q', '--no-verify', '-m', `metrics: delegate to ${config.delegateTo}`]);
+    const c = await runTeamGit(dir, [...(await identityArgs(projectDir, attr)), 'commit', '-q', '--no-verify', '-m', `metrics: delegate to ${config.delegateTo}`]);
     if (!c.ok) throw metricsError('COMMIT_FAILED', firstLine(c.stderr), { stderr: c.stderr });
-    const push = await _git(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
+    const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
     if (push.ok) return { action: 'changed' };
-    if (!isNonFastForward(push.stderr)) throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr) });
+    if (!isNonFastForward(push.stderr)) throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
   }
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
@@ -807,7 +600,7 @@ async function rewriteDelegationHttps(slug, config) {
     const body = JSON.stringify({ ...cur, enabledAt: config.enabledAt, enabledBy: config.enabledBy, delegateTo: config.delegateTo }, null, 2) + '\n';
     const r = await commitFiles(slug, METRICS_BRANCH, { parent: head, files: { [`${METRICS_DIR}/config.json`]: body }, message: `metrics: delegate to ${config.delegateTo}` });
     if (r.ok) return { action: 'changed' };
-    if (!r.conflict) throw metricsError('PUSH_REJECTED', firstLine(r.stderr), { ...moreStderr(r.stderr), hint: pushHint(r.stderr) });
+    if (!r.conflict) throw metricsError('PUSH_REJECTED', firstLine(r.stderr), { ...moreStderr(r.stderr), hint: pushHint(r.stderr, PROTECTION_HINT) });
   }
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
@@ -880,7 +673,7 @@ export const PAGE_OPEN_FLUSH_BACKOFF_MS = 60_000;
 
 function recordFailure(ownerKey, slug, code, stderr, pending) {
   _lastFailedAt.set(slug, Date.now());
-  const hint = code === 'PUSH_REJECTED' ? pushHint(stderr) : null;
+  const hint = code === 'PUSH_REJECTED' ? pushHint(stderr, PROTECTION_HINT) : null;
   if (ownerKey) writeTeamMetricsPrefs(ownerKey, { lastError: String(stderr || code).trim(), lastErrorCode: code, lastErrorAt: new Date().toISOString() });
   emit(slug, 'flush-failed', { code });
   return { ok: false, slug, code, stderr: String(stderr || ''), hint, pending, pushed: 0 };
@@ -958,14 +751,14 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
           // -f: info/exclude (shared by every worktree) or a global excludes file matching *.jsonl would otherwise
           // drop the records silently — and the clean-tree verify would then delete them from the outbox (data loss).
           // posix pathspec: join() yields `.worca-metrics\\runs` on win32, which git does not match.
-          const add = await _git(wt, ['add', '-A', '-f', `${METRICS_DIR}/runs`]);
+          const add = await runTeamGit(wt, ['add', '-A', '-f', `${METRICS_DIR}/runs`]);
           return add.ok ? null : { code: 'COMMIT_FAILED', stderr: add.stderr };
         },
         // Nothing to commit: only trust it if every file really is in HEAD (an earlier push whose cleanup failed).
         verify: async (wt) => {
           const missing = [];
           for (const name of files) {
-            const inHead = await _git(wt, ['cat-file', '-e', `HEAD:${runFilePath(name).split('\\').join('/')}`]);
+            const inHead = await runTeamGit(wt, ['cat-file', '-e', `HEAD:${runFilePath(name).split('\\').join('/')}`]);
             if (!inHead.ok) missing.push(name);
           }
           return missing.length ? `git did not stage ${missing.length} record file(s): ${missing[0]}` : null;
@@ -1137,7 +930,7 @@ export async function sweepOutboxRetention({ now = Date.now() } = {}) {
 export async function pruneMetricsWorktreesFor(projectPath) {
   const reposDir = join(metricsRoot(), 'repos');
   if (!existsSync(reposDir)) return [];
-  const common = await _git(projectPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const common = await runTeamGit(projectPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const want = common.ok ? safeReal(common.stdout.trim()) : safeReal(join(projectPath, '.git'));
   const removed = [];
   for (const name of await readdir(reposDir)) {
@@ -1213,7 +1006,7 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
     recordsLocally: recordsLocally(prefs),
     record: prefs.record !== false, pending: 0, runs: null,
     lastSyncAt: prefs.lastSyncAt ?? null, lastError: prefs.lastError ?? null, lastErrorCode: prefs.lastErrorCode ?? null,
-    lastErrorHint: prefs.lastErrorCode === 'PUSH_REJECTED' ? pushHint(prefs.lastError) : null,
+    lastErrorHint: prefs.lastErrorCode === 'PUSH_REJECTED' ? pushHint(prefs.lastError, PROTECTION_HINT) : null,
     checkedAt: prefs.checkedAt ?? null, sinkSlug: null,
   };
   // Undiscovered project (no prefs row yet): settle `hasOrigin` now rather than leaving
@@ -1260,7 +1053,7 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
   status.runs = recs ? recs.filter(keepProjectRecord(status.slug)).length : null;
   if (sink.delegated) {
     const t = readTeamMetricsPrefs(projectKey(sink.projectDir));
-    if (t?.lastError) { status.lastError = t.lastError; status.lastErrorCode = t.lastErrorCode; status.lastErrorHint = t.lastErrorCode === 'PUSH_REJECTED' ? pushHint(t.lastError) : null; }
+    if (t?.lastError) { status.lastError = t.lastError; status.lastErrorCode = t.lastErrorCode; status.lastErrorHint = t.lastErrorCode === 'PUSH_REJECTED' ? pushHint(t.lastError, PROTECTION_HINT) : null; }
   }
   return status;
 }
@@ -1382,8 +1175,5 @@ export function startTeamMetricsBackground({ log = (m) => console.warn(m) } = {}
 export { readRunLedger };
 
 export const _testing = {
-  setGit(fn) { _gitImpl = fn; },
-  setWorktreeAdd(fn) { _worktreeAddImpl = fn; },
-  reset() { _gitImpl = defaultGit; _worktreeAddImpl = guardedWorktreeAdd; _queues.clear(); _scheduled.clear(); _lastFailedAt.clear(); },
-  defaultGit,
+  reset() { _scheduled.clear(); _lastFailedAt.clear(); },
 };

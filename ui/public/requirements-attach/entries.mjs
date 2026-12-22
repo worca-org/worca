@@ -2,6 +2,7 @@
 // Chat composer button. Each shows its button by the flag, follows flag flips without a reload, labels itself from the attach
 // store, opens the multi-select picker and revalidates the restored store once on mount. Button placement is the host's job.
 import { flagOn as pageFlagOn, onFlagChange as pageOnFlagChange } from '../flags.mjs';
+import { jsonFetch } from '../http.mjs';
 import { pullLabel } from './cards.mjs';
 import { openAttachPicker } from './picker.mjs';
 import { revalidate } from './revalidate.mjs';
@@ -12,12 +13,10 @@ const SEARCH_URL = '/api/requirements/search';
 /** `fetchJson(url, { method, body, signal })` over a fetch function: the parsed JSON body, or an Error with `status` and `data`. */
 export function jsonFetcher(fetchFn = (...a) => globalThis.fetch(...a)) {
   return async (url, { method = 'GET', body, signal } = {}) => {
-    const init = { method, signal, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) };
-    const res = await fetchFn(url, init);
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
-    if (!res.ok) { const err = new Error(`HTTP ${res.status}`); err.status = res.status; err.data = data; throw err; }
-    return data;
+    try { return await jsonFetch(method, url, body, { signal, fetch: fetchFn }); } catch (err) {
+      if (err.status) err.message = `HTTP ${err.status}`;   // for the console only: no caller shows it to a person
+      throw err;
+    }
   };
 }
 

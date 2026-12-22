@@ -122,8 +122,12 @@ has one rule in one part, and a feature file never styles a bare shared class: i
 ## Components
 ### Button (checked)
 `.btn` + one size (`.btn-sm`, `.btn-lg`) + one variant (`.btn-primary`, `.btn-quiet`, `.btn-danger`); `.btn-icon` is
-square. One primary per group. Labels of 1–3 words, verb first. Icons come from `icon(doc, 'plus')`
-(`ui/public/icons.mjs`), never a typed "+", "×" or "▾" (checked). The `eye` glyph is used only by the View PR ▾ menu's
+square. One primary per group. Labels of 1–3 words, verb first. A view builds the button with `button(doc, 'Save',
+{ size: 'sm', variant: 'primary' })` (`ui/public/dom.mjs`), which sets `type="button"` and writes the classes in this
+order; its other options are `cls`, `icon`, `title`, `label` (the aria-label), `data` and `onClick`. Icons come from
+`icon(doc, 'plus')` (`ui/public/icons.mjs`), never a typed "+", "×" or "▾" (checked). A drawing with a stroke or fill of
+its own takes `icon(doc, 'plus', { size: 14, stroke: 1.8 })`; where the styles place a bare `<svg>`, use `strokeSvg` from
+the same file. The `eye` glyph is used only by the View PR ▾ menu's
 Watch item and the route's idle `Watching` button. `.info-tip` is a 28px square like `.btn-sm.btn-icon`; a
 button outside `.btn` must be a shared control or a row a person opens (checked by the stray audit). The composer's
 disabled Save keeps its ink fill at 70% opacity, not the 45% grey of other disabled buttons, so it still reads as the
@@ -162,10 +166,11 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    32px; the run pages' bar brings the buttons `syncActions` makes up to the same 32px. Inside a card or the group
    page's bar (the run's card beside a chat, the Chat pull request card, the group page bar buttons that `syncActions` makes)
    `.btn.btn-sm`, 28px. Never full width (`.btn-block`).
-3. Icon. Every PR button leads with one glyph from `icon(doc, name, size)` (`ui/public/icons.mjs`): 16px on `.btn`,
+3. Icon. Every PR button leads with one glyph from `icon(doc, name, size)` (`ui/public/icons.mjs`; the third argument is
+   a size or `{ size, stroke, fill }`): 16px on `.btn`,
    14px on `.btn-sm`. Create PR `pr-create`; View PR `pull-request` while the PR is open, `merge` once merged; Push
    `arrow-up`.
-4. Labels. The words come from `ui/public/ship-words.mjs`. "Create PR" makes PRs everywhere; "View PR" goes to one PR
+4. Labels. The words come from `src/shared/ship-words.mjs`. "Create PR" makes PRs everywhere; "View PR" goes to one PR
    (a menu item names it: "View PR #812"); "View PRs ▾" lists several; "Ship" is a status word ("Ready to ship"), never
    a button. Push says the header's `Push main` (the source branch). Buttons, menu items, aria-labels and dialog titles
    say "PR"; "pull request" only in headings and sentences; "open" is not a PR verb. The Create PR dialog's title equals

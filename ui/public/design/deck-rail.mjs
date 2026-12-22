@@ -5,6 +5,7 @@
 // disabled. Jumps and `visible` never touch pins (L7.28). kind-chrome.mjs decides when a rail exists.
 
 import { BOARD_CANVAS, RAIL_W } from './kind-view.mjs';
+import { h } from '../dom.mjs';
 
 // The mockup's `_railRect`: 12 px padding in the rail, 8 px between thumbnails, which are at most 72 px
 // tall. The 40 px floor is this stage's: past about 20 slides the rail scrolls instead of shrinking them further.
@@ -64,11 +65,7 @@ export function createDeckRail({ doc, host, openRailFrame, onGoto }) {
   // The thumbnail frame's `{post, destroy}`, once `openRailFrame` returned it.
   let frame = null;
 
-  const make = (tag, cls) => {
-    const el = doc.createElement(tag);
-    el.className = cls;
-    return el;
-  };
+  const make = (tag, cls) => h(doc, tag, cls);
   const rail = make('div', 'dz-rail');
   const scroll = make('div', 'dz-rail-scroll');
   const frameHost = make('div', 'dz-rail-frame-host');

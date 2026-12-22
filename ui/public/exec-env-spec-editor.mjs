@@ -5,9 +5,8 @@
 // them). Divided rows (`.drow.drow-wide`, docs/design-system.md) inside the exec card's backend block style; the tool
 // rows reuse the Actions env rows (`.ac-env-row`); both actions are secondary (the card's own Save is its primary).
 import { feedbackIcon } from './feedback.mjs';
+import { button, h as el } from './dom.mjs';
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const button = (doc, cls, text) => { const b = el(doc, 'button', cls, text); b.type = 'button'; return b; };
 const textInput = (doc, cls, value, placeholder, label) => {
   const i = el(doc, 'input', `input mono ${cls}`); i.type = 'text'; i.value = value ?? ''; i.placeholder = placeholder;
   i.setAttribute('aria-label', label); i.spellcheck = false; i.autocomplete = 'off';
@@ -45,7 +44,7 @@ export function renderSpecEditor(doc, { spec, projectKey, onSave, onClear }) {
   const list = el(doc, 'div', 'exec-env-spec-tools');
   const addRow = (t = {}) => {
     const r = el(doc, 'div', 'ac-env-row exec-env-spec-tool');
-    const remove = button(doc, 'btn btn-sm exec-env-tool-remove', 'Remove');
+    const remove = button(doc, 'Remove', { size: 'sm', cls: 'exec-env-tool-remove' });
     remove.setAttribute('aria-label', 'Remove this tool');
     remove.addEventListener('click', () => r.remove());
     r.append(textInput(doc, 'ac-env-name exec-env-tool-name', t.name, 'node or npm:prettier', 'Tool name'),
@@ -54,7 +53,7 @@ export function renderSpecEditor(doc, { spec, projectKey, onSave, onClear }) {
     return r;
   };
   for (const t of spec?.tools ?? []) addRow(t);
-  const add = button(doc, 'btn btn-sm exec-env-tool-add', 'Add tool');
+  const add = button(doc, 'Add tool', { size: 'sm', cls: 'exec-env-tool-add' });
   add.addEventListener('click', () => addRow().querySelector('input').focus());
   const apt = textInput(doc, 'exec-env-apt', (spec?.apt ?? []).join(' '), 'libpq-dev graphviz', 'Apt packages');
   const rows = el(doc, 'div', 'drows');
@@ -66,8 +65,8 @@ export function renderSpecEditor(doc, { spec, projectKey, onSave, onClear }) {
   const msgText = el(doc, 'span', 'fe-text');
   msg.append(feedbackIcon(doc, 'err', 'fe-ic'), msgText);
   const actions = el(doc, 'div', 'add-project-actions');
-  const clear = button(doc, 'btn btn-sm btn-quiet exec-env-spec-clear', 'Clear spec');
-  const save = button(doc, 'btn btn-sm exec-env-spec-save', 'Save spec');
+  const clear = button(doc, 'Clear spec', { size: 'sm', variant: 'quiet', cls: 'exec-env-spec-clear' });
+  const save = button(doc, 'Save spec', { size: 'sm', cls: 'exec-env-spec-save' });
   clear.hidden = !spec;
   actions.append(clear, save);
   const run = async (fn) => {

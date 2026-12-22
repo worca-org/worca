@@ -8,6 +8,7 @@ import { parseWindow } from '../../src/shared/away-mode/activation.mjs';
 import { describeAwayMode } from '../../src/shared/away-mode/describe.mjs';
 import { inheritText, dropInheritedTwin } from './inherit-field.mjs';
 import { modelGroups, modelSourceSuffix } from '../../src/shared/connections.mjs';
+import { h as el } from './dom.mjs';
 
 export const NIGHT_KINDS = ['clarify', 'questions', 'form', 'gate', 'workflow', 'recovery'];
 export const CRITERIA = ['matchesMemory', 'reversible', 'smallestScope', 'codebaseConventions', 'cost'];
@@ -18,13 +19,6 @@ const SOURCE_TAG = { default: '(default)', team: '(team default)', user: '(your 
 // The project level's empty choice: never "(undefined)" when nothing is inherited yet.
 const sameAs = (shown, source) => inheritText(source, shown);
 const CTX = new WeakMap();   // root → {level, inherited, toggle, hereSince, offset, projectName, models}
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 /** An explicit "off" (null) checkbox next to `inputs` — a choice distinct from "not set here". */
 function offBox(doc, wrap, cls, text, checked, inputs) {

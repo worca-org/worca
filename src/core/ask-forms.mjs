@@ -21,35 +21,17 @@ import { join } from 'node:path';
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
 import { resolveAnswerSchema } from '../shared/forms/schema.mjs';
 import { checkAskData, autoAnswer, collectAnswer, fileRefs } from '../shared/forms/answer.mjs';
-import { FORM_SURFACES } from '../shared/forms/form-def.mjs';
+import { FORM_SURFACES, MAX_JSON_DEPTH, nestsDeeperThan } from '../shared/forms/form-def.mjs';
 import { walkLayout } from '../shared/forms/layout.mjs';
+import { isObj } from '../shared/is.mjs';
 import { snapshotAskFiles } from './ask-files.mjs';
 
 /** The snapshot root inside a pipeline dir: <pipelineDir>/ask-files/<askId>/. */
 export const ASK_FILES_DIR = 'ask-files';
 
-/** Depth cap for anything that walks a posted value recursively. P1 caps only
- *  normalizeAskBlock (256 levels, form-def.mjs); its validate / collectAnswer /
- *  clone are recursive walkers and native JSON.stringify is one too — on Node 22
- *  a value ~9 000 levels deep throws RangeError out of collectAnswer, on Node 25
- *  it sails through into the DB and onto the socket. So BOTH gates count depth
- *  with a work list (never recursive) BEFORE any recursive step and refuse by
- *  name. Same figure as P1's block cap; it is not an ASK_LIMITS value. */
-const MAX_JSON_DEPTH = 256;
-
-/** Is `value` nested deeper than `max` object/array levels? Iterative on purpose. */
-function nestsDeeperThan(value, max) {
-  const todo = [[value, 0]];
-  while (todo.length) {
-    const [cur, depth] = todo.pop();
-    if (cur === null || typeof cur !== 'object') continue;
-    if (depth > max) return true;
-    for (const child of Object.values(cur)) todo.push([child, depth + 1]);
-  }
-  return false;
-}
-
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+// Depth: validate / collectAnswer / clone walk a value recursively and so does native JSON.stringify. On Node 22 a value
+// ~9 000 levels deep throws RangeError out of collectAnswer, on Node 25 it sails through into the DB and onto the socket.
+// So BOTH gates count depth with form-def.mjs's work list BEFORE any recursive step and refuse by name.
 
 /** The ask id, reduced to the token that is BOTH the snapshot dir name and the
  *  file route's `:askId` segment. Deterministic and total: the real ask id is

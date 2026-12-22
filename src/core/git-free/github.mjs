@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { githubEnv } from '../github-credentials.mjs';
+import { noteLimited } from '../host-rate-limit.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
@@ -147,7 +148,12 @@ export function createGithubClient({ owner, repo, role = 'read', fetchImpl, time
     if (res.status === 304 && hit) return { status: 200, text: hit.body };
     if (!res.ok) {
       const e = await httpError(res, slug, !tok);
-      if (e.code === 'GITHUB_RATE_LIMITED') limited.set(cred, e.resetAtMs);
+      if (e.code === 'GITHUB_RATE_LIMITED') {
+        limited.set(cred, e.resetAtMs);
+        // Every reader of github.com's API with worca's token (gh too) waits it out. An anonymous limit is the address's
+        // own bucket, and a fetch that is not the network's says nothing about GitHub.
+        if (tok && !(fetchImpl ?? fetchOverride)) noteLimited({ host: 'github.com', resource: 'core' }, { resetAt: e.resetAtMs });
+      }
       return { status: res.status, error: e };
     }
     if (!cache) return { status: res.status, res, anonymous: !tok };

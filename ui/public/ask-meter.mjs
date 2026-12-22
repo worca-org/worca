@@ -1,5 +1,7 @@
 // ui/public/ask-meter.mjs — the Ask composer's context-window and cost figures. Pure; shared by the Chat page
 // (ask-panel.mjs re-exports them) and the browser extension's sidebar composer.
+import { fmtUsd as usdText } from '../../src/shared/format.mjs';
+
 export function fmtTokens(n) {
   if (!Number.isFinite(n) || n <= 0) return null;
   return n < 1000 ? `${n} tok` : `${(n / 1000).toFixed(1)}k tok`;
@@ -67,6 +69,7 @@ export function ctxBreakdown(ctx, w) {
     pct: ctxPercent(ctx, w), level: ctxLevel(ctx, w),
   };
 }
+/** null when there is no cost: its readers then leave the figure out. */
 export function fmtUsd(x) {
-  return Number.isFinite(x) ? `$${x.toFixed(2)}` : null;
+  return Number.isFinite(x) ? usdText(x, { round: 'fixed' }) : null;
 }

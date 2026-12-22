@@ -14,7 +14,7 @@ import {
   createThread, getThread, listThreads, updateThread, setThreadTitle, addThreadTotals, addThreadContexts, deleteThread, sweepEmptyThreads,
   countThreads, listThreadIds, countWorktrees, countAttachments,
   appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
-  findPullRequestCards, findFixRunCards, sweepStartingCards, markReadOutside,
+  findPullRequestCards, findFixRunCards, sweepStartingCards, sweepCloningCards, sweepRunQuestionCards, sweepDesignRoundCards, markReadOutside,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin, threadFolder,
   linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS, linkStartedByChat,
@@ -505,6 +505,32 @@ test('a non-array blocks column cannot brick the sweep or the card lookup', () =
   getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify({ kind: 'card', id: 'card_00000001' }), m.id);
   assert.equal(findCard(t2.id, 'card_00000001'), null, 'findCard skips it instead of throwing');
   assert.equal(updateCardBlock(t2.id, 'card_00000001', { state: 'started' }), null);
+});
+
+test('the card sweeps: a value that is no list of blocks is passed over, and the cards after it are still swept', () => {
+  const t = createThread();
+  const broken = appendMessage(t.id, { role: 'assistant', status: 'done' });
+  const raw = JSON.stringify({ state: 'cloning', starting: true, card: { type: 'design-round' }, more: { type: 'run-question' } });
+  getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(raw, broken.id);
+  const cards = appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [
+    { kind: 'text', text: 'one of each' },
+    { kind: 'tool', id: 'tool_1', state: 'cloning', starting: true, card: { type: 'clone' } },
+    { kind: 'card', id: 'card_0000d001', state: 'cloning', card: { type: 'clone', url: 'u' } },
+    { kind: 'card', id: 'card_0000d002', state: 'proposed', card: { type: 'run-question', run: 'p' } },
+    { kind: 'card', id: 'card_0000d003', state: 'running', card: { type: 'design-round', buildId: 'b1' } },
+    { kind: 'card', id: 'card_0000d004', state: 'proposed', card: { brief: 'b' }, starting: true },
+  ] });
+  assert.equal(sweepCloningCards({ text: 'cut short' }), 1);
+  assert.equal(sweepRunQuestionCards(), 1);
+  assert.equal(sweepDesignRoundCards((id) => (id === 'b1' ? 'interrupted' : null)), 1);
+  assert.equal(sweepStartingCards(), 1);
+  const [text, tool, clone, question, round, run] = getMessage(cards.id).blocks;
+  assert.deepEqual([text, tool], [{ kind: 'text', text: 'one of each' }, { kind: 'tool', id: 'tool_1', state: 'cloning', starting: true, card: { type: 'clone' } }], 'only a card is swept');
+  assert.deepEqual([clone.state, clone.error, clone.card], ['failed', 'cut short', { type: 'clone', url: 'u', result: { ok: false, code: 'failed', error: 'cut short' } }]);
+  assert.deepEqual([question.state, question.card.reason], ['closed', 'restart']);
+  assert.equal(round.state, 'interrupted');
+  assert.deepEqual([run.state, run.starting, run.held.code], ['proposed', null, 'refused']);
+  assert.equal(getDb().prepare('SELECT blocks FROM ask_messages WHERE id = ?').get(broken.id).blocks, raw, 'the unreadable value is left as it was');
 });
 
 test('attachments: text under askRoot/<thread>/att/<id>.txt, binary raw under <id>.<ext> with kind/mime; thread-scoped reads, byte totals, text readers refuse binaries', async () => {
@@ -1178,6 +1204,29 @@ test('the list row names the active design, else the newest', () => {
   const elsewhere = createDesign({ kind: 'web', title: 'Elsewhere', threadId: createThread({ title: 'another chat' }).id });
   setActiveDesign(t.id, elsewhere.id);
   assert.equal(row().designId, newer.id, 'a pick naming another chat\'s design: the newest of this chat');
+});
+
+test('updateCardBlock: which card types take a card sub-patch, one by one', () => {
+  const t = createThread();
+  let seq = 0;
+  const takes = (type, more = {}) => {
+    seq += 1;
+    const id = `card_${String(seq).padStart(8, '0')}`;
+    appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', card: { ...(type ? { type } : {}), keep: 1, ...more } }] });
+    const { card, state } = updateCardBlock(t.id, id, { state: 'applied', card: { added: 2 } });
+    assert.equal(state, 'applied', `${type}: the state is patched on every card`);
+    assert.equal(card.keep, 1, `${type}: the other keys stay`);
+    return card.added === 2;
+  };
+  for (const type of ['schedule', 'model', 'web', 'script-approval', 'workspace', 'actions', 'mcp', 'proxy', 'environment', 'clone', 'project',
+    'metrics', 'policy', 'away', 'workflow', 'command', 'question', 'run-question', 'receipt', 'run-stop', 'pull-request', 'changes', 'sequence-stop',
+    'scope-switch', 'canvas-edit', 'workflow-build', 'agent-draft', 'script-draft', 'design-round', 'design-questions', 'design-sound', 'design-gate']) {
+    assert.equal(takes(type), true, `${type} takes a sub-patch`);
+  }
+  assert.equal(takes('progress', { fix: { prUrl: 'u' } }), true, 'the card of a pull request fix run');
+  for (const type of [null, 'progress', 'run-sequence', 'ship', 'route', 'req-change', 'files', 'a-new-kind']) {
+    assert.equal(takes(type), false, `${type || 'a run card'} keeps its card as it was proposed`);
+  }
 });
 
 test('cards: a design-gate card takes a card sub-patch (the gate fields and designId)', () => {

@@ -8,13 +8,14 @@
 import { refFromHref, refsInText, REFS_MAX } from '../../src/shared/chip-refs.mjs';
 import { runPill, TERMINAL_RUN_STATUS } from './ask-run-card.mjs';
 import { textNodes } from './ask-file-links.mjs';
+import { h as make } from './dom.mjs';
+import { strokeSvg } from './icons.mjs';
 
 /** A resolved ref is asked again after this long (on the next render; the server's own cache answers it). */
 export const CHIP_TTL_MS = 60_000;
 /** An unfinished run this tab gets no frames for is re-read this often while its chip is on screen. */
 export const CHIP_REHYDRATE_MS = 30_000;
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const SKIP = new Set(['A', 'CODE', 'PRE']);             // never chip-ify code, or a link's own words
 const RING = 'a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0';
 /** 24-grid stroked glyphs (module literals only — never data). */
@@ -80,7 +81,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
   const info = new WeakMap();     // chip or candidate element -> { ref, fallback, parts }
   let sendQueued = false, repaintQueued = false, missed = false, timer = null, unsub = null, dead = false;
 
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   // Write a property only when it changes: the run store repaints on every frame of any run, and a rewritten
   // textContent swaps the text node, which collapses a selection the reader holds inside a chip.
   const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
@@ -94,13 +95,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
   // app.js hides a whole page with the .hidden class (showView), a part of one with [hidden]: the run cards' rule.
   const shown = (el) => !!el && el.isConnected && !(el.closest && el.closest('.hidden, [hidden]'));
 
-  function glyph(name) {
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    for (const [k, v] of [['class', 'ask-ref-ic'], ['width', '14'], ['height', '14'], ['viewBox', '0 0 24 24'], ['fill', 'none'],
-      ['stroke', 'currentColor'], ['stroke-width', '1.9'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
-    for (const d of GLYPHS[name] || GLYPHS.ref) { const p = doc.createElementNS(SVG_NS, 'path'); p.setAttribute('d', d); svg.appendChild(p); }
-    return svg;
-  }
+  const glyph = (name) => strokeSvg(doc, GLYPHS[name] || GLYPHS.ref, { size: 14, stroke: 1.9, cls: 'ask-ref-ic' });
 
   /** The run's snapshot: the live lineage from the store (as the run cards read it), else the resolve answer. */
   function runSnap(ref, r) {

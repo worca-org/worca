@@ -1295,7 +1295,7 @@ test('§5.1: no containment warning AT/below projectsRoot, nor per member when p
       const rr = await mkRunRoot('pidcontain2');
       const rc = await assemble({
         runRoot: rr, isWorkspace: true, projectsRoot: proot,
-        // projectDir === projectsRoot exactly: `isUnder` treats equality as inside.
+        // projectDir === projectsRoot exactly: `pathInside` treats equality as inside.
         members: [{ projectKey: 'k1', projectName: 'AtRoot', projectDir: proot, worktreeDir: join(rr, 'repos', 'k1') }],
       });
       assert.deepEqual(containment(rc.warnings), [], JSON.stringify(rc.warnings));

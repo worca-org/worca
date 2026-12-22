@@ -15,6 +15,7 @@ import { renderPolicySyncChip } from '../ui/public/team-policy-view.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { bootShell, loopFixture } from './helpers/workflows-shell.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const CSS = readStyleCss();
@@ -26,9 +27,22 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const rules = (sel) => [...CSS.matchAll(new RegExp(`(?:^|[}{\\s])${esc(sel)}\\{([^}]*)\\}`, 'gm'))].map((m) => m[1]);
 const ONE_SENTENCE = (t) => t.length <= 140 && !/[.!?]\s+\S/.test(t.trim().replace(/[.!?]$/, ''));
 
-test('Workflows: the node toolbar, error chip and chat dock use .btn; Save is not washed out', () => {
-  const shell = read('ui/public/workflows/shell.mjs');
-  assert.match(shell, /h\('button', `wfv-tbb btn btn-quiet btn-sm\$\{iconName && !text \? ' btn-icon wfv-tbi' : ''\}`\)/);
+test('Workflows: the node toolbar, error chip and chat dock use .btn; Save is not washed out', async () => {
+  const s = await bootShell({ template: loopFixture() });
+  const drawn = [];
+  for (const sel of [{ kind: 'node', id: s.c.template().nodes.find((n) => n.kind === 'agent').id },
+    { kind: 'wire', id: s.c.template().wires.find((w) => s.c.view.isLoopWire(w.id)).id }]) {
+    s.c.select(sel);
+    drawn.push(...s.doc.querySelectorAll('.wfv-tb button'));
+  }
+  const iconOnly = drawn.filter((b) => !b.textContent.trim());
+  assert.ok(iconOnly.length >= 2 && iconOnly.length < drawn.length, 'both kinds of button are drawn');
+  for (const b of drawn) {
+    const bare = iconOnly.includes(b);
+    assert.deepEqual([...b.classList].sort(), ['btn', ...(bare ? ['btn-icon'] : []), 'btn-quiet', 'btn-sm', 'wfv-tbb', ...(bare ? ['wfv-tbi'] : [])], b.dataset.tb);
+    assert.equal(b.type, 'button');
+    if (bare) assert.ok(b.title && b.getAttribute('aria-label') === b.title && b.firstElementChild.tagName === 'svg', `${b.dataset.tb}: an icon with a name`);
+  }
   assert.match(html, /<button type="button" class="btn btn-sm btn-danger wfv-errchip" id="wfv-errors" hidden/);
   const dock = read('ui/public/workflows/chat-dock.mjs');
   assert.match(dock, /h\('button', 'btn btn-sm btn-quiet wfc-sel'\)/);
@@ -107,7 +121,7 @@ test('Models: shared filter chips, one group card per harness with a row-button 
   const t = list.querySelector('.mdl-grp[data-engine="claude"] .mdl-grp-toggle');
   assert.deepEqual([...t.classList], ['row-btn', 'mdl-grp-toggle']);
   assert.equal(t.querySelector('.mdl-grp-title').textContent, 'Claude Code');
-  assert.deepEqual([...list.querySelector('.mdl-grp-more').classList], ['btn', 'btn-quiet', 'btn-sm', 'btn-icon', 'mdl-grp-more']);
+  assert.deepEqual([...list.querySelector('.mdl-grp-more').classList].sort(), ['btn', 'btn-icon', 'btn-quiet', 'btn-sm', 'mdl-grp-more']);
   assert.doesNotMatch(CSS, /\[data-view="models"\][^{]*\{[^}]*max-width/);
   assert.doesNotMatch(CSS, /\.mv-[\w-]+[^{]*\{[^}]*text-transform:uppercase/);
   assert.match(CSS, /\.info-tip\{[^}]*width:28px;height:28px;flex:0 0 28px;/);
@@ -136,7 +150,7 @@ test('Team policy: sentence-case labels, a sans sync chip, grey "not installed",
   assert.match(src, /missing: \['grey', 'not installed'\]/);
   assert.match(src, /'not-installed': \['grey', 'Not installed'/);
   assert.match(src, /h\(doc, 'span', 'badge slate', 'Team policy'\)/);
-  assert.doesNotMatch(src, /h\(doc, 'button', '(?:linkish|tp-unset|tp-chip-rm)/, 'linkish stays only on the a.tp-open-page link');
+  assert.doesNotMatch(src, /(?:h\(doc, 'button', |\bbutton\([^;]*?\bcls: )'(?:linkish|tp-unset|tp-chip-rm)/, 'linkish stays only on the a.tp-open-page link');
   assert.doesNotMatch(src, /['"`]\+ ?[A-Za-z]/, 'no typed plus, lowercase "+ add" included');
   assert.doesNotMatch(src, /'✕'/);
   assert.match(CSS, /\.tp-kind\{display:inline-flex;padding:0 6px;\}/);

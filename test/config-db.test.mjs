@@ -13,7 +13,9 @@ import {
   setStep, addCustomModel, removeCustomModel,
   setNodeModel, setFeedbackCycles, setActiveWorkflow, resolveRunConfig,
   readPrRemotePrefs, setPrRemotePrefs,
-  readTeamMetricsPrefs, writeTeamMetricsPrefs,
+  readTeamMetricsPrefs, writeTeamMetricsPrefs, readTeamPolicyPrefs, writeTeamPolicyPrefs, readTeamRepo, writeTeamRepo,
+  readProjectActions, writeProjectActions, readActionsMeta, writeActionsMeta, readProjectExecEnv, updateProjectExecEnv,
+  readNightModePrefs, writeNightModePrefs, readSyncPrefs, writeSyncPrefs, readProjectDefaultTags, writeProjectDefaultTags,
 } from '../src/core/config.mjs';
 import { PREDEFINED_MODELS, CODEX_BUILTIN_MODELS } from '../src/core/config.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
@@ -351,4 +353,90 @@ test('team-metrics prefs round-trip through project_config.extra, hidden from re
     teamMetrics: { enabled: true, remote: 'origin', headSha: 'abc123', disabledAt: '2026-09-16T00:00:00Z' },
     prRemotes: { pushRemote: 'origin', baseRemote: 'upstream' },
   });
+});
+
+/** The whole stored `extra` of a project, or null without a row. */
+const extraOf = (key) => {
+  const row = getDb().prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
+  return row ? JSON.parse(row.extra) : null;
+};
+const storeExtra = (key, extra) => getDb().prepare(`
+  INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, '{}', '[]', NULL, ?)
+  ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra`).run(key, JSON.stringify(extra));
+const EMPTY_ENV = { config: {}, spec: null, builds: {} };
+
+test('project prefs: every reader and writer refuses a folder path and leaves no row', async () => {
+  const dir = await freshProject();
+  const calls = {
+    readTeamMetricsPrefs, readTeamPolicyPrefs, readTeamRepo, readProjectActions, readActionsMeta, readProjectExecEnv,
+    readNightModePrefs, readSyncPrefs, readProjectDefaultTags,
+    writeTeamMetricsPrefs: (k) => writeTeamMetricsPrefs(k, { enabled: true }),
+    writeTeamPolicyPrefs: (k) => writeTeamPolicyPrefs(k, { enabled: true }),
+    writeTeamRepo: (k) => writeTeamRepo(k, 'acme/shop'),
+    // A bad body too: the refusal of the key comes first.
+    writeProjectActions: (k) => writeProjectActions(k, { actions: [{ id: 'x', kind: 'daemon', cmd: 'a' }] }),
+    writeActionsMeta: (k) => writeActionsMeta(k, { lastSetupMs: 1 }),
+    updateProjectExecEnv: (k) => updateProjectExecEnv(k, (rec) => { rec.spec = {}; }),
+    writeNightModePrefs: (k) => writeNightModePrefs(k, { spendCapUsd: 3 }),
+    writeSyncPrefs: (k) => writeSyncPrefs(k, { remote: 'origin' }),
+    writeProjectDefaultTags: (k) => writeProjectDefaultTags(k, ['kind:spike']),
+  };
+  await checkRows(Object.entries(calls).map(([name, call]) => ({ name, run: () => {
+    assert.throws(() => call(dir), { name: 'TypeError', message: /project prefs take a projectKey\(\), not .*Did you pass a directory\?/ });
+  } })));
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM project_config').get().n, 0, 'nothing was written');
+});
+
+test('project prefs: a write changes its own key only, and an emptied key goes', async () => {
+  const other = { webUiTesting: { enabled: true } };
+  const rows = [
+    { key: 'teamMetrics', write: (k) => writeTeamMetricsPrefs(k, { b: 2 }), stored: { a: 1 }, next: { a: 1, b: 2 }, returns: { a: 1, b: 2 } },
+    { key: 'teamPolicy', write: (k) => writeTeamPolicyPrefs(k, { b: 2 }), stored: { a: 1 }, next: { a: 1, b: 2 }, returns: { a: 1, b: 2 } },
+    { key: 'actionsMeta', write: (k) => writeActionsMeta(k, { b: 2 }), stored: { a: 1 }, next: { a: 1, b: 2 } },
+    { key: 'prRemotes', write: (k, dir) => setPrRemotePrefs(dir, { pushRemote: 'fork' }), stored: { pushRemote: 'origin', baseRemote: 'upstream' }, next: { pushRemote: 'fork', baseRemote: null } },
+    { key: 'teamRepo', write: (k) => writeTeamRepo(k, 'acme/shop'), stored: 'acme/old', next: 'acme/shop' },
+    { key: 'teamRepo', emptied: true, write: (k) => writeTeamRepo(k, null), stored: 'acme/old' },
+    { key: 'runTags', write: (k) => writeProjectDefaultTags(k, ['kind:spike']), stored: { defaults: ['kind:old'] }, next: { defaults: ['kind:spike'] }, returns: ['kind:spike'] },
+    { key: 'runTags', emptied: true, write: (k) => writeProjectDefaultTags(k, []), stored: { defaults: ['kind:old'] }, returns: [] },
+    { key: 'sync', write: (k) => writeSyncPrefs(k, { remote: null, beforeRun: false }), stored: { remote: 'origin', onDiverged: 'ask' }, next: { onDiverged: 'ask', beforeRun: false }, returns: { onDiverged: 'ask', beforeRun: false } },
+    { key: 'sync', emptied: true, write: (k) => writeSyncPrefs(k, { remote: null }), stored: { remote: 'origin' }, returns: null },
+    { key: 'nightMode', write: (k) => writeNightModePrefs(k, { maxDecisions: 5, __unset: ['strategy'] }), stored: { strategy: 'weights', enabled: true }, next: { enabled: true, maxDecisions: 5 }, returns: { enabled: true, maxDecisions: 5 } },
+    { key: 'nightMode', emptied: true, write: (k) => writeNightModePrefs(k, { __unset: ['strategy'] }), stored: { strategy: 'weights' }, returns: null },
+    { key: 'nightMode', emptied: true, write: (k) => writeNightModePrefs(k, null), stored: { strategy: 'weights' }, returns: null },
+  ];
+  await checkRows(rows.map(({ key: name, emptied, write, stored, next, returns }, i) => ({ name: `${i}: ${name}${emptied ? ', emptied' : ''}`, run: async () => {
+    const dir = await freshProject();
+    const key = projectKey(dir);
+    storeExtra(key, { ...other, [name]: stored });
+    assert.deepEqual(await write(key, dir), returns);
+    assert.deepEqual(extraOf(key), emptied ? other : { ...other, [name]: next });
+  } })));
+});
+
+test('project prefs: a stored list or text is no record, and the next write makes one', async () => {
+  const names = ['teamMetrics', 'teamPolicy', 'actionsMeta', 'nightMode', 'sync', 'execEnvProject', 'teamRepo', 'runTags'];
+  await checkRows([['x'], 'text', null].map((junk) => ({ name: JSON.stringify(junk), run: async () => {
+    const key = projectKey(await freshProject());
+    storeExtra(key, Object.fromEntries(names.map((n) => [n, junk])));
+    assert.equal(readTeamMetricsPrefs(key), null);
+    assert.equal(readTeamPolicyPrefs(key), null);
+    assert.equal(readNightModePrefs(key), null);
+    assert.equal(readSyncPrefs(key), null);
+    assert.deepEqual(readProjectExecEnv(key), EMPTY_ENV);
+    assert.equal(readTeamRepo(key), junk === 'text' ? 'text' : null);
+    assert.deepEqual(readProjectDefaultTags(key), []);
+    assert.equal(readActionsMeta(key).lastSetupMs, undefined);
+    writeTeamMetricsPrefs(key, { record: true });
+    writeTeamPolicyPrefs(key, { enabled: true });
+    writeActionsMeta(key, { lastSetupMs: 7 });
+    writeSyncPrefs(key, { remote: 'origin' });
+    assert.equal(readTeamMetricsPrefs(key).record, true);
+    assert.equal(readTeamPolicyPrefs(key).enabled, true);
+    assert.equal(readActionsMeta(key).lastSetupMs, 7);
+    assert.equal(readSyncPrefs(key).remote, 'origin');
+    if (junk !== 'text') return;
+    const { teamMetrics, teamPolicy, actionsMeta, sync } = extraOf(key);
+    assert.deepEqual([teamMetrics, teamPolicy, actionsMeta, sync],
+      [{ record: true }, { enabled: true }, { lastSetupMs: 7 }, { remote: 'origin' }], 'the letters of a text are no fields');
+  } })));
 });

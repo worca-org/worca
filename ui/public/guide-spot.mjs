@@ -118,7 +118,8 @@ export function createGuideSpot({
   layer.append(ring, balloon);
   doc.body.appendChild(layer);
 
-  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };
+  // An Escape a pop-up above the guide took (modal-guard.mjs) is not the guide's.
+  const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); dismiss(); } };
   doc.addEventListener('keydown', onKey);
   // The user's own scrolling (wheel, touch, paging keys, a scrollbar drag — any scroll that is not
   // the tail of the guide's own glide) — after it, the guide never re-scrolls.

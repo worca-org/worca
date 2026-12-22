@@ -7,10 +7,8 @@ import {
   PENDING_KINDS, readTray, addTrayItem, removeTrayItem, trayDirection, findQuote, shortText, normText,
   diffCommentBody, quoteOfCommentBody, openFixComments, fixRunRequest,
 } from './pinpoint-model.mjs';
-
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
 /** The text nodes under `root`, in order. */
 function textNodes(doc, root) {

@@ -6,6 +6,7 @@
 import { readStoreMeta, projectDirOfRow } from './artifacts.mjs';
 import { roundsOf, roundOrigin } from './run-rounds.mjs';
 import { runLanding, changesCardVerb } from '../shared/run-landing.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 import { proseHead } from './ask/redact.mjs';
 
 export { runLanding, changesCardVerb };
@@ -17,7 +18,6 @@ const startError = (r) => ({ ok: false, status: r.status, error: (r.body && r.bo
 
 // ---- the facts runLanding reads, from the DB. `deps` = the server's readers: { findPipelineRowById, readPrState,
 // readRunTags, readRunLabels }.
-const FINISHED = new Set(['done', 'stopped', 'error']);
 const LIVE_ROUND = new Set(['running', 'starting', 'paused']);
 const parse = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 const tagsOf = (deps, pid) => { try { return (pid && deps.readRunTags(pid)) || []; } catch { return []; } };
@@ -31,7 +31,7 @@ export function runLandingFacts(pipelineId, deps) {
   if (!row || row.target === 'workspace') return null;
   const rounds = roundsOf([row.id]).get(row.id) || [];
   return { feature: null, run: { pipelineId: row.id, title: row.title || 'this run', status: row.status, projectDir: row.is_test ? projectDirOfRow(row) : readStoreMeta(row.project_key)?.path ?? null,
-    finished: FINISHED.has(row.status) && !rounds.some((r) => LIVE_ROUND.has(r.status)),
+    finished: ENDED_SET.has(row.status) && !rounds.some((r) => LIVE_ROUND.has(r.status)),
     branch: parse(row.branch), pr: deps.readPrState(row.id), rounds: 1 + rounds.length, tags: tagsOf(deps, row.id), labels: labelsOf(deps, row.id),
     guardrailsId: row.guardrails_id || null } };
 }

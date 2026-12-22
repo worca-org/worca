@@ -8,11 +8,12 @@
 import { buildChatReceipt } from '../chat/question.mjs';
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
 import { kindWord } from './library.mjs';
+import { h } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 const GATE_CODES = Object.freeze(['engine-gated', 'engine-refused']);
 const RECEIPTS = Object.freeze({ started: 'Design started', canceled: 'Not started', replaced: 'Replaced by a newer request' });
 
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The line a gate card shows with Design off (the route answers 404 then, so nothing here can be pressed). */
 export const DESIGN_GATE_OFF_LINE = 'A design waiting for your OK';
@@ -32,17 +33,12 @@ export function buildDesignGateCard(block, ctx) {
   let busy = false;
   let dialog = null;
 
-  const make = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
 
   function closeDialog() { if (dialog) { dialog.close(); dialog = null; } }
 
   function paint() {
-    const card = isObject(cur.card) ? cur.card : {};
+    const card = isObj(cur.card) ? cur.card : {};
     if (typeof ctx.enabled === 'function' && !ctx.enabled()) {
       el.replaceChildren(buildChatReceipt(doc, DESIGN_GATE_OFF_LINE));
       return;
@@ -79,7 +75,7 @@ export function buildDesignGateCard(block, ctx) {
         lock(false);
       } catch (e) {
         lock(false);
-        const gate = e && e.status === 409 && isObject(e.body) && GATE_CODES.includes(e.body.code) ? e.body : null;
+        const gate = e && e.status === 409 && isObj(e.body) && GATE_CODES.includes(e.body.code) ? e.body : null;
         if (gate) { open(gate); return; }
         say((e && e.message) || 'Could not start the design. Nothing was changed.');
       }

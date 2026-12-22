@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import {
   KIND_TITLES, kindTitle, questionTag, titleWithCount, badgeCount, readAlertSettings,
-  createAlerts, mountAlertsCard, ALERT_KEYS, BLOCKED_HINT, PAUSE_TITLES, pauseTitle, pauseTag,
+  createAlerts, mountAlertsCard, ALERT_KEYS, BLOCKED_HINT, pauseTitle, pauseTag,
   askCardTitle, askCardsIn,
 } from '../ui/public/alerts.mjs';
 
@@ -213,8 +213,9 @@ test('pause table: a usage limit, an error and a cost cap each have a title; a m
   for (const r of ['cost_pipeline', 'cost_total', 'cost_pipeline_policy', 'cost_total_policy']) assert.equal(pauseTitle(r), 'Worca: Cost cap reached', r);
   assert.equal(pauseTitle('night_guardrail'), 'Worca: Night guardrail reached');
   assert.equal(pauseTitle('terminated'), 'Worca: Run paused when worca was stopped');
+  assert.equal(pauseTitle('time_limit'), 'Worca: A step hit its time limit');
+  assert.equal(pauseTitle('model_confirm'), 'Worca: Confirm the model to continue');
   for (const r of [null, undefined, '', 'drain', 'toString']) assert.equal(pauseTitle(r), null, String(r));
-  assert.ok(Object.isFrozen(PAUSE_TITLES));
   assert.equal(pauseTag('r1'), 'worca:r1:pause');
 });
 

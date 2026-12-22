@@ -14,6 +14,9 @@ import { ATTACH_MAX_FILES, bytesToBase64, carriesFiles, checkAttachment, createP
 import { chatEngineOf, engineOfEntry, engineNotReady, pickerEngineName, needsHarness, SET_UP_HARNESS } from '../../../ui/public/ask-engine.mjs';
 import { createThreadModel } from '../../../ui/public/ask-model.mjs';
 import { createMarkdownRenderer } from '../../../ui/public/ask-markdown.mjs';
+import { button } from '../../../ui/public/dom.mjs';
+import { echoAttachments } from '../../../ui/public/chat/surface-client.mjs';
+import { appendDraftText, buildQuoteChip, coerceEffort, iconButton, sizeInput } from '../../../ui/public/ask/composer-parts.mjs';
 import * as V from './sidebar-view.mjs';
 
 const doc = document;
@@ -113,8 +116,8 @@ function setDraft(v) { st.draft = v; saveDraft(); }
 addEventListener('pagehide', () => { clearTimeout(draftTimer); try { api.storage.session.set({ [draftKey()]: st.draft })?.catch?.(() => {}); } catch { /* closing */ } });
 /** Append Pinpoint's wording to the draft without losing what is typed (ask-panel.mjs appendToComposer). */
 function appendToDraft(text) {
-  setDraft(V.appendDraftText(st.draft, text));
-  if (el) { el.input.value = st.draft; V.fitInput(el.input); try { el.input.selectionStart = el.input.selectionEnd = el.input.value.length; } catch { /* closed */ } }
+  setDraft(appendDraftText(st.draft, text));
+  if (el) { el.input.value = st.draft; sizeInput(el.input); try { el.input.selectionStart = el.input.selectionEnd = el.input.value.length; } catch { /* closed */ } }
 }
 
 // ---- connection & pairing ---------------------------------------------------------------------------------------
@@ -258,7 +261,7 @@ async function openSocket() {
     let f = null;
     try { f = JSON.parse(ev.data); } catch { return; }
     // A fresh socket forgot every subscription and may have missed frames, including an ask-done (review M6a). Re-sync
-    // over REST like ask-panel.mjs onHello → resync() (:5392): openThread re-fetches the snapshot, rebuilds the
+    // over REST like ask-panel.mjs onHello → resync(): openThread re-fetches the snapshot, rebuilds the
     // model and re-subscribes (the server replays a job only while it is still in askJobs).
     if (f.type === 'hello') { if (st.threadId) void openThread(st.threadId).catch(reportLoadError); return; }
     // A title lands for ANY of this user's threads (AskTurn._kickoffTitle → broadcast; extension sockets get every ask-*
@@ -300,7 +303,7 @@ async function onPairingEnded() {
   await probe();   // no token → Connect; the fresh token → paired again
 }
 
-// Load generation, as ask-panel.mjs loadThread (:5155-5171): a hello resync and a user's switch can overlap; only the
+// Load generation, as ask-panel.mjs loadThread: a hello resync and a user's switch can overlap; only the
 // newest load may install its model (review m6).
 let loadGen = 0;
 
@@ -403,7 +406,7 @@ async function send() {
     if (quote) st.sentQuotes.set(r.userMessageId, quote);
     // A resync may have replaced the model meanwhile (its snapshot then already holds this message, and noteLocal…
     // dedupes by id); a switch away means this thread is not on screen.
-    if (st.model && st.threadId === threadId) st.model.noteLocalUserMessage({ id: r.userMessageId, text: body.text, attachments: V.echoAttachments(r.attachments) });   // kind → attKind (m8)
+    if (st.model && st.threadId === threadId) st.model.noteLocalUserMessage({ id: r.userMessageId, text: body.text, attachments: echoAttachments(r.attachments) });   // kind → attKind (m8)
     // A link in this message switched the No-project chat (docs/chat-home.md "Scope from a pasted link"): the pill
     // follows even when the ask-scope frame was missed. Only for the chat still open (review M1).
     const sw = r && r.scope;
@@ -415,7 +418,7 @@ async function send() {
     st.quote = null;
     st.files = st.files.filter((f) => !files.includes(f));   // sent; a chip added during the POST stays
     st.withText = false;           // the page-text chip is per message (Clarify: page-context-default)
-    if (el) { el.input.value = ''; V.fitInput(el.input); }   // an assignment fires no input event (m10)
+    if (el) { el.input.value = ''; sizeInput(el.input); }   // an assignment fires no input event (m10)
   } catch (err) {
     // Only the plain "turn in flight" 409 is "still replying". The engine-broker / credential-missing 409s carry a
     // code; 'thread is being deleted' has none but does not match /in flight/ (POST /api/ask/threads/:id/messages).
@@ -500,12 +503,6 @@ function wireDrop(target, overlay) {
   target.addEventListener('dragleave', (e) => { if (!carriesFiles(e.dataTransfer)) return; depth = Math.max(0, depth - 1); if (!depth) show(false); });
   target.addEventListener('drop', (e) => { if (!carriesFiles(e.dataTransfer)) return; e.preventDefault(); reset(); void addFiles(e.dataTransfer.files); });
   target.addEventListener('dragend', reset);
-}
-
-/** ask-panel.mjs coerceEffort: keep the effort when the model offers it, else high, else its first. */
-function coerceEffort(entry, effort) {
-  if (!entry || !Array.isArray(entry.efforts) || entry.efforts.includes(effort)) return effort;
-  return entry.efforts.includes('high') ? 'high' : entry.efforts[0];
 }
 
 /** D12: stored like Ask's worca-cc.ask.model; an open thread is PATCHed too (Ask's persistThreadPick). */
@@ -614,7 +611,7 @@ function setPhase(p) {
   const s = stateScreen();
   s.box.className = `wx-state wx-${kind}`;
   const row = V.make(doc, 'div', 'wx-state-actions');
-  const btn = (cls, label, fn) => { const b = V.make(doc, 'button', cls, label); b.type = 'button'; b.onclick = fn; row.append(b); };
+  const btn = (cls, label, onClick) => row.append(button(doc, label, { cls, onClick }));
   if (['unpaired', 'denied', 'expired'].includes(p)) btn('btn btn-primary', p === 'unpaired' ? 'Connect' : 'Ask again', () => void startPairing());
   if (p === 'offline' || p === 'loading') btn('btn', 'Try again', () => void probe());
   if (p === 'pairing') btn('btn', 'Open Worca', openInWorca);
@@ -658,7 +655,7 @@ function mountPaired() {
   // worca's Chat head New chat (ask-panel.mjs newChatPlus): the + right after the chat list.
   const newBtn = V.buildNewChatButton(doc, 'chat-head-btn', () => newChat());
   // Settings (D10): the same disclosure as the state screens, revealed under the head.
-  const settingsBtn = V.buildIconButton(doc, 'btn btn-quiet btn-icon chat-head-btn', 'Settings', V.ICON.settings, () => {
+  const settingsBtn = iconButton(doc, 'btn btn-quiet btn-icon chat-head-btn', 'Settings', V.ICON.settings, () => {
     settings.el.hidden = !settings.el.hidden;
     if (!settings.el.hidden) settings.el.open = true;
   });
@@ -689,7 +686,7 @@ function mountPaired() {
   wireDrop(convo, drop);
   el = { page, threads, settings, transcript, col, dock, drop, ...composer };
   el.input.value = st.draft;                                    // restore the draft (M4, D23)
-  requestAnimationFrame(() => V.fitInput(el.input));            // measured once laid out (m10)
+  requestAnimationFrame(() => sizeInput(el.input));            // measured once laid out (m10)
   new ResizeObserver(() => page.style.setProperty('--chat-dock-h', `${dock.offsetHeight}px`)).observe(dock);   // as ask-panel mirrors it
   patchHead();
   patchComposer();
@@ -756,7 +753,7 @@ function patchComposer() {
   if (!el.chipsKey || chipsKey.some((v, i) => v !== el.chipsKey[i])) {
     el.chipsKey = chipsKey;
     const chips = [];
-    if (st.quote) chips.push(V.buildQuoteChip(doc, st.quote, () => { st.quote = null; patchComposer(); el.input.focus(); }));
+    if (st.quote) chips.push(buildQuoteChip(doc, st.quote, () => { st.quote = null; patchComposer(); el.input.focus(); }));
     for (const f of st.files) chips.push(V.buildFileChip(doc, f, () => { st.files = st.files.filter((x) => x !== f); patchComposer(); el.input.focus(); }));
     chips.push(V.buildPageChip(doc, { title: st.tab && st.tab.title, readable: !!(st.tab && st.tab.readable), on: st.withText }, () => { st.withText = !st.withText; patchComposer(); }));
     el.chips.replaceChildren(...chips);

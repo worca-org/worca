@@ -5,8 +5,9 @@
 
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
 import { notify, cardAlert } from './feedback.mjs';
+import { h as node } from './dom.mjs';
+import { jsonResult, refusalText } from './http.mjs';
 
-const node = (doc, tag, cls, text) => { const el = doc.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
 const optionOf = (doc, value, label) => { const el = node(doc, 'option', null, label); el.value = value; return el; };
 const jsonOf = async (response) => { try { return await response.json(); } catch { return null; } };
 
@@ -124,13 +125,10 @@ export async function mountWorkspacePrSetting(host, { workspaceId, fetchFn = (ur
     host.append(node(doc, 'h3', null, 'Pull requests'), row, save);
     save.addEventListener('click', async () => {
       cardAlert(host, null);
-      let response; let body;
-      try {
-        response = await fetchFn(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ 'pr.open': select.value || null }) });
-        body = await jsonOf(response);
-      } catch (error) { cardAlert(host, { title: 'Not saved', detail: error?.message || 'Worca did not answer.' }); return; }
-      if (!response.ok) { cardAlert(host, { title: 'Not saved', detail: body?.error || `The server answered ${response.status}.` }); return; }
-      paint(body);
+      const { ok, status, data } = await jsonResult('PATCH', url, { 'pr.open': select.value || null }, { fetch: fetchFn });
+      if (!ok) { cardAlert(host, { title: status ? 'Not saved' : 'It may not have been saved', detail: refusalText(status, data) }); return; }
+      if (!data.own || !data.effective) { cardAlert(host, { title: 'It may not have been saved', detail: 'The answer cannot be read. Reload the page to see the setting as it is.' }); return; }
+      paint(data);
       notify({ tone: 'ok', title: 'Saved', detail: 'New runs of this workspace use it.' }, { doc });
     });
   };

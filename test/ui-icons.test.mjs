@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
-import { ICONS, icon, iconSvg } from '../ui/public/icons.mjs';
+import { ICONS, icon, iconSvg, strokeSvg } from '../ui/public/icons.mjs';
 import { HOME_ICONS, homeIcon } from '../ui/public/chat/home-icons.mjs';
 
 test('every icon is a 2px round-capped stroke on a 24x24 box, aria-hidden', () => {
@@ -47,6 +47,45 @@ test('stepped-out is the walking person (the away badge, the away row); away sta
 
 test('an unknown or inherited name renders an empty box, as homeIcon did', () => {
   for (const name of ['nope', 'constructor']) assert.doesNotMatch(iconSvg(name), /<path/, name);
+});
+
+test('icon and iconSvg take a size or an options bag: the stroke and the fill change, the drawing does not', () => {
+  const doc = new JSDOM('<body></body>').window.document;
+  assert.equal(iconSvg('x', { size: 14 }), iconSvg('x', 14), 'a bag with only a size is the size');
+  assert.equal(iconSvg('x', {}), iconSvg('x'), 'an empty bag is the default size and stroke');
+  assert.equal(iconSvg('x', { size: 14, stroke: 1.8 }), iconSvg('x', 14).replace('stroke-width="2"', 'stroke-width="1.8"'));
+  assert.equal(iconSvg('x', { size: 14, fill: 'currentColor' }), iconSvg('x', 14).replace('fill="none"', 'fill="currentColor"'));
+  assert.equal(iconSvg('x', { size: 0 }), iconSvg('x', 16), 'a size that is no size is 16');
+  const span = icon(doc, 'x', { size: 13, stroke: 2.2 }, 'my-ic');
+  assert.deepEqual([span.className, span.style.width, span.style.height], ['my-ic', '13px', '13px']);
+  const svg = span.querySelector('svg');
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('stroke-width')], ['13', '2.2']);
+  assert.equal(svg.innerHTML, ICONS.x);
+});
+
+test('strokeSvg: a bare svg on the same 24x24 box, sized and stroked by its options', () => {
+  const doc = new JSDOM('<body></body>').window.document;
+  const s = strokeSvg(doc, 'M6 9l6 6 6-6', { size: 13, stroke: 2.2, cls: 'chev' });
+  assert.equal(s.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.deepEqual(Object.fromEntries([...s.attributes].map((a) => [a.name, a.value])), { class: 'chev', width: '13', height: '13',
+    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  assert.equal(s.innerHTML, '<path d="M6 9l6 6 6-6"></path>');
+  assert.equal(s.firstChild.namespaceURI, s.namespaceURI);
+  const plain = strokeSvg(doc, 'M0 0h1');
+  assert.equal(plain.getAttribute('stroke-width'), '2');
+  for (const none of ['width', 'height', 'class']) assert.equal(plain.hasAttribute(none), false, `${none}: the stylesheet decides`);
+});
+
+test('strokeSvg: a shape is an icon name, a path or a list of them, in order; a text is never markup', () => {
+  const doc = new JSDOM('<body></body>').window.document;
+  assert.equal(strokeSvg(doc, 'x').innerHTML, ICONS.x, 'a name draws the set\'s icon');
+  assert.equal(strokeSvg(doc, ['M0 0h1', 'more', 'M0 1h1']).innerHTML, `<path d="M0 0h1"></path>${ICONS.more}<path d="M0 1h1"></path>`);
+  assert.equal(strokeSvg(doc, []).childNodes.length, 0, 'an empty list is the frame alone');
+  const odd = strokeSvg(doc, '"><b>x</b>');
+  assert.equal(odd.childElementCount, 1);
+  assert.equal(odd.firstChild.getAttribute('d'), '"><b>x</b>');
+  assert.equal(strokeSvg(doc, 'constructor').firstChild.getAttribute('d'), 'constructor', 'an inherited name is no icon');
 });
 
 test('home-icons is the same set; homeIcon keeps its sized, aria-hidden chat-ic span', () => {

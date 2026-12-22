@@ -7,13 +7,7 @@
 
 import { makeSwitch } from './switch.mjs';
 import { chip } from './flags.mjs';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 const EVENTS = [
   ['question', 'Approval / question needed', 'a pipeline is blocked waiting on you (the one to keep on)'],

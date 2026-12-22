@@ -30,6 +30,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { sleep } from './async-util.mjs';
 import { worcaHome } from './projects.mjs';
 
 export const DEFAULT_UI_PORT = 4317;
@@ -223,8 +224,6 @@ export async function callUi(path, { method = 'GET', body, signal } = {}) {
   let data = null; try { data = JSON.parse(res.text); } catch { /* not JSON */ }
   return { status: res.status, ok: res.ok, data };
 }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Poll until probeUi reports `state` (or any of `states`), or give up after timeoutMs. */
 export async function waitForUiState({ host, port, states, timeoutMs = 10000, intervalMs = 100 } = {}) {

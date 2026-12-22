@@ -6,7 +6,8 @@
 // data-canvas-keys="off" (on #wfc), so typing never edits the graph. The worca orb (dot-orb.mjs) leads the input row: still
 // while idle, moving while a reply runs (thinking · a tool call · writing) — collapsed too — and right above it a
 // shimmering line says what the reply does (a chip over the pill while collapsed).
-import { icon } from '../icons.mjs';
+import { button, h as make } from '../dom.mjs';
+import { icon, strokeSvg } from '../icons.mjs';
 import { createComposerChatClient } from './chat-client.mjs';
 import { createDotOrbs, turnPhase } from '../dot-orb.mjs';
 import { bytesToBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from '../attach-files.mjs';
@@ -66,19 +67,15 @@ export const REPLY_PLACEHOLDER = 'Reply';
 export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn, sendWs, storage = null, renderMarkdown = null,
   actions = {}, canvas, projects = async () => [], workspaces = async () => [], stage = null, cluster = null, beside = [], confirm: confirmFn = null }) {
   const win = doc.defaultView || globalThis;
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const svg = (name) => {
-    const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '1.8'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
+    const s = strokeSvg(doc, [], { stroke: 1.8 });
     s.innerHTML = ICON[name];
     return s;
   };
   const iconBtn = (id, label, icon) => {
-    const b = h('button', 'btn btn-sm btn-quiet btn-icon wfc-ibtn');
-    b.type = 'button'; b.id = id; b.title = label; b.setAttribute('aria-label', label);
-    b.appendChild(svg(icon));
+    const b = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon wfc-ibtn', icon: svg(icon), title: label, label });
+    b.id = id;
     return b;
   };
   const reduced = () => Boolean(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches);

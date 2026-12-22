@@ -8,13 +8,13 @@ import { isValidPath, schemaAtPath } from './paths.mjs';
 import { checkDialect, validate, resolveAnswerSchema } from './schema.mjs';
 import { walkLayout } from './layout.mjs';
 import { autoAnswer, collectAnswer } from './answer.mjs';
+import { isObj } from '../is.mjs';
 
 export const FORM_ID_RE = /^[a-z][a-z0-9-]{0,47}$/;
 export const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const FORM_SURFACES = Object.freeze(['any', 'web']);
 const MAX_TITLE = 120;
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 const err = (path, code, message) => ({ path, code, message });
 
@@ -48,7 +48,7 @@ function valueErrors(item) {
   const w = item.widget;
   for (const [k, v] of Object.entries(item)) {
     if (TEXT_KEYS.has(k) && !isText(v)) out.push(`"${k}" must be text`);
-    if (MAP_KEYS.has(k) && !(isObject(v) && Object.values(v).every(isText))) out.push(`"${k}" is { value: text }`);
+    if (MAP_KEYS.has(k) && !(isObj(v) && Object.values(v).every(isText))) out.push(`"${k}" is { value: text }`);
   }
   if (isText(item.style) && Object.hasOwn(STYLES, w) && !STYLES[w].includes(item.style)) out.push(`"style" of "${w}" is one of: ${STYLES[w].join(', ')}`);
   if (item.mono !== undefined && typeof item.mono !== 'boolean') out.push('"mono" must be true or false');
@@ -56,22 +56,22 @@ function valueErrors(item) {
   if (item.envDefault !== undefined && !(isText(item.envDefault) && ENV_NAME_RE.test(item.envDefault))) out.push('"envDefault" is an environment variable NAME, e.g. ELEVENLABS_API_KEY');
   if (item.rows !== undefined && !(Number.isInteger(item.rows) && item.rows >= 1)) out.push('"rows" must be a whole number, 1 or more');
   if (item.options !== undefined) {
-    if (!isObject(item.options)) out.push('"options" is { from, value, label, description }');
+    if (!isObj(item.options)) out.push('"options" is { from, value, label, description }');
     else for (const k of Object.keys(item.options)) {
       if (!OPTION_KEYS.includes(k)) out.push(`"options" has no "${k}" key`);
       else if (!isText(item.options[k])) out.push(`"options.${k}" must be text`);
     }
   }
-  if (item.requires !== undefined && !(isObject(item.requires) && (item.requires.askCatalog === undefined
+  if (item.requires !== undefined && !(isObj(item.requires) && (item.requires.askCatalog === undefined
     || (Number.isInteger(item.requires.askCatalog) && item.requires.askCatalog >= 1)))) out.push('"requires" is { askCatalog: n }');
-  if (item.fallback !== undefined && !isObject(item.fallback)) out.push('"fallback" is a layout item');
+  if (item.fallback !== undefined && !isObj(item.fallback)) out.push('"fallback" is a layout item');
   if (w === 'group' && !Array.isArray(item.children)) out.push('"group" needs "children": a list of items');
   if (w === 'columns' && !(Array.isArray(item.columns) && item.columns.length > 0 && item.columns.every(Array.isArray))) out.push('"columns" is a non-empty list of item lists');
   if (w === 'tabs' && !(Array.isArray(item.tabs) && item.tabs.length > 0
-    && item.tabs.every((t) => isObject(t) && isText(t.label) && Array.isArray(t.children)))) out.push('"tabs" is a non-empty list of { label, children }');
+    && item.tabs.every((t) => isObj(t) && isText(t.label) && Array.isArray(t.children)))) out.push('"tabs" is a non-empty list of { label, children }');
   // a column may carry more (align, mono, format: the renderer's business) — only what P1 reads is held
   if ((w === 'table' || w === 'table-select') && item.columns !== undefined && !(Array.isArray(item.columns) && item.columns.length > 0
-    && item.columns.every((c) => isObject(c) && isText(c.key) && optText(c.label) && optText(c.unit)))) out.push('"columns" is a non-empty list of { key, label }');
+    && item.columns.every((c) => isObj(c) && isText(c.key) && optText(c.label) && optText(c.unit)))) out.push('"columns" is a non-empty list of { key, label }');
   return out;
 }
 
@@ -79,11 +79,11 @@ function valueErrors(item) {
  *  object there is no schema to hold it to, so it is let through. */
 function rowBindError(widget, schema, needsId) {
   if (schema.type === undefined) return null;
-  if (schema.type !== 'array' || !isObject(schema.items) || schema.items.type !== 'object') return `"${widget}" needs a list of objects`;
+  if (schema.type !== 'array' || !isObj(schema.items) || schema.items.type !== 'object') return `"${widget}" needs a list of objects`;
   const p = schema.items.properties;
   // required, not only declared: a row the agent may leave without an id cannot be ranked, picked or judged
   const required = Array.isArray(schema.items.required) ? schema.items.required : [];
-  if (needsId && isObject(p) && !(Object.hasOwn(p, 'id') && p.id.type === 'string' && required.includes('id'))) return `rows of "${widget}" need a required text "id"`;
+  if (needsId && isObj(p) && !(Object.hasOwn(p, 'id') && p.id.type === 'string' && required.includes('id'))) return `rows of "${widget}" need a required text "id"`;
   return null;
 }
 
@@ -99,7 +99,7 @@ function fromError(k, node, path, landed) {
   if (node.type === 'array') return many ? null : `${path} is one value, and this field is a list`;
   if (k === 'defaultFrom' && many) return `${path} is a list, and this field takes one value`;
   const leaf = landed.type === 'array' ? landed.items : landed;
-  if (!isObject(leaf) || leaf.type === undefined) return null;
+  if (!isObj(leaf) || leaf.type === undefined) return null;
   if (!Object.hasOwn(KIND, leaf.type)) return `${path} holds ${leaf.type === 'object' ? 'objects' : 'lists'}, not values`;
   if (Object.hasOwn(KIND, node.type) && KIND[leaf.type] !== KIND[node.type]) return `${path} is ${KIND[leaf.type]}, and this field is ${KIND[node.type]}`;
   return null;
@@ -137,13 +137,13 @@ function whenCycle(deps) {
 export function validateFormDef(def, { id } = {}) {
   const errors = [];
   if (id !== undefined && !FORM_ID_RE.test(String(id))) errors.push(err('', 'bad-id', `form id "${id}" must match ${FORM_ID_RE}`));
-  if (!isObject(def)) return { ok: false, errors: [...errors, err('', 'dialect', 'a form is an object')] };
+  if (!isObj(def)) return { ok: false, errors: [...errors, err('', 'dialect', 'a form is an object')] };
   if (!Number.isInteger(def.version) || def.version < 1) errors.push(err('version', 'dialect', '"version" is a positive integer'));
   if (typeof def.title !== 'string' || def.title.trim() === '' || def.title.length > MAX_TITLE) errors.push(err('title', 'dialect', `"title" is 1–${MAX_TITLE} characters`));
   if (def.surface !== undefined && !FORM_SURFACES.includes(def.surface)) errors.push(err('surface', 'dialect', '"surface" is "any" or "web"'));
 
   for (const side of ['data', 'answer']) {
-    if (!isObject(def[side]) || def[side].type !== 'object') { errors.push(err(side, 'dialect', `"${side}" is an object schema`)); continue; }
+    if (!isObj(def[side]) || def[side].type !== 'object') { errors.push(err(side, 'dialect', `"${side}" is an object schema`)); continue; }
     for (const e of checkDialect(def[side], { side })) errors.push(err(e.path ? `${side}.${e.path}` : side, e.code, e.message));
   }
   if (!Array.isArray(def.layout) || def.layout.length === 0) errors.push(err('layout', 'dialect', '"layout" is a non-empty list'));
@@ -152,7 +152,7 @@ export function validateFormDef(def, { id } = {}) {
   const props = def.answer.properties || {};
   // enumFrom / defaultFrom must point into the declared data
   (function paths(node, path) {
-    if (!isObject(node)) return;
+    if (!isObj(node)) return;
     for (const k of ['enumFrom', 'defaultFrom']) {
       if (node[k] === undefined) continue;
       const landed = schemaAtPath(node[k], def.data);
@@ -161,7 +161,7 @@ export function validateFormDef(def, { id } = {}) {
       else if (why) errors.push(err(path, 'bad-bind', `"${k}": ${why}`));
     }
     if (node.items) paths(node.items, `${path}[]`);
-    if (isObject(node.properties)) for (const [k, v] of Object.entries(node.properties)) paths(v, `${path}.${k}`);
+    if (isObj(node.properties)) for (const [k, v] of Object.entries(node.properties)) paths(v, `${path}.${k}`);
   })(def.answer, 'answer');
 
   const fields = new Set();
@@ -171,7 +171,7 @@ export function validateFormDef(def, { id } = {}) {
   let n = 0;
   walkLayout(def.layout, (raw, eff, parents) => {
     const at = `layout#${n += 1}`;
-    if (!isObject(raw) || typeof raw.widget !== 'string') { errors.push(err(at, 'dialect', 'a layout item is an object with a "widget"')); return; }
+    if (!isObj(raw) || typeof raw.widget !== 'string') { errors.push(err(at, 'dialect', 'a layout item is an object with a "widget"')); return; }
     if (!eff) { errors.push(err(at, 'unknown-widget', `"${raw.widget}" is not in the catalog and has no usable fallback`)); return; }
     if (!isKnownWidget(eff.widget)) return;
     for (const k of Object.keys(eff)) {
@@ -202,7 +202,7 @@ export function validateFormDef(def, { id } = {}) {
           fields.add(eff.field);
           whereOf.set(eff.field, at);
           // an ancestor's `when` hides this field too
-          deps.set(eff.field, new Set([eff, ...parents].flatMap((p) => (isObject(p) && isObject(p.when) ? Object.keys(p.when) : []))));
+          deps.set(eff.field, new Set([eff, ...parents].flatMap((p) => (isObj(p) && isObj(p.when) ? Object.keys(p.when) : []))));
         }
       }
     } else if (eff.field !== undefined) errors.push(err(at, 'unknown-field', `"${eff.widget}" does not collect a value`));
@@ -221,7 +221,7 @@ export function validateFormDef(def, { id } = {}) {
       }
     }
     if (eff.widget === 'compare') for (const k of ['before', 'after']) if (eff[k] === undefined) errors.push(err(at, 'bad-bind', `"compare" needs "${k}"`));
-    if (isObject(eff.options)) {
+    if (isObj(eff.options)) {
       const landed = isValidPath(eff.options.from) ? schemaAtPath(eff.options.from, def.data) : null;
       const why = landed ? rowBindError(eff.widget, landed, false) : null;
       if (!landed) errors.push(err(at, 'bad-bind', '"options.from" is not in the data schema'));
@@ -229,7 +229,7 @@ export function validateFormDef(def, { id } = {}) {
     }
     if (eff.suggest !== undefined && (!Array.isArray(eff.suggest) || !eff.suggest.every((x) => typeof x === 'string'))) errors.push(err(at, 'dialect', '"suggest" is a list of strings'));
     if (eff.when !== undefined) {
-      if (!isObject(eff.when) || Object.keys(eff.when).length === 0) errors.push(err(at, 'dialect', '"when" is { field: value }'));
+      if (!isObj(eff.when) || Object.keys(eff.when).length === 0) errors.push(err(at, 'dialect', '"when" is { field: value }'));
       else for (const [f, want] of Object.entries(eff.when)) {
         const shaped = isScalar(want) || (Array.isArray(want) && want.length > 0 && want.every(isScalar));
         if (!Object.hasOwn(props, f)) errors.push(err(at, 'unknown-field', `"when" names "${f}", which is not an answer property`));
@@ -257,7 +257,7 @@ export function validateFormDef(def, { id } = {}) {
   for (const f of def.answer.required || []) if (!fields.has(f)) errors.push(err(`answer.${f}`, 'unreachable', `required field "${f}" has no input in the layout`));
   if (errors.length) return { ok: false, errors };
 
-  if (!isObject(def.example)) return { ok: false, errors: [err('example', 'bad-example', 'a form ships an "example" of its data')] };
+  if (!isObj(def.example)) return { ok: false, errors: [err('example', 'bad-example', 'a form ships an "example" of its data')] };
   const ex = validate(def.data, def.example);
   if (!ex.ok) return { ok: false, errors: ex.errors.map((e) => err(`example.${e.path}`, 'bad-example', e.message)) };
   const auto = collectAnswer(def, resolveAnswerSchema(def.answer, def.example), autoAnswer(def, def.example));
@@ -269,13 +269,14 @@ export function validateFormDef(def, { id } = {}) {
 const reasonOf = (errors) => errors.slice(0, 3)
   .map((e) => (e.path ? `${e.path}: ${e.message}` : e.message).replace(/\s+/g, ' ').replace(/\.$/, '')).join('; ');
 
-/** A byte limit does not bound the stack: 64 KB holds 30 000 levels of `[`, and Node 22 overflows
+/** The depth cap of every form value: an agent's `ask` block here, its data and a posted answer in core's two gates.
+ *  A byte limit does not bound the stack: 64 KB holds 30 000 levels of `[`, and Node 22 overflows
  *  near 5 000 of them inside JSON.stringify, which is the size check itself. So depth is counted
  *  first, and a block past this is refused by name. No written form comes near: the fixtures are 10. */
-const MAX_JSON_DEPTH = 256;
+export const MAX_JSON_DEPTH = 256;
 
-/** Is `v` nested deeper than `max`? A work list, never recursion: this is what guards the stack. */
-function nestsDeeperThan(v, max) {
+/** Is `v` nested deeper than `max`? `v` itself is level 1. A work list, never recursion: this is what guards the stack. */
+export function nestsDeeperThan(v, max) {
   const todo = [[v, 1]];
   while (todo.length) {
     const [cur, depth] = todo.pop();
@@ -290,7 +291,7 @@ function nestsDeeperThan(v, max) {
  *  Never throws: a broken block costs the agent its forms, never the agent. */
 export function normalizeAskBlock(raw) {
   if (raw === undefined || raw === null) return { forms: {}, dropped: [] };
-  if (!isObject(raw) || !isObject(raw.forms)) return { forms: {}, dropped: [{ id: '*', reason: '"ask" is { forms: { <id>: <form> } }' }] };
+  if (!isObj(raw) || !isObj(raw.forms)) return { forms: {}, dropped: [{ id: '*', reason: '"ask" is { forms: { <id>: <form> } }' }] };
   if (nestsDeeperThan(raw, MAX_JSON_DEPTH)) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is nested deeper than ${MAX_JSON_DEPTH} levels` }] };
   // bytes, not UTF-16 units: a block of non-Latin text is up to three times its `.length`
   if (new TextEncoder().encode(JSON.stringify(raw)).length > ASK_LIMITS.askBlockBytes) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is larger than ${ASK_LIMITS.askBlockBytes} bytes` }] };

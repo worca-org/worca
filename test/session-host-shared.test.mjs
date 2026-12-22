@@ -174,8 +174,8 @@ const codexTurn = ({ thread = 'T1', usd = null, model = M } = {}) => {
   if (usd != null) out.at(-1).costUsd = usd;
   return out;
 };
-/** A Codex turn that ended without `turn.completed` (it failed, hit its cap, was stopped or paused) still ran: codex.mjs
- *  `settleUsage` reads its spend from the thread's rollout and hands it on as an error result, again with no turn count,
+/** A Codex turn that ended without `turn.completed` (it failed, hit its cap, was stopped or paused) still ran: codex.mjs's
+ *  `settle` reads its spend from the thread's rollout and hands it on as an error result, again with no turn count,
  *  before the spawn throws (test/codex-ask-adapter.test.mjs pins that side). */
 const codexSettled = ({ thread = 'T1', usd = null } = {}) => [...codexTurn({ thread }).slice(0, 2),
   { type: 'result', subtype: 'error_during_execution', isError: true, text: '', usage: { ...CU }, ...(usd == null ? {} : { costUsd: usd }) }];
@@ -797,7 +797,7 @@ test('a Codex turn stopped or paused books what codex settled as the spawn died;
   for (const [how, name] of [['stop', 'AbortError'], ['pause', 'PauseError']]) {
     const port = fakePort({ mock: false, engine: 'codex' });
     const [init, said, settled] = codexSettled({ usd: 0.4 });
-    // As runCodexProcess does: the kill ends the spawn, settleUsage hands on the turn's spend, then the spawn throws.
+    // As runCodexProcess does: the kill ends the spawn, `settle` hands on the turn's spend, then the spawn throws.
     const transport = (h) => new Promise((_, reject) => {
       h.onEvent(init);
       h.onEvent(said);

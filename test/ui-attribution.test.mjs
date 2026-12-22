@@ -389,7 +389,7 @@ async function schedules(whoami) {
     if (u.includes('/api/workspaces')) return ok({ workspaces: [] });
     return null;
   } });
-  // The rows' icons parse SVG through a global DOMParser (schedules-view.mjs svgIcon).
+  // The ring of a running row parses its SVG through a global DOMParser (schedules-view.mjs).
   Object.defineProperty(globalThis, 'DOMParser', { value: ctx.window.DOMParser, configurable: true, writable: true });
   go(ctx.window, 'schedules');
   await settle(ctx.window, 8);

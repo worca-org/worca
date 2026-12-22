@@ -6,6 +6,7 @@
 import { maskStoredSecret, speechConfig, resolveProviderSecret } from './settings.mjs';
 import { modelEnvRef, isUpstreamBaseUrl } from './model-env.mjs';
 import { encodeWav } from '../shared/speech.mjs';
+import { isMaskedEcho } from '../shared/is.mjs';
 
 export const SPEECH_KINDS = Object.freeze(['stt', 'tts']);
 export const MAX_TTS_CHARS = 4096;          // OpenAI's /audio/speech input cap
@@ -46,7 +47,7 @@ function endpoint(kind, typed) {
   for (const k of ['model', 'voice']) if (k in c && typeof t[k] === 'string' && t[k].trim()) c[k] = t[k].trim();
   if (kind === 'stt' && typeof t.language === 'string' && t.language.trim()) c.language = t.language.trim().toLowerCase();
   if (kind === 'tts' && t.speed !== undefined && t.speed !== '' && Number.isFinite(Number(t.speed))) c.speed = Number(t.speed);
-  const typedKey = typeof t.apiKey === 'string' && t.apiKey.trim() && !t.apiKey.startsWith('••');
+  const typedKey = typeof t.apiKey === 'string' && t.apiKey.trim() && !isMaskedEcho(t.apiKey);
   if (typedKey) c.apiKey = t.apiKey.trim();
   // The STORED key only ever goes to the stored server's origin. A Test aimed at a
   // different typed URL without a typed key is sent keyless, so a stored key can never

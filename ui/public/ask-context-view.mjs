@@ -3,8 +3,9 @@
 // one data object. `menu: true` is the popover (menu rows), `menu: false` the Overview (plain buttons). Pure DOM: the
 // panel computes the data (and the Expert/git gating) and passes the actions.
 import { fmtTokens, CTX_COST_HINT, kTok, fmtWindow, fmtCtx, fmtShare, ctxBreakdown, fmtUsd } from './ask-meter.mjs';
+import { button, h, svg } from './dom.mjs';
+import { strokeSvg } from './icons.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const PIN = ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'];
 const TRASH = 'M4 7h16M9.5 7V4.8h5V7M6.5 7l.9 12.2h9.2L17.5 7';
 
@@ -35,26 +36,10 @@ export function fmtElapsed(ms) {
 
 /** The context ring: a track and an arc on a 100-unit path, so stroke-dasharray "<fill%> 100" draws the fill. */
 export function ctxRing(doc) {
-  const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  for (const cls of ['ask-ctx-ring-track', 'ask-ctx-ring-arc']) {
-    const c = doc.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('class', cls);
-    c.setAttribute('cx', '8');
-    c.setAttribute('cy', '8');
-    c.setAttribute('r', '6');
-    c.setAttribute('stroke-width', '2.5');
-    svg.appendChild(c);
-  }
-  const arc = svg.lastChild;
-  arc.setAttribute('pathLength', '100');
-  arc.setAttribute('transform', 'rotate(-90 8 8)');   // the fill starts at 12 o'clock
-  arc.setAttribute('stroke-dasharray', '0 100');
-  return svg;
+  const circle = (cls, more) => svg(doc, 'circle', { class: cls, cx: 8, cy: 8, r: 6, 'stroke-width': 2.5, ...more });
+  return svg(doc, 'svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+    circle('ask-ctx-ring-track'),
+    circle('ask-ctx-ring-arc', { pathLength: 100, transform: 'rotate(-90 8 8)', 'stroke-dasharray': '0 100' }));   // the fill starts at 12 o'clock
 }
 
 /** Paints a ctxRing: `pct` is the fill (0-100, full past the window; null = empty), `level` 'warn' | 'high' | other. */
@@ -79,35 +64,10 @@ const wtShortSha = (c) => (typeof c === 'string' ? c.slice(0, 7) : '');
  */
 export function renderContextDetails(doc, host, data, actions = {}, { menu = true } = {}) {
   const d = data || {};
-  const make = (tag, className, text) => {
-    const n = doc.createElement(tag);
-    if (className) n.className = className;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const svgIcon = (dd, size, sw) => {
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', String(sw));
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const part of Array.isArray(dd) ? dd : [dd]) {
-      const path = doc.createElementNS(SVG_NS, 'path');
-      path.setAttribute('d', part);
-      svg.appendChild(path);
-    }
-    return svg;
-  };
+  const make = (tag, className, text) => h(doc, tag, className, text);
   const item = (className, onPick) => {
-    const b = make('button', menu ? `menu-item ask-pop-item ${className}` : className);
-    b.type = 'button';
+    const b = button(doc, null, { cls: menu ? `menu-item ask-pop-item ${className}` : className, onClick: onPick });
     if (menu) { b.setAttribute('role', 'menuitem'); b.tabIndex = -1; }
-    if (onPick) b.addEventListener('click', onPick);
     return b;
   };
   const call = (name, ...args) => { if (typeof actions[name] === 'function') actions[name](...args); };
@@ -138,7 +98,7 @@ export function renderContextDetails(doc, host, data, actions = {}, { menu = tru
     row.appendChild(make('span', 'ask-ctx-swatch'));
     row.appendChild(make('span', 'ask-ctx-topic-name', c.label || c.id));
     if (pinned) {
-      row.appendChild(svgIcon(PIN, 11, 2));
+      row.appendChild(strokeSvg(doc, PIN, { size: 11 }));
       row.appendChild(make('span', 'ask-ctx-topic-pin', 'pinned'));
     }
     row.appendChild(make('span', 'ask-ctx-topic-kind', c.kind));
@@ -197,12 +157,8 @@ export function renderContextDetails(doc, host, data, actions = {}, { menu = tru
       // AGE (spec §10 row: project · ref@sha7 · AGE · path · trash). Reuses the run-info popover's
       // `.ask-runinfo-elapsed` cell — its `margin-left:auto` also right-aligns the trash that follows.
       row.appendChild(make('span', 'ask-runinfo-elapsed', w.createdAt ? fmtElapsed(now() - Date.parse(w.createdAt)) : '—'));
-      const trash = make('button', 'ask-thread-trash');
-      trash.type = 'button';
-      trash.setAttribute('aria-label', `Remove worktree ${w.worktreeId}`);
-      trash.appendChild(svgIcon(TRASH, 14, 1.8));
-      trash.addEventListener('click', (e) => { e.stopPropagation(); call('removeWorktree', w); });
-      row.appendChild(trash);
+      row.appendChild(button(doc, null, { cls: 'ask-thread-trash', icon: strokeSvg(doc, TRASH, { size: 14, stroke: 1.8 }),
+        label: `Remove worktree ${w.worktreeId}`, onClick: (e) => { e.stopPropagation(); call('removeWorktree', w); } }));
       panel.appendChild(row);
     }
   }

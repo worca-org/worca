@@ -7,7 +7,9 @@
 //
 // The picked text is TEXT from then on (W9): a case that referenced a run would
 // break when the run is pruned, and could not travel in a plugin.
+import { formatBytes } from './artifacts/common.mjs';
 import { h } from './script-forms.mjs';
+import { stamp } from '../../src/shared/format.mjs';
 
 export const PICKER_EXTENSIONS = { md: ['md'], json: ['json'] };
 export const MAX_INPUT_BYTES = 262144;
@@ -23,24 +25,8 @@ export function artifactMatches(relPath, types) {
   return (types || []).some((t) => (PICKER_EXTENSIONS[t] || [t]).includes(ext));
 }
 
-/** `YYYY-MM-DD HH:MM` in LOCAL time, like every other date in the app. */
-function whenOf(iso) {
-  const t = Date.parse(iso || '');
-  if (!Number.isFinite(t)) return '';
-  const d = new Date(t);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 export function runRowLabel(run) {
-  return [run.title || run.id, run.id, whenOf(run.startedAt)].filter(Boolean).join(' · ');
-}
-
-function bytesOf(n) {
-  const b = Number(n) || 0;
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  return [run.title || run.id, run.id, stamp(run.startedAt)].filter(Boolean).join(' · ');
 }
 
 /** Runs grouped by project, in the order /api/history returned them (newest
@@ -67,7 +53,7 @@ export function renderRunList(pipelines, { doc = globalThis.document } = {}) {
       row.type = 'button';
       row.dataset.runId = run.id;
       row.append(h(doc, 'span', 'apick-run-title', run.title || run.id),
-        h(doc, 'span', 'apick-run-meta', [run.id, whenOf(run.startedAt)].filter(Boolean).join(' · ')));   // the title is already beside it
+        h(doc, 'span', 'apick-run-meta', [run.id, stamp(run.startedAt)].filter(Boolean).join(' · ')));   // the title is already beside it
       box.appendChild(row);
     }
     wrap.appendChild(box);
@@ -91,7 +77,7 @@ export function renderArtifactList(artifacts, { doc = globalThis.document, types
     row.dataset.rel = a.relPath;
     row.append(h(doc, 'span', 'apick-art-name', String(a.relPath).split('/').pop() || a.relPath),
       h(doc, 'span', 'chip apick-art-kind', a.kind || ''),
-      h(doc, 'span', 'apick-art-bytes', bytesOf(a.bytes)));
+      h(doc, 'span', 'apick-art-bytes', formatBytes(a.bytes)));
     wrap.appendChild(row);
   }
   return wrap;

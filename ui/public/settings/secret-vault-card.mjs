@@ -11,12 +11,14 @@ import { ago } from '../branch-sync.mjs';
 import { vaultModel, kindsLine, totalOf, KEPT_IN_FILES_TEXT, SETTINGS_KEYS_IN_FILE_TEXT } from '../../../src/shared/secret-vault-view.mjs';
 import { keyName, noticeLines } from '../../../src/shared/secrets-notice.mjs';
 import { forgetVaultNoteStatus } from './secret-vault-note.mjs';
+import { button, h as el } from '../dom.mjs';
+import { jsonFetch } from '../http.mjs';
+import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../action-errors.mjs';
 
 const TONE_BADGE = Object.freeze({ ok: 'green', neutral: 'grey', attention: 'amber' });
 export const EXPORT_COMMAND = 'worca secrets export';
 const PRIMARY_LABEL = Object.freeze({ 'turn-on': 'Turn on', finish: 'Finish moving', reset: 'Reset', check: 'Check again' });
 
-const el = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const badge = (doc, value, tone) => { const b = el(doc, 'span', `badge ${TONE_BADGE[tone] || 'grey'} sv-badge`, value); b.dataset.tone = tone; return b; };
 
 function drow(doc, { id, label, help, control, title }) {
@@ -29,9 +31,7 @@ function drow(doc, { id, label, help, control, title }) {
   return row;
 }
 
-const defaultJson = (url, body) => fetch(url, body === undefined ? undefined : {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-}).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { body: j }); return j; });
+const defaultJson = (url, body) => jsonFetch(body === undefined ? 'GET' : 'POST', url, body);
 
 /** The confirm text for Turn on and Finish moving: what moves, by kind. */
 export function moveMessage(status) {
@@ -82,16 +82,15 @@ export function paintSecretVault(card, status, { notice = null, act = () => {}, 
   if (m.state !== 'container') {
     const row = el(doc, 'div', 'sv-actions');
     row.dataset.cardActions = '';
-    const button = (name, label, cls) => {
-      const b = el(doc, 'button', cls, label); b.type = 'button'; b.dataset.act = name;
+    const actBtn = (name, label, cls) => {
+      const b = button(doc, label, { cls, data: { act: name }, onClick: () => act(name) });
       b.disabled = !!busy; if (busy === name) b.setAttribute('aria-busy', 'true');
-      b.addEventListener('click', () => act(name));
       return b;
     };
-    if (m.primary) row.append(button(m.primary === 'check' ? 'check' : m.primary, PRIMARY_LABEL[m.primary], 'btn btn-primary'));
-    if (m.primary !== 'check' && !unused) row.append(button('check', 'Check now', 'btn'));
-    if (totalOf(status.counts?.vault) > 0 || status.vault === 'readable') row.append(button('export', 'Export to files', 'btn'));
-    if (m.primary !== 'reset' && status.vault === 'unreadable') row.append(button('reset', 'Reset', 'btn'));
+    if (m.primary) row.append(actBtn(m.primary === 'check' ? 'check' : m.primary, PRIMARY_LABEL[m.primary], 'btn btn-primary'));
+    if (m.primary !== 'check' && !unused) row.append(actBtn('check', 'Check now', 'btn'));
+    if (totalOf(status.counts?.vault) > 0 || status.vault === 'readable') row.append(actBtn('export', 'Export to files', 'btn'));
+    if (m.primary !== 'reset' && status.vault === 'unreadable') row.append(actBtn('reset', 'Reset', 'btn'));
     body.append(row);
   }
   const links = el(doc, 'p', 'hint sv-links');
@@ -111,15 +110,14 @@ function paintNotice(doc, body, notice, act) {
   const ul = el(doc, 'ul'); ul.append(...keys.map((k) => el(doc, 'li', null, k))); box.append(ul);
   const left = lines.length > 2 + keys.length ? lines[2 + keys.length] : '';
   if (left) box.append(el(doc, 'p', null, left));
-  const got = el(doc, 'button', 'btn btn-sm btn-quiet sv-ack', 'Got it'); got.type = 'button';
-  got.addEventListener('click', () => act('ack', notice.id));
-  box.append(got);
+  box.append(button(doc, 'Got it', { size: 'sm', variant: 'quiet', cls: 'sv-ack', onClick: () => act('ack', notice.id) }));
   body.append(box);
 }
 
 /**
  * Load and paint the card each time Settings opens; wire its actions. `confirm(opts)` is the app's confirmModal.
- * `json(url, body?)` GETs (no body) or POSTs; `notify` is injectable for tests.
+ * `json(url, body?)` GETs (no body) or POSTs, and a refusal it throws holds the server's answer as `data`; `notify` is
+ * injectable for tests.
  */
 export async function loadSecretVaultCard(doc, { confirm = async () => false, json = defaultJson, notify = realNotify, now = () => Date.now() } = {}) {
   const card = doc.getElementById('secret-vault-card');
@@ -128,9 +126,10 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
   // The alert is state: a repaint rebuilds the body and puts it back above the action row.
   const paint = () => { const m = paintSecretVault(card, status, { notice, act, now: now(), busy }); cardAlert(card, alert); return m; };
   // A MOVE_… refusal comes after the vault was turned on, so its own text stands alone.
-  const fail = (title, err) => {
-    const kept = String(err?.body?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
-    alert = { tone: 'err', title, detail: `${err?.body?.error || 'Worca could not reach the server.'}${kept}` };
+  const fail = (title, err, lost = UNREACHABLE_DETAIL) => {
+    if (!err?.status) { alert = { tone: 'err', title, detail: lost }; return; }
+    const kept = String(err.data?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
+    alert = { tone: 'err', title, detail: `${err.data?.error || err.message}${kept}` };
   };
   async function run(name, fn) {
     busy = name; paint();
@@ -149,7 +148,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           status = r.status || status;
           if (!r.ok) alert = ({ tone: 'warn', title: 'The check did not pass', detail: `${r.label}: ${r.message}. Nothing changed.` });
           else notify({ tone: 'ok', title: 'Key store checked', detail: `${r.label} wrote and read a test item.` }, { doc });
-        } catch (err) { fail('Could not check the key store', err); }
+        } catch (err) { fail('Could not check the key store', err, UNREACHABLE_READ); }
       });
       return;
     }
@@ -164,7 +163,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           const title = !r.moved && name === 'turn-on' ? 'Secret vault on' : 'Keys moved into the vault';
           notify({ tone: 'ok', title, detail: r.note || (r.moved ? `${r.moved} saved ${r.moved === 1 ? 'secret' : 'secrets'} moved.` : 'Nothing was left to move.') }, { doc });
           try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch { /* keep */ }
-        } catch (err) { if (err?.body?.status) status = err.body.status; fail('Keys not moved', err); }
+        } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err); }
       });
       return;
     }
@@ -174,7 +173,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
       if (!ok) return;
       await run(name, async () => {
         try { const r = await json('/api/secrets/reset', { confirm: true }); status = r.status || status; notify({ tone: 'ok', title: 'Vault reset', detail: 'Enter the keys it held again.' }, { doc }); }
-        catch (err) { if (err?.body?.status) status = err.body.status; fail('Vault not reset', err); }
+        catch (err) { if (err?.data?.status) status = err.data.status; fail('Vault not reset', err); }
       });
       return;
     }
