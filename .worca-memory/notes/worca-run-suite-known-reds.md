@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, changing package.json dependencies, installing a run worktree, running a mutation sweep, or testing an engine adapter
-updated: 2026-12-22T14:35:45.964Z
+updated: 2026-12-22T15:36:16.010Z
 author: Denislav Prinov
 ---
 
@@ -61,8 +61,10 @@ tracks no lockfile is stale.
 `tools/test.mjs` refuses `--related` with a file list and reads the whole uncommitted diff. A run commits nothing, so after one edit
 to `artifacts.mjs`, `json-atomic.mjs` or `model-env.mjs` it picks ~1,700 of 2,870 test files. A plan line "close tests: `npm run
 test:related` on the changed files" cannot be followed: name the files and use `node tools/test.mjs <files>`.
-- "Plus the importing tests (`git grep -l <module> -- test`)" is the same trap for hubs: 420 test files for `ui/server.mjs`, 352 for
-  `app.js`, 248 for `artifacts.mjs`. Leave the hubs to the tests a task names.
+- "Plus the importing tests (`git grep -l <module> -- test`)" is the same trap for hubs (420 files for `ui/server.mjs`): leave
+  those to the tests a task names.
+- **An empty file list starts the FULL suite.** In `node tools/test.mjs $(ls test/foo*.test.mjs)` a glob without a match empties the
+  whole list in zsh. Build the list in a node script that exits when it is empty.
 - A plan's count by a one-line grep (`foo\(.*\)\.catch\(`) misses calls whose arguments span lines (64 counted, 82 real
   `appendAudit(...).catch(() => {})` tails). Count with a scan that matches the call's parentheses.
 
