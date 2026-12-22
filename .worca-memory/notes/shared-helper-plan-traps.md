@@ -1,7 +1,7 @@
 ---
 name: shared-helper-plan-traps
-description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name breaks, how to co
-updated: 2026-12-22T03:33:03.785Z
+description: Planning, reviewing or doing a merge of copies into one helper: which behaviour gets lost, why Close lists miss tests, how a short import name or a const helper
+updated: 2026-12-22T03:58:20.414Z
 author: Denislav Prinov
 ---
 
@@ -29,6 +29,22 @@ first call, while `node --check` stays quiet. After a scripted change, run ESLin
 `no-use-before-define`, `no-shadow`) over old and new copies and read only the new findings; import under another name where one
 hits.
 
+**A `function` turned into a `const` closure breaks the callers above it.** `menuIcon` in `design/export-dialog.mjs` became
+`const menuIcon = …` below its first use: 50 design tests died with "Cannot access before initialization", while `node --check`
+and ESLint with `functions: false` stayed quiet. List the names that were `function` before and are `const` now, and look for a use
+above each.
+
+**A builder can be held back by a test that matches its source line.** The Workflows toolbar's `btn` was skipped because
+`ui-catalogue-rulebook` matched its class template as text. Scan for the shape (a small arrow function whose first lines make a
+`button`), not for the known helper names, and turn the pin into a row over the drawn nodes (`bootShell` in
+`test/helpers/workflows-shell.mjs`). A scanner that knows only the old call goes blind instead of red: teach `EMIT`
+(`ui-shared-controls`) and `TYPED_COPY` (`ui-copy-button`) the new call, and prove it with one planted line in a scratch copy.
+
+**Markup before and after, over the existing view tests** (88 files, 500,000 elements, about 20 s): preload a module that wraps
+JSDOM and, at exit, writes a count per shallow signature of every element (tag, sorted classes, sorted attributes, own text). Run
+the same test list on the checkpoint copy and on the tree and print only the signatures whose count differs. Seed `Math.random`;
+what still differs from run to run is clock text, temp paths and frame timing, so repeat a noisy file twice before reading it.
+
 **A scanner of source text that starts to skip strings also needs to know a regex and a template.** Making the workspace-map
 bracket loops skip strings lost a route: the quote in `url.replace(/'/g, '')` opened a "string" that hid the closing bracket. A
 rule "a string ends at its line's end" ran a template body over several lines into the next call. Both were right before, in the
@@ -40,3 +56,14 @@ copies that skipped nothing. `spanToClose` (detectors/lib/code.mjs) handles both
 **In a decomposed run a sibling's half-edited hub file reds test files whole.** Fourteen files died at load with `SyntaxError:
 Invalid or unexpected token` over a placeholder line in `graph/scheduler.mjs`, gone two minutes later. Read the lines above the
 SyntaxError in the log for the file, `node --check` it, then rerun only the red files.
+
+**Path checks that look alike answer differently.** Twenty copies of "is p inside root" moved to `pathInside` (fs-scope.mjs):
+- One built on `path.relative` ignores case on Windows without saying so; a prefix compare does not. The first kind needs
+  `fold: process.platform === "win32"`.
+- `!rel.startsWith("..")` also refuses a real name such as `..x`. In a refusal ("this is Worca's own folder") that let it through.
+- `pathInside` resolves both sides, so text that is no path (`pipe:[7]`, what `/proc/self/fd` says of a pipe) becomes a file of the
+  current folder. Ask `isAbsolute(p)` first where the text comes from the system.
+- Half the copies take `(p, root)`: swapped arguments still answer true for equal paths.
+
+**A queue helper needs a row for a third call.** "In order" rows queue all calls at once and stay green when a finished job drops the
+entry of the one still running. Start the third call after the first has ended, while the second is held.
