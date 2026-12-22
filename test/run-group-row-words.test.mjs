@@ -142,3 +142,11 @@ test('a sequence stopped at a last run that delivered nothing: the list line lea
   assert.equal(got.lead, 'Run 2 finished without changing anything');
   assert.doesNotMatch(JSON.stringify(got), /Ready to ship/);
 });
+
+test('a settled sequence with nothing to ship (every run skipped, or none kept a branch) has a row line and no current run', () => {
+  const row = (over) => groupRow({ id: 'g', groupKind: 'sequence', title: 'T',
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: false, ...over })) }, { now: NOW });
+  for (const over of [{}, { skipped: true }]) {
+    assert.deepEqual(groupRowLine(row(over), opts), { lead: 'Nothing to ship', rest: [ROW_TIME] });
+  }
+});
