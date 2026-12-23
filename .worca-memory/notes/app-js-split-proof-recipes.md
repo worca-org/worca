@@ -1,8 +1,8 @@
 ---
 name: app-js-split-proof-recipes
 description: Before moving code out of ui/public/app.js or ask-panel.mjs into a feature module, writing a fake-host test for one, or claiming in a row's name or a report tha
-paths: ui/public/**, test/ui-*-modules.test.mjs, test/chat-*.test.mjs, test/helpers/fake-host.mjs
-updated: 2026-12-23T00:17:57.693Z
+paths: ui/public/**, test/ui-*-modules.test.mjs, test/chat-*.test.mjs, test/requirements-*.test.mjs, test/helpers/fake-host.mjs
+updated: 2026-12-23T00:21:55.584Z
 author: Denislav Prinov
 ---
 
@@ -54,6 +54,11 @@ per break: `tests 1` with a file path for a name, or no number at all, proves no
 
 **A ticket guard (`gen === st.loadGen`) is not pinned by "ask A, then B".** The code behind it often checks the id as well (`wantThread !== id`), so
 the row stays green without the ticket. Ask the SAME id twice, let the first fail and the second answer.
+
+**Late answers of a dialog module: one table row holds them all** (requirements-view split: 53 of 131 breaks were alive after good-looking
+happy-path rows, 45 of them pinned by no older test either). Per case `[route, answer or refusal, how to get there]`: hold the route, close the
+dialog, keep `[card.outerHTML, page.calls.length, dialog number]` of the detached card, release, compare. The call count catches a follow-up
+request that no text shows. Keep the case names inside ONE `test()` with a fixed name: `tools/test-each-alone.mjs` refuses a file with generated names.
 
 **Old and new in Chrome without Playwright:** a scratch script that takes the tree as an argument imports `<tree>/tools/lib/cdp.mjs`
 (`createProof`, `startProofServer({ root, home, env, seed })`, `launchChrome` with the real HOME, `connectCdp`). Run it on the worktree and on a
